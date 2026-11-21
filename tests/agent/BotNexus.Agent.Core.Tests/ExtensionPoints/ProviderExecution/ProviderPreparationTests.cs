@@ -126,6 +126,128 @@ public sealed class ProviderPreparationTests
         typeof(PreparedProviderInvocation).GetConstructors().ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task Continue_WithoutRealUser_DeniesBeforePreparation()
+    {
+        var calls = 0;
+        var config = TestHelpers.CreateTestConfig() with
+        {
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                calls++;
+                return Task.FromResult(new PreparedProviderExecution(request.ConfiguredModel, request.Context, request.Generation, request.Execution));
+            }
+        };
+        var tool = new ToolResultAgentMessage("call", "tool", new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, "tool only")]), false);
+        await Should.ThrowAsync<ProviderPreparationException>(() => AgentLoopRunner.ContinueAsync(
+            new AgentContext(null, [tool], []), config, _ => Task.CompletedTask, CancellationToken.None));
+        calls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task CompletionContinuation_RevalidatesSameConcreteAndOriginalSelection()
+    {
+        var selected = TestHelpers.CreateTestModel("prepared-continuation") with { Id = "configured" };
+        var concrete = selected with { Id = "concrete" };
+        var models = new List<string>();
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (model, _, _) =>
+        {
+            models.Add(model.Id);
+            return TestStreamFactory.CreateTextResponse("done");
+        }));
+        var preparations = new List<ProviderExecutionPreparationContext>();
+        var evaluations = 0;
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                preparations.Add(request);
+                return Task.FromResult(new PreparedProviderExecution(concrete, request.Context, request.Generation, request.Execution));
+            },
+            RunCompletionPolicy = _ => Task.FromResult(++evaluations == 1
+                ? BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Continue(["work"], "continue")
+                : BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Completed)
+        };
+        _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None);
+        models.ShouldBe(["concrete", "concrete"]);
+        preparations.Count.ShouldBe(2);
+        preparations[0].Previous.ShouldBeNull();
+        preparations[1].Previous.ShouldNotBeNull().Model.Id.ShouldBe("concrete");
+        preparations.ShouldAllBe(request => request.ConfiguredModel.Id == "configured");
+        ReferenceEquals(preparations[0].Run, preparations[1].Run).ShouldBeTrue();
+        config.Model.Id.ShouldBe("configured");
+    }
+
+    [Fact]
+    public async Task Binding_CopiesPreservePair_WrongModelRequestAndDisposedRunDeny()
+    {
+        var model = TestHelpers.CreateTestModel("prepared-copy");
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(model.Api, simpleStreamFactory: (_, _, options) =>
+        {
+            options.ShouldNotBeNull().PreparedInvocation.ShouldNotBeNull();
+            options.PreparedRequest.ShouldNotBeNull();
+            return TestStreamFactory.CreateTextResponse("done");
+        }));
+        var client = TestHelpers.CreateLlmClient();
+        var resolution = new ProviderModelResolution(model, new Lease());
+        using var run = ProviderInvocationRun.Create();
+        using var invocation = client.BindPreparedInvocation(resolution, run, (_, _) => ValueTask.CompletedTask);
+        var context = new Context("prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 1024 };
+        var request = invocation.CreateRequest(context, generation);
+        var execution = new ProviderExecutionOptions { PreparedInvocation = invocation, PreparedRequest = request };
+        _ = await client.CompleteSimpleAsync(resolution.Model, context, generation, execution);
+        var simple = new SimpleStreamOptions { MaxTokens = 1024, PreparedInvocation = invocation, PreparedRequest = request };
+        var copied = simple with { };
+        ReferenceEquals(copied.PreparedInvocation, invocation).ShouldBeTrue();
+        ReferenceEquals(copied.PreparedRequest, request).ShouldBeTrue();
+        var baseOptions = BotNexus.Agent.Providers.Core.Utilities.SimpleOptionsHelper.BuildBaseOptions(resolution.Model, copied, "synthetic");
+        ReferenceEquals(baseOptions.PreparedInvocation, invocation).ShouldBeTrue();
+        ReferenceEquals(baseOptions.PreparedRequest, request).ShouldBeTrue();
+        Should.Throw<ProviderPreparationException>(() => client.Stream(resolution.Model with { Id = "other" }, context, baseOptions));
+        Should.Throw<ProviderPreparationException>(() => client.Stream(resolution.Model, new Context("other", [], []), baseOptions));
+        var anotherResolution = new ProviderModelResolution(model, new Lease());
+        using var anotherRun = ProviderInvocationRun.Create();
+        using var anotherInvocation = client.BindPreparedInvocation(anotherResolution, anotherRun, (_, _) => ValueTask.CompletedTask);
+        var wrongPair = baseOptions with { PreparedInvocation = anotherInvocation };
+        Should.Throw<ProviderPreparationException>(() => client.Stream(resolution.Model, context, wrongPair));
+        run.Dispose();
+        Should.Throw<ProviderPreparationException>(() => client.StreamSimple(resolution.Model, context, copied));
+    }
+
+    [Fact]
+    public async Task Resolver_QueryDoesNotAuthorizeDirectExecution()
+    {
+        var provider = new ResolverProvider();
+        var registry = new BotNexus.Agent.Providers.Core.Registry.ApiProviderRegistry();
+        registry.Register(provider);
+        var client = new LlmClient(registry, new BotNexus.Agent.Providers.Core.Registry.ModelRegistry());
+        var selected = TestHelpers.CreateTestModel(provider.Api);
+        var context = new Context("prompt", [], []);
+        var resolution = await client.ResolveModelAsync(selected, context, new GenerationOptions(), null);
+        resolution.Model.Id.ShouldBe("resolved");
+        provider.Resolutions.ShouldBe(1);
+        Should.Throw<ProviderPreparationException>(() => client.StreamSimple(selected, context));
+        await Should.ThrowAsync<ProviderPreparationException>(() => client.CompleteAsync(resolution.Model, context));
+        provider.Inferences.ShouldBe(0);
+    }
+
+    private sealed class ResolverProvider : BotNexus.Agent.Providers.Core.Registry.IApiProvider, IProviderModelResolver
+    {
+        public string Api => "prepared-resolver";
+        public int Resolutions { get; private set; }
+        public int Inferences { get; private set; }
+        public Task<ProviderModelResolution> ResolveAsync(ProviderModelResolutionRequest request, CancellationToken cancellationToken)
+        {
+            Resolutions++;
+            return Task.FromResult(new ProviderModelResolution(request.SelectedModel with { Id = "resolved" }, new Lease()));
+        }
+        public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        { Inferences++; return TestStreamFactory.CreateTextResponse("must not run"); }
+        public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+            => Stream(model, context, options);
+    }
+
     private sealed class Lease : IProviderExecutionLease
     {
         public ValueTask ValidateAsync(ProviderExecutionOptions? execution, CancellationToken cancellationToken) => ValueTask.CompletedTask;
