@@ -72,19 +72,12 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             return null;
         }
 
-        // #2006: the resolved endpoint originates from the peer-controlled endpoints.api advertised
-        // during token exchange. Re-validate it against the https-only host allowlist here - where a
-        // logger is available - before it is used to fetch models or stamped onto LlmModel.BaseUrl.
-        // On mismatch, warn and fall back to the default individual host rather than routing the
-        // bearer token to an attacker-chosen host.
+        // Metadata is account/endpoint-bound. Never substitute another host or a legacy catalogue.
         if (!CopilotEndpointAllowlist.IsAllowedApiEndpoint(endpoint))
-        {
-            _logger.LogWarning(
-                "Copilot advertised API endpoint failed host allowlist validation; falling back to the default individual host.");
-            endpoint = DefaultCopilotBaseUrl;
-        }
+            throw new InvalidOperationException("Copilot metadata endpoint is unsupported.");
 
-        var response = await _discoveryClient.GetModelsAsync(endpoint, sessionToken, cancellationToken).ConfigureAwait(false);
+        var metadata = await _discoveryClient.GetMetadataAsync(endpoint, sessionToken, cancellationToken).ConfigureAwait(false);
+        var response = metadata.Models;
 
         if (response.Data is null || response.Data.Count == 0)
         {
