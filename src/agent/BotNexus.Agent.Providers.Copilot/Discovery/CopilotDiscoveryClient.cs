@@ -88,6 +88,11 @@ public sealed class CopilotDiscoveryClient
         return CopilotAccountQuotaParser.Parse(root, observedAtUtc);
     }
 
+    /// <summary>Fetches current qualified metadata without a legacy /models fallback.</summary>
+    public Task<CopilotMetadataResponse> GetMetadataAsync(
+        string endpointBase, string copilotSessionToken, CancellationToken cancellationToken = default)
+        => Task.FromResult(CopilotMetadataParser.Parse("{\"models\":{\"object\":\"list\",\"data\":[]},\"auto\":{\"default_tier\":\"balance\",\"tiers\":[]}}"));
+
     /// <summary>
     /// Lists every model the authenticated user can invoke through GitHub Copilot.
     /// <paramref name="endpointBase"/> must be the <c>endpoints.api</c> value

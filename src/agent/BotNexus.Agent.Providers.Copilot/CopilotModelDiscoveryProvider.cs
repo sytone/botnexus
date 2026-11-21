@@ -165,7 +165,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         var vendor = info.Vendor ?? string.Empty;
 
         var api = ResolveAdvertisedApiFormat(info.SupportedEndpoints)
-            ?? (info.SupportedEndpoints is { Count: > 0 }
+            ?? (info.SupportedEndpoints is not null
                 ? null
                 : ResolveApiFormatFromName(id, family, vendor));
         if (api is null)
@@ -216,7 +216,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         // An advertised endpoint list is authoritative in both directions. If Copilot names only
         // contracts BotNexus cannot invoke, the model is not projected as invokable; guessing from
         // its name would make diagnostics promise a route the provider did not advertise.
-        if (supportedEndpoints is { Count: > 0 })
+        if (supportedEndpoints is not null)
             return ResolveAdvertisedApiFormat(supportedEndpoints);
 
         return ResolveApiFormatFromName(id, family, vendor);
