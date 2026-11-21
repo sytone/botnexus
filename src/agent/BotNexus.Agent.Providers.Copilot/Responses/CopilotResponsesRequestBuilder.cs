@@ -24,11 +24,10 @@ internal static class CopilotResponsesRequestBuilder
         Func<IReadOnlyList<Tool>, JsonArray> convertTools)
     {
         var input = convertMessages(messages, model);
-        var usesInstructions = model.Id.StartsWith("mai-", StringComparison.OrdinalIgnoreCase)
-            || model.Id.Equals("mai", StringComparison.OrdinalIgnoreCase);
+        var usesInstructions = BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "mai");
         if (systemPrompt is not null && !usesInstructions)
         {
-            if (model.Id.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
+            if (BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "gpt"))
             {
                 var text = new JsonObject { ["type"] = "input_text", ["text"] = systemPrompt.SanitizeSurrogates() };
                 if ((options?.CacheRetention ?? CacheRetention.Short) != CacheRetention.None)
