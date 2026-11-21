@@ -25,6 +25,8 @@ public static class SimpleOptionsHelper
     {
         return new StreamOptions
         {
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
             ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens ?? Math.Min(model.MaxTokens, 32000),

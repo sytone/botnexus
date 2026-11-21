@@ -22,15 +22,19 @@ public sealed class PreparedProviderInvocation : IDisposable
         ProviderExecutionOptions? execution, PreparedProviderRequest? request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ValidatePair(model, context, generation, request);
+        await _validator(execution, cancellationToken).ConfigureAwait(false);
+        if (_resolution.Lease is { } lease) await lease.ValidateAsync(execution, cancellationToken).ConfigureAwait(false);
+        if (!_run.IsActive || Volatile.Read(ref _disposed) != 0) throw new ProviderPreparationException();
+    }
+    internal void ValidatePair(LlmModel model, Context context, GenerationOptions generation, PreparedProviderRequest? request)
+    {
         if (!_run.IsActive || Volatile.Read(ref _disposed) != 0 || request is null || !ReferenceEquals(request.Invocation, this)
             || !ReferenceEquals(request.Context, context) || !ReferenceEquals(model.PreparedOrigin, _resolution.Origin)
             || model.Id != _resolution.Model.Id || model.Api != _resolution.Model.Api || model.Provider != _resolution.Model.Provider
             || model.BaseUrl != _resolution.Model.BaseUrl || generation.MaxTokens != request.Generation.MaxTokens
             || generation.ToolChoiceMode != request.Generation.ToolChoiceMode || generation.Reasoning != request.Generation.Reasoning)
             throw new ProviderPreparationException();
-        await _validator(execution, cancellationToken).ConfigureAwait(false);
-        if (_resolution.Lease is { } lease) await lease.ValidateAsync(execution, cancellationToken).ConfigureAwait(false);
-        if (!_run.IsActive || Volatile.Read(ref _disposed) != 0) throw new ProviderPreparationException();
     }
     /// <summary>Invalidates the binding and disposes its private lease.</summary>
     public void Dispose() { if (Interlocked.Exchange(ref _disposed, 1) == 0) _resolution.Lease?.Dispose(); }

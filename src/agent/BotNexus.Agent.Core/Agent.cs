@@ -876,7 +876,8 @@ public sealed class Agent
             ToolProgressPolicy: _options.ToolProgressPolicy,
             MaxToolResults: _options.MaxToolResults,
             ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
-            ToolCapacityObserver: _options.ToolCapacityObserver);
+            ToolCapacityObserver: _options.ToolCapacityObserver)
+        { ProviderExecutionPreparer = _options.ProviderExecutionPreparer };
     }
 
     private Func<CancellationToken, Task<AgentContext?>>? BuildContextCompactionService()

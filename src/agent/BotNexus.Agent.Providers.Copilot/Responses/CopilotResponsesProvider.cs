@@ -106,6 +106,8 @@ public sealed class CopilotResponsesProvider : IApiProvider
         var responsesOptions = new CopilotResponsesOptions
         {
             ApiKey = apiKey,
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
             ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens,

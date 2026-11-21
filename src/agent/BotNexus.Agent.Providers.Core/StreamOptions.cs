@@ -9,6 +9,8 @@ public record class StreamOptions : GenerationOptions
 
     protected StreamOptions(StreamOptions original) : base(original)
     {
+        PreparedInvocation = original.PreparedInvocation;
+        PreparedRequest = original.PreparedRequest;
         ApiKey = original.ApiKey;
         Transport = original.Transport;
         OnPayload = original.OnPayload;
@@ -19,6 +21,10 @@ public record class StreamOptions : GenerationOptions
         StreamIdleTimeoutMs = original.StreamIdleTimeoutMs;
     }
 
+    /// <summary>Opaque trusted prepared binding; null for ordinary static execution.</summary>
+    public ProviderExecution.PreparedProviderInvocation? PreparedInvocation { get; init; }
+    /// <summary>Opaque per-request reference paired with the binding; copied by forwarding only.</summary>
+    public ProviderExecution.PreparedProviderRequest? PreparedRequest { get; init; }
     /// <summary>Provider credential; null permits ambient resolution.</summary>
     public string? ApiKey { get; init; }
     /// <summary>Provider wire transport.</summary>

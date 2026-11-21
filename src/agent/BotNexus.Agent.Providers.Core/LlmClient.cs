@@ -42,6 +42,7 @@ public sealed class LlmClient
         try
         {
             var provider = ResolveProvider(model.Api);
+            ValidatePreparedPair(provider, model, context, options);
             var stream = provider.Stream(model, context, options);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
@@ -79,6 +80,7 @@ public sealed class LlmClient
         try
         {
             var provider = ResolveProvider(model.Api);
+            ValidatePreparedPair(provider, model, context, options);
             var stream = provider.StreamSimple(model, context, options);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
@@ -150,7 +152,22 @@ public sealed class LlmClient
     public ProviderExecution.PreparedProviderInvocation BindPreparedInvocation(
         ProviderExecution.ProviderModelResolution resolution, ProviderExecution.ProviderInvocationRun run,
         ProviderExecution.PreparedInvocationValidator validator)
-        => throw new ProviderExecution.ProviderPreparationException();
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(validator);
+        return ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, validator);
+    }
+
+    private static void ValidatePreparedPair(IApiProvider provider, LlmModel model, Context context, StreamOptions? options)
+    {
+        if (provider is ProviderExecution.IProviderModelResolver || model.PreparedOrigin is not null)
+        {
+            if (options?.PreparedInvocation is not { } invocation || options.PreparedRequest is not { } request)
+                throw new ProviderExecution.ProviderPreparationException();
+            invocation.ValidatePair(model, context, options, request);
+        }
+    }
 
     internal static SimpleStreamOptions MapSimpleOptions(
         GenerationOptions generation,
@@ -175,6 +192,8 @@ public sealed class LlmClient
             Metadata = execution?.Metadata is null ? null : new Dictionary<string, object>(execution.Metadata),
             MaxRetryDelayMs = execution?.MaxRetryDelayMs ?? new ProviderExecutionOptions().MaxRetryDelayMs,
             StreamSetupTimeoutMs = execution?.StreamSetupTimeoutMs ?? 0,
+            PreparedInvocation = execution?.PreparedInvocation,
+            PreparedRequest = execution?.PreparedRequest,
             StreamIdleTimeoutMs = execution?.StreamIdleTimeoutMs
         };
     }
