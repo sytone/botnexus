@@ -138,10 +138,7 @@ public sealed class CopilotDiscoveryClient
         request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {copilotSessionToken}");
         request.Headers.TryAddWithoutValidation("Accept", "application/json");
         request.Headers.TryAddWithoutValidation("Content-Type", "application/json");
-        request.Headers.TryAddWithoutValidation("Copilot-Integration-Id", "copilot-developer-cli");
-        request.Headers.TryAddWithoutValidation("Editor-Version", "copilot/1.0.59");
-        request.Headers.TryAddWithoutValidation("User-Agent", "BotNexus-CLI/1.0");
-        request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2026-06-01");
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion);
 
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
