@@ -71,6 +71,31 @@ public sealed class CopilotMetadataHttpTests
     }
 
     [Fact]
+    public async Task GetMetadata_OversizedBody_NoFallback()
+    {
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(new string(' ', 16 * 1024 * 1024 + 1))
+        });
+        using var http = new HttpClient(handler);
+        await Should.ThrowAsync<BotNexus.Agent.Providers.Core.Utilities.ResponseContentTooLargeException>(() =>
+            new CopilotDiscoveryClient(http).GetMetadataAsync("https://api.individual.githubcopilot.com", "synthetic-token"));
+        handler.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GetMetadata_Cancelled_ZeroHttp()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        using var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        using var http = new HttpClient(handler);
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            new CopilotDiscoveryClient(http).GetMetadataAsync("https://api.individual.githubcopilot.com", "synthetic-token", cancellation.Token));
+        handler.Count.ShouldBe(0);
+    }
+
+    [Fact]
     public void Supports_AbsentBoolean_RemainsNullable()
     {
         var supports = JsonSerializer.Deserialize<CopilotModelSupports>("{}").ShouldNotBeNull();

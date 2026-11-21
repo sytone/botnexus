@@ -69,7 +69,10 @@ public class CopilotGatewayRoutingTests
         handler.RequestHeaders.ShouldContainKey("Editor-Version");
         handler.RequestHeaders.ShouldContainKey("Editor-Plugin-Version");
         handler.RequestHeaders.ShouldContainKey("Copilot-Integration-Id");
-        handler.RequestHeaders["Copilot-Integration-Id"].ShouldContain("vscode-chat");
+        handler.RequestHeaders["Copilot-Integration-Id"].ShouldBe("vscode-chat");
+        handler.RequestHeaders["Editor-Version"].ShouldBe("BotNexus/1.0");
+        handler.RequestHeaders["X-GitHub-Api-Version"].ShouldBe("2026-08-01");
+        handler.RequestHeaders["X-Interaction-Id"].ShouldNotBeNullOrWhiteSpace();
 
         handler.RequestHeaders.ShouldContainKey("Authorization");
         handler.RequestHeaders["Authorization"].ShouldStartWith("Bearer ");

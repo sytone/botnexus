@@ -127,6 +127,33 @@ public sealed class CopilotMetadataTests
         Should.Throw<InvalidOperationException>(() => CopilotMetadataParser.Parse(new string(' ', 16 * 1024 * 1024 + 1)));
     }
 
+    [Theory]
+    [InlineData("models", 4097)]
+    [InlineData("tiers", 65)]
+    public void Parse_OverLimitCollections_Deny(string field, int count)
+    {
+        var root = JsonNode.Parse(Valid).ShouldBeOfType<JsonObject>();
+        var array = field == "models"
+            ? root["models"].ShouldBeOfType<JsonObject>()["data"].ShouldBeOfType<JsonArray>()
+            : root["auto"].ShouldBeOfType<JsonObject>()["tiers"].ShouldBeOfType<JsonArray>();
+        var template = array[0].ShouldNotBeNull().DeepClone();
+        array.Clear();
+        for (var index = 0; index < count; index++)
+        {
+            var item = template.DeepClone().ShouldBeOfType<JsonObject>();
+            item["id"] = "synthetic-" + index;
+            array.Add(item);
+        }
+        Should.Throw<InvalidOperationException>(() => CopilotMetadataParser.Parse(root.ToJsonString()));
+    }
+
+    [Fact]
+    public void Parse_ExcessiveUnknownDepth_Denies()
+    {
+        var json = Valid[..^1] + ",\"unknown\":" + new string('[', 33) + "0" + new string(']', 33) + "}";
+        Should.Throw<InvalidOperationException>(() => CopilotMetadataParser.Parse(json));
+    }
+
     [Fact]
     public void Mapping_EmptyAdvertisedEndpoints_DeniesWhileMissingLegacyEndpointsStillWork()
     {
