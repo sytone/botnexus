@@ -133,6 +133,25 @@ public sealed class LlmClient
         return ApiProviders.Get(model.Api)?.Capabilities ?? ProviderCapabilities.Default;
     }
 
+    /// <summary>Resolves optional provider model selection; static providers return the selected model without a lease.</summary>
+    public async Task<ProviderExecution.ProviderModelResolution> ResolveModelAsync(
+        LlmModel model, Context context, GenerationOptions generation, ProviderExecutionOptions? execution,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var provider = ResolveProvider(model.Api);
+        return provider is ProviderExecution.IProviderModelResolver resolver
+            ? await resolver.ResolveAsync(new(model, context, generation, execution), cancellationToken).ConfigureAwait(false)
+                ?? throw new ProviderExecution.ProviderPreparationException()
+            : new ProviderExecution.ProviderModelResolution(model);
+    }
+
+    /// <summary>Trusted host binding after concrete permission, prompt and budget preparation; never called by resolution itself.</summary>
+    public ProviderExecution.PreparedProviderInvocation BindPreparedInvocation(
+        ProviderExecution.ProviderModelResolution resolution, ProviderExecution.ProviderInvocationRun run,
+        ProviderExecution.PreparedInvocationValidator validator)
+        => throw new ProviderExecution.ProviderPreparationException();
+
     internal static SimpleStreamOptions MapSimpleOptions(
         GenerationOptions generation,
         ProviderExecutionOptions? execution)

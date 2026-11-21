@@ -180,6 +180,9 @@ public record AgentLoopConfig(
     ProviderRequestContextProvider? ProviderRequestContextProvider = null,
     ToolCapacityObserver? ToolCapacityObserver = null)
 {
+    /// <summary>Optional authoritative pre-generation preparation. Null leaves static providers unchanged.</summary>
+    public ProviderExecutionPreparer? ProviderExecutionPreparer { get; init; }
+
     /// <summary>Largest supported executed-result budget; zero never means unlimited.</summary>
     public const int MaximumToolResults = 1_000_000;
 

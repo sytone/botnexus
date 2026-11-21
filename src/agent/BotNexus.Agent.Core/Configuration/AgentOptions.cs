@@ -139,4 +139,8 @@ public record AgentOptions(
     ToolProgressPolicy? ToolProgressPolicy = null,
     int MaxToolResults = 128,
     ProviderRequestContextProvider? ProviderRequestContextProvider = null,
-    ToolCapacityObserver? ToolCapacityObserver = null);
+    ToolCapacityObserver? ToolCapacityObserver = null)
+{
+    /// <summary>Optional authoritative host preparation before model-dependent work; null retains static behavior.</summary>
+    public ProviderExecutionPreparer? ProviderExecutionPreparer { get; init; }
+}
