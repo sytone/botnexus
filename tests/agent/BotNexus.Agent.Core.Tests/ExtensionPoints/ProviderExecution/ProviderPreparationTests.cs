@@ -232,6 +232,61 @@ public sealed class ProviderPreparationTests
         provider.Inferences.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task BudgetSummary_PreparesSameConcreteWithNoToolsAndBoundedIntent()
+    {
+        var tool = new SummaryTool();
+        var selected = TestHelpers.CreateTestModel("prepared-summary") with { Id = "configured", MaxTokens = 512 };
+        var calls = 0;
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (model, context, options) =>
+        {
+            model.Id.ShouldBe("concrete");
+            if (++calls == 1) return TestStreamFactory.CreateToolCallResponse(("call", tool.Name, new Dictionary<string, object?>()));
+            options.ShouldNotBeNull().ToolChoiceMode.ShouldBe(ToolChoice.None);
+            options.MaxTokens.ShouldNotBeNull().ShouldBeLessThanOrEqualTo(512);
+            options.Reasoning.ShouldBeNull();
+            context.Tools.ShouldBeEmpty();
+            return TestStreamFactory.CreateTextResponse("summary");
+        }));
+        var preparationCalls = 0;
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            MaxToolResults = 1,
+            GenerationSettings = new GenerationOptions { MaxTokens = 4000, Reasoning = ThinkingLevel.High },
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                if (++preparationCalls == 2)
+                {
+                    request.Previous.ShouldNotBeNull();
+                    request.Generation.ToolChoiceMode.ShouldBe(ToolChoice.None);
+                    request.Generation.Reasoning.ShouldBeNull();
+                    request.RoutingPrompt.ShouldBe("real user");
+                }
+                return Task.FromResult(new PreparedProviderExecution(selected with { Id = "concrete" }, request.Context,
+                    request.Generation with { MaxTokens = 9999, Reasoning = ThinkingLevel.High }, request.Execution));
+            }
+        };
+        _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")],
+            new AgentContext(null, [], [tool]), config, _ => Task.CompletedTask, CancellationToken.None);
+        calls.ShouldBe(2);
+        preparationCalls.ShouldBe(2);
+        tool.Calls.ShouldBe(1);
+    }
+
+    private sealed class SummaryTool : BotNexus.Agent.Core.Tools.IAgentTool
+    {
+        public int Calls { get; private set; }
+        public string Name => "summary-tool";
+        public string Label => Name;
+        public Tool Definition => new(Name, "Synthetic", System.Text.Json.JsonSerializer.SerializeToElement(new { type = "object" }));
+        public Task<IReadOnlyDictionary<string, object?>> PrepareArgumentsAsync(IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default) => Task.FromResult(arguments);
+        public Task<AgentToolResult> ExecuteAsync(string toolCallId, IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default, AgentToolUpdateCallback? onUpdate = null)
+        {
+            Calls++;
+            return Task.FromResult(new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, "evidence")]));
+        }
+    }
+
     private sealed class ResolverProvider : BotNexus.Agent.Providers.Core.Registry.IApiProvider, IProviderModelResolver
     {
         public string Api => "prepared-resolver";

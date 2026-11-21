@@ -82,6 +82,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// <inheritdoc />
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
@@ -100,6 +101,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// <inheritdoc />
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, _logger);
         var apiKey = credential.Value;
         var reasoning = ModelRegistry.SupportsExtraHigh(model) ? options?.Reasoning : SimpleOptionsHelper.ClampReasoning(options?.Reasoning);
