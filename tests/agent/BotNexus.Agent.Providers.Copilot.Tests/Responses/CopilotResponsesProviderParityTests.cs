@@ -53,18 +53,27 @@ public class CopilotResponsesProviderParityTests
     }
 
     [Fact]
-    public async Task Stream_Gpt55WithToolCatalogue_MatchesOpenAICopilotModeBody()
+    public async Task Stream_Gpt55WithToolCatalogue_PreservesParityExceptQualifiedPromptLayout()
     {
         var (copilotHandler, openAiHandler) = await DriveBothProvidersAsync();
 
-        var copilotBody = Normalise(copilotHandler.RequestBody!);
-        var openAiBody = Normalise(openAiHandler.RequestBody!);
-
-        copilotBody.ShouldBe(
-            openAiBody,
-            "CopilotResponsesProvider must emit a request body that is byte-identical to " +
-            "OpenAIResponsesProvider's Copilot-mode output. A diff here will become a user-visible " +
-            "behaviour change the moment BuiltInModels flips Copilot-flavour gpt-5.x entries to github-copilot-responses.");
+        var copilotBody = System.Text.Json.Nodes.JsonNode.Parse(copilotHandler.RequestBody.ShouldNotBeNull()).ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
+        var openAiBody = System.Text.Json.Nodes.JsonNode.Parse(openAiHandler.RequestBody.ShouldNotBeNull()).ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
+        var copilotInput = copilotBody["input"].ShouldBeOfType<System.Text.Json.Nodes.JsonArray>();
+        var openAiInput = openAiBody["input"].ShouldBeOfType<System.Text.Json.Nodes.JsonArray>();
+        var copilotSystem = copilotInput[0].ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
+        var openAiSystem = openAiInput[0].ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
+        copilotSystem["role"].ShouldNotBeNull().GetValue<string>().ShouldBe("system");
+        openAiSystem["role"].ShouldNotBeNull().GetValue<string>().ShouldBe("developer");
+        var copilotText = copilotSystem["content"].ShouldBeOfType<System.Text.Json.Nodes.JsonArray>()[0].ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
+        copilotText["type"].ShouldNotBeNull().GetValue<string>().ShouldBe("input_text");
+        copilotText["text"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemPrompt);
+        openAiSystem["content"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemPrompt);
+        copilotText["prompt_cache_breakpoint"].ShouldNotBeNull().GetValue<bool>().ShouldBeTrue();
+        copilotInput.RemoveAt(0);
+        openAiInput.RemoveAt(0);
+        Normalise(copilotBody.ToJsonString()).ShouldBe(Normalise(openAiBody.ToJsonString()),
+            "All history, tools, output limits and other fields must retain parity outside the qualified Copilot prompt layout.");
     }
 
     [Fact]

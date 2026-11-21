@@ -156,6 +156,36 @@ public sealed class CopilotModernWireTests
         body["max_output_tokens"].ShouldNotBeNull().GetValue<int>().ShouldBe(3072);
     }
 
+    [Fact]
+    public async Task Messages_AbsentCapabilities_RetainsLegacyAdaptiveFallback()
+    {
+        var model = new LlmModel("claude-sonnet-4.6", "Legacy fixture", "github-copilot-messages", "legacy-wire-control",
+            "https://api.individual.githubcopilot.com", true, ["text"], new ModelCost(0, 0, 0, 0), 28000, 8192);
+        using var handler = new Handler(messages: true);
+        using var http = new HttpClient(handler);
+        _ = await new CopilotMessagesProvider(http).StreamSimple(model, Context(),
+            new SimpleStreamOptions { ApiKey = "synthetic-token", Reasoning = ThinkingLevel.Low, MaxTokens = 3072 })
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        var body = handler.Body.ShouldNotBeNull();
+        body["thinking"].ShouldBeOfType<JsonObject>()["type"].ShouldNotBeNull().GetValue<string>().ShouldBe("adaptive");
+        body["max_tokens"].ShouldNotBeNull().GetValue<int>().ShouldBe(3072);
+        body["output_config"].ShouldBeOfType<JsonObject>()["effort"].ShouldNotBeNull().GetValue<string>().ShouldBe("low");
+    }
+
+    [Fact]
+    public async Task Responses_WhitespaceOnlyHostText_IsNotDropped()
+    {
+        var model = Model("gpt-6.1", "github-copilot-responses", null, "[\"low\"]");
+        using var handler = new Handler(messages: false);
+        using var http = new HttpClient(handler);
+        var provider = new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance);
+        _ = await provider.Stream(model, Context() with { SystemPrompt = "  \r\n" },
+            new CopilotResponsesOptions { ApiKey = "synthetic-token", MaxTokens = 3072 })
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        handler.Body.ShouldNotBeNull()["input"].ShouldBeOfType<JsonArray>()[0].ShouldBeOfType<JsonObject>()["content"]
+            .ShouldBeOfType<JsonArray>()[0].ShouldBeOfType<JsonObject>()["text"].ShouldNotBeNull().GetValue<string>().ShouldBe("  \r\n");
+    }
+
     private static LlmModel Model(string id, string api, bool? adaptive, string efforts)
     {
         var info = JsonSerializer.Deserialize<CopilotModelInfo>("{\"id\":\"" + id + "\",\"capabilities\":{\"supports\":{\"reasoning_effort\":" + efforts + "},\"limits\":{\"max_prompt_tokens\":28000,\"max_output_tokens\":8192}},\"supported_endpoints\":[\"" + (api.EndsWith("messages", StringComparison.Ordinal) ? "/v1/messages" : "/responses") + "\"]}").ShouldNotBeNull();
