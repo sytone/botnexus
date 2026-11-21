@@ -119,7 +119,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             Metadata = options?.Metadata
         };
         if (reasoning is not null && model.Reasoning)
-            responsesOptions.ReasoningEffort = MapThinkingLevel(model, reasoning.Value);
+            responsesOptions.ReasoningEffort = CopilotThinkingPolicy.SelectEffort(model, MapThinkingLevel(model, reasoning.Value));
         return Stream(model, context, responsesOptions);
     }
 
