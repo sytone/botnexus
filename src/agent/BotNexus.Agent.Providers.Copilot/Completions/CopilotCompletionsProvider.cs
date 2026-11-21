@@ -96,8 +96,9 @@ public sealed class CopilotCompletionsProvider(
             var hasImages = CopilotHeaders.HasVisionInput(messages);
             var headerOptions = CopilotInteractionId.WithResolvedInteractionId(
                 (opts as CopilotCompletionsOptions)?.HeaderOptions);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions))
+            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
+            CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
         },
         ThrowForError: static (response, providerError, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "Copilot Completions", redactor),

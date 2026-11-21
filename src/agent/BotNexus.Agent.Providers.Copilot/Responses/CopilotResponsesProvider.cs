@@ -131,11 +131,11 @@ public sealed class CopilotResponsesProvider : IApiProvider
     {
         using var activity = ProviderDiagnostics.Source.StartActivity("provider.copilot-responses.stream", ActivityKind.Client);
         var descriptor = CopilotResolvedModelDescriptors.Get(model);
-        activity?.SetTag("botnexus.provider.transport.advertised", string.Join(',', descriptor.AdvertisedEndpoints));
+        activity?.SetTag("botnexus.provider.transport.advertised", string.Join(',', descriptor.AdvertisedEndpoints ?? []));
         activity?.SetTag("botnexus.provider.transport.selected", "websocket");
         _logger.LogDebug(
             "Copilot Responses transport selected {Transport} for {Model}; advertised endpoints: {AdvertisedEndpoints}",
-            "websocket", model.Id, string.Join(", ", descriptor.AdvertisedEndpoints));
+            "websocket", model.Id, string.Join(", ", descriptor.AdvertisedEndpoints ?? []));
 
         var semanticOutput = false;
         AssistantMessage? partial = null;
@@ -369,9 +369,10 @@ public sealed class CopilotResponsesProvider : IApiProvider
             foreach (var (key, value) in model.Headers) headers[key] = value;
         var hasImages = CopilotHeaders.HasVisionInput(messages);
         var headerOptions = CopilotInteractionId.WithResolvedInteractionId((options as CopilotResponsesOptions)?.HeaderOptions);
-        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions)) headers[key] = value;
+        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions))) headers[key] = value;
         if (options?.Headers is not null)
             foreach (var (key, value) in options.Headers) headers[key] = value;
+        foreach (var (key, value) in CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion, headerOptions)) headers[key] = value;
         return headers;
     }
 
@@ -393,8 +394,9 @@ public sealed class CopilotResponsesProvider : IApiProvider
         {
             var hasImages = CopilotHeaders.HasVisionInput(messages);
             var headerOptions = CopilotInteractionId.WithResolvedInteractionId((options as CopilotResponsesOptions)?.HeaderOptions);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions))
+            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
+            CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
         },
         ThrowForError: static (response, errorBody, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, errorBody, "Copilot Responses", redactor),

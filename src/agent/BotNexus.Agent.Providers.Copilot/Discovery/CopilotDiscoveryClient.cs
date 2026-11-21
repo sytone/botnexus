@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core.Utilities;
+using BotNexus.Agent.Providers.Copilot.Headers;
 
 namespace BotNexus.Agent.Providers.Copilot.Discovery;
 
@@ -88,10 +89,27 @@ public sealed class CopilotDiscoveryClient
         return CopilotAccountQuotaParser.Parse(root, observedAtUtc);
     }
 
-    /// <summary>Fetches current qualified metadata without a legacy /models fallback.</summary>
-    public Task<CopilotMetadataResponse> GetMetadataAsync(
+    /// <summary>
+    /// Fetches current qualified metadata using the supplied credential and allowlisted endpoint.
+    /// Authentication, version, network, malformed and oversized responses fail without /models fallback.
+    /// Cancellation propagates. Standard eligibility is evidence only, not invocation authorization.
+    /// </summary>
+    public async Task<CopilotMetadataResponse> GetMetadataAsync(
         string endpointBase, string copilotSessionToken, CancellationToken cancellationToken = default)
-        => Task.FromResult(CopilotMetadataParser.Parse("{\"models\":{\"object\":\"list\",\"data\":[]},\"auto\":{\"default_tier\":\"balance\",\"tiers\":[]}}"));
+    {
+        if (!CopilotEndpointAllowlist.IsAllowedApiEndpoint(endpointBase))
+            throw new ArgumentException("Copilot metadata endpoint is unsupported.", nameof(endpointBase));
+        ArgumentException.ThrowIfNullOrWhiteSpace(copilotSessionToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpointBase.TrimEnd('/') + "/meta");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", copilotSessionToken);
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.MetadataVersion);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException("Copilot metadata request failed.", null, response.StatusCode);
+        var json = await BoundedHttpContent.ReadStringWithLimitAsync(response.Content, MaxDiscoveryResponseBytes, cancellationToken).ConfigureAwait(false);
+        return CopilotMetadataParser.Parse(json);
+    }
 
     /// <summary>
     /// Lists every model the authenticated user can invoke through GitHub Copilot.

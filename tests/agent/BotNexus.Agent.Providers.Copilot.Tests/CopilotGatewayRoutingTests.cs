@@ -64,7 +64,8 @@ public class CopilotGatewayRoutingTests
         handler.LastRequestUri.Scheme.ShouldBe("https");
 
         handler.RequestHeaders.ShouldContainKey("User-Agent");
-        handler.RequestHeaders["User-Agent"].ShouldContain("GitHubCopilotChat");
+        handler.RequestHeaders["User-Agent"].ShouldContain("BotNexus/");
+        handler.RequestHeaders["User-Agent"].ShouldNotContain("GitHubCopilotChat");
         handler.RequestHeaders.ShouldContainKey("Editor-Version");
         handler.RequestHeaders.ShouldContainKey("Editor-Plugin-Version");
         handler.RequestHeaders.ShouldContainKey("Copilot-Integration-Id");

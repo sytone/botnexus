@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Copilot.Discovery;
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -16,13 +17,8 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     /// <inheritdoc/>
     public string ProviderKey { get; }
 
-    private static readonly IReadOnlyDictionary<string, string> CopilotHeaders = new Dictionary<string, string>
-    {
-        ["User-Agent"] = "GitHubCopilotChat/0.35.0",
-        ["Editor-Version"] = "vscode/1.107.0",
-        ["Editor-Plugin-Version"] = "copilot-chat/0.35.0",
-        ["Copilot-Integration-Id"] = "vscode-chat"
-    };
+    private static readonly IReadOnlyDictionary<string, string> CopilotHeaders =
+        CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion);
 
     private static readonly OpenAICompletionsCompat CopilotCompletionsCompat = new()
     {
@@ -171,8 +167,13 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         if (api is null)
             return null;
 
-        var reasoning = IsReasoningModel(id, family);
-        var supportsExtraHigh = SupportsExtraHighThinking(id, family);
+        var advertisedEffort = info.Capabilities?.Supports?.ReasoningEffort;
+        var reasoning = advertisedEffort is null
+            ? IsReasoningModel(id, family)
+            : advertisedEffort.Any(static effort => effort is "low" or "medium" or "high" or "xhigh" or "max");
+        var supportsExtraHigh = advertisedEffort is null
+            ? SupportsExtraHighThinking(id, family)
+            : advertisedEffort.Any(static effort => effort is "xhigh" or "max");
         var input = ResolveInputModalities(info);
         var (contextWindow, maxTokens) = ResolveLimits(info);
         var extendedContext = ResolveExtendedContext(info, id);
@@ -193,7 +194,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             SupportsExtendedContextWindow: extendedContext,
             Headers: CopilotHeaders,
             Compat: compat);
-        CopilotResolvedModelDescriptors.Set(model, info.SupportedEndpoints);
+        CopilotResolvedModelDescriptors.Set(model, info.SupportedEndpoints, info.Capabilities?.Supports);
         return model;
     }
 

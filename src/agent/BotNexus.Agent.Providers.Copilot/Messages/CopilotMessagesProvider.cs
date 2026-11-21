@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -326,8 +327,9 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             Content = new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json")
         };
         ConfigureRequestHeaders(request, apiKey, copilotOpts, model);
-        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages, headerOptions))
+        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
             request.Headers.TryAddWithoutValidation(key, value);
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
         return request;
     }
 
