@@ -4,9 +4,10 @@ namespace BotNexus.Agent.Providers.Core.ProviderExecution;
 public sealed class ProviderModelResolution
 {
     /// <summary>Concrete immutable model descriptor; leased origin survives record copies.</summary>
-    public LlmModel Model { get; }
+    public LlmModel Model { get; private set; }
     internal IProviderExecutionLease? Lease { get; }
-    internal object Origin { get; } = new();
+    internal object Origin { get; private set; } = new();
+    internal void MarkDynamic() { Model = Model with { PreparedOrigin = Origin }; }
     /// <summary>Creates provider resolution; a non-null lease marks concrete output as requiring prepared invocation.</summary>
     public ProviderModelResolution(LlmModel model, IProviderExecutionLease? lease = null)
     {

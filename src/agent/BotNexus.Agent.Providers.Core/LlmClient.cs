@@ -142,10 +142,13 @@ public sealed class LlmClient
     {
         cancellationToken.ThrowIfCancellationRequested();
         var provider = ResolveProvider(model.Api);
-        return provider is ProviderExecution.IProviderModelResolver resolver
-            ? await resolver.ResolveAsync(new(model, context, generation, execution), cancellationToken).ConfigureAwait(false)
-                ?? throw new ProviderExecution.ProviderPreparationException()
-            : new ProviderExecution.ProviderModelResolution(model);
+        if (provider is not ProviderExecution.IProviderModelResolver resolver)
+            return new ProviderExecution.ProviderModelResolution(model);
+        var resolution = await resolver.ResolveAsync(new(model, context, generation, execution), cancellationToken).ConfigureAwait(false)
+            ?? throw new ProviderExecution.ProviderPreparationException();
+        cancellationToken.ThrowIfCancellationRequested();
+        resolution.MarkDynamic();
+        return resolution;
     }
 
     /// <summary>Trusted host binding after concrete permission, prompt and budget preparation; never called by resolution itself.</summary>
@@ -156,7 +159,7 @@ public sealed class LlmClient
         ArgumentNullException.ThrowIfNull(resolution);
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(validator);
-        return ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, validator);
+        throw new ProviderExecution.ProviderPreparationException();
     }
 
     /// <summary>Trusted host binding captures exact prepared semantic limits, selected account and execution policy after authorization.</summary>
@@ -164,7 +167,11 @@ public sealed class LlmClient
         ProviderExecution.ProviderModelResolution resolution, ProviderExecution.ProviderInvocationRun run,
         Context preparedContext, GenerationOptions preparedGeneration, ProviderExecutionOptions execution,
         ProviderExecution.PreparedInvocationValidator validator)
-        => ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, validator);
+    {
+        if (resolution is null || run is null || preparedContext is null || preparedGeneration is null || execution is null || validator is null)
+            throw new ProviderExecution.ProviderPreparationException();
+        return ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, preparedContext, preparedGeneration, execution, validator);
+    }
 
     private static void ValidatePreparedPair(IApiProvider provider, LlmModel model, Context context, StreamOptions? options)
     {
@@ -199,6 +206,7 @@ public sealed class LlmClient
             Metadata = execution?.Metadata is null ? null : new Dictionary<string, object>(execution.Metadata),
             MaxRetryDelayMs = execution?.MaxRetryDelayMs ?? new ProviderExecutionOptions().MaxRetryDelayMs,
             StreamSetupTimeoutMs = execution?.StreamSetupTimeoutMs ?? 0,
+            AccountIdentity = execution?.AccountIdentity,
             PreparedInvocation = execution?.PreparedInvocation,
             PreparedRequest = execution?.PreparedRequest,
             StreamIdleTimeoutMs = execution?.StreamIdleTimeoutMs

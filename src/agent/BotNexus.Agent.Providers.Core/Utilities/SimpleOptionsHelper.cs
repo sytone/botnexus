@@ -25,6 +25,7 @@ public static class SimpleOptionsHelper
     {
         return new StreamOptions
         {
+            AccountIdentity = options?.AccountIdentity,
             PreparedInvocation = options?.PreparedInvocation,
             PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,

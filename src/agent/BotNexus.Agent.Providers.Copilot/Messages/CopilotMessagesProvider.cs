@@ -119,6 +119,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
 
         var copilotOpts = new CopilotMessagesOptions
         {
+            AccountIdentity = baseOptions.AccountIdentity,
             PreparedInvocation = baseOptions.PreparedInvocation,
             PreparedRequest = baseOptions.PreparedRequest,
             Temperature = baseOptions.Temperature,

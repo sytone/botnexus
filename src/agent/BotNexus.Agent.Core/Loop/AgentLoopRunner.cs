@@ -349,6 +349,13 @@ public static class AgentLoopRunner
                     NotifyContextReplaced(refreshedContext.Tools);
                     currentContext = refreshedContext;
                     messages = refreshedContext.Messages.ToList();
+                    if (config.ProviderExecutionPreparer is not null)
+                    {
+                        prepared = await PrepareExecutionAsync(config, refreshedContext with { Messages = [.. messages, .. pendingMessages] },
+                            config.GenerationSettings with { CancellationToken = cancellationToken }, cancellationToken).ConfigureAwait(false);
+                        config = prepared.Config;
+                        currentContext = prepared.Context with { Messages = messages };
+                    }
                     DiagnosticNotification.Report(config.DiagnosticObserver,
                         "Proactive durable compaction applied before the next provider turn; live context resynchronized.");
                 }
@@ -1099,10 +1106,16 @@ public static class AgentLoopRunner
         var state = config.ProviderExecutionRunState ?? throw new ProviderPreparationException();
         var lastUser = context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().LastOrDefault(user => !string.IsNullOrWhiteSpace(user.Content));
         if (state.Previous is null && lastUser is null) throw new ProviderPreparationException();
+        if (lastUser?.Content.Length > 256 * 1024) throw new ProviderPreparationException();
         var prepared = await config.ProviderExecutionPreparer(new(state.Configured, context, generation, execution,
             state.Run, state.Previous, lastUser?.Content, context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().Any(user => user.Images is { Count: > 0 })), cancellationToken).ConfigureAwait(false)
             ?? throw new ProviderPreparationException();
-        if (prepared.Model.ContextWindow <= 0 || prepared.Model.MaxTokens <= 0
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!state.Run.IsActive || prepared.Model is null || prepared.Context is null || prepared.Generation is null
+            || prepared.Generation.MaxTokens is <= 0 || prepared.Generation.ContextWindow is <= 0
+            || generation.MaxTokens is <= 0 || generation.ContextWindow is <= 0
+            || (prepared.Invocation is { } binding && !binding.BelongsTo(state.Run))
+            || prepared.Model.ContextWindow <= 0 || prepared.Model.MaxTokens <= 0
             || (state.Previous is { } previous && (prepared.Model.Id != previous.Model.Id || prepared.Model.Api != previous.Model.Api
                 || prepared.Model.Provider != previous.Model.Provider || prepared.Model.BaseUrl != previous.Model.BaseUrl)))
             throw new ProviderPreparationException();
@@ -1115,8 +1128,8 @@ public static class AgentLoopRunner
             Reasoning = generation.Reasoning is null ? null : prepared.Generation.Reasoning,
             ThinkingBudgets = generation.ThinkingBudgets is null ? null : prepared.Generation.ThinkingBudgets
         };
-        var activeContext = prepared.Context with { Messages = context.Messages,
-            Tools = generation.ToolChoiceMode == ToolChoice.None ? [] : prepared.Context.Tools };
+        var activeContext = prepared.Context with { Tools = generation.ToolChoiceMode == ToolChoice.None ? [] : prepared.Context.Tools };
+        if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
         state.Previous = prepared with { Context = activeContext, Generation = bounded };
         return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);
     }

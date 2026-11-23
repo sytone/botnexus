@@ -9,6 +9,7 @@ public record class StreamOptions : GenerationOptions
 
     protected StreamOptions(StreamOptions original) : base(original)
     {
+        AccountIdentity = original.AccountIdentity;
         PreparedInvocation = original.PreparedInvocation;
         PreparedRequest = original.PreparedRequest;
         ApiKey = original.ApiKey;
@@ -21,6 +22,8 @@ public record class StreamOptions : GenerationOptions
         StreamIdleTimeoutMs = original.StreamIdleTimeoutMs;
     }
 
+    /// <summary>Fresh host-selected account attribution forwarded unchanged.</summary>
+    public ProviderExecution.ProviderAccountIdentity? AccountIdentity { get; init; }
     /// <summary>Opaque trusted prepared binding; null for ordinary static execution.</summary>
     public ProviderExecution.PreparedProviderInvocation? PreparedInvocation { get; init; }
     /// <summary>Opaque per-request reference paired with the binding; copied by forwarding only.</summary>

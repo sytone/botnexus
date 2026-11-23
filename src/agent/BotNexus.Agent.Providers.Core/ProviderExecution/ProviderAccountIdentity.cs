@@ -16,6 +16,18 @@ public sealed class ProviderAccountIdentity
     /// <summary>Creates immutable non-secret account attribution. Invalid or ambiguous input fails closed.</summary>
     public ProviderAccountIdentity(string instance, object supplier, string generation, string endpoint, string authenticationMode)
     {
-        Instance = instance; Supplier = supplier; Generation = generation; Endpoint = endpoint; AuthenticationMode = authenticationMode;
+        if (string.IsNullOrWhiteSpace(instance) || instance.Length > 128 || instance.Any(char.IsControl)
+            || supplier is null || string.IsNullOrWhiteSpace(generation) || generation.Length > 128 || generation.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(authenticationMode) || authenticationMode.Length > 128 || authenticationMode.Any(char.IsControl)
+            || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+            || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            throw new ProviderPreparationException();
+        Instance = instance; Supplier = supplier; Generation = generation;
+        Endpoint = uri.AbsoluteUri.TrimEnd('/'); AuthenticationMode = authenticationMode;
     }
+    internal bool Matches(ProviderAccountIdentity? other) => other is not null && Instance == other.Instance
+        && ReferenceEquals(Supplier, other.Supplier) && Generation == other.Generation && Endpoint == other.Endpoint
+        && AuthenticationMode == other.AuthenticationMode;
+    /// <inheritdoc/>
+    public override string ToString() => "Provider account identity";
 }

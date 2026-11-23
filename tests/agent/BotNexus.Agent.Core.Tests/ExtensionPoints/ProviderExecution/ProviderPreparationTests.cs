@@ -110,19 +110,20 @@ public sealed class ProviderPreparationTests
         using var registration = TestHelpers.RegisterProvider(new TestApiProvider("preparation-bind", simpleStreamFactory: (_, _, _) =>
         { sends++; return TestStreamFactory.CreateTextResponse("done"); }));
         var client = TestHelpers.CreateLlmClient();
-        var model = TestHelpers.CreateTestModel("preparation-bind");
+        var model = TestHelpers.CreateTestModel("preparation-bind") with { BaseUrl = "https://api.individual.githubcopilot.com" };
         using var lease = new Lease();
         var resolution = new ProviderModelResolution(model, lease);
         var context = new Context("prompt", [], []);
         Should.Throw<ProviderPreparationException>(() => client.StreamSimple(resolution.Model, context, new SimpleStreamOptions()));
         sends.ShouldBe(0);
         using var run = ProviderInvocationRun.Create();
-        using var invocation = client.BindPreparedInvocation(resolution, run, (_, _) => ValueTask.CompletedTask);
         var generation = new GenerationOptions { MaxTokens = 1024 };
+        var execution = new ProviderExecutionOptions { AccountIdentity = new(model.Provider, new object(), "g", model.BaseUrl, "synthetic-mode") };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
         var request = invocation.CreateRequest(context, generation);
-        await invocation.ValidateAsync(resolution.Model, context, generation, null, request, CancellationToken.None);
+        await invocation.ValidateAsync(resolution.Model, context, generation, execution, request, CancellationToken.None);
         run.Dispose();
-        await Should.ThrowAsync<ProviderPreparationException>(async () => await invocation.ValidateAsync(resolution.Model, context, generation, null, request, CancellationToken.None));
+        await Should.ThrowAsync<ProviderPreparationException>(async () => await invocation.ValidateAsync(resolution.Model, context, generation, execution, request, CancellationToken.None));
         typeof(PreparedProviderInvocation).GetConstructors().ShouldBeEmpty();
     }
 
@@ -181,7 +182,7 @@ public sealed class ProviderPreparationTests
     [Fact]
     public async Task Binding_CopiesPreservePair_WrongModelRequestAndDisposedRunDeny()
     {
-        var model = TestHelpers.CreateTestModel("prepared-copy");
+        var model = TestHelpers.CreateTestModel("prepared-copy") with { BaseUrl = "https://api.individual.githubcopilot.com" };
         using var registration = TestHelpers.RegisterProvider(new TestApiProvider(model.Api, simpleStreamFactory: (_, _, options) =>
         {
             options.ShouldNotBeNull().PreparedInvocation.ShouldNotBeNull();
@@ -191,11 +192,12 @@ public sealed class ProviderPreparationTests
         var client = TestHelpers.CreateLlmClient();
         var resolution = new ProviderModelResolution(model, new Lease());
         using var run = ProviderInvocationRun.Create();
-        using var invocation = client.BindPreparedInvocation(resolution, run, (_, _) => ValueTask.CompletedTask);
         var context = new Context("prompt", [], []);
         var generation = new GenerationOptions { MaxTokens = 1024 };
+        var accountExecution = new ProviderExecutionOptions { AccountIdentity = new(model.Provider, new object(), "g", model.BaseUrl, "synthetic-mode") };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, accountExecution, (_, _) => ValueTask.CompletedTask);
         var request = invocation.CreateRequest(context, generation);
-        var execution = new ProviderExecutionOptions { PreparedInvocation = invocation, PreparedRequest = request };
+        var execution = accountExecution with { PreparedInvocation = invocation, PreparedRequest = request };
         _ = await client.CompleteSimpleAsync(resolution.Model, context, generation, execution);
         var simple = new SimpleStreamOptions { MaxTokens = 1024, PreparedInvocation = invocation, PreparedRequest = request };
         var copied = simple with { };
@@ -208,7 +210,7 @@ public sealed class ProviderPreparationTests
         Should.Throw<ProviderPreparationException>(() => client.Stream(resolution.Model, new Context("other", [], []), baseOptions));
         var anotherResolution = new ProviderModelResolution(model, new Lease());
         using var anotherRun = ProviderInvocationRun.Create();
-        using var anotherInvocation = client.BindPreparedInvocation(anotherResolution, anotherRun, (_, _) => ValueTask.CompletedTask);
+        using var anotherInvocation = client.BindPreparedInvocation(anotherResolution, anotherRun, context, generation, accountExecution, (_, _) => ValueTask.CompletedTask);
         var wrongPair = baseOptions with { PreparedInvocation = anotherInvocation };
         Should.Throw<ProviderPreparationException>(() => client.Stream(resolution.Model, context, wrongPair));
         run.Dispose();

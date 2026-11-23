@@ -66,6 +66,7 @@ public sealed class CopilotCompletionsProvider(
         var completionsOptions = new CopilotCompletionsOptions
         {
             ApiKey = apiKey,
+            AccountIdentity = options?.AccountIdentity,
             PreparedInvocation = options?.PreparedInvocation,
             PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
