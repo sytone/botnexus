@@ -38,7 +38,33 @@ internal sealed class ActiveProviderSnapshotState(string initialPrompt, string i
         }
     }
 
-    internal void Publish(ProviderInvocationRun run, ActiveProviderSnapshot snapshot, string suffix, CancellationToken cancellationToken)
+    internal BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.IPreparedExecutionPublication Stage(
+        ProviderInvocationRun run, ActiveProviderSnapshot snapshot, string suffix)
+        => new Publication(this, run, snapshot, suffix);
+
+    private sealed class Publication(ActiveProviderSnapshotState owner, ProviderInvocationRun run,
+        ActiveProviderSnapshot snapshot, string suffix)
+        : BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.IPreparedExecutionPublication
+    {
+        private readonly string _priorPrompt = owner._ownedPrompt;
+        private readonly string _priorSuffix = owner._ownedSuffix;
+        public void Accept(CancellationToken cancellationToken) => owner.Publish(run, snapshot, suffix, cancellationToken);
+        public void Reject()
+        {
+            lock (owner._gate)
+            {
+                if (!ReferenceEquals(owner._run, run)) return;
+                if (ReferenceEquals(owner._current, snapshot))
+                {
+                    owner._ownedPrompt = _priorPrompt;
+                    owner._ownedSuffix = _priorSuffix;
+                }
+                owner._current = null;
+            }
+        }
+    }
+
+    private void Publish(ProviderInvocationRun run, ActiveProviderSnapshot snapshot, string suffix, CancellationToken cancellationToken)
     {
         lock (_gate)
         {

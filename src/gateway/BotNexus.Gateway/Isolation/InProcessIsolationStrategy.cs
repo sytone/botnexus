@@ -889,7 +889,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 return previous with
                 {
                     Context = preparation.Context with { SystemPrompt = previous.Context.SystemPrompt },
-                    Execution = preparation.Execution
+                    Execution = preparation.Execution,
+                    Publication = null
                 };
             }
             var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
@@ -929,10 +930,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     return ValueTask.CompletedTask;
                 });
             var preparedBudget = ContextWindowResolver.ResolveBudget(bounded.ContextWindow, "prepared", concrete.ToContextDeclarations());
-            activeSnapshot?.Publish(preparation.Run,
+            var publication = activeSnapshot?.Stage(preparation.Run,
                 new(concrete, concreteSettings, _llmClient.GetCapabilities(concrete), concretePrompt,
-                    preparedContext.SystemPrompt ?? string.Empty, preparedBudget), suffix, ct);
-            return new(concrete, preparedContext, bounded, execution, binding);
+                    preparedContext.SystemPrompt ?? string.Empty, preparedBudget), suffix);
+            return new(concrete, preparedContext, bounded, execution, binding) { Publication = publication };
         }
 
         var agent = new BotNexus.Agent.Core.Agent(options);

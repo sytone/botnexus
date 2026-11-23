@@ -1140,31 +1140,42 @@ public static class AgentLoopRunner
         var prepared = await config.ProviderExecutionPreparer(new(state.Configured, context, generation, execution,
             state.Run, state.Previous, lastUser?.Content, context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().Any(user => user.Images is { Count: > 0 })), cancellationToken).ConfigureAwait(false)
             ?? throw new ProviderPreparationException();
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!state.Run.IsActive || prepared.Model is null || prepared.Context is null || prepared.Generation is null
-            || prepared.Generation.MaxTokens is <= 0 || prepared.Generation.ContextWindow is <= 0
-            || generation.MaxTokens is <= 0 || generation.ContextWindow is <= 0
-            || (prepared.Invocation is { } binding && !binding.BelongsTo(state.Run))
-            || prepared.Model.ContextWindow <= 0 || prepared.Model.MaxTokens <= 0
-            || (state.Previous is { } previous && (prepared.Model.Id != previous.Model.Id || prepared.Model.Api != previous.Model.Api
-                || prepared.Model.Provider != previous.Model.Provider || prepared.Model.BaseUrl != previous.Model.BaseUrl)))
-            throw new ProviderPreparationException();
-        var bounded = prepared.Generation with
+        try
         {
-            CancellationToken = cancellationToken,
-            MaxTokens = Math.Min(Math.Min(generation.MaxTokens ?? prepared.Model.MaxTokens, prepared.Generation.MaxTokens ?? prepared.Model.MaxTokens), prepared.Model.MaxTokens),
-            ContextWindow = Math.Min(Math.Min(generation.ContextWindow ?? prepared.Model.ContextWindow,
-                prepared.Generation.ContextWindow ?? prepared.Model.ContextWindow), prepared.Model.ContextWindow),
-            ToolChoiceMode = generation.ToolChoiceMode == ToolChoice.None ? ToolChoice.None : prepared.Generation.ToolChoiceMode,
-            Reasoning = generation.Reasoning is null ? null : prepared.Generation.Reasoning,
-            ThinkingBudgets = generation.ThinkingBudgets is null ? null : prepared.Generation.ThinkingBudgets
-        };
-        state.ValidatePriorHistory(prepared.Context.Messages);
-        var activeContext = prepared.Context with { Tools = generation.ToolChoiceMode == ToolChoice.None ? [] : prepared.Context.Tools };
-        config.PreparedContextApplied?.Invoke(activeContext);
-        if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
-        state.Previous = prepared with { Context = activeContext, Generation = bounded };
-        return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!state.Run.IsActive || prepared.Model is null || prepared.Context is null || prepared.Generation is null
+                || prepared.Generation.MaxTokens is <= 0 || prepared.Generation.ContextWindow is <= 0
+                || generation.MaxTokens is <= 0 || generation.ContextWindow is <= 0
+                || (prepared.Invocation is { } binding && !binding.BelongsTo(state.Run))
+                || prepared.Model.ContextWindow <= 0 || prepared.Model.MaxTokens <= 0
+                || (state.Previous is { } previous && (prepared.Model.Id != previous.Model.Id || prepared.Model.Api != previous.Model.Api
+                    || prepared.Model.Provider != previous.Model.Provider || prepared.Model.BaseUrl != previous.Model.BaseUrl)))
+                throw new ProviderPreparationException();
+            var bounded = prepared.Generation with
+            {
+                CancellationToken = cancellationToken,
+                MaxTokens = Math.Min(Math.Min(generation.MaxTokens ?? prepared.Model.MaxTokens, prepared.Generation.MaxTokens ?? prepared.Model.MaxTokens), prepared.Model.MaxTokens),
+                ContextWindow = Math.Min(Math.Min(generation.ContextWindow ?? prepared.Model.ContextWindow,
+                    prepared.Generation.ContextWindow ?? prepared.Model.ContextWindow), prepared.Model.ContextWindow),
+                ToolChoiceMode = generation.ToolChoiceMode == ToolChoice.None ? ToolChoice.None : prepared.Generation.ToolChoiceMode,
+                Reasoning = generation.Reasoning is null ? null : prepared.Generation.Reasoning,
+                ThinkingBudgets = generation.ThinkingBudgets is null ? null : prepared.Generation.ThinkingBudgets
+            };
+            state.ValidatePriorHistory(prepared.Context.Messages);
+            var activeContext = prepared.Context with { Tools = generation.ToolChoiceMode == ToolChoice.None ? [] : prepared.Context.Tools };
+            cancellationToken.ThrowIfCancellationRequested();
+            prepared.Publication?.Accept(cancellationToken);
+            config.PreparedContextApplied?.Invoke(activeContext);
+            if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
+            state.Previous = prepared with { Context = activeContext, Generation = bounded };
+            return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);
+        }
+        catch
+        {
+            prepared.Publication?.Reject();
+            if (!ReferenceEquals(state.Previous?.Invocation, prepared.Invocation)) prepared.Invocation?.Dispose();
+            throw;
+        }
     }
 
     private static async Task<ProviderExecutionOptions?> PairRequestAsync(AgentLoopConfig config, Context context,
