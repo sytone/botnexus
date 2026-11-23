@@ -71,6 +71,8 @@ public sealed class InProcessIsolationStrategyTests
     [InlineData("two-runs")]
     [InlineData("snapshot")]
     [InlineData("denied-new")]
+    [InlineData("acceptance")]
+    [InlineData("rejected-preparation")]
     [InlineData("forbidden")]
     [InlineData("missing")]
     [InlineData("throw")]
@@ -125,11 +127,33 @@ public sealed class InProcessIsolationStrategyTests
             profile.BuildReport(null).ShouldContain("unresolved");
             profile.BuildReport(null).ShouldNotContain("synthetic-selection");
         }
+        var originalOptions = GetAgentOptions(handle);
+        if (scenario is "acceptance" or "rejected-preparation")
+        {
+            var originalPreparer = originalOptions.ProviderExecutionPreparer.ShouldNotBeNull();
+            var replacement = originalOptions with
+            {
+                ProviderExecutionPreparer = async (preparation, ct) =>
+                {
+                    var prepared = await originalPreparer(preparation, ct);
+                    if (scenario == "acceptance")
+                    {
+                        inspector.GetContextWindowTokens().ShouldBeNull();
+                        profile.BuildReport(null).ShouldContain("unresolved");
+                        handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldBeNull();
+                    }
+                    return scenario == "rejected-preparation"
+                        ? prepared with { Context = prepared.Context with { Messages = [] } } : prepared;
+                }
+            };
+            typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                .ShouldNotBeNull().SetValue(GetAgent(handle), replacement);
+        }
         Exception? error = null;
         try { await GetAgent(handle).PromptAsync("current-route-input"); }
         catch (Exception ex) { error = ex; }
         dynamicProvider.Resolutions.ShouldBe(1);
-        if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new")
+        if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new" or "acceptance")
         {
             error.ShouldBeNull();
             concreteProvider.Calls.ShouldBe(1);
@@ -180,7 +204,18 @@ public sealed class InProcessIsolationStrategyTests
         else
         {
             concreteProvider.Calls.ShouldBe(0);
-            builder.Models.ShouldNotContain("gpt-5");
+            if (scenario == "rejected-preparation")
+            {
+                inspector.GetContextWindowTokens().ShouldBeNull();
+                profile.BuildReport(null).ShouldContain("unresolved");
+                handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldBeNull();
+                typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .ShouldNotBeNull().SetValue(GetAgent(handle), originalOptions);
+                await GetAgent(handle).PromptAsync("valid-after-rejection");
+                concreteProvider.Calls.ShouldBe(1);
+                profile.BuildReport(null).ShouldContain("`gpt-5`");
+            }
+            else builder.Models.ShouldNotContain("gpt-5");
         }
     }
 
