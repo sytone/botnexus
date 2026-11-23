@@ -96,4 +96,98 @@ public sealed class PreparedTimelineTests
         await Should.ThrowAsync<ProviderPreparationException>(() => AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None));
         sends.ShouldBe(0);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ForeignOrDeadRunBinding_DeniesBeforeInference(bool dead)
+    {
+        var selected = TestHelpers.CreateTestModel("foreign-binding") with { BaseUrl = "https://api.individual.githubcopilot.com" };
+        var sends = 0;
+        using var provider = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (_, _, _) => { sends++; return TestStreamFactory.CreateTextResponse("bad"); }));
+        using var foreignRun = ProviderInvocationRun.Create();
+        var execution = new ProviderExecutionOptions { AccountIdentity = new(selected.Provider, new object(), "g", selected.BaseUrl, "mode") };
+        var generation = new GenerationOptions { MaxTokens = 512 };
+        var client = TestHelpers.CreateLlmClient();
+        var resolution = new ProviderModelResolution(selected, new CountingLease());
+        using var binding = client.BindPreparedInvocation(resolution, foreignRun, new Context(null, [], []), generation, execution, (_, _) => ValueTask.CompletedTask);
+        if (dead) foreignRun.Dispose();
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            ProviderExecutionPreparer = (request, _) => Task.FromResult(new PreparedProviderExecution(resolution.Model, request.Context, generation, execution, binding))
+        };
+        await Should.ThrowAsync<ProviderPreparationException>(() => AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None));
+        sends.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ReplacedBinding_DisposesPriorLeaseOnceAndKeepsSameRun()
+    {
+        var selected = TestHelpers.CreateTestModel("replace-binding") with { BaseUrl = "https://api.individual.githubcopilot.com" };
+        var leases = new List<CountingLease>();
+        var sends = 0;
+        using var provider = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (_, _, _) => { sends++; return TestStreamFactory.CreateTextResponse("done"); }));
+        var client = TestHelpers.CreateLlmClient();
+        var evaluations = 0;
+        var execution = new ProviderExecutionOptions { AccountIdentity = new(selected.Provider, new object(), "g", selected.BaseUrl, "mode") };
+        ProviderInvocationRun? run = null;
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            GenerationSettings = new GenerationOptions { MaxTokens = 512 },
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                if (run is not null) request.Run.ShouldBeSameAs(run);
+                run = request.Run;
+                var lease = new CountingLease(); leases.Add(lease);
+                var resolution = new ProviderModelResolution(selected, lease);
+                var binding = client.BindPreparedInvocation(resolution, request.Run, new Context(request.Context.SystemPrompt, [], []), request.Generation, execution, (_, _) => ValueTask.CompletedTask);
+                return Task.FromResult(new PreparedProviderExecution(resolution.Model, request.Context, request.Generation, execution, binding));
+            },
+            RunCompletionPolicy = _ => Task.FromResult(++evaluations == 1
+                ? BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Continue(["work"], "continue")
+                : BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Completed)
+        };
+        _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None);
+        sends.ShouldBe(2);
+        leases.Count.ShouldBe(2);
+        leases.ShouldAllBe(lease => lease.Disposals == 1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retry_AuthoritativePreparationOrValidatorDenial_StopsNextInference(bool validator)
+    {
+        var selected = TestHelpers.CreateTestModel("retry-prepared-denial") with { BaseUrl = "https://api.individual.githubcopilot.com" };
+        var sends = 0;
+        using var provider = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (_, _, _) =>
+        { sends++; throw new InvalidOperationException("context length exceeded"); }));
+        var preparationCalls = 0;
+        var validationCalls = 0;
+        var execution = new ProviderExecutionOptions { AccountIdentity = new(selected.Provider, new object(), "g", selected.BaseUrl, "mode") };
+        var client = TestHelpers.CreateLlmClient();
+        var resolution = new ProviderModelResolution(selected, new CountingLease());
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            GenerationSettings = new GenerationOptions { MaxTokens = 512 },
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                if (++preparationCalls > 1 && !validator) throw new ProviderPreparationException();
+                var binding = request.Previous?.Invocation ?? client.BindPreparedInvocation(resolution, request.Run,
+                    new Context(request.Context.SystemPrompt, [], []), request.Generation, execution, (_, _) =>
+                    { if (++validationCalls > 1) throw new ProviderPreparationException(); return ValueTask.CompletedTask; });
+                return Task.FromResult(new PreparedProviderExecution(resolution.Model, request.Context, request.Generation, execution, binding));
+            }
+        };
+        await Should.ThrowAsync<ProviderPreparationException>(() => AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None));
+        sends.ShouldBe(1);
+        preparationCalls.ShouldBe(2);
+    }
+
+    private sealed class CountingLease : IProviderExecutionLease
+    {
+        public int Disposals { get; private set; }
+        public ValueTask ValidateAsync(ProviderExecutionOptions? execution, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public void Dispose() => Disposals++;
+    }
+
 }

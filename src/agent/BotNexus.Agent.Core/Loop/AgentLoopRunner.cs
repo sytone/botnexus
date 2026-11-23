@@ -338,11 +338,35 @@ public static class AgentLoopRunner
                 // follow-ups without a second cadence path. When compaction applies, replace the
                 // live in-memory snapshot so the provider sees the summary and retained tail rather
                 // than the stale pre-compaction tool chain (#4121).
+                if (config.ProviderExecutionPreparer is not null)
+                {
+                    // Admit queued messages once before host preparation. Host replacement then owns
+                    // the live timeline; do not append these messages again after preparation/compaction.
+                    if (!hasMoreToolCalls && pendingMessages.Count == 0 && deferredMessages.Count > 0)
+                    {
+                        pendingMessages = deferredMessages;
+                        deferredMessages = [];
+                    }
+                    foreach (var pending in pendingMessages)
+                    {
+                        await emit(new MessageStartEvent(pending, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+                        messages.Add(pending);
+                        newMessages.Add(pending);
+                        await emit(new MessageEndEvent(pending, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+                    }
+                    pendingMessages.Clear();
+                }
                 var admittedInput = new AgentContext(currentContext.SystemPrompt, [.. messages, .. pendingMessages], currentContext.Tools);
                 var prepared = await PrepareExecutionAsync(config, admittedInput,
                     config.GenerationSettings with { CancellationToken = cancellationToken }, cancellationToken).ConfigureAwait(false);
                 config = prepared.Config;
-                currentContext = prepared.Context with { Messages = messages };
+                currentContext = prepared.Context;
+                if (config.ProviderExecutionPreparer is not null)
+                {
+                    messages = prepared.Context.Messages.ToList();
+                    newMessages.Clear();
+                    newMessages.AddRange(messages.Skip(runStartIndex));
+                }
                 var refreshedContext = await MaybeCompactAsync(config, cancellationToken).ConfigureAwait(false);
                 if (refreshedContext is not null)
                 {
@@ -354,7 +378,10 @@ public static class AgentLoopRunner
                         prepared = await PrepareExecutionAsync(config, refreshedContext with { Messages = [.. messages, .. pendingMessages] },
                             config.GenerationSettings with { CancellationToken = cancellationToken }, cancellationToken).ConfigureAwait(false);
                         config = prepared.Config;
-                        currentContext = prepared.Context with { Messages = messages };
+                        currentContext = prepared.Context;
+                        messages = prepared.Context.Messages.ToList();
+                        newMessages.Clear();
+                        newMessages.AddRange(messages.Skip(runStartIndex));
                     }
                     DiagnosticNotification.Report(config.DiagnosticObserver,
                         "Proactive durable compaction applied before the next provider turn; live context resynchronized.");
@@ -1123,7 +1150,8 @@ public static class AgentLoopRunner
         {
             CancellationToken = cancellationToken,
             MaxTokens = Math.Min(Math.Min(generation.MaxTokens ?? prepared.Model.MaxTokens, prepared.Generation.MaxTokens ?? prepared.Model.MaxTokens), prepared.Model.MaxTokens),
-            ContextWindow = Math.Min(generation.ContextWindow ?? prepared.Model.ContextWindow, prepared.Model.ContextWindow),
+            ContextWindow = Math.Min(Math.Min(generation.ContextWindow ?? prepared.Model.ContextWindow,
+                prepared.Generation.ContextWindow ?? prepared.Model.ContextWindow), prepared.Model.ContextWindow),
             ToolChoiceMode = generation.ToolChoiceMode == ToolChoice.None ? ToolChoice.None : prepared.Generation.ToolChoiceMode,
             Reasoning = generation.Reasoning is null ? null : prepared.Generation.Reasoning,
             ThinkingBudgets = generation.ThinkingBudgets is null ? null : prepared.Generation.ThinkingBudgets
