@@ -73,10 +73,14 @@ public sealed class PreparedBindingSafetyTests
     {
         var registry = new BotNexus.Agent.Providers.Core.Registry.ApiProviderRegistry();
         registry.Register(new NoLeaseResolver());
+        var sends = 0;
+        registry.Register(new TestApiProvider("static-concrete", simpleStreamFactory: (_, _, _) =>
+        { sends++; return TestStreamFactory.CreateTextResponse("must not run"); }));
         var client = new LlmClient(registry, new BotNexus.Agent.Providers.Core.Registry.ModelRegistry());
         var context = new Context(null, [], []);
         var resolution = await client.ResolveModelAsync(TestHelpers.CreateTestModel("no-lease-resolver"), context, new GenerationOptions(), null);
         Should.Throw<ProviderPreparationException>(() => client.StreamSimple(resolution.Model, context));
+        sends.ShouldBe(0);
     }
 
     [Theory]
@@ -101,6 +105,125 @@ public sealed class PreparedBindingSafetyTests
         using var run = ProviderInvocationRun.Create();
         var resolution = new ProviderModelResolution(TestHelpers.CreateTestModel(), new Lease());
         Should.Throw<ProviderPreparationException>(() => TestHelpers.CreateLlmClient().BindPreparedInvocation(resolution, run, (_, _) => ValueTask.CompletedTask));
+    }
+
+    [Fact]
+    public async Task Binding_LateValidatorAfterRunDisposal_DeniesAndDisposesLease()
+    {
+        var model = TestHelpers.CreateTestModel() with { Provider = "instance", BaseUrl = "https://api.individual.githubcopilot.com" };
+        var lease = new CountingLease();
+        var resolution = new ProviderModelResolution(model, lease);
+        using var run = ProviderInvocationRun.Create();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var execution = new ProviderExecutionOptions { AccountIdentity = new("instance", new object(), "g", model.BaseUrl, "mode") };
+        var context = new Context("prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512 };
+        using var invocation = TestHelpers.CreateLlmClient().BindPreparedInvocation(resolution, run, context, generation, execution,
+            async (_, _) => { entered.SetResult(); await release.Task; });
+        var request = invocation.CreateRequest(context, generation);
+        var validation = invocation.ValidateAsync(resolution.Model, context, generation, execution, request, CancellationToken.None).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        run.Dispose();
+        lease.Disposals.ShouldBe(1);
+        release.SetResult();
+        await Should.ThrowAsync<ProviderPreparationException>(() => validation);
+        invocation.Dispose();
+        lease.Disposals.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Loop_CancelledPreparationCannotPublishLateConcreteState()
+    {
+        var sends = 0;
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider("late-prepare", simpleStreamFactory: (_, _, _) => { sends++; return TestStreamFactory.CreateTextResponse("must not run"); }));
+        using var cancellation = new CancellationTokenSource();
+        var config = TestHelpers.CreateTestConfig(TestHelpers.CreateTestModel("late-prepare")) with
+        {
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                cancellation.Cancel();
+                return Task.FromResult(new BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution(request.ConfiguredModel,
+                    request.Context, request.Generation, request.Execution));
+            }
+        };
+        await Should.ThrowAsync<OperationCanceledException>(() => AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")],
+            TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, cancellation.Token));
+        sends.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Compaction_RepreparesConcretePromptBeforeTransform()
+    {
+        var selected = TestHelpers.CreateTestModel("prepared-compaction");
+        var calls = new List<string>();
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (model, context, _) =>
+        {
+            model.Id.ShouldBe("concrete");
+            context.SystemPrompt.ShouldBe("prepared-concrete");
+            calls.Add("inference");
+            return TestStreamFactory.CreateTextResponse("done");
+        }));
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                calls.Add("prepare");
+                return Task.FromResult(new BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution(selected with { Id = "concrete" },
+                    request.Context with { SystemPrompt = "prepared-concrete" }, request.Generation, request.Execution));
+            },
+            ContextCompactionService = _ =>
+            {
+                calls.Add("compact");
+                return Task.FromResult<AgentContext?>(new AgentContext("stale-configured", [new BotNexus.Agent.Core.Types.UserMessage("retained real user")], []));
+            },
+            AgentContextTransformer = (messages, _) => { calls.Add("transform"); return Task.FromResult(messages); }
+        };
+        _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None);
+        calls.ShouldBe(["prepare", "compact", "prepare", "transform", "inference"]);
+    }
+
+    [Fact]
+    public async Task RealLoop_ResolverHostBindingAndOpaqueCopies_ReachConcreteOnce()
+    {
+        var supplier = new object();
+        var model = TestHelpers.CreateTestModel("loop-concrete") with { Provider = "instance", BaseUrl = "https://api.individual.githubcopilot.com" };
+        var resolution = new ProviderModelResolution(model, new Lease());
+        var sends = 0;
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(model.Api, simpleStreamFactory: (actual, context, options) =>
+        {
+            actual.Id.ShouldBe(model.Id);
+            options.ShouldNotBeNull().PreparedInvocation.ShouldNotBeNull();
+            options.PreparedRequest.ShouldNotBeNull();
+            options.AccountIdentity.ShouldNotBeNull().Supplier.ShouldBeSameAs(supplier);
+            sends++;
+            return TestStreamFactory.CreateTextResponse("done");
+        }));
+        var client = TestHelpers.CreateLlmClient();
+        var config = TestHelpers.CreateTestConfig(model with { Id = "configured" }) with
+        {
+            LlmClient = client,
+            GenerationSettings = new GenerationOptions { MaxTokens = 512, ToolChoiceMode = ToolChoice.None },
+            ProviderExecutionOptionsProvider = (_, _) => Task.FromResult<ProviderExecutionOptions?>(new ProviderExecutionOptions
+            { AccountIdentity = new("instance", supplier, "g", model.BaseUrl, "synthetic-mode"), ApiKey = "synthetic" }),
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                var generation = request.Generation with { MaxTokens = 512 };
+                var execution = request.Execution.ShouldNotBeNull();
+                var invocation = client.BindPreparedInvocation(resolution, request.Run, new Context("prepared", [], []), generation, execution, (_, _) => ValueTask.CompletedTask);
+                return Task.FromResult(new BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution(resolution.Model,
+                    request.Context with { SystemPrompt = "prepared", Tools = [] }, generation, execution, invocation));
+            }
+        };
+        _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None);
+        sends.ShouldBe(1);
+    }
+
+    private sealed class CountingLease : IProviderExecutionLease
+    {
+        public int Disposals { get; private set; }
+        public ValueTask ValidateAsync(ProviderExecutionOptions? execution, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public void Dispose() => Disposals++;
     }
 
     private sealed class Lease : IProviderExecutionLease
