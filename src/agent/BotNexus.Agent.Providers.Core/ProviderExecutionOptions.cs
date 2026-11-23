@@ -5,6 +5,8 @@ namespace BotNexus.Agent.Providers.Core;
 /// <summary>Provider-owned policy for credentials, wire setup, and transport execution.</summary>
 public record class ProviderExecutionOptions
 {
+    /// <summary>Fresh host-selected non-secret account attribution; null only for unbound ordinary static calls.</summary>
+    public ProviderExecution.ProviderAccountIdentity? AccountIdentity { get; init; }
     /// <summary>Opaque trusted prepared binding; null for ordinary static execution.</summary>
     public ProviderExecution.PreparedProviderInvocation? PreparedInvocation { get; init; }
     /// <summary>Opaque per-request reference paired with the binding; copied by forwarding only.</summary>

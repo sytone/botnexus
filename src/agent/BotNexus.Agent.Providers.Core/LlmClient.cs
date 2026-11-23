@@ -159,6 +159,13 @@ public sealed class LlmClient
         return ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, validator);
     }
 
+    /// <summary>Trusted host binding captures exact prepared semantic limits, selected account and execution policy after authorization.</summary>
+    public ProviderExecution.PreparedProviderInvocation BindPreparedInvocation(
+        ProviderExecution.ProviderModelResolution resolution, ProviderExecution.ProviderInvocationRun run,
+        Context preparedContext, GenerationOptions preparedGeneration, ProviderExecutionOptions execution,
+        ProviderExecution.PreparedInvocationValidator validator)
+        => ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, validator);
+
     private static void ValidatePreparedPair(IApiProvider provider, LlmModel model, Context context, StreamOptions? options)
     {
         if (provider is ProviderExecution.IProviderModelResolver || model.PreparedOrigin is not null)
