@@ -26,14 +26,27 @@ public sealed class PreparedProviderInvocation : IDisposable
         _tools = JsonSerializer.Serialize(context.Tools);
         if (_identity.Instance != resolution.Model.Provider || _identity.Endpoint != resolution.Model.BaseUrl.TrimEnd('/')
             || generation.MaxTokens is not > 0 || generation.MaxTokens > resolution.Model.MaxTokens
-            || generation.ContextWindow is <= 0 || generation.ContextWindow > resolution.Model.ContextWindow || !run.IsActive)
+            || generation.ContextWindow is <= 0 || generation.ContextWindow > resolution.Model.ContextWindow
+            || generation.CancellationToken.IsCancellationRequested || !run.IsActive)
             throw new ProviderPreparationException();
-        run.Register(this);
+        run.Register(this, resolution, _identity);
     }
 
     internal static PreparedProviderInvocation Bind(ProviderModelResolution resolution, ProviderInvocationRun run,
         Context context, GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator)
-        => new(resolution, run, context, generation, execution, validator);
+    {
+        try
+        {
+            return new(resolution, run, context, generation, execution, validator);
+        }
+        catch
+        {
+            // Failed successors cannot release a still-admitted owner's anchor.
+            // An initial failed binding consumes and releases its unowned resolution.
+            resolution.AbandonIfUnowned();
+            throw;
+        }
+    }
 
     /// <summary>Mints a request only for a live binding, unchanged prompt/tools, and equal or narrower prepared intent.</summary>
     public PreparedProviderRequest CreateRequest(Context context, GenerationOptions generation)
@@ -78,7 +91,7 @@ public sealed class PreparedProviderInvocation : IDisposable
     {
         ValidateIntent(context, generation);
         if (request is null || !ReferenceEquals(request.Invocation, this) || !ReferenceEquals(request.Context, context)
-            || !ReferenceEquals(model.PreparedOrigin, _resolution.Origin)
+            || !ReferenceEquals(model.PreparedOrigin, _resolution.Model.PreparedOrigin)
             || model.Id != _resolution.Model.Id || model.Api != _resolution.Model.Api || model.Provider != _resolution.Model.Provider
             || model.BaseUrl != _resolution.Model.BaseUrl || model.ContextWindow != _resolution.Model.ContextWindow || model.MaxTokens != _resolution.Model.MaxTokens
             || generation.MaxTokens != request.Generation.MaxTokens || generation.ContextWindow != request.Generation.ContextWindow
@@ -101,8 +114,8 @@ public sealed class PreparedProviderInvocation : IDisposable
         => expected is null ? actual is null : actual is not null && expected.Count == actual.Count
             && expected.All(item => actual.TryGetValue(item.Key, out var value) && EqualityComparer<T>.Default.Equals(item.Value, value));
 
-    /// <summary>Invalidates binding and disposes provider-private lease exactly once.</summary>
-    public void Dispose() { if (Interlocked.Exchange(ref _disposed, 1) == 0) _resolution.Lease?.Dispose(); }
+    /// <summary>Invalidates only this binding and its requests. The admitted run retains and releases the private resolution lease.</summary>
+    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
     /// <inheritdoc/>
     public override string ToString() => "Prepared provider invocation";
 }
