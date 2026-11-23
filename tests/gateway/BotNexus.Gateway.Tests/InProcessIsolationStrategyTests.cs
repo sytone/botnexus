@@ -74,7 +74,7 @@ public sealed class InProcessIsolationStrategyTests
     [InlineData("cancel")]
     public async Task DynamicHost_RealAgent_ResolvesBeforeConcreteInference(string scenario)
     {
-        var concrete = new LlmModel("gpt-5", "concrete", "openai-responses", "github-copilot",
+        var concrete = new LlmModel("gpt-5", "concrete", "github-copilot-responses", "github-copilot",
             "https://api.individual.githubcopilot.com", false, ["text"], new ModelCost(0, 0, 0, 0), 8192, 1024);
         var selected = concrete with { Id = "synthetic-selection", Api = "test-dynamic" };
         var dynamicProvider = new HostDynamicProvider(concrete, scenario);
@@ -170,7 +170,7 @@ public sealed class InProcessIsolationStrategyTests
 
     private sealed class HostConcreteProvider : IApiProvider
     {
-        public string Api => "openai-responses";
+        public string Api => "github-copilot-responses";
         public int Calls { get; private set; }
         public Context? LastContext { get; private set; }
         public SimpleStreamOptions? LastOptions { get; private set; }

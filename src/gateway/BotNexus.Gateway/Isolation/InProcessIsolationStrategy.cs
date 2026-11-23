@@ -818,7 +818,101 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolResultTextTransformer: (_serviceProvider.GetService<ISecretRedactor>() ?? new SecretRedactor()).Redact,
             ToolAuditGate: beforeToolAudit,
             ToolExecutionDecisionObserver: onToolCallDisposition,
-            MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128);
+            MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128)
+        {
+            ProviderExecutionPreparer = _llmClient.ApiProviders.Get(model.Api)
+                is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
+                ? PrepareDynamicExecutionAsync : null
+        };
+
+        void ValidateConcrete(LlmModel concrete, ProviderExecutionOptions? execution,
+            BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationRun run)
+        {
+            var liveDescriptor = _agentRegistry is null ? descriptor : _agentRegistry.Get(descriptor.AgentId);
+            var currentConfig = _serviceProvider.GetService<IOptionsMonitor<PlatformConfig>>()?.CurrentValue
+                ?? platformConfig?.Value;
+            ProviderConfig? providerConfig = null;
+            if (currentConfig?.Providers is { } configuredProviders)
+                providerConfig = configuredProviders.FirstOrDefault(pair => pair.Key == descriptor.ApiProvider).Value;
+            var registered = _llmClient.Models.GetModel(descriptor.ApiProvider, concrete.Id);
+            var identity = execution?.AccountIdentity;
+            if (!run.IsActive || liveDescriptor is null
+                || !AgentModelPermission.IsPermitted(liveDescriptor, concrete.Id)
+                || concrete.Provider != descriptor.ApiProvider || registered is null
+                || registered.Provider != concrete.Provider || registered.Api != concrete.Api
+                || registered.BaseUrl.TrimEnd('/') != concrete.BaseUrl.TrimEnd('/')
+                || registered.ContextWindow != concrete.ContextWindow || registered.MaxTokens != concrete.MaxTokens
+                || concrete.ContextWindow <= 0 || concrete.MaxTokens <= 0
+                || concrete.Api is not ("github-copilot-responses" or "github-copilot-messages" or "github-copilot-completions")
+                || _llmClient.ApiProviders.Get(concrete.Api) is null
+                || (providerConfig is not null && (!providerConfig.Enabled
+                    || (providerConfig.Models is { } allowed && !allowed.Contains(concrete.Id, StringComparer.Ordinal))))
+                || identity is null || identity.Instance != concrete.Provider
+                || identity.Endpoint != concrete.BaseUrl.TrimEnd('/')
+                || !_authManager.IsExecutionIdentityCurrent(concrete.Provider, identity))
+                throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+        }
+
+        async Task<BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution> PrepareDynamicExecutionAsync(
+            BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.ProviderExecutionPreparationContext preparation,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (preparation.Previous is { } previous)
+            {
+                ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
+                if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
+                    throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                // Keep one anchor and prepared system prefix for this admitted run. Timeline and
+                // tools remain the current core-owned snapshot, including summary suppression.
+                return previous with
+                {
+                    Context = preparation.Context with { SystemPrompt = previous.Context.SystemPrompt },
+                    Execution = preparation.Execution
+                };
+            }
+            var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
+            var resolutionContext = new Context(preparation.Context.SystemPrompt, messages,
+                preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
+            var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
+                preparation.Generation, preparation.Execution, ct).ConfigureAwait(false);
+            var concrete = resolution.Model;
+            ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            var bounded = preparation.Generation with
+            {
+                MaxTokens = Math.Min(preparation.Generation.MaxTokens ?? concrete.MaxTokens, concrete.MaxTokens),
+                ContextWindow = Math.Min(preparation.Generation.ContextWindow ?? concrete.ContextWindow, concrete.ContextWindow)
+            };
+            var concreteSettings = effectiveSettings with
+            {
+                Model = concrete.Id,
+                Provider = concrete.Provider,
+                ContextWindow = bounded.ContextWindow,
+                Thinking = bounded.Reasoning.ToGatewayThinking()
+            };
+            var concretePrompt = await _contextBuilder.BuildSystemPromptAsync(descriptor, context, concreteSettings, ct).ConfigureAwait(false);
+            // Preserve the host-added resume summary verbatim, but never retain the synthetic
+            // model's runtime/instruction prefix after resolving concrete identity.
+            var currentPrompt = preparation.Context.SystemPrompt;
+            var suffix = currentPrompt is not null && currentPrompt.StartsWith(enrichedSystemPrompt, StringComparison.Ordinal)
+                ? currentPrompt[enrichedSystemPrompt.Length..] : string.Empty;
+            if (currentPrompt is not null && !currentPrompt.StartsWith(enrichedSystemPrompt, StringComparison.Ordinal))
+                throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var preparedContext = preparation.Context with { SystemPrompt = concretePrompt + suffix };
+            ct.ThrowIfCancellationRequested();
+            ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            var execution = preparation.Execution
+                ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var binding = _llmClient.BindPreparedInvocation(resolution, preparation.Run,
+                resolutionContext with { SystemPrompt = preparedContext.SystemPrompt }, bounded, execution,
+                (actualExecution, sendCt) =>
+                {
+                    sendCt.ThrowIfCancellationRequested();
+                    ValidateConcrete(concrete, actualExecution, preparation.Run);
+                    return ValueTask.CompletedTask;
+                });
+            return new(concrete, preparedContext, bounded, execution, binding);
+        }
 
         var agent = new BotNexus.Agent.Core.Agent(options);
 
