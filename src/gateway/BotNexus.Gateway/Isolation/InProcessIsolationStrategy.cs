@@ -208,6 +208,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
         var enrichedSystemPrompt = await _contextBuilder.BuildSystemPromptAsync(descriptor, context, effectiveSettings, cancellationToken);
 
+        var isDynamic = _llmClient.ApiProviders.Get(model.Api)
+            is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        ActiveProviderSnapshotState? activeSnapshot = null;
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
         var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
         var workspaceTools = _toolFactory.CreateTools(WorkingDir.From(workspacePath), pathValidator, descriptor.ShellCommand);
@@ -326,7 +329,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 continue;
             var providerTools = await toolProvider.CreateToolsAsync(toolProviderContext).ConfigureAwait(false);
             if (providerTools.Count > 0)
-                tools.AddRange(providerTools);
+                tools.AddRange(providerTools.Select(tool => isDynamic && tool is ModelProfileTool
+                    ? new ModelProfileTool(null, descriptor.ApiProvider, workspaceDir: workspacePath,
+                        activeProfile: () => activeSnapshot?.Current is { } snapshot
+                            ? new ModelProfileTool.ActiveProfile(snapshot.Model.Id, snapshot.Model.Provider, snapshot.Capabilities)
+                            : null)
+                    : tool));
         }
 
         List<object> extensionResourcesToDispose = [];
@@ -551,6 +559,13 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 initialMessages.Count, summaries.Count, context.History.Count, context.SessionId);
         }
 
+        if (isDynamic)
+        {
+            activeSnapshot = new ActiveProviderSnapshotState(resumeSystemPrompt,
+                resumeSystemPrompt[enrichedSystemPrompt.Length..]);
+            extensionResourcesToDispose.Add(activeSnapshot);
+        }
+
         // #1710/#4121/#4379: fail-closed mid-loop auto-compaction hook. A long dispatch re-checks
         // between outer iterations, but it must not evict the handle that is executing this callback:
         // DisposeAsync would call Agent.AbortAsync and await the same active run. Instead the
@@ -595,7 +610,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                         }
 
                         // Resolve EVERY check from the live conversation; never cache a ceiling.
-                        scopedOptions = ScopedCompactionWindow.Apply(compactionOptions.CurrentValue, scopedContextWindow);
+                        scopedOptions = ScopedCompactionWindow.Apply(compactionOptions.CurrentValue,
+                            activeSnapshot?.Current?.Budget.EffectiveWorkingBudgetTokens ?? (isDynamic ? null : scopedContextWindow));
                         if (compactionCeilingResolver is not null)
                         {
                             var ceiling = await compactionCeilingResolver.ResolveAsync(
@@ -692,11 +708,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     .Select(entry => entry.Content)
                     .Where(content => !string.IsNullOrWhiteSpace(content))
                     .ToList();
+                var compactionBasePrompt = activeSnapshot?.Current?.BasePrompt ?? enrichedSystemPrompt;
                 var compactedSystemPrompt = compactedSummaries.Count == 0
-                    ? enrichedSystemPrompt
-                    : string.IsNullOrWhiteSpace(enrichedSystemPrompt)
+                    ? compactionBasePrompt
+                    : string.IsNullOrWhiteSpace(compactionBasePrompt)
                         ? string.Join("\n\n", compactedSummaries)
-                        : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{string.Join("\n\n", compactedSummaries)}";
+                        : $"{compactionBasePrompt}\n\n## Prior conversation (compacted summary)\n{string.Join("\n\n", compactedSummaries)}";
                 var compactedMessages = compactedEntries
                     .Select(ConvertSessionEntryToAgentMessage)
                     .OfType<AgentMessage>()
@@ -858,6 +875,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            string? ownedSuffix = null;
+            if (preparation.Previous is null)
+                ownedSuffix = activeSnapshot?.Begin(preparation.Run, preparation.Context.SystemPrompt)
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
             if (preparation.Previous is { } previous)
             {
                 ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
@@ -893,11 +914,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             var concretePrompt = await _contextBuilder.BuildSystemPromptAsync(descriptor, context, concreteSettings, ct).ConfigureAwait(false);
             // Preserve the host-added resume summary verbatim, but never retain the synthetic
             // model's runtime/instruction prefix after resolving concrete identity.
-            var currentPrompt = preparation.Context.SystemPrompt;
-            var suffix = currentPrompt is not null && currentPrompt.StartsWith(enrichedSystemPrompt, StringComparison.Ordinal)
-                ? currentPrompt[enrichedSystemPrompt.Length..] : string.Empty;
-            if (currentPrompt is not null && !currentPrompt.StartsWith(enrichedSystemPrompt, StringComparison.Ordinal))
-                throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var suffix = ownedSuffix ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
             var preparedContext = preparation.Context with { SystemPrompt = concretePrompt + suffix };
             ct.ThrowIfCancellationRequested();
             ValidateConcrete(concrete, preparation.Execution, preparation.Run);
@@ -911,6 +928,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     ValidateConcrete(concrete, actualExecution, preparation.Run);
                     return ValueTask.CompletedTask;
                 });
+            var preparedBudget = ContextWindowResolver.ResolveBudget(bounded.ContextWindow, "prepared", concrete.ToContextDeclarations());
+            activeSnapshot?.Publish(preparation.Run,
+                new(concrete, concreteSettings, _llmClient.GetCapabilities(concrete), concretePrompt,
+                    preparedContext.SystemPrompt ?? string.Empty, preparedBudget), suffix, ct);
             return new(concrete, preparedContext, bounded, execution, binding);
         }
 
@@ -952,7 +973,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // reported window cannot drift from the executed one (same single-derivation rule as #2796).
             contextWindowTokens: contextBudget.EffectiveWorkingBudgetTokens,
             contextBudget: contextBudget,
-            agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore)
+            agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore,
+            activeSnapshot: activeSnapshot)
         {
             RenderedSystemPrompt = resumeSystemPrompt
         };
@@ -1349,6 +1371,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     // Never defaulted to a literal - see ContextWindowResolver.
     private readonly int? _contextWindowTokens;
     private readonly ContextBudgetDiagnostics? _contextBudget;
+    private readonly ActiveProviderSnapshotState? _activeSnapshot;
+    private string? _renderedSystemPrompt;
 
     /// <summary>
     /// The fail-closed tool-audit write-ahead this handle's run writes through (#2615). The handle
@@ -1398,9 +1422,20 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         ToolAuditWriteAhead? toolWriteAhead = null,
         int? contextWindowTokens = null,
         ContextBudgetDiagnostics? contextBudget = null,
-        IAgentRunEvidenceStore? agentRunEvidenceStore = null)
+        IAgentRunEvidenceStore? agentRunEvidenceStore = null,
+        ActiveProviderSnapshotState? activeSnapshot = null)
     {
+        _activeSnapshot = activeSnapshot;
         _agent = agent;
+        if (activeSnapshot is not null)
+        {
+            var subscription = agent.Subscribe((evt, _) =>
+            {
+                if (evt is AgentStartEvent) activeSnapshot.Clear();
+                return Task.CompletedTask;
+            });
+            resourcesToDispose = [.. resourcesToDispose ?? [], subscription];
+        }
         AgentId = agentId;
         SessionId = sessionId;
         _logger = logger;
@@ -1479,7 +1514,11 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// can stamp <see cref="GatewaySession.LastRenderedSystemPrompt"/> without round-tripping
     /// through the isolation strategy contract.
     /// </summary>
-    internal string? RenderedSystemPrompt { get; set; }
+    internal string? RenderedSystemPrompt
+    {
+        get => _activeSnapshot is null ? _renderedSystemPrompt : _activeSnapshot.Current?.Prompt;
+        set => _renderedSystemPrompt = value;
+    }
 
     /// <inheritdoc />
     public SessionId SessionId { get; }
@@ -1511,10 +1550,12 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     }
 
     /// <inheritdoc />
-    public int? GetContextWindowTokens() => _contextWindowTokens;
+    public int? GetContextWindowTokens() => _activeSnapshot is null
+        ? _contextWindowTokens : _activeSnapshot.Current?.Budget.EffectiveWorkingBudgetTokens;
 
     /// <inheritdoc />
-    public ContextBudgetDiagnostics? GetContextBudgetDiagnostics() => _contextBudget;
+    public ContextBudgetDiagnostics? GetContextBudgetDiagnostics() => _activeSnapshot is null
+        ? _contextBudget : _activeSnapshot.Current?.Budget;
 
     /// <inheritdoc />
     public ContextDiagnostics? GetContextDiagnostics()
@@ -2727,6 +2768,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        _activeSnapshot?.Dispose();
         _agent.CloseAdmission();
         // #3384: signal BEFORE aborting. AbortAsync is what cancels the in-flight run, so any
         // cancellation it raises inside the streaming pipeline must already see the deliberate-stop
