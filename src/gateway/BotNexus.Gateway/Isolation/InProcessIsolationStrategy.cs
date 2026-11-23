@@ -587,6 +587,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             var scopedContextWindow = contextBudget.EffectiveWorkingBudgetTokens;
             maybeCompactAsync = async cancellationToken =>
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                var acceptedSnapshot = activeSnapshot?.Current;
+                if (isDynamic && acceptedSnapshot is null)
+                    throw new ProactiveCompactionException("Dynamic proactive compaction requires accepted concrete preparation.", retryable: false);
                 GatewaySession? liveSession = null;
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
@@ -611,7 +615,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
                         // Resolve EVERY check from the live conversation; never cache a ceiling.
                         scopedOptions = ScopedCompactionWindow.Apply(compactionOptions.CurrentValue,
-                            activeSnapshot?.Current?.Budget.EffectiveWorkingBudgetTokens ?? (isDynamic ? null : scopedContextWindow));
+                            acceptedSnapshot?.Budget.EffectiveWorkingBudgetTokens ?? scopedContextWindow);
                         if (compactionCeilingResolver is not null)
                         {
                             var ceiling = await compactionCeilingResolver.ResolveAsync(
@@ -708,7 +712,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     .Select(entry => entry.Content)
                     .Where(content => !string.IsNullOrWhiteSpace(content))
                     .ToList();
-                var compactionBasePrompt = activeSnapshot?.Current?.BasePrompt ?? enrichedSystemPrompt;
+                var compactionBasePrompt = acceptedSnapshot?.BasePrompt ?? enrichedSystemPrompt;
                 var compactedSystemPrompt = compactedSummaries.Count == 0
                     ? compactionBasePrompt
                     : string.IsNullOrWhiteSpace(compactionBasePrompt)
