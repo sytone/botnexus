@@ -25,6 +25,9 @@ public static class SimpleOptionsHelper
     {
         return new StreamOptions
         {
+            ContextWindow = options?.ContextWindow,
+            Reasoning = options?.Reasoning,
+            ThinkingBudgets = options?.ThinkingBudgets,
             AccountIdentity = options?.AccountIdentity,
             PreparedInvocation = options?.PreparedInvocation,
             PreparedRequest = options?.PreparedRequest,
