@@ -196,6 +196,8 @@ public record AgentLoopConfig(
     public AgentRunId? AgentRunId { get; init; }
 
     internal ProviderExecutionRunState? ProviderExecutionRunState { get; init; }
+    // Agent-owned live snapshot synchronization, not a public persistence/event seam.
+    internal Action<AgentContext>? PreparedContextApplied { get; init; }
 
     // Run-owner snapshot for exceptional terminal paths; no control authority or payload.
     internal Action<IReadOnlyList<GuardObservation>>? GuardEvidenceObserver { get; init; }

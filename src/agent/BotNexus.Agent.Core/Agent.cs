@@ -705,7 +705,20 @@ public sealed class Agent
 
             var messages = await runner(
                     BuildContextSnapshot(),
-                    BuildLoopConfig() with { AgentRunId = agentRunId, GuardEvidenceObserver = guards => observedGuards = guards },
+                    BuildLoopConfig() with
+                    {
+                        AgentRunId = agentRunId,
+                        GuardEvidenceObserver = guards => observedGuards = guards,
+                        PreparedContextApplied = prepared =>
+                        {
+                            lock (_stateLock)
+                            {
+                                _state.SystemPrompt = prepared.SystemPrompt;
+                                _state.Messages = prepared.Messages.ToArray();
+                                _state.Tools = prepared.Tools;
+                            }
+                        }
+                    },
                     @event => EmitRunEventAsync(@event, linkedCts.Token),
                     linkedCts.Token)
                 .ConfigureAwait(false);

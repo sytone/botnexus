@@ -56,6 +56,7 @@ public static class AgentLoopRunner
         AgentLoopConfig.ValidateToolResultBudget(config.MaxToolResults);
         cancellationToken.ThrowIfCancellationRequested();
 
+        config.ProviderExecutionRunState?.SetPriorHistory(context.Messages);
         var runStartIndex = context.Messages.Count;
         var timeline = context.Messages.ToList();
         var newMessages = new List<AgentMessage>(prompts.Count);
@@ -115,6 +116,7 @@ public static class AgentLoopRunner
         AgentLoopConfig.ValidateToolResultBudget(config.MaxToolResults);
         cancellationToken.ThrowIfCancellationRequested();
 
+        config.ProviderExecutionRunState?.SetPriorHistory(context.Messages);
         var startedAt = DateTimeOffset.UtcNow;
         var messages = context.Messages.ToList();
 
@@ -221,6 +223,7 @@ public static class AgentLoopRunner
             throw new InvalidOperationException("Cannot continue when the last message is from the assistant.");
         }
 
+        config.ProviderExecutionRunState?.SetPriorHistory(context.Messages);
         var runStartIndex = context.Messages.Count;
         var newMessages = new List<AgentMessage>();
         var metrics = new RunMetricsAccumulator(DateTimeOffset.UtcNow);
@@ -1156,7 +1159,9 @@ public static class AgentLoopRunner
             Reasoning = generation.Reasoning is null ? null : prepared.Generation.Reasoning,
             ThinkingBudgets = generation.ThinkingBudgets is null ? null : prepared.Generation.ThinkingBudgets
         };
+        state.ValidatePriorHistory(prepared.Context.Messages);
         var activeContext = prepared.Context with { Tools = generation.ToolChoiceMode == ToolChoice.None ? [] : prepared.Context.Tools };
+        config.PreparedContextApplied?.Invoke(activeContext);
         if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
         state.Previous = prepared with { Context = activeContext, Generation = bounded };
         return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);

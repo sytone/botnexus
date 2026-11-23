@@ -7,5 +7,12 @@ internal sealed class ProviderExecutionRunState(LlmModel configured) : IDisposab
     internal LlmModel Configured { get; } = configured;
     internal ProviderInvocationRun Run { get; } = ProviderInvocationRun.Create();
     internal PreparedProviderExecution? Previous { get; set; }
+    private IReadOnlyList<BotNexus.Agent.Core.Types.AgentMessage> _priorHistory = [];
+    internal void SetPriorHistory(IReadOnlyList<BotNexus.Agent.Core.Types.AgentMessage> messages) => _priorHistory = messages.ToArray();
+    internal void ValidatePriorHistory(IReadOnlyList<BotNexus.Agent.Core.Types.AgentMessage> messages)
+    {
+        if (messages.Count < _priorHistory.Count || !_priorHistory.SequenceEqual(messages.Take(_priorHistory.Count)))
+            throw new ProviderPreparationException();
+    }
     public void Dispose() { Run.Dispose(); Previous?.Invocation?.Dispose(); }
 }
