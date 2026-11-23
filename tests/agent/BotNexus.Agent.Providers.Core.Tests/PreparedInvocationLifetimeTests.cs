@@ -176,6 +176,18 @@ public sealed class PreparedInvocationLifetimeTests
     }
 
     [Fact]
+    public async Task Bind_CopiedDynamicDescriptor_CannotSubstituteNewResolutionOrigin()
+    {
+        var fixture = new Fixture();
+        using var run = ProviderInvocationRun.Create();
+        using var first = fixture.Bind(run, fixture.First);
+        Should.Throw<ProviderPreparationException>(() => new ProviderModelResolution(fixture.Resolution.Model with { }));
+        Should.Throw<ProviderPreparationException>(() => new ProviderModelResolution(fixture.Resolution.Model with { }, fixture.Lease));
+        fixture.Lease.DisposeCount.ShouldBe(0);
+        await fixture.Validate(first, fixture.First);
+    }
+
+    [Fact]
     public async Task Bind_StaticNullLease_PreservesPreparedCompatibility()
     {
         var fixture = new Fixture(leased: false);
