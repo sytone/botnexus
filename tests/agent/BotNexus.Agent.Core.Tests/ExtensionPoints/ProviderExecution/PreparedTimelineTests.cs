@@ -210,6 +210,59 @@ public sealed class PreparedTimelineTests
         else result.OfType<AssistantAgentMessage>().ShouldHaveSingleItem().Content.ShouldContain("<invoke");
     }
 
+    [Fact]
+    public async Task DeferredSteering_IsAdmittedOnceAtIdleBeforePreparation()
+    {
+        var selected = TestHelpers.CreateTestModel("prepared-deferred");
+        var tool = new RecordingTool();
+        var calls = 0;
+        var histories = new List<string[]>();
+        using var provider = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (_, context, _) =>
+        {
+            histories.Add(context.Messages.Where(message => !message.IsRequestOnlyContext).OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>()
+                .Select(user => user.Content.Text ?? string.Empty).ToArray());
+            if (++calls == 1) return TestStreamFactory.CreateToolCallResponse(("call", tool.Name, new Dictionary<string, object?>()));
+            return TestStreamFactory.CreateTextResponse("done");
+        }));
+        var drains = 0;
+        var routeInputs = new List<string?>();
+        var deferred = new BotNexus.Agent.Core.Types.UserMessage("deferred admitted user") { DeferWhileBusy = true };
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            SteeringMessageProvider = _ => Task.FromResult<IReadOnlyList<AgentMessage>>(++drains == 2 ? [deferred] : []),
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                routeInputs.Add(request.RoutingPrompt);
+                return Task.FromResult(new PreparedProviderExecution(selected, request.Context, request.Generation, request.Execution));
+            }
+        };
+        var result = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], new AgentContext(null, [], [tool]), config, _ => Task.CompletedTask, CancellationToken.None);
+        tool.Calls.ShouldBe(1);
+        calls.ShouldBe(3);
+        histories[0].ShouldBe(["real user"]);
+        histories[1].ShouldBe(["real user"]);
+        histories[2].ShouldBe(["real user", "deferred admitted user"]);
+        routeInputs.ShouldBe(["real user", "real user", "deferred admitted user"]);
+        result.OfType<BotNexus.Agent.Core.Types.UserMessage>().Count(user => user.Content == deferred.Content).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task StaticAbsentPreparer_RetainsCompactionTransformCredentialInferenceOrder()
+    {
+        var selected = TestHelpers.CreateTestModel("static-preparation-order");
+        var calls = new List<string>();
+        using var provider = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (_, _, _) =>
+        { calls.Add("inference"); return TestStreamFactory.CreateTextResponse("done"); }));
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            ContextCompactionService = _ => { calls.Add("compact"); return Task.FromResult<AgentContext?>(null); },
+            ProviderExecutionOptionsProvider = (_, _) => { calls.Add("credential"); return Task.FromResult<ProviderExecutionOptions?>(null); },
+            AgentContextTransformer = (messages, _) => { calls.Add("transform"); return Task.FromResult(messages); }
+        };
+        _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None);
+        calls.ShouldBe(["compact", "credential", "transform", "inference"]);
+    }
+
     private sealed class RecordingTool : BotNexus.Agent.Core.Tools.IAgentTool
     {
         public int Calls { get; private set; }
