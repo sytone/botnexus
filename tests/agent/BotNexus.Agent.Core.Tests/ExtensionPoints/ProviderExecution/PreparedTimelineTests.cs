@@ -132,7 +132,7 @@ public sealed class PreparedTimelineTests
         ProviderInvocationRun? run = null;
         var config = TestHelpers.CreateTestConfig(selected) with
         {
-            GenerationSettings = new GenerationOptions { MaxTokens = 512 },
+            GenerationSettings = new GenerationOptions { MaxTokens = 512, ToolChoiceMode = ToolChoice.None },
             ProviderExecutionPreparer = (request, _) =>
             {
                 if (run is not null) request.Run.ShouldBeSameAs(run);
@@ -168,7 +168,7 @@ public sealed class PreparedTimelineTests
         var resolution = new ProviderModelResolution(selected, new CountingLease());
         var config = TestHelpers.CreateTestConfig(selected) with
         {
-            GenerationSettings = new GenerationOptions { MaxTokens = 512 },
+            GenerationSettings = new GenerationOptions { MaxTokens = 512, ToolChoiceMode = ToolChoice.None },
             ProviderExecutionPreparer = (request, _) =>
             {
                 if (++preparationCalls > 1 && !validator) throw new ProviderPreparationException();
@@ -181,6 +181,47 @@ public sealed class PreparedTimelineTests
         await Should.ThrowAsync<ProviderPreparationException>(() => AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None));
         sends.ShouldBe(1);
         preparationCalls.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostResponseRecovery_UsesConcreteProviderCapabilities(bool concreteRecovers)
+    {
+        var configured = TestHelpers.CreateTestModel("configured-capability");
+        var concrete = configured with { Api = "concrete-capability", Id = "concrete" };
+        using var configuredProvider = TestHelpers.RegisterProvider(new TestApiProvider(configured.Api,
+            simpleStreamFactory: (_, _, _) => throw new InvalidOperationException("configured provider must not run"),
+            capabilities: new BotNexus.Agent.Providers.Core.Registry.ProviderCapabilities(RecoversLeakedToolCallMarkup: !concreteRecovers)));
+        var calls = 0;
+        using var concreteProvider = TestHelpers.RegisterProvider(new TestApiProvider(concrete.Api, simpleStreamFactory: (_, _, _) =>
+            ++calls == 1 ? TestStreamFactory.CreateTextResponse("<invoke name=\"record\"><parameter name=\"value\">synthetic</parameter></invoke>")
+                : TestStreamFactory.CreateTextResponse("done"),
+            capabilities: new BotNexus.Agent.Providers.Core.Registry.ProviderCapabilities(RecoversLeakedToolCallMarkup: concreteRecovers)));
+        var tool = new RecordingTool();
+        var config = TestHelpers.CreateTestConfig(configured) with
+        {
+            ProviderExecutionPreparer = (request, _) => Task.FromResult(new PreparedProviderExecution(concrete, request.Context, request.Generation, request.Execution))
+        };
+        var result = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], new AgentContext(null, [], [tool]), config, _ => Task.CompletedTask, CancellationToken.None);
+        tool.Calls.ShouldBe(concreteRecovers ? 1 : 0);
+        calls.ShouldBe(concreteRecovers ? 2 : 1);
+        if (concreteRecovers) result.OfType<ToolResultAgentMessage>().ShouldHaveSingleItem();
+        else result.OfType<AssistantAgentMessage>().ShouldHaveSingleItem().Content.ShouldContain("<invoke");
+    }
+
+    private sealed class RecordingTool : BotNexus.Agent.Core.Tools.IAgentTool
+    {
+        public int Calls { get; private set; }
+        public string Name => "record";
+        public string Label => Name;
+        public Tool Definition => new(Name, "Synthetic", System.Text.Json.JsonSerializer.SerializeToElement(new { type = "object" }));
+        public Task<IReadOnlyDictionary<string, object?>> PrepareArgumentsAsync(IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default) => Task.FromResult(arguments);
+        public Task<AgentToolResult> ExecuteAsync(string toolCallId, IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default, AgentToolUpdateCallback? onUpdate = null)
+        {
+            Calls++;
+            return Task.FromResult(new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, "ok")]));
+        }
     }
 
     private sealed class CountingLease : IProviderExecutionLease
