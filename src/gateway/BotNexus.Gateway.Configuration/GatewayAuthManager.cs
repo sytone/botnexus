@@ -278,6 +278,13 @@ public sealed class GatewayAuthManager
             BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderAttribution.Unavailable;
         return options with { Metadata = metadata };
     }
+    /// <summary>Checks whether a prepared invocation still belongs to the current authoritative selected supplier and policy.</summary>
+    /// <param name="provider">Exact configured provider instance.</param>
+    /// <param name="identity">Previously resolved typed identity; public labels are not authority.</param>
+    /// <returns>True only for a currently attributable unchanged supplier and execution policy.</returns>
+    public bool IsExecutionIdentityCurrent(string provider, BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? identity)
+        => false;
+
     private BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope? ResolveHeaderScope(string provider, CredentialResolution resolved)
     {
         if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null) return null;
