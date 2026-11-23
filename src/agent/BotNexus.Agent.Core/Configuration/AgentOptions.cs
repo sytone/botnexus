@@ -143,4 +143,7 @@ public record AgentOptions(
 {
     /// <summary>Optional authoritative host preparation before model-dependent work; null retains static behavior.</summary>
     public ProviderExecutionPreparer? ProviderExecutionPreparer { get; init; }
+    /// <summary>Optional trusted staged compaction. Null retains the legacy callback and its history guard.
+    /// When supplied, replaces the legacy compaction callback; failures/cancellation propagate without committing the transition.</summary>
+    public TrustedContextCompactionService? TrustedContextCompactionService { get; init; }
 }

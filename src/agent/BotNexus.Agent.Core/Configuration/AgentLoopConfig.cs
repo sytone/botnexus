@@ -235,4 +235,7 @@ public record AgentLoopConfig(
 
     /// <summary>The non-negative automatic continuation bound.</summary>
     public int EffectiveMaxCompletionContinuations => Math.Max(0, MaxCompletionContinuations);
+    /// <summary>Optional trusted staged compaction. Null retains the legacy callback and its history guard.
+    /// When supplied, replaces the legacy compaction callback; failures/cancellation propagate without committing the transition.</summary>
+    public TrustedContextCompactionService? TrustedContextCompactionService { get; init; }
 }
