@@ -73,6 +73,8 @@ public sealed class InProcessIsolationStrategyTests
     [InlineData("denied-new")]
     [InlineData("acceptance")]
     [InlineData("rejected-preparation")]
+    [InlineData("compaction")]
+    [InlineData("unresolved-compaction")]
     [InlineData("forbidden")]
     [InlineData("missing")]
     [InlineData("throw")]
@@ -103,9 +105,38 @@ public sealed class InProcessIsolationStrategyTests
         typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
             .ShouldNotBeNull().SetValue(auth, authPath + ".absent");
         var builder = new HostModelContextBuilder();
+        CompactionOptions? concreteCompactionOptions = null;
+        var compactionCalls = 0;
+        var services = new ServiceCollection();
+        if (scenario is "compaction" or "unresolved-compaction")
+        {
+            var session = new GatewaySession
+            {
+                SessionId = SessionId.From("dynamic-host-real"), AgentId = AgentId.From("agent-a"),
+                History = [new SessionEntry { Role = MessageRole.System, Content = "new-durable-summary", IsCompactionSummary = true },
+                    new SessionEntry { Role = MessageRole.User, Content = "prior-user" },
+                    new SessionEntry { Role = MessageRole.User, Content = "current-route-input" }]
+            };
+            var store = new Mock<ISessionStore>();
+            store.Setup(value => value.GetAsync(session.SessionId, It.IsAny<CancellationToken>())).ReturnsAsync(session);
+            var compactor = new Mock<ISessionCompactor>();
+            compactor.Setup(value => value.ShouldCompact(session.Session, It.IsAny<CompactionOptions>()))
+                .Callback<Session, CompactionOptions>((_, options) => concreteCompactionOptions = options).Returns(true);
+            var coordinator = new Mock<ISessionCompactionCoordinator>();
+            coordinator.Setup(value => value.CompactAsync(session.AgentId, session, It.IsAny<CancellationToken>(),
+                    false, CompactionHandlePolicy.KeepCurrent, It.IsAny<CompactionOptions?>()))
+                .Callback(() => compactionCalls++)
+                .ReturnsAsync(new SessionCompactionOutcome(true, true, HistoryReplaceOutcome.Applied, 1, 0, 100, 10, null));
+            services.AddSingleton(store.Object);
+            services.AddSingleton(compactor.Object);
+            services.AddSingleton(coordinator.Object);
+            services.AddSingleton<IOptionsMonitor<CompactionOptions>>(new StaticOptionsMonitor<CompactionOptions>(
+                new CompactionOptions { ContextWindowTokens = 200000 }));
+        }
+        using var serviceProvider = services.BuildServiceProvider();
         var strategy = new InProcessIsolationStrategy(new LlmClient(providers, models), auth, builder,
             new StaticAgentToolFactory(), new TestWorkspaceManager(), new DefaultToolRegistry([]), [],
-            new StubMemoryStoreFactory(), new StubAgentMemoryFactory(), new ServiceCollection().BuildServiceProvider(),
+            new StubMemoryStoreFactory(), new StubAgentMemoryFactory(), serviceProvider,
             NullLogger<InProcessIsolationStrategy>.Instance);
         var descriptor = CreateDescriptor("synthetic-selection") with
         {
@@ -128,6 +159,14 @@ public sealed class InProcessIsolationStrategyTests
             profile.BuildReport(null).ShouldNotContain("synthetic-selection");
         }
         var originalOptions = GetAgentOptions(handle);
+        if (scenario == "unresolved-compaction")
+        {
+            var hook = originalOptions.ContextCompactionService.ShouldNotBeNull();
+            await Should.ThrowAsync<ProactiveCompactionException>(async () => await hook(CancellationToken.None));
+            compactionCalls.ShouldBe(0);
+            concreteCompactionOptions.ShouldBeNull();
+            return;
+        }
         if (scenario is "acceptance" or "rejected-preparation")
         {
             var originalPreparer = originalOptions.ProviderExecutionPreparer.ShouldNotBeNull();
@@ -153,13 +192,22 @@ public sealed class InProcessIsolationStrategyTests
         try { await GetAgent(handle).PromptAsync("current-route-input"); }
         catch (Exception ex) { error = ex; }
         dynamicProvider.Resolutions.ShouldBe(1);
-        if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new" or "acceptance")
+        if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new" or "acceptance" or "compaction")
         {
             error.ShouldBeNull();
             concreteProvider.Calls.ShouldBe(1);
             var request = concreteProvider.LastContext.ShouldNotBeNull();
             request.SystemPrompt.ShouldNotBeNull().ShouldContain("runtime-model:gpt-5");
-            request.SystemPrompt.ShouldNotBeNull().ShouldContain("prior-summary");
+            if (scenario == "compaction")
+            {
+                compactionCalls.ShouldBe(1);
+                concreteCompactionOptions.ShouldNotBeNull().ContextWindowTokens.ShouldBe(8192);
+                request.SystemPrompt.ShouldNotBeNull().ShouldContain("new-durable-summary");
+                profile.BuildReport(null).ShouldContain("`gpt-5`");
+                handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldBe(request.SystemPrompt);
+                request.Tools.ShouldNotBeNull().Count.ShouldBe(GetTools(handle).Count);
+            }
+            else request.SystemPrompt.ShouldNotBeNull().ShouldContain("prior-summary");
             request.Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>().Count().ShouldBeGreaterThanOrEqualTo(2);
             concreteProvider.LastOptions.ShouldNotBeNull().PreparedInvocation.ShouldNotBeNull();
             concreteProvider.LastOptions.ShouldNotBeNull().PreparedRequest.ShouldNotBeNull();
