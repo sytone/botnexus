@@ -68,6 +68,9 @@ public sealed class InProcessIsolationStrategyTests
 
     [Theory]
     [InlineData("positive")]
+    [InlineData("two-runs")]
+    [InlineData("snapshot")]
+    [InlineData("denied-new")]
     [InlineData("forbidden")]
     [InlineData("missing")]
     [InlineData("throw")]
@@ -76,7 +79,7 @@ public sealed class InProcessIsolationStrategyTests
     {
         var concrete = new LlmModel("gpt-5", "concrete", "github-copilot-responses", "github-copilot",
             "https://api.individual.githubcopilot.com", false, ["text"], new ModelCost(0, 0, 0, 0), 8192, 1024);
-        var selected = concrete with { Id = "synthetic-selection", Api = "test-dynamic" };
+        var selected = concrete with { Id = "synthetic-selection", Api = "test-dynamic", ContextWindow = 64000 };
         var dynamicProvider = new HostDynamicProvider(concrete, scenario);
         var concreteProvider = new HostConcreteProvider();
         var providers = new ApiProviderRegistry();
@@ -85,6 +88,7 @@ public sealed class InProcessIsolationStrategyTests
         var models = new ModelRegistry();
         models.Register("github-copilot", selected);
         if (scenario != "missing") models.Register("github-copilot", concrete);
+        models.Register("github-copilot", concrete with { Id = "gpt-5.1", ContextWindow = 16384 });
         var fileSystem = new System.IO.Abstractions.TestingHelpers.MockFileSystem();
         var authPath = Path.Combine(Path.GetTempPath(), "synthetic-host-auth.json");
         fileSystem.AddFile(authPath, new System.IO.Abstractions.TestingHelpers.MockFileData("""
@@ -104,7 +108,7 @@ public sealed class InProcessIsolationStrategyTests
         var descriptor = CreateDescriptor("synthetic-selection") with
         {
             ApiProvider = "github-copilot",
-            AllowedModelIds = scenario == "forbidden" ? ["synthetic-selection"] : ["synthetic-selection", "gpt-5"]
+            AllowedModelIds = scenario == "forbidden" ? ["synthetic-selection"] : ["synthetic-selection", "gpt-5", "gpt-5.1"]
         };
         await using var handle = await strategy.CreateAsync(descriptor, new AgentExecutionContext
         {
@@ -112,11 +116,20 @@ public sealed class InProcessIsolationStrategyTests
             History = [new SessionEntry { Role = MessageRole.User, Content = "prior-user" },
                 new SessionEntry { Role = MessageRole.System, Content = "prior-summary", IsCompactionSummary = true }]
         });
+        var inspector = handle.ShouldBeAssignableTo<IAgentHandleInspector>();
+        var profile = GetTools(handle).OfType<ModelProfileTool>().ShouldHaveSingleItem();
+        if (scenario == "snapshot")
+        {
+            inspector.GetContextWindowTokens().ShouldBeNull();
+            inspector.GetContextBudgetDiagnostics().ShouldBeNull();
+            profile.BuildReport(null).ShouldContain("unresolved");
+            profile.BuildReport(null).ShouldNotContain("synthetic-selection");
+        }
         Exception? error = null;
         try { await GetAgent(handle).PromptAsync("current-route-input"); }
         catch (Exception ex) { error = ex; }
         dynamicProvider.Resolutions.ShouldBe(1);
-        if (scenario == "positive")
+        if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new")
         {
             error.ShouldBeNull();
             concreteProvider.Calls.ShouldBe(1);
@@ -129,6 +142,39 @@ public sealed class InProcessIsolationStrategyTests
             concreteProvider.LastOptions.ShouldNotBeNull().MaxTokens.ShouldNotBeNull().ShouldBeLessThanOrEqualTo(1024);
             builder.Models.ShouldContain("gpt-5");
             GetAgent(handle).State.Model.ShouldNotBeNull().Id.ShouldBe("synthetic-selection");
+            if (scenario is "snapshot")
+            {
+                inspector.GetContextWindowTokens().ShouldBe(8192);
+                inspector.GetContextBudgetDiagnostics().ShouldNotBeNull().ModelContextWindowTokens.ShouldBe(8192);
+                profile.BuildReport(null).ShouldContain("`gpt-5`");
+                handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldBe(request.SystemPrompt);
+            }
+            if (scenario is "two-runs" or "denied-new")
+            {
+                try { await GetAgent(handle).PromptAsync("second-user-input"); }
+                catch (Exception ex) { error = ex; }
+                dynamicProvider.Resolutions.ShouldBe(2);
+                if (scenario == "two-runs")
+                {
+                    error.ShouldBeNull();
+                    concreteProvider.Calls.ShouldBe(2);
+                    concreteProvider.LastContext.ShouldNotBeNull().SystemPrompt.ShouldNotBeNull().ShouldContain("runtime-model:gpt-5.1");
+                    concreteProvider.LastContext.ShouldNotBeNull().SystemPrompt.ShouldNotBeNull().ShouldContain("prior-summary");
+                    concreteProvider.LastContext.ShouldNotBeNull().Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>().Count().ShouldBe(3);
+                    inspector.GetContextWindowTokens().ShouldBe(16384);
+                    profile.BuildReport(null).ShouldContain("`gpt-5.1`");
+                    handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldBe(concreteProvider.LastContext.ShouldNotBeNull().SystemPrompt);
+                    GetAgent(handle).State.Model.ShouldNotBeNull().Id.ShouldBe("synthetic-selection");
+                }
+                else
+                {
+                    concreteProvider.Calls.ShouldBe(1);
+                    inspector.GetContextWindowTokens().ShouldBeNull();
+                    inspector.GetContextBudgetDiagnostics().ShouldBeNull();
+                    profile.BuildReport(null).ShouldContain("unresolved");
+                    profile.BuildReport(null).ShouldNotContain("`gpt-5`");
+                }
+            }
         }
         else
         {
@@ -158,9 +204,10 @@ public sealed class InProcessIsolationStrategyTests
             BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolutionRequest request, CancellationToken cancellationToken)
         {
             Resolutions++;
-            if (scenario == "throw") throw new InvalidOperationException("synthetic resolver denial");
+            if (scenario == "throw" || (scenario == "denied-new" && Resolutions > 1)) throw new InvalidOperationException("synthetic resolver denial");
             if (scenario == "cancel") throw new OperationCanceledException(new CancellationToken(true));
-            return Task.FromResult(new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution(concrete));
+            return Task.FromResult(new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution(
+                scenario == "two-runs" && Resolutions > 1 ? concrete with { Id = "gpt-5.1", ContextWindow = 16384 } : concrete));
         }
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
             => throw new InvalidOperationException("synthetic selection cannot infer");
