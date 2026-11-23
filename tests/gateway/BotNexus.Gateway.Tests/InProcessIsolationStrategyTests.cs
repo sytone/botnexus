@@ -160,7 +160,8 @@ public sealed class InProcessIsolationStrategyTests
                     concreteProvider.Calls.ShouldBe(2);
                     concreteProvider.LastContext.ShouldNotBeNull().SystemPrompt.ShouldNotBeNull().ShouldContain("runtime-model:gpt-5.1");
                     concreteProvider.LastContext.ShouldNotBeNull().SystemPrompt.ShouldNotBeNull().ShouldContain("prior-summary");
-                    concreteProvider.LastContext.ShouldNotBeNull().Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>().Count().ShouldBe(3);
+                    concreteProvider.LastContext.ShouldNotBeNull().Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>()
+                        .Count(message => !message.IsRequestOnlyContext).ShouldBe(3);
                     inspector.GetContextWindowTokens().ShouldBe(16384);
                     profile.BuildReport(null).ShouldContain("`gpt-5.1`");
                     handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldBe(concreteProvider.LastContext.ShouldNotBeNull().SystemPrompt);
