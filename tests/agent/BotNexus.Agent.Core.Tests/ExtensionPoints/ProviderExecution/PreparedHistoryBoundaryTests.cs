@@ -64,4 +64,44 @@ public sealed class PreparedHistoryBoundaryTests
         agent.State.Messages.OfType<AssistantAgentMessage>().Last().Content.ShouldBe("answer");
         agent.State.Messages.OfType<UserMessage>().ShouldAllBe(message => !message.Content.Contains("[Tool capacity", StringComparison.Ordinal));
     }
+    [Fact]
+    public async Task NonemptyHistory_CompletionContinuationRetainsCurrentTailAndPendingOnce()
+    {
+        var selected = TestHelpers.CreateTestModel("history-completion");
+        var histories = new List<string[]>();
+        using var provider = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (_, context, _) =>
+        {
+            histories.Add(context.Messages.Where(message => !message.IsRequestOnlyContext).OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>()
+                .Select(user => user.Content.Text ?? string.Empty).ToArray());
+            return TestStreamFactory.CreateTextResponse("answer");
+        }));
+        var polls = 0;
+        var evaluations = 0;
+        var prepared = 0;
+        var config = TestHelpers.CreateTestConfig(selected) with
+        {
+            SteeringMessageProvider = _ => Task.FromResult<IReadOnlyList<AgentMessage>>(++polls == 1 ? [new UserMessage("pending")] : []),
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                prepared++;
+                return Task.FromResult(new PreparedProviderExecution(selected, request.Context, request.Generation, request.Execution));
+            },
+            RunCompletionPolicy = _ => Task.FromResult(++evaluations == 1
+                ? BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Continue(["work"], "continue")
+                : BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Completed)
+        };
+        var events = new List<AgentEvent>();
+        var result = await AgentLoopRunner.RunAsync([new UserMessage("current")], new AgentContext(null, History(), []), config,
+            evt => { events.Add(evt); return Task.CompletedTask; }, CancellationToken.None);
+        histories.Count.ShouldBe(2);
+        histories[0].ShouldBe(["prior user", "current", "pending"]);
+        histories[1].Take(3).ShouldBe(histories[0]);
+        prepared.ShouldBe(2);
+        result.OfType<UserMessage>().Count(user => user.Content == "current").ShouldBe(1);
+        result.OfType<UserMessage>().Count(user => user.Content == "pending").ShouldBe(1);
+        result.OfType<AssistantAgentMessage>().Count().ShouldBe(2);
+        result.ShouldNotContain(History()[0]);
+        events.OfType<AgentEndEvent>().ShouldHaveSingleItem().Messages.ShouldBe(result);
+    }
+
 }
