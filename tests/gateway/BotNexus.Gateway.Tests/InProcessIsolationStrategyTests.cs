@@ -51,6 +51,21 @@ public sealed class InProcessIsolationStrategyTests
         handle.ShouldNotBeNull();
     }
 
+    [Fact]
+    public async Task CreateAsync_WithDynamicResolver_InstallsHostPreparationBoundary()
+    {
+        var resolver = new Mock<IApiProvider>();
+        resolver.SetupGet(provider => provider.Api).Returns("test-api");
+        resolver.As<BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver>();
+        var providers = new ApiProviderRegistry();
+        providers.Register(resolver.Object);
+        var strategy = CreateStrategyWithRegisteredModel(apiProviders: providers);
+        await using var handle = await strategy.CreateAsync(
+            CreateDescriptor(), new AgentExecutionContext { SessionId = SessionId.From("dynamic-host-boundary") });
+
+        GetAgentOptions(handle).ProviderExecutionPreparer.ShouldNotBeNull();
+    }
+
     [Theory]
     [InlineData(null, "model", 8192)]
     [InlineData(32_000, "agent", 32_000)]
@@ -916,7 +931,8 @@ public sealed class InProcessIsolationStrategyTests
 
     private static InProcessIsolationStrategy CreateStrategyWithRegisteredModel(
         IReadOnlyList<IAgentToolContributor>? contributors = null,
-        IServiceProvider? serviceProvider = null)
+        IServiceProvider? serviceProvider = null,
+        ApiProviderRegistry? apiProviders = null)
     {
         var modelRegistry = new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
@@ -931,7 +947,7 @@ public sealed class InProcessIsolationStrategyTests
             ContextWindow: 8192,
             MaxTokens: 1024));
 
-        var llmClient = new LlmClient(new ApiProviderRegistry(), modelRegistry);
+        var llmClient = new LlmClient(apiProviders ?? new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
             new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
