@@ -70,6 +70,16 @@ public sealed class PreparedProviderInvocation : IDisposable
         ValidateExecution(execution);
     }
 
+    /// <summary>Creates a live successor for a host-authorized trusted transition on the same run and resolution.</summary>
+    public PreparedProviderInvocation BindSuccessor(ProviderInvocationRun run, Context context,
+        GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator)
+    {
+        if (!BelongsTo(run) || validator is null || execution is null)
+            throw new ProviderPreparationException();
+        ValidateExecution(execution);
+        return new(_resolution, _run, context, generation, execution, validator);
+    }
+
     /// <summary>Checks exact run reference and active lifetime without exposing binding internals.</summary>
     public bool BelongsTo(ProviderInvocationRun run) => ReferenceEquals(_run, run) && _run.IsActive && Volatile.Read(ref _disposed) == 0;
 

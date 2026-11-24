@@ -37,6 +37,27 @@ public sealed class PreparedInvocationLifetimeTests
     }
 
     [Fact]
+    public async Task BindSuccessor_TrustedTransition_RebindsPromptWithinLiveRunOnly()
+    {
+        var fixture = new Fixture();
+        using var run = ProviderInvocationRun.Create();
+        using var predecessor = fixture.Bind(run, fixture.First);
+        using var successor = predecessor.BindSuccessor(run, fixture.Second, fixture.Generation,
+            fixture.Execution, fixture.Validator);
+
+        await fixture.Validate(successor, fixture.Second);
+        Should.Throw<ProviderPreparationException>(() => successor.CreateRequest(fixture.First, fixture.Generation));
+        using var other = ProviderInvocationRun.Create();
+        Should.Throw<ProviderPreparationException>(() => predecessor.BindSuccessor(
+            other, fixture.Second, fixture.Generation, fixture.Execution, fixture.Validator));
+
+        predecessor.Dispose();
+        Should.Throw<ProviderPreparationException>(() => predecessor.BindSuccessor(
+            run, fixture.Second, fixture.Generation, fixture.Execution, fixture.Validator));
+        fixture.Lease.DisposeCount.ShouldBe(0);
+    }
+
+    [Fact]
     public void Dispose_RunWithTwoBindings_ReleasesLeaseOnceAndIsIdempotent()
     {
         var fixture = new Fixture();
