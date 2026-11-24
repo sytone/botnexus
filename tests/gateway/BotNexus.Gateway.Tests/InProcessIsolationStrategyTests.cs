@@ -168,11 +168,8 @@ public sealed class InProcessIsolationStrategyTests
         }
         if (scenario == "unresolved-compaction")
         {
-            var hook = originalOptions.ContextCompactionService.ShouldNotBeNull();
-            await Should.ThrowAsync<ProactiveCompactionException>(async () => await hook(CancellationToken.None));
-            compactionCalls.ShouldBe(0);
-            concreteCompactionOptions.ShouldBeNull();
-            return;
+            originalOptions.TrustedContextCompactionService.ShouldNotBeNull();
+            originalOptions.ContextCompactionService.ShouldBeNull();
         }
         if (scenario is "acceptance" or "rejected-preparation")
         {

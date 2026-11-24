@@ -898,11 +898,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
                 if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
                     throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
-                // Keep one anchor and prepared system prefix for this admitted run. Timeline and
-                // tools remain the current core-owned snapshot, including summary suppression.
+                // Keep one anchor and provider binding for this admitted run. A trusted
+                // transition owns a new base prompt; ordinary preparation retains the previous
+                // prompt so synthetic/current-history text cannot rewrite the accepted prefix.
                 return previous with
                 {
-                    Context = preparation.Context with { SystemPrompt = previous.Context.SystemPrompt },
+                    Context = preparation.Context,
                     Execution = preparation.Execution,
                     Publication = null
                 };
