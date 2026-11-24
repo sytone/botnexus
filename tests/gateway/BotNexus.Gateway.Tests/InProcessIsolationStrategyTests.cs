@@ -198,6 +198,9 @@ public sealed class InProcessIsolationStrategyTests
         dynamicProvider.Resolutions.ShouldBe(1);
         if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new" or "acceptance" or "compaction")
         {
+            if (scenario == "compaction")
+                GetAgent(handle).State.ErrorMessage.ShouldBeNull(
+                    $"Compaction successor preparation failed: {GetAgent(handle).State.ErrorMessage}");
             error.ShouldBeNull();
             concreteProvider.Calls.ShouldBe(1);
             var request = concreteProvider.LastContext.ShouldNotBeNull();
