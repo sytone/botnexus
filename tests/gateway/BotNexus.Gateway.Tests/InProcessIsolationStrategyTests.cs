@@ -63,7 +63,9 @@ public sealed class InProcessIsolationStrategyTests
         await using var handle = await strategy.CreateAsync(
             CreateDescriptor(), new AgentExecutionContext { SessionId = SessionId.From("dynamic-host-boundary") });
 
-        GetAgentOptions(handle).ProviderExecutionPreparer.ShouldNotBeNull();
+        var options = GetAgentOptions(handle);
+        options.ProviderExecutionPreparer.ShouldNotBeNull();
+        options.TrustedContextCompactionService.ShouldBeNull();
     }
 
     [Theory]
@@ -159,6 +161,11 @@ public sealed class InProcessIsolationStrategyTests
             profile.BuildReport(null).ShouldNotContain("synthetic-selection");
         }
         var originalOptions = GetAgentOptions(handle);
+        if (scenario is "compaction")
+        {
+            originalOptions.TrustedContextCompactionService.ShouldNotBeNull();
+            originalOptions.ContextCompactionService.ShouldBeNull();
+        }
         if (scenario == "unresolved-compaction")
         {
             var hook = originalOptions.ContextCompactionService.ShouldNotBeNull();
