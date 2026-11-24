@@ -572,6 +572,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // coordinator persists without eviction and this callback returns a replacement context for
         // the loop's next provider turn. Null preserves prior behaviour when services are unavailable.
         Func<CancellationToken, Task<AgentContext?>>? maybeCompactAsync = null;
+        BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.TrustedContextCompactionService? trustedCompactAsync = null;
         var compactor = _serviceProvider.GetService<ISessionCompactor>();
         var compactionCoordinator = _serviceProvider.GetService<ISessionCompactionCoordinator>();
         var compactionOptions = _serviceProvider.GetService<IOptionsMonitor<CompactionOptions>>();
@@ -725,6 +726,14 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
                 return new AgentContext(compactedSystemPrompt, compactedMessages, tools);
             };
+            if (isDynamic)
+            {
+                trustedCompactAsync = async (request, cancellationToken) =>
+                {
+                    var replacement = await maybeCompactAsync(cancellationToken).ConfigureAwait(false);
+                    return replacement is null ? null : request.Stage(replacement);
+                };
+            }
         }
 
         // #3015: resolve the non-secret auth-profile identity BEFORE building options so a
@@ -816,7 +825,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 descriptor.AgentId.Value, context.SessionId.Value, diagnostic),
             ToolTimeout: ResolveToolTimeout(descriptor),
             ClaimAudit: ResolveClaimAuditOptions(platformConfig?.Value.Gateway?.ClaimAudit),
-            ContextCompactionService: maybeCompactAsync,
+            ContextCompactionService: isDynamic ? null : maybeCompactAsync,
             RunCompletionPolicy: evaluateRunCompletion,
             // #3015: the exhaustion lane's memory. The registry is a gateway singleton so a
             // suspension recorded on one turn is still visible on the next -- pre-#3015 all retry
@@ -843,7 +852,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         {
             ProviderExecutionPreparer = _llmClient.ApiProviders.Get(model.Api)
                 is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
-                ? PrepareDynamicExecutionAsync : null
+                ? PrepareDynamicExecutionAsync : null,
+            TrustedContextCompactionService = trustedCompactAsync
         };
 
         void ValidateConcrete(LlmModel concrete, ProviderExecutionOptions? execution,
