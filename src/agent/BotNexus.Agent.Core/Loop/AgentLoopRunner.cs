@@ -341,10 +341,10 @@ public static class AgentLoopRunner
                 // follow-ups without a second cadence path. When compaction applies, replace the
                 // live in-memory snapshot so the provider sees the summary and retained tail rather
                 // than the stale pre-compaction tool chain (#4121).
-                if (config.ProviderExecutionPreparer is not null)
+                if (config.ProviderExecutionPreparer is not null || config.TrustedContextCompactionService is not null)
                 {
-                    // Admit queued messages once before host preparation. Host replacement then owns
-                    // the live timeline; do not append these messages again after preparation/compaction.
+                    // Admit queued messages once before preparation or trusted replacement. The
+                    // resulting live timeline owns them; do not append them again after compaction.
                     if (!hasMoreToolCalls && pendingMessages.Count == 0 && deferredMessages.Count > 0)
                     {
                         pendingMessages = deferredMessages;
@@ -1154,9 +1154,12 @@ public static class AgentLoopRunner
                 var staticState = config.ProviderExecutionRunState ?? throw new ProviderPreparationException();
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!staticState.Run.IsActive) throw new ProviderPreparationException();
-                config.PreparedContextApplied?.Invoke(context);
-                staticState.CommitTransition(transition.PriorHistoryCount, context.Messages.Take(transition.PriorHistoryCount).ToArray());
+                var replacement = context.Messages.Take(transition.PriorHistoryCount).ToArray();
+                staticState.CommitTransition(transition.PriorHistoryCount, replacement);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!staticState.Run.IsActive) throw new ProviderPreparationException();
                 config.TrustedHistoryApplied?.Invoke(transition.PriorHistoryCount);
+                config.PreparedContextApplied?.Invoke(context);
             }
             return (config, context, generation, null);
         }
@@ -1213,12 +1216,14 @@ public static class AgentLoopRunner
             prepared.Publication?.Accept(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!state.Run.IsActive) throw new ProviderPreparationException();
-            config.PreparedContextApplied?.Invoke(activeContext);
             if (transition is not null)
             {
                 state.CommitTransition(transition.PriorHistoryCount, activeContext.Messages.Take(transition.PriorHistoryCount).ToArray());
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!state.Run.IsActive) throw new ProviderPreparationException();
                 config.TrustedHistoryApplied?.Invoke(transition.PriorHistoryCount);
             }
+            config.PreparedContextApplied?.Invoke(activeContext);
             if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
             state.Previous = prepared with { Context = activeContext, Generation = bounded };
             return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);
