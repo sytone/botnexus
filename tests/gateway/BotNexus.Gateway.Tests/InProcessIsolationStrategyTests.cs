@@ -2,6 +2,8 @@ using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
+using BotNexus.Agent.Core.ExtensionPoints.ProviderExecution;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Core;
 using BotNexus.Gateway.Abstractions.Isolation;
 using BotNexus.Gateway.Abstractions.Agents;
@@ -170,6 +172,24 @@ public sealed class InProcessIsolationStrategyTests
         {
             originalOptions.TrustedContextCompactionService.ShouldNotBeNull();
             originalOptions.ContextCompactionService.ShouldBeNull();
+            var originalPreparer = originalOptions.ProviderExecutionPreparer.ShouldNotBeNull();
+            typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                .ShouldNotBeNull().SetValue(GetAgent(handle), originalOptions with
+                {
+                    ProviderExecutionPreparer = (_, _) =>
+                        Task.FromException<PreparedProviderExecution>(new ProviderPreparationException())
+                });
+            Exception? unresolvedError = null;
+            try { await GetAgent(handle).PromptAsync("current-route-input"); }
+            catch (Exception ex) { unresolvedError = ex; }
+            unresolvedError.ShouldNotBeNull();
+            concreteProvider.Calls.ShouldBe(0);
+            compactionCalls.ShouldBe(0);
+            concreteCompactionOptions.ShouldBeNull();
+            builder.Models.ShouldNotContain("gpt-5");
+            typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                .ShouldNotBeNull().SetValue(GetAgent(handle), originalOptions);
+            return;
         }
         if (scenario is "acceptance" or "rejected-preparation")
         {
