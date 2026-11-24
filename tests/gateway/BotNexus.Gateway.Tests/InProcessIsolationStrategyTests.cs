@@ -179,10 +179,8 @@ public sealed class InProcessIsolationStrategyTests
                     ProviderExecutionPreparer = (_, _) =>
                         Task.FromException<PreparedProviderExecution>(new ProviderPreparationException())
                 });
-            Exception? unresolvedError = null;
-            try { await GetAgent(handle).PromptAsync("current-route-input"); }
-            catch (Exception ex) { unresolvedError = ex; }
-            unresolvedError.ShouldNotBeNull();
+            await GetAgent(handle).PromptAsync("current-route-input");
+            GetAgent(handle).State.ErrorMessage.ShouldNotBeNull();
             concreteProvider.Calls.ShouldBe(0);
             compactionCalls.ShouldBe(0);
             concreteCompactionOptions.ShouldBeNull();
