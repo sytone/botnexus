@@ -897,9 +897,16 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
                 if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
                     throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var acceptedSnapshot = activeSnapshot?.Current
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var successorExecution = preparation.Execution
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
-                var successorContext = new Context(preparation.Context.SystemPrompt, [],
+                var successorPrompt = preparation.Context.SystemPrompt
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorSuffix = successorPrompt.StartsWith(acceptedSnapshot.BasePrompt, StringComparison.Ordinal)
+                    ? successorPrompt[acceptedSnapshot.BasePrompt.Length..]
+                    : throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorContext = new Context(successorPrompt, [],
                     preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
                 var successor = invocation.BindSuccessor(preparation.Run, successorContext, preparation.Generation, successorExecution,
                     (actualExecution, sendCt) =>
@@ -908,12 +915,15 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                         ValidateConcrete(previous.Model, actualExecution, preparation.Run);
                         return ValueTask.CompletedTask;
                     });
+                var successorSnapshot = acceptedSnapshot with { Prompt = successorPrompt };
+                var successorPublication = activeSnapshot?.Stage(preparation.Run, successorSnapshot, successorSuffix)
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 return previous with
                 {
                     Context = preparation.Context,
                     Execution = successorExecution,
                     Invocation = successor,
-                    Publication = null
+                    Publication = successorPublication
                 };
             }
             var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
