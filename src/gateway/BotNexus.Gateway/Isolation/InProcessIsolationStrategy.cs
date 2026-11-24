@@ -588,7 +588,6 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             var scopedContextWindow = contextBudget.EffectiveWorkingBudgetTokens;
             maybeCompactAsync = async cancellationToken =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 var acceptedSnapshot = activeSnapshot?.Current;
                 if (isDynamic && acceptedSnapshot is null)
                     throw new ProactiveCompactionException("Dynamic proactive compaction requires accepted concrete preparation.", retryable: false);
