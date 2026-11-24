@@ -14,9 +14,11 @@ public sealed class TrustedCompactionTests
     private static AgentMessage[] History() => [new UserMessage("old user"), new AssistantAgentMessage("old answer"), new UserMessage("retained"), new AssistantAgentMessage("retained answer")];
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TrustedReplacement_RetainsCurrentTailOnceAndReturnsExactRunMessages(bool realAgent)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TrustedReplacement_RetainsCurrentTailOnceAndReturnsExactRunMessages(bool realAgent, bool usePreparer)
     {
         var model = TestHelpers.CreateTestModel("trusted-compact-success");
         var calls = 0;
@@ -39,7 +41,9 @@ public sealed class TrustedCompactionTests
         };
         var events = new List<AgentEvent>();
         Task Emit(AgentEvent evt) { events.Add(evt); return Task.CompletedTask; }
-        ProviderExecutionPreparer prepare = (request, _) => Task.FromResult(new PreparedProviderExecution(model, request.Context, request.Generation, request.Execution));
+        ProviderExecutionPreparer? prepare = usePreparer
+            ? (request, _) => Task.FromResult(new PreparedProviderExecution(model, request.Context, request.Generation, request.Execution))
+            : null;
         IReadOnlyList<AgentMessage> result;
         if (realAgent)
         {
@@ -77,28 +81,53 @@ public sealed class TrustedCompactionTests
     [InlineData("rewrite")]
     [InlineData("drop")]
     [InlineData("publication")]
+    [InlineData("cancel-at-accept")]
+    [InlineData("invalidate-at-accept")]
     public async Task RejectedTrustedPreparation_DoesNotCommitStateOrInfer_AndNextRunRecovers(string failure)
     {
         var model = TestHelpers.CreateTestModel("trusted-compact-rejection");
         var sends = 0;
         using var provider = TestHelpers.RegisterProvider(new TestApiProvider(model.Api, simpleStreamFactory: (_, _, _) => { sends++; return TestStreamFactory.CreateTextResponse("done"); }));
         var reject = true;
+        ProviderInvocationRun? capturedRun = null;
+        using var cancellation = new CancellationTokenSource();
+        var publication = new ControlledPublication(
+            () =>
+            {
+                if (failure == "cancel-at-accept") cancellation.Cancel();
+                if (failure == "invalidate-at-accept") capturedRun?.Dispose();
+            });
         var agent = new BotNexus.Agent.Core.Agent(TestHelpers.CreateTestOptions(new AgentInitialState(SystemPrompt: "old prompt", Messages: History()), model) with
         {
             TrustedContextCompactionService = (request, _) => Task.FromResult<TrustedContextTransition?>(reject
                 ? request.Stage(new AgentContext("new summary", [new UserMessage("trusted prefix")], request.Context.Tools)) : null),
-            ProviderExecutionPreparer = (request, _) => Task.FromResult(new PreparedProviderExecution(model,
-                request.Context.SystemPrompt == "new summary" && failure != "publication"
+            ProviderExecutionPreparer = (request, _) =>
+            {
+                capturedRun = request.Run;
+                var context = request.Context.SystemPrompt == "new summary" && failure is not ("publication" or "cancel-at-accept" or "invalidate-at-accept")
                     ? request.Context with { Messages = failure == "drop" ? request.Context.Messages.Skip(1).ToArray() : [new UserMessage("forged"), .. request.Context.Messages.Skip(1)] }
-                    : request.Context, request.Generation, request.Execution)
-                { Publication = reject && request.Context.SystemPrompt == "new summary" && failure == "publication" ? new DeniedPublication() : null })
+                    : request.Context;
+                return Task.FromResult(new PreparedProviderExecution(model, context, request.Generation, request.Execution)
+                {
+                    Publication = reject && request.Context.SystemPrompt == "new summary" && failure is not ("rewrite" or "drop")
+                        ? failure == "publication" ? new DeniedPublication() : publication
+                        : null
+                });
+            }
         });
-        _ = await agent.PromptAsync("first");
+        var first = agent.PromptAsync("first", cancellation.Token);
+        if (failure == "cancel-at-accept")
+            await Should.ThrowAsync<OperationCanceledException>(() => first);
+        else if (failure == "invalidate-at-accept")
+            await Should.ThrowAsync<ProviderPreparationException>(() => first);
+        else
+            _ = await first;
         sends.ShouldBe(0);
         agent.State.SystemPrompt.ShouldBe("old prompt");
         agent.State.Messages.Take(4).ShouldBe(History());
         agent.State.Messages.OfType<UserMessage>().ShouldNotContain(user => user.Content == "trusted prefix" || user.Content == "forged");
         reject = false;
+        if (failure is "cancel-at-accept" or "invalidate-at-accept") return;
         _ = await agent.PromptAsync("second");
         sends.ShouldBe(1);
         agent.State.SystemPrompt.ShouldBe("old prompt");
@@ -163,5 +192,12 @@ public sealed class TrustedCompactionTests
     {
         public void Accept(CancellationToken cancellationToken) => throw new ProviderPreparationException();
         public void Reject() { }
+    }
+
+    private sealed class ControlledPublication(Action onAccept) : IPreparedExecutionPublication
+    {
+        public int RejectCount { get; private set; }
+        public void Accept(CancellationToken cancellationToken) => onAccept();
+        public void Reject() => RejectCount++;
     }
 }
