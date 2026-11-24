@@ -115,13 +115,11 @@ public sealed class TrustedCompactionTests
                 });
             }
         });
-        var first = agent.PromptAsync("first", cancellation.Token);
+        var first = await agent.PromptAsync("first", cancellation.Token);
         if (failure == "cancel-at-accept")
-            await Should.ThrowAsync<OperationCanceledException>(() => first);
+            first.ShouldHaveSingleItem().ShouldBeOfType<AssistantAgentMessage>().FinishReason.ShouldBe(BotNexus.Agent.Providers.Core.Models.StopReason.Aborted);
         else if (failure == "invalidate-at-accept")
-            await Should.ThrowAsync<ProviderPreparationException>(() => first);
-        else
-            _ = await first;
+            first.ShouldHaveSingleItem().ShouldBeOfType<AssistantAgentMessage>().FinishReason.ShouldBe(BotNexus.Agent.Providers.Core.Models.StopReason.Error);
         sends.ShouldBe(0);
         agent.State.SystemPrompt.ShouldBe("old prompt");
         agent.State.Messages.Take(4).ShouldBe(History());
