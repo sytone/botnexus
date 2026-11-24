@@ -709,6 +709,11 @@ public sealed class Agent
                     {
                         AgentRunId = agentRunId,
                         GuardEvidenceObserver = guards => observedGuards = guards,
+                        TrustedHistoryApplied = count =>
+                        {
+                            lock (_stateLock)
+                                _state.RunStartIndex = count;
+                        },
                         PreparedContextApplied = prepared =>
                         {
                             lock (_stateLock)
@@ -890,7 +895,7 @@ public sealed class Agent
             MaxToolResults: _options.MaxToolResults,
             ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
             ToolCapacityObserver: _options.ToolCapacityObserver)
-        { ProviderExecutionPreparer = _options.ProviderExecutionPreparer };
+        { ProviderExecutionPreparer = _options.ProviderExecutionPreparer, TrustedContextCompactionService = _options.TrustedContextCompactionService };
     }
 
     private Func<CancellationToken, Task<AgentContext?>>? BuildContextCompactionService()

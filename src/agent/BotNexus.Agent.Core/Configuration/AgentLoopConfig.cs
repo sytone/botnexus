@@ -238,4 +238,5 @@ public record AgentLoopConfig(
     /// <summary>Optional trusted staged compaction. Null retains the legacy callback and its history guard.
     /// When supplied, replaces the legacy compaction callback; failures/cancellation propagate without committing the transition.</summary>
     public TrustedContextCompactionService? TrustedContextCompactionService { get; init; }
+    internal Action<int>? TrustedHistoryApplied { get; init; }
 }

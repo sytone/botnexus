@@ -13,7 +13,7 @@ public sealed class TrustedContextCompactionRequest
     internal TrustedContextCompactionRequest(ProviderInvocationRun run, AgentContext context, int priorHistoryCount)
     {
         _run = run;
-        Context = context with { Messages = context.Messages.ToArray(), Tools = context.Tools.ToArray() };
+        Context = context with { Messages = Array.AsReadOnly(context.Messages.ToArray()), Tools = Array.AsReadOnly(context.Tools.ToArray()) };
         PriorHistoryCount = priorHistoryCount;
         _current = context.Messages.Skip(priorHistoryCount).ToArray();
     }
@@ -25,6 +25,6 @@ public sealed class TrustedContextCompactionRequest
     {
         ArgumentNullException.ThrowIfNull(replacementHistory);
         return new TrustedContextTransition(this, _run, replacementHistory with
-        { Messages = replacementHistory.Messages.Concat(_current).ToArray(), Tools = replacementHistory.Tools.ToArray() }, replacementHistory.Messages.Count);
+        { Messages = Array.AsReadOnly(replacementHistory.Messages.Concat(_current).ToArray()), Tools = Array.AsReadOnly(replacementHistory.Tools.ToArray()) }, replacementHistory.Messages.Count);
     }
 }
