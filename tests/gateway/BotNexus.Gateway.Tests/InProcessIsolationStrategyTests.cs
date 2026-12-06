@@ -750,11 +750,16 @@ public sealed class InProcessIsolationStrategyTests
         Directory.CreateDirectory(directory);
         try
         {
+            var conversations = new InMemoryConversationStore();
             var store = new SqliteSessionStore(
                 $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
-                NullLogger<SqliteSessionStore>.Instance, new InMemoryConversationStore());
+                NullLogger<SqliteSessionStore>.Instance, conversations);
             var session = await store.GetOrCreateAsync(SessionId.From("retained-result"), AgentId.From("agent-a"));
             session.ConversationId = ConversationId.From("existing-conversation");
+            await conversations.CreateAsync(new Conversation
+            {
+                ConversationId = session.ConversationId, AgentId = session.AgentId, ActiveSessionId = session.SessionId
+            });
             var runId = BotNexus.Domain.Primitives.AgentRunId.From("original-run");
             var history = new List<SessionEntry>
             {
