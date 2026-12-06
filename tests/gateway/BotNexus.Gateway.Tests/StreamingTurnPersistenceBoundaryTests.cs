@@ -49,7 +49,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
         PersistedResults(whileLatched).Select(entry => entry.ToolCallId)
             .ShouldBe(["subagent-call"]);
         whileLatched.GetHistorySnapshot()
-            .Where(entry => entry.Kind == MessageKind.ToolStart && entry.Content == string.Empty)
+            .Where(entry => entry.Kind == MessageKind.ToolStart)
             .Select(entry => entry.ToolCallId)
             .Order()
             .ShouldBe(["ordinary-1", "ordinary-2", "subagent-call"]);
