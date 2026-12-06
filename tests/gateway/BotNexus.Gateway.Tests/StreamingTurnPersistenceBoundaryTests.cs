@@ -248,6 +248,12 @@ public sealed class StreamingTurnPersistenceBoundaryTests
             var agentId = AgentId.From("agent-5197");
             var sessionId = SessionId.From("session-5197");
             var conversationId = ConversationId.From("conversation-5197");
+            await conversationStore.CreateAsync(new Conversation
+            {
+                ConversationId = conversationId,
+                AgentId = agentId,
+                ActiveSessionId = sessionId
+            });
             var session = await innerStore.GetOrCreateAsync(sessionId, agentId);
             session.ConversationId = conversationId;
             session.AddEntry(new SessionEntry { Role = MessageRole.User, Content = OriginalUserMessage });
