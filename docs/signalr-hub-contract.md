@@ -122,6 +122,12 @@ Events the server pushes to subscribed clients. Defined by the typed
 | `Error(evt)` | An error occurred (also used to surface a steer that could not be applied). |
 | `UserInputRequired(evt)` | The agent called `ask_user`; the client must collect input and reply with `RespondToAskUser`. |
 
+Gateway processing failures after session resolution, including cold-handle restoration
+failures before `RunStarted`, use the conversation-scoped `Error` event. They are not
+`ContentDelta` text. The payload identifies the agent, conversation and session, so clients
+can show the error and clear that conversation's streaming state even if no agent run began.
+No synthetic `RunStarted` or `RunEnded` is needed for a failed startup.
+
 ### Sub-agents
 
 | Event | Meaning |
