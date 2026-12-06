@@ -34,6 +34,7 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Diagnostics;
 using BotNexus.Gateway.Security;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Gateway.Streaming;
 using BotNexus.Gateway.Telemetry;
 using BotNexus.Gateway.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -561,6 +562,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         var compactionOptions = _serviceProvider.GetService<IOptionsMonitor<CompactionOptions>>();
         var compactionCeilingResolver = _serviceProvider.GetService<ISessionCompactionCeilingResolver>();
         var compactionWindowResolver = _serviceProvider.GetService<ISessionContextWindowResolver>();
+        var turnPersistenceBoundary = new StreamingTurnPersistenceBoundary();
         if (compactor is not null && compactionCoordinator is not null && compactionOptions is not null && sessionStore is not null)
         {
             var compactSessionId = context.SessionId;
@@ -569,6 +571,22 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // handle's known capacity (or its scoped budget only when inheritance is selected).
             maybeCompactAsync = async cancellationToken =>
             {
+                try
+                {
+                    await turnPersistenceBoundary.WaitForLatestAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new ProactiveCompactionException(
+                        "Required proactive compaction could not confirm that the preceding turn was durably saved.",
+                        retryable: true,
+                        ex);
+                }
+
                 GatewaySession? liveSession = null;
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
@@ -859,6 +877,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             descriptor.AgentId,
             context.SessionId,
             _logger,
+            turnPersistenceBoundary,
             tools,
             extensionResourcesToDispose,
             _serviceProvider.GetService<IActivityTracker>(),
@@ -1335,6 +1354,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// </summary>
     private readonly ToolAuditWriteAhead? _toolWriteAhead;
     private readonly IDisposable? _disposableRunAudit;
+    private readonly IDisposable _disposableTurnPersistenceReset;
+    internal StreamingTurnPersistenceBoundary TurnPersistenceBoundary { get; }
 
     /// <summary>
     /// The THIRD deliberate-cancellation source (#3384): signalled when the gateway itself destroys
@@ -1376,6 +1397,35 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         int? contextWindowTokens = null,
         ContextBudgetDiagnostics? contextBudget = null,
         IAgentRunEvidenceStore? agentRunEvidenceStore = null)
+        : this(
+            agent,
+            agentId,
+            sessionId,
+            logger,
+            new StreamingTurnPersistenceBoundary(),
+            tools,
+            resourcesToDispose,
+            activityTracker,
+            toolWriteAhead,
+            contextWindowTokens,
+            contextBudget,
+            agentRunEvidenceStore)
+    {
+    }
+
+    internal InProcessAgentHandle(
+        BotNexus.Agent.Core.Agent agent,
+        AgentId agentId,
+        SessionId sessionId,
+        ILogger logger,
+        StreamingTurnPersistenceBoundary turnPersistenceBoundary,
+        IReadOnlyList<IAgentTool>? tools = null,
+        IReadOnlyList<object>? resourcesToDispose = null,
+        IActivityTracker? activityTracker = null,
+        ToolAuditWriteAhead? toolWriteAhead = null,
+        int? contextWindowTokens = null,
+        ContextBudgetDiagnostics? contextBudget = null,
+        IAgentRunEvidenceStore? agentRunEvidenceStore = null)
     {
         _agent = agent;
         AgentId = agentId;
@@ -1385,6 +1435,15 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         _contextBudget = contextBudget;
         _contextWindowTokens = contextBudget is null ? contextWindowTokens : contextBudget.EffectiveWorkingBudgetTokens;
         _toolWriteAhead = toolWriteAhead;
+        TurnPersistenceBoundary = turnPersistenceBoundary;
+        _disposableTurnPersistenceReset = agent.Subscribe((evt, _) =>
+        {
+            if (evt is AgentStartEvent)
+            {
+                TurnPersistenceBoundary.BeginRun();
+            }
+            return Task.CompletedTask;
+        });
         if (toolWriteAhead is not null || agentRunEvidenceStore is not null)
         {
             DateTimeOffset startedAt = default;
@@ -1437,6 +1496,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             .Where(static tool => tool is IAsyncDisposable || tool is IDisposable)
             .Cast<object>()
             .Concat(_disposableRunAudit is null ? [] : new object[] { _disposableRunAudit })
+            .Concat([_disposableTurnPersistenceReset])
             .Concat((resourcesToDispose ?? [])
                 .Where(static resource => resource is IAsyncDisposable || resource is IDisposable))
             .Distinct(ReferenceEqualityComparer.Instance)
@@ -2368,6 +2428,11 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             // sibling catches in this method already use - caller cancelled the stream, or the
             // linked prompt token tripped. Passing it as a delegate keeps the guard evaluated at
             // throw time (token state), never at subscribe time.
+            if (agentEvent is TurnEndEvent)
+            {
+                TurnPersistenceBoundary.RegisterTurn();
+            }
+
             errorAlreadyEmitted = await WriteAgentEventAsync(
                 agentEvent,
                 messageId,
@@ -2429,6 +2494,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         finally
         {
             promptCancellation.Cancel();
+            TurnPersistenceBoundary.CancelOutstanding(cancellationToken);
 
             if (cancellationToken.IsCancellationRequested)
             {

@@ -17,6 +17,7 @@ using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Diagnostics;
 using BotNexus.Gateway.Dispatching;
 using BotNexus.Gateway.Evaluations;
+using BotNexus.Gateway.Isolation;
 using AgentId = BotNexus.Domain.Primitives.AgentId;
 using ChannelKey = BotNexus.Domain.Primitives.ChannelKey;
 using ConversationId = BotNexus.Domain.Primitives.ConversationId;
@@ -768,7 +769,10 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                                         await channel.SendStreamDeltaAsync(streamTarget, enriched.ContentDelta, ct);
                                 }
                             },
-                        MaxPersistedToolResultBytes: maxPersistedToolResultBytes),
+                        MaxPersistedToolResultBytes: maxPersistedToolResultBytes)
+                        {
+                            TurnPersistenceBoundary = (handle as InProcessAgentHandle)?.TurnPersistenceBoundary
+                        },
                         _sessionLifecycleEvents,
                         finalSaveFence: runFence,
                         cancellationToken: cancellationToken);
