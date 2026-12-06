@@ -45,6 +45,10 @@ public sealed partial class GatewayHostTests
             var conversationId = ConversationId.From("existing-conversation");
             var session = await sessions.GetOrCreateAsync(sessionId, agentId);
             session.ConversationId = conversationId;
+            await conversations.CreateAsync(new Conversation
+            {
+                ConversationId = conversationId, AgentId = agentId, ActiveSessionId = sessionId
+            });
             session.ReplaceHistory([
                 new SessionEntry { Role = MessageRole.System, Content = "Earlier work.", IsCompactionSummary = true },
                 new SessionEntry { Role = MessageRole.User, Content = "Write report." },
