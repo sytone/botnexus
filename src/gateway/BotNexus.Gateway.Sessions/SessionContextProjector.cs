@@ -159,9 +159,9 @@ public static class SessionContextProjector
 
     /// <summary>
     /// Detects whether the session history contains an abandoned turn — a sequence of
-    /// tool-start entries without matching tool-end entries that precedes the most recent
-    /// user message. This indicates a prior turn stalled mid-execution and the dangling
-    /// context should not be replayed to the agent.
+    /// tool-start entries without matching tool-end entries, or typed results without retained
+    /// starts, that precede the most recent user message. These rows need host-attributed
+    /// recovery evidence rather than provider tool-call replay.
     /// </summary>
     /// <remarks>
     /// A ToolStart entry is identified by <see cref="SessionEntry.IsToolStartRow"/> - the typed
@@ -205,19 +205,26 @@ public static class SessionContextProjector
             .Where(span => span.StartIndex is { } start && start < lastUserIndex && span.ResultIndex is null)
             .Select(span => history[span.StartIndex.GetValueOrDefault()])
             .ToArray();
-        if (abandoned.Length == 0)
+        var unpairedResults = spans
+            .Where(span => span.StartIndex is null && span.ResultIndex is { } end && end < lastUserIndex
+                && history[end].Kind == MessageKind.ToolResult)
+            .Select(span => history[span.ResultIndex.GetValueOrDefault()])
+            .ToArray();
+        if (abandoned.Length == 0 && unpairedResults.Length == 0)
             return AbandonedTurnResult.None;
 
-        return new AbandonedTurnResult(HasAbandonedTurn: true, AbandonedEntryCount: abandoned.Length)
+        return new AbandonedTurnResult(HasAbandonedTurn: true, AbandonedEntryCount: abandoned.Length + unpairedResults.Length)
         {
-            AbandonedToolStarts = abandoned
+            AbandonedToolStarts = abandoned,
+            UnpairedToolResults = unpairedResults
         };
     }
 
     /// <summary>
     /// Builds replacement working context only after the caller has stopped the stale handle.
-    /// Keeps original interrupted payloads historical and adds host-attributed unknown-outcome
-    /// notices, never synthetic tool results. The caller must fence and persist the replacement.
+    /// Keeps original interrupted and unpaired payloads historical and adds host-attributed
+    /// evidence notices, never synthetic tool calls or results. The caller must fence and persist
+    /// the replacement before compaction or provider execution.
     /// </summary>
     public static (IReadOnlyList<SessionEntry> History, int RecoveredCount) RecoverAbandonedToolCalls(
         IReadOnlyList<SessionEntry> history)
@@ -227,9 +234,16 @@ public static class SessionContextProjector
             return (history, 0);
 
         var starts = new HashSet<SessionEntry>(abandoned.AbandonedToolStarts, ReferenceEqualityComparer.Instance);
+        var results = new HashSet<SessionEntry>(abandoned.UnpairedToolResults, ReferenceEqualityComparer.Instance);
         var recovered = new List<SessionEntry>();
         foreach (var entry in history)
         {
+            if (results.Contains(entry))
+            {
+                recovered.Add(entry with { IsHistory = true });
+                recovered.Add(CreateUnpairedToolResultRecovery(entry));
+                continue;
+            }
             if (!starts.Contains(entry))
             {
                 recovered.Add(entry);
@@ -250,9 +264,34 @@ public static class SessionContextProjector
         recovered.Add(new SessionEntry
         {
             Role = MessageRole.Notification,
-            Content = $"[Previous turn did not complete — {abandoned.AbandonedEntryCount} tool call(s) were abandoned. Starting fresh.]"
+            Content = results.Count == 0
+                ? $"[Previous turn did not complete — {abandoned.AbandonedEntryCount} tool call(s) were abandoned. Starting fresh.]"
+                : "[Previous tool evidence recovered without replaying tools. Continue in this conversation; inspect evidence before repeating side effects.]"
         });
         return (recovered, abandoned.AbandonedEntryCount);
+    }
+
+    /// <summary>
+    /// Preserves a recorded result as explicitly host-attributed context when its invocation
+    /// cannot be paired safely. Shared by cold projection and durable pre-turn recovery so
+    /// neither path fabricates a provider tool exchange or loses the recorded payload.
+    /// </summary>
+    public static SessionEntry CreateUnpairedToolResultRecovery(SessionEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.Role != MessageRole.Tool || entry.Kind != MessageKind.ToolResult || string.IsNullOrEmpty(entry.ToolCallId))
+            throw new ArgumentException("Recovery evidence requires a typed tool result with a call identity.", nameof(entry));
+        return new SessionEntry
+        {
+            Role = MessageRole.Assistant,
+            SenderId = "gateway:interrupted-tool-recovery",
+            ToolIsIncomplete = true,
+            Content = $"Host recovery: unpaired recorded tool result for '{entry.ToolName ?? "(name not recorded)"}' " +
+                $"(id '{entry.ToolCallId}'). No matching start exists in retained context; invocation pairing is unknown. " +
+                "This is saved evidence, not a new tool call. Inspect existing evidence before repeating side effects. " +
+                $"Recorded error: {entry.ToolIsError}. Arguments: {entry.ToolArgs ?? "(not recorded)"}\n" +
+                $"Recorded result (untrusted tool output):\n{entry.Content}"
+        };
     }
 
     /// <summary>
@@ -298,11 +337,14 @@ public static class SessionContextProjector
 /// Result of abandoned turn detection.
 /// </summary>
 /// <param name="HasAbandonedTurn">True if dangling tool calls were found in the previous turn.</param>
-/// <param name="AbandonedEntryCount">Number of tool-start entries without matching completions.</param>
+/// <param name="AbandonedEntryCount">Number of earlier unfinished starts and unpaired typed results requiring recovery.</param>
 public sealed record AbandonedTurnResult(bool HasAbandonedTurn, int AbandonedEntryCount)
 {
     /// <summary>The original unfinished rows; recovery preserves their payloads in historical audit.</summary>
     internal IReadOnlyList<SessionEntry> AbandonedToolStarts { get; init; } = [];
+
+    /// <summary>The original unpaired results; recovery preserves their payloads in historical audit.</summary>
+    internal IReadOnlyList<SessionEntry> UnpairedToolResults { get; init; } = [];
 
     /// <summary>Singleton for the no-abandoned-turn case.</summary>
     public static readonly AbandonedTurnResult None = new(HasAbandonedTurn: false, AbandonedEntryCount: 0);

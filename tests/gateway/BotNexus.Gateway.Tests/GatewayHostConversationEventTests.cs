@@ -20,6 +20,63 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class GatewayHostConversationEventTests
 {
+    [Theory]
+    [InlineData("web")]
+    [InlineData("internal")]
+    public async Task ProcessAsync_StartupFailure_PublishesTerminalFactForOriginAndObservers(string channelType)
+    {
+        var agentId = AgentId.From("agent-a");
+        var sessionId = SessionId.From("existing-session");
+        var conversationId = ConversationId.From("existing-conversation");
+        var binding = new ChannelBinding
+        {
+            BindingId = BindingId.From("observer"), ChannelType = ChannelKey.From("signalr"),
+            ChannelAddress = ChannelAddress.From("browser"), Mode = BindingMode.NotifyOnly
+        };
+        var conversations = new InMemoryConversationStore();
+        await conversations.CreateAsync(new Conversation
+        {
+            AgentId = agentId, ConversationId = conversationId, ActiveSessionId = sessionId,
+            ChannelBindings = [binding]
+        });
+        var sessions = new InMemorySessionStore();
+        var session = await sessions.GetOrCreateAsync(sessionId, agentId);
+        session.ConversationId = conversationId;
+        var supervisor = new Mock<IAgentSupervisor>();
+        supervisor.Setup(value => value.GetOrCreateAsync(agentId, sessionId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Cannot restore retained evidence."));
+        var router = new Mock<IMessageRouter>();
+        router.Setup(value => value.ResolveAsync(It.IsAny<InboundMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([agentId.Value]);
+        var manager = new Mock<IChannelManager>();
+        manager.SetupGet(value => value.Adapters).Returns([]);
+        var capture = new CapturingConversationEventSink();
+        await using var publisher = new ConversationEventPublisher([capture]);
+        await using var host = new GatewayHost(
+            supervisor.Object, router.Object, sessions, new NoOpActivityBroadcaster(), manager.Object,
+            Mock.Of<ISessionCompactor>(), new TestOptionsMonitor<CompactionOptions>(new CompactionOptions()),
+            NullLogger<GatewayHost>.Instance, conversationStore: conversations, conversationEventPublisher: publisher);
+        var userId = UserId.From("sender-1");
+
+        await host.ProcessAsync(new InboundMessage
+        {
+            ChannelType = ChannelKey.From(channelType), ChannelAddress = ChannelAddress.From("origin"),
+            SenderId = userId.Value, Sender = CitizenId.Of(userId), Content = "Continue.",
+            ChannelRequestId = "request-1",
+            RoutingHints = new InboundMessageRoutingHints(agentId, sessionId, conversationId)
+        }, CancellationToken.None);
+        await publisher.WaitForDrainAsync();
+
+        var error = capture.Received.ShouldHaveSingleItem().ShouldBeOfType<ConversationAgentEvent>();
+        error.ConversationId.ShouldBe(conversationId);
+        error.SessionId.ShouldBe(sessionId);
+        error.StreamEvent.Type.ShouldBe(AgentStreamEventType.Error);
+        error.StreamEvent.ErrorMessage.ShouldNotBeNull().ShouldContain("Cannot restore retained evidence.");
+        error.Origin.ShouldBe(new ConversationEventOrigin(null, userId, "request-1"));
+        error.Bindings.ShouldHaveSingleItem().BindingId.ShouldBe(binding.BindingId);
+        (await conversations.GetAsync(conversationId)).ShouldNotBeNull().ActiveSessionId.ShouldBe(sessionId);
+    }
+
     [Fact]
     public async Task DispatchAsync_StreamingCallback_PublishesOrderedConversationFactsWithStableConversationAndReplacementSession()
     {

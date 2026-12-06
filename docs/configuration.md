@@ -1501,15 +1501,24 @@ These are estimated history savings, not a measured reduction in provider billin
 
 Compaction keeps original transcript entries in storage and marks folded entries as historical.
 Retained typed tool-start/result pairs are restored as complete exchanges after compaction,
-both within a running handle and when it is recreated. Overlapping duplicate, orphaned or malformed typed
-tool evidence blocks a provider refresh rather than fabricating a result. On cold recovery,
+both within a running handle and when it is recreated. Within a running handle, overlapping
+duplicate, orphaned or malformed typed tool evidence blocks a provider refresh rather than
+fabricating a result. On cold recovery,
 an interrupted tool call becomes an explicit unknown-outcome notice with its real arguments:
 there is no fabricated tool result and side effects must be checked before retrying.
+An unpaired recorded result becomes host-attributed evidence containing its stored arguments,
+result and error flag. It is not replayed as a provider tool result, and recovery does not invent
+a matching call or repeat the tool. Original payloads remain in the stored transcript, so the same
+conversation can continue without a reset. This also covers results whose starts were folded
+into historical context. Ambiguous overlapping starts and malformed typed identities still
+block recovery; do not reset history or blindly repeat side effects to bypass those errors.
 Unfinished evidence still blocks an in-flight provider refresh. Legacy tool rows
 without typed pairing metadata retain the existing cold-resume filtering behavior.
 Before preparing a new user turn, the host stops a stale handle and rechecks for genuine
-completions. Remaining interrupted starts become historical audit rows with host-attributed,
-unknown-outcome notices in working context. They no longer pin every future compaction tail.
+completions. Remaining interrupted starts and earlier unpaired results become historical audit
+rows with host-attributed evidence notices in working context. This replacement is fenced and
+saved before compaction or execution, so later compaction does not restore the same orphan again.
+Interrupted starts no longer pin every future compaction tail.
 Calls pending in the current turn remain protected. Call identities reused in later completed
 exchanges are paired chronologically within their execution, never with an earlier result.
 Ambiguous overlapping starts are rejected before recovery changes their visibility, rather
