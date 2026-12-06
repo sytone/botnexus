@@ -30,6 +30,80 @@ namespace BotNexus.Gateway.Tests;
 public sealed partial class GatewayHostTests
 {
     [Fact]
+    public async Task ProcessAsync_UnpairedRetainedResult_ContinuesSameConversationWithDurableRecovery()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5200-host", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var conversations = new InMemoryConversationStore();
+            var sessions = new SqliteSessionStore(
+                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
+                NullLogger<SqliteSessionStore>.Instance, conversations);
+            var sessionId = SessionId.From("existing-session");
+            var agentId = AgentId.From("agent-a");
+            var conversationId = ConversationId.From("existing-conversation");
+            var session = await sessions.GetOrCreateAsync(sessionId, agentId);
+            session.ConversationId = conversationId;
+            session.ReplaceHistory([
+                new SessionEntry { Role = MessageRole.System, Content = "Earlier work.", IsCompactionSummary = true },
+                new SessionEntry { Role = MessageRole.User, Content = "Write report." },
+                new SessionEntry
+                {
+                    Role = MessageRole.Tool, Kind = MessageKind.ToolStart, ToolName = "write",
+                    ToolCallId = "saved-write", ToolArgs = "{\"path\":\"report.txt\"}", Content = "", IsHistory = true
+                },
+                new SessionEntry
+                {
+                    Role = MessageRole.Tool, Kind = MessageKind.ToolResult, ToolName = "write",
+                    ToolCallId = "saved-write", ToolArgs = "{\"path\":\"report.txt\"}", Content = "Saved report."
+                }
+            ]);
+            await sessions.SaveAsync(session);
+            var router = new Mock<IMessageRouter>();
+            router.Setup(value => value.ResolveAsync(It.IsAny<InboundMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([agentId.Value]);
+            var handle = CreatePromptHandle(agentId.Value, sessionId.Value, "Continuing safely.");
+            var supervisor = new Mock<IAgentSupervisor>();
+            supervisor.Setup(value => value.GetOrCreateAsync(agentId, sessionId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(handle.Object);
+            var compactor = new Mock<ISessionCompactor>();
+            compactor.Setup(value => value.ShouldCompact(It.IsAny<Session>(), It.IsAny<CompactionOptions>()))
+                .Callback<Session, CompactionOptions>((current, _) =>
+                {
+                    SessionContextProjector.GetToolCallSpans(current.History)
+                        .ShouldAllBe(span => !span.Ambiguous && span.StartIndex != null && span.ResultIndex != null);
+                    current.History.ShouldContain(entry =>
+                        entry.Role == MessageRole.Assistant && entry.Content.Contains("Saved report.", StringComparison.Ordinal));
+                }).Returns(false);
+            var activity = new RecordingActivityBroadcaster();
+            var channel = CreateChannelAdapter("web", supportsStreaming: false);
+            await using var host = CreateHost(supervisor.Object, router.Object, sessions, activity,
+                CreateChannelManager(channel.Object), compactor: compactor.Object);
+
+            await host.ProcessAsync(CreateMessage("Continue.", sessionId: sessionId.Value), CancellationToken.None);
+            await host.ProcessAsync(CreateMessage("Continue again.", sessionId: sessionId.Value), CancellationToken.None);
+
+            var saved = (await sessions.GetAsync(sessionId)).ShouldNotBeNull();
+            saved.ConversationId.ShouldBe(conversationId);
+            var result = saved.History.Single(entry => entry.Kind == MessageKind.ToolResult);
+            result.IsHistory.ShouldBeTrue();
+            result.Content.ShouldBe("Saved report.");
+            result.ToolArgs.ShouldBe("{\"path\":\"report.txt\"}");
+            saved.History.Count(entry => entry.Role == MessageRole.Assistant &&
+                entry.Content.Contains("unpaired", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
+            saved.History.Count(entry => entry.Content == "Continuing safely.").ShouldBe(2);
+            supervisor.Verify(value => value.StopAsync(agentId, sessionId, It.IsAny<CancellationToken>()), Times.Once);
+            handle.Verify(value => value.PromptAsync(It.IsAny<AgentUserMessage>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+            activity.Activities.ShouldNotContain(value => value.Type == GatewayActivityType.Error);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task DispatchAsync_RoutesMessageToResolvedAgent()
     {
         var router = new Mock<IMessageRouter>();

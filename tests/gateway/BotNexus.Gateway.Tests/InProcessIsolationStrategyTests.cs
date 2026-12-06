@@ -869,6 +869,40 @@ public sealed class InProcessIsolationStrategyTests
     }
 
     [Fact]
+    public async Task CreateAsync_CompactedAmbiguousStarts_StillRejectsRatherThanGuessingPairing()
+    {
+        var history = new[]
+        {
+            new SessionEntry { Role = MessageRole.System, Content = "Summary", IsCompactionSummary = true },
+            new SessionEntry
+            {
+                Role = MessageRole.Tool, Kind = MessageKind.ToolStart, ToolName = "write",
+                ToolCallId = "overlap", ToolArgs = "{\"path\":\"first.txt\"}", Content = ""
+            },
+            new SessionEntry
+            {
+                Role = MessageRole.Tool, Kind = MessageKind.ToolStart, ToolName = "write",
+                ToolCallId = "overlap", ToolArgs = "{\"path\":\"second.txt\"}", Content = ""
+            },
+            new SessionEntry
+            {
+                Role = MessageRole.Tool, Kind = MessageKind.ToolResult, ToolName = "write",
+                ToolCallId = "overlap", Content = "Cannot determine which write produced this."
+            }
+        };
+        var strategy = CreateStrategyWithRegisteredModel();
+
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await strategy.CreateAsync(CreateDescriptor(), new AgentExecutionContext
+            {
+                SessionId = SessionId.From("ambiguous-cold-resume"), History = history
+            }));
+
+        history.ShouldAllBe(entry => !entry.IsHistory);
+        history.Last().Content.ShouldBe("Cannot determine which write produced this.");
+    }
+
+    [Fact]
     public Task CreateAsync_CeilingSessionReadFailure_BlocksFirstCheck()
         => VerifyCeilingSessionReadFailure("io", retry: false);
 
