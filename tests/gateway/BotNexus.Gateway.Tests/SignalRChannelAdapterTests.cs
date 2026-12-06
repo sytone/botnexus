@@ -62,6 +62,7 @@ public sealed class SignalRChannelAdapterTests
         error.ConversationId.ShouldBe(session.ConversationId);
         error.ErrorMessage.ShouldNotBeNull().ShouldContain("Retained tool evidence");
         clients.Verify(value => value.Group("conversation:existing-conversation"), Times.Once);
+        client.Verify(value => value.Error(It.IsAny<AgentStreamEvent>()), Times.Once);
         client.VerifyNoOtherCalls();
         session.History.ShouldContain(entry => entry.Role == MessageRole.User && entry.Content == "Continue.");
     }
