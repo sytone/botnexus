@@ -78,7 +78,8 @@ public sealed class StreamingTurnPersistenceBoundaryTests
         var persisted = (await fixture.InnerStore.GetAsync(fixture.SessionId)).ShouldNotBeNull();
         var payloadRows = PersistedResults(persisted).ToArray();
         payloadRows.GroupBy(entry => entry.ToolCallId).ShouldAllBe(group => group.Count() == 1);
-        payloadRows.ToDictionary(entry => entry.ToolCallId!, entry => entry.Content)
+        payloadRows.OrderBy(entry => entry.ToolCallId, StringComparer.Ordinal)
+            .ToDictionary(entry => entry.ToolCallId!, entry => entry.Content)
             .ShouldBe(new Dictionary<string, string>
             {
                 ["ordinary-1"] = Fixture.OrdinaryPayload,
