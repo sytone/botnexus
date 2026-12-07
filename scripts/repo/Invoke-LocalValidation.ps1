@@ -30,6 +30,10 @@ Docker or Podman.
 Explicit dedicated connection/context.
 .PARAMETER ContainerImage
 Container-owned toolchain image.
+.PARAMETER Target
+Explicit isolated execution technology; never the host.
+.PARAMETER SandboxToolchainPath
+Prepared offline Windows Sandbox tools and package feed.
 .EXAMPLE
 ./Invoke-LocalValidation.ps1 -Mode strict -ContainerConnection test-machine -ContainerImage test-toolchain
 .OUTPUTS
@@ -48,7 +52,9 @@ param(
     [string]$LockPath = (Join-Path ([IO.Path]::GetTempPath()) 'botnexus-local-validation-global.lock'),
     [ValidateSet('docker', 'podman')][string]$ContainerEngine = 'podman',
     [string]$ContainerConnection = $env:BOTNEXUS_TEST_CONTAINER_CONNECTION,
-    [string]$ContainerImage = $env:BOTNEXUS_TEST_CONTAINER_IMAGE
+    [string]$ContainerImage = $env:BOTNEXUS_TEST_CONTAINER_IMAGE,
+    [ValidateSet('local-container', 'sandbox')][string]$Target = 'local-container',
+    [string]$SandboxToolchainPath
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -73,9 +79,9 @@ try {
         [Math]::Max(30, [Math]::Max(0, $BuildTimeoutSeconds) + [Math]::Max(0, $TestTimeoutSeconds))
     } else { 3600 }
     $scope = if ($Mode -eq 'full') { 'full' } else { 'core' }
-    & (Join-Path $PSScriptRoot 'test.ps1') -Scope $scope -Target local-container -WorktreePath $WorktreePath `
+    & (Join-Path $PSScriptRoot 'test.ps1') -Scope $scope -Target $Target -WorktreePath $WorktreePath `
         -BaseRef $BaseRef -ContainerEngine $ContainerEngine -ContainerConnection $ContainerConnection `
-        -ContainerImage $ContainerImage -TimeoutSeconds $budget
+        -ContainerImage $ContainerImage -SandboxToolchainPath $SandboxToolchainPath -TimeoutSeconds $budget
     exit $LASTEXITCODE
 }
 finally {

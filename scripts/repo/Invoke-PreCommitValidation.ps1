@@ -31,6 +31,10 @@ Injected legacy selector values for isolated tests.
 Remote validation delegate, invoked only when no qualifying cache exists.
 .PARAMETER LocalValidationScript
 Local validation delegate selected by local or advisory mode.
+.PARAMETER Target
+Isolated technology for an explicitly selected local validation mode.
+.PARAMETER SandboxToolchainPath
+Prepared offline Windows Sandbox tools and package feed.
 .EXAMPLE
 ./Invoke-PreCommitValidation.ps1 -WorktreePath $candidate -ValidationMode remote
 .OUTPUTS
@@ -58,7 +62,9 @@ param(
     [System.Collections.IDictionary]$ValidationModeEnvironment,
     [System.Collections.IDictionary]$LegacyFallbackEnvironment,
     [string]$AzureValidationScript = (Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'),
-    [string]$LocalValidationScript = (Join-Path $PSScriptRoot 'Invoke-LocalValidation.ps1')
+    [string]$LocalValidationScript = (Join-Path $PSScriptRoot 'Invoke-LocalValidation.ps1'),
+    [ValidateSet('local-container', 'sandbox')][string]$Target = 'local-container',
+    [string]$SandboxToolchainPath
 )
 
 Set-StrictMode -Version Latest
@@ -95,17 +101,20 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
 # running the normal gate below. This applies to the advisory hook too - it is the
 # common case where strict validation has just been run by hand.
 if ($selectedMode -eq 'local' -or $Hook) {
+    $isolatedOptions = @{}
+    if ($PSBoundParameters.ContainsKey('Target')) { $isolatedOptions.Target = $Target }
+    if ($PSBoundParameters.ContainsKey('SandboxToolchainPath')) { $isolatedOptions.SandboxToolchainPath = $SandboxToolchainPath }
     # Historical host-suite receipts cannot qualify the new isolated execution target.
     if ($Hook) {
         # Impacted-only, bounded, and non-blocking on contention. A pre-commit gate that
         # fails when someone else is validating simply trains everyone to use --no-verify.
         Write-Information -MessageData 'Legacy advisory hook requested; subset execution requires explicit isolated selection.' -InformationAction Continue
-        & $LocalValidationScript -WorktreePath $repoRoot -BaseRef $BaseRef -Mode hook -SkipOnLockContention
+        & $LocalValidationScript -WorktreePath $repoRoot -BaseRef $BaseRef -Mode hook -SkipOnLockContention @isolatedOptions
         exit $LASTEXITCODE
     }
 
-    Write-Information -MessageData 'Selected isolated local-container validation; historical host receipts are not reused.' -InformationAction Continue
-    & $LocalValidationScript -WorktreePath $repoRoot -BaseRef $BaseRef -Mode strict
+    Write-Information -MessageData "Selected isolated $Target validation; historical host receipts are not reused." -InformationAction Continue
+    & $LocalValidationScript -WorktreePath $repoRoot -BaseRef $BaseRef -Mode strict @isolatedOptions
     exit $LASTEXITCODE
 }
 

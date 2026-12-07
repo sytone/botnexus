@@ -4,9 +4,16 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1')
     . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')
     . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
+    $tokens = $null; $parseErrors = $null
+    $runnerPath = Join-Path ($PSScriptRoot | Split-Path -Parent | Split-Path -Parent) 'infra/buildtest/runner/RunnerTimeout.ps1'
+    $runnerAst = [Management.Automation.Language.Parser]::ParseFile($runnerPath, [ref]$tokens, [ref]$parseErrors)
+    $script:boundedFixtureProcess = $runnerAst.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-BoundedProcess'
+    }, $true).Body.GetScriptBlock()
     function Invoke-BoundedProcess {
-        param([string]$FilePath, [string[]]$ArgumentList, [string]$LogPath, [int]$TimeoutSeconds)
-        throw "Fixture must mock process execution: $FilePath ($($ArgumentList -join ' ')), $LogPath, $TimeoutSeconds."
+        param([string]$FilePath, [string[]]$ArgumentList, [string]$LogPath, [int]$TimeoutSeconds, [string]$WorkingDirectory)
+        throw "Fixture must mock process execution: $FilePath ($($ArgumentList -join ' ')), $LogPath, $TimeoutSeconds, $WorkingDirectory."
     }
     function Invoke-TestEngine {
         param([string[]]$Arguments, [int]$Budget)
@@ -50,6 +57,55 @@ Describe 'Target adapter boundaries' {
         Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
         $adapterResult.status | Should -Be 'timed-out'
         $adapterResult.exitCode | Should -Be 124
+    }
+
+    It 'starts a bounded child in the explicit candidate directory' {
+        $log = Join-Path $TestDrive 'working-directory.log'
+        $run = & $boundedFixtureProcess -FilePath pwsh -ArgumentList @('-NoProfile', '-Command', '[Environment]::CurrentDirectory') `
+            -LogPath $log -TimeoutSeconds 30 -WorkingDirectory $TestDrive
+        $run.ExitCode | Should -Be 0
+        (Get-Content -LiteralPath $log -Raw).Trim() | Should -Be ([IO.Path]::GetFullPath($TestDrive))
+    }
+
+    It 'uses independent focused discovery instead of the post-run XML total' {
+        $adapterRequest.buildOnly = $false
+        $adapterRequest.scope = 'focused'
+        $adapterRequest.project = 'scripts/repo/UnifiedTesting.Tests.ps1'
+        $adapterResult = Get-EmptyUnifiedTestResult $adapterRequest
+        Mock Assert-LocalTestSafety {}
+        Mock Invoke-BoundedProcess {
+            Set-Content -LiteralPath (Join-Path $adapterOutput 'focused.xml') -Value '<test-results total="1"><test-case result="Success"/></test-results>'
+            [pscustomobject]@{ version = 1; runId = $adapterRequest.runId; candidateFingerprint = $adapterRequest.candidate.fingerprint; expectedCases = 2 } |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $adapterOutput 'focused-discovery.json')
+            [pscustomobject]@{ ExitCode = 0; TimedOut = $false }
+        }
+        {
+            Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
+            Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult
+        } | Should -Throw '*case*'
+    }
+
+    It 'forwards an explicit Sandbox selection through the compatibility gate' {
+        $capture = Join-Path $TestDrive 'gate-selection.json'
+        $delegate = Join-Path $TestDrive 'local-delegate.ps1'
+        Set-Content -LiteralPath $delegate -Value (@'
+param([string]$WorktreePath, [string]$BaseRef, [string]$Mode, [string]$Target, [string]$SandboxToolchainPath)
+@{ target = $Target; toolchain = $SandboxToolchainPath; mode = $Mode } |
+    ConvertTo-Json | Set-Content -LiteralPath '__CAPTURE__'
+exit 0
+'@.Replace('__CAPTURE__', $capture.Replace("'", "''")))
+        $root = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
+        $toolchain = Join-Path $TestDrive 'offline-tools'
+        $run = & $boundedFixtureProcess -FilePath pwsh -ArgumentList @(
+            '-NoProfile', '-File', (Join-Path $PSScriptRoot 'Invoke-PreCommitValidation.ps1'),
+            '-WorktreePath', $root, '-ValidationMode', 'local', '-Target', 'sandbox',
+            '-SandboxToolchainPath', $toolchain, '-LocalValidationScript', $delegate
+        ) -LogPath (Join-Path $TestDrive 'gate.log') -TimeoutSeconds 30
+        $run.ExitCode | Should -Be 0
+        $selection = Get-Content -LiteralPath $capture -Raw | ConvertFrom-Json
+        $selection.target | Should -Be 'sandbox'
+        $selection.toolchain | Should -Be $toolchain
+        $selection.mode | Should -Be 'strict'
     }
 
     It 'blocks Windows Sandbox without claiming container equivalence' {

@@ -45,7 +45,7 @@ function Invoke-WorkerCommand {
     if ($remaining -le 0) { $result.status = 'timed-out'; $result.exitCode = 124; throw 'Worker deadline expired.' }
     $log = Join-Path $OutputPath "$Name.log"
     $result.evidence += $log
-    $run = Invoke-BoundedProcess -FilePath $Executable -ArgumentList $Arguments -LogPath $log -TimeoutSeconds $remaining
+    $run = Invoke-BoundedProcess -FilePath $Executable -ArgumentList $Arguments -LogPath $log -TimeoutSeconds $remaining -WorkingDirectory $root
     if ($run.TimedOut) {
         $result.status = 'timed-out'; $result.exitCode = 124; $result.completion.timedOut = $true
         throw "Worker phase timed out: $Name."

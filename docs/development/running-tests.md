@@ -137,6 +137,12 @@ isolated target. The sequence remains **stage -> commit -> validate -> push**.
 Do not push or claim readiness until the applicable gate passes. No automatic push,
 merge, deployment or qualification is implied by running tests.
 
+For an explicitly selected local workstation route, the gate accepts
+`-ValidationMode local -Target sandbox -SandboxToolchainPath <prepared-directory>`.
+Its default local target remains `local-container`, with an explicit dedicated
+engine connection and image supplied through the existing environment settings.
+Neither route reuses historical host-suite receipts.
+
 Browser-emulated E2E remains quarantined under #3601/#4178. CORE exclusions are
 not passing browser evidence. Preserve all required CI checks and coverage/result
 thresholds. Documentation-only changes require `npm run docs:build`, not CORE;

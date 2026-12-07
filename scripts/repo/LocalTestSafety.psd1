@@ -4,15 +4,15 @@
     Files = @(
         @{
             Path = 'scripts/repo/TestingPolicy.ps1'
-            Sha256 = 'B7478AD9306071D19AAB1B1B34A9D4F4742ED22C9CB027799CD33BD74E6276A3'
+            Sha256 = '1186EF47A4BA71C71880BAD7E09FD5A6E95A23AFB4954ACEE177237B20E97CA8'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'EE98FEA29FFBFD1FEF569F4DC94B1A93D5DDFB3CAC1060027ED614E50326582C'
+            Sha256 = '460C903D58BF7AF040E98AD32A09BA1FFEE23BF48967103C19C9C71178B71F43'
         }
         @{
             Path = 'scripts/repo/test-adapters/Local.ps1'
-            Sha256 = '78429B8EE5942C3723DD9C3A73247BCBA61DCB0FAFEDDCE5CC9D566154A9AE9B'
+            Sha256 = 'A87723F5C05A1B21F3FAD59799E8C784D0F5CAD9C2D0307871F8CC59C9077AB3'
         }
         @{
             Path = 'scripts/repo/test-adapters/LocalContainer.ps1'
@@ -29,6 +29,18 @@
         @{
             Path = 'scripts/repo/SourceSnapshot.psm1'
             Sha256 = 'D90133A027CDF786BC5081D6A718F8B00C842172CF7AA2A59FF303F630DC2E5C'
+        }
+        @{
+            Path = 'infra/buildtest/runner/RunnerTimeout.ps1'
+            Sha256 = '9632458CB91BA670B8F038EA7EA5A20D8741CFC6E46C11D5128979892A3DFB93'
+        }
+        @{
+            Path = 'scripts/repo/Invoke-PreCommitValidation.ps1'
+            Sha256 = '62E66B8A06984D0AD4EF095DB3B5348CAA7306F980C5CC517430772802FE4338'
+        }
+        @{
+            Path = 'scripts/repo/Get-ValidationMode.ps1'
+            Sha256 = '751C6A26E066B7FD38C2847889492D774CE7B961E55D1E24076BA036F3E5BB96'
         }
     )
 }
