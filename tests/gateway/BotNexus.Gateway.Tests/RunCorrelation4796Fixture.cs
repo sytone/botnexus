@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Reflection;
 using System.Text.Json;
 using BotNexus.Agent.Core.Configuration;
@@ -125,14 +126,14 @@ internal static class RunCorrelation4796Fixture
         return (agent, constructor.Invoke(arguments).ShouldBeOfType<InProcessAgentHandle>());
     }
 
-    internal sealed class ScriptedProvider(Func<int, Context, LlmStream> script) : IApiProvider
+    internal sealed class ScriptedProvider(Func<int, ProviderContext, LlmStream> script) : IApiProvider
     {
         private int _calls;
         public int Calls => Volatile.Read(ref _calls);
         public string Api => "run-correlation-4796";
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context);
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
             => script(Interlocked.Increment(ref _calls), context);
     }
 

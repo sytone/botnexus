@@ -146,7 +146,7 @@ BotNexus is a **domain-driven, multi-agent execution platform** for building AI 
 - DefaultAgentSupervisor (instance lifecycle)
 - DefaultMessageRouter (agent resolution)
 - InProcessIsolationStrategy (agent execution)
-- SystemPromptBuilder (prompt construction)
+- SystemContextBuilder (prompt construction)
 - Tool implementations (session, agent_converse, subagent_*, etc.)
 - Session stores (InMemory, File, SQLite)
 
@@ -176,9 +176,9 @@ BotNexus is a **domain-driven, multi-agent execution platform** for building AI 
 ### Prompt Layer
 
 **BotNexus.Prompts:**
-- PromptPipeline (section composition)
-- IPromptSection, IPromptContributor
-- PromptContext (runtime parameters)
+- ContextPipeline (section composition)
+- IContextSection, IContextContributor
+- ContextResolutionContext (runtime parameters)
 
 ### Presentation Layer
 
@@ -267,7 +267,7 @@ SendMessage(agentId, channelType) → ResolveOrCreateSession()
 ### 6. Prompt Pipeline
 
 ```
-IPromptSection[] → PromptPipeline.Build(PromptContext)
+IContextSection[] → ContextPipeline.Build(ContextResolutionContext)
   → Order sections → Compose → System Prompt
   → IContextBuilder → AgentCore.Agent
 ```
@@ -280,7 +280,7 @@ IPromptSection[] → PromptPipeline.Build(PromptContext)
 5. Guidelines (500)
 6. Examples (600)
 
-**Detailed Documentation:** [prompt-pipeline.md](./prompt-pipeline.md)
+**Detailed Documentation:** [context-pipeline.md](./context-pipeline.md)
 
 ### 7. WebUI Connection
 
@@ -451,14 +451,14 @@ public interface IHookHandler
 
 ### 5. Prompt Sections
 
-Implement `IPromptSection` to customize system prompts:
+Implement `IContextSection` to customize system prompts:
 
 ```csharp
-public interface IPromptSection
+public interface IContextSection
 {
     int Order { get; }
-    bool ShouldInclude(PromptContext context);
-    IReadOnlyList<string> Build(PromptContext context);
+    bool ShouldInclude(ContextResolutionContext context);
+    IReadOnlyList<string> Build(ContextResolutionContext context);
 }
 ```
 
@@ -571,6 +571,6 @@ Gateway Cluster → Load Balancer → Agent Cluster → Distributed Store
 - [Message Flow and Session Lifecycle](./message-flow.md)
 - [Agent Execution Architecture](./agent-execution.md)
 - [Internal Triggers and Federation](./triggers-and-federation.md)
-- [Prompt Pipeline](./prompt-pipeline.md)
+- [Prompt Pipeline](./context-pipeline.md)
 - [Session Stores and Persistence](./session-stores.md)
 - [WebUI Connection and Multi-Session](./webui-connection.md)

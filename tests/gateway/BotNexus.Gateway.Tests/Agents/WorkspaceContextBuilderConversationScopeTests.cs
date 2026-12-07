@@ -368,8 +368,8 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     {
         IReadOnlySet<string> tools = new HashSet<string>(StringComparer.Ordinal) { "memory_save", "memory_search" };
 
-        var privateLines = SystemPromptBuilder.BuildMemorySection(false, "full", tools, ConversationScope.Private);
-        var sharedLines = SystemPromptBuilder.BuildMemorySection(false, "full", tools, ConversationScope.Shared);
+        var privateLines = MemoryGuidanceSection.Render(false, "full", tools, ConversationScope.Private);
+        var sharedLines = MemoryGuidanceSection.Render(false, "full", tools, ConversationScope.Shared);
 
         // Positive control first: with the same tools and mode the private call DOES emit guidance,
         // so the empty shared result is caused by the scope and not by an unrelated early return.
@@ -406,8 +406,8 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     {
         IReadOnlySet<string> tools = new HashSet<string>(StringComparer.Ordinal) { "memory_save" };
 
-        var legacy = SystemPromptBuilder.BuildMemorySection(false, "full", tools);
-        var explicitPrivate = SystemPromptBuilder.BuildMemorySection(false, "full", tools, ConversationScope.Private);
+        var legacy = MemoryGuidanceSection.Render(false, "full", tools);
+        var explicitPrivate = MemoryGuidanceSection.Render(false, "full", tools, ConversationScope.Private);
 
         explicitPrivate.ShouldBe(legacy);
     }

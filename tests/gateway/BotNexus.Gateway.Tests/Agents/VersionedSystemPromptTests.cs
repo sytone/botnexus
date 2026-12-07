@@ -1,5 +1,5 @@
 using BotNexus.Gateway.Agents;
-using PromptPlacement = BotNexus.Gateway.Prompts.PromptPlacement;
+using ContextPlacement = BotNexus.Gateway.Context.ContextPlacement;
 
 namespace BotNexus.Gateway.Tests.Agents;
 
@@ -8,7 +8,7 @@ public sealed class VersionedSystemPromptTests
     [Fact]
     public void Compose_ExposesSourceMetadataWithoutAddingItToThePrompt()
     {
-        var composition = SystemPromptBuilder.Compose(CreateParams());
+        var composition = SystemContextBuilder.Compose(CreateParams());
 
         composition.Sections.Select(section => section.Definition.Id).Distinct().Count()
             .ShouldBe(composition.Sections.Count);
@@ -29,35 +29,35 @@ public sealed class VersionedSystemPromptTests
         {
             ContextFiles =
             [
-                new ContextFile("archive/custom.md", "CUSTOM_MEMORY") { Placement = BotNexus.Gateway.Prompts.PromptPlacement.Memory }
+                new ContextFile("archive/custom.md", "CUSTOM_MEMORY") { Placement = BotNexus.Gateway.Context.ContextPlacement.Memory }
             ]
         };
-        var composition = SystemPromptBuilder.Compose(parameters);
+        var composition = SystemContextBuilder.Compose(parameters);
         composition.StablePrefix.ShouldNotContain("CUSTOM_MEMORY");
         composition.DynamicContext.ShouldContain("CUSTOM_MEMORY");
-        SystemPromptBuilder.Build(parameters with { Scope = BotNexus.Gateway.Abstractions.Agents.ConversationScope.Shared })
+        SystemContextBuilder.Build(parameters with { Scope = BotNexus.Gateway.Abstractions.Agents.ConversationScope.Shared })
             .ShouldNotContain("CUSTOM_MEMORY");
     }
 
     [Theory]
-    [InlineData(PromptPlacement.Core)]
-    [InlineData(PromptPlacement.Capability)]
-    [InlineData(PromptPlacement.Runtime)]
-    [InlineData(PromptPlacement.Skills)]
-    public void Compose_UnsupportedFilePlacementFailsInsteadOfSilentlyMovingContent(PromptPlacement placement)
+    [InlineData(ContextPlacement.Core)]
+    [InlineData(ContextPlacement.Capability)]
+    [InlineData(ContextPlacement.Runtime)]
+    [InlineData(ContextPlacement.Skills)]
+    public void Compose_UnsupportedFilePlacementFailsInsteadOfSilentlyMovingContent(ContextPlacement placement)
     {
         var parameters = CreateParams() with
         {
             ContextFiles = [new ContextFile("custom.md", "CUSTOM_CONTEXT") { Placement = placement }]
         };
-        Should.Throw<InvalidOperationException>(() => SystemPromptBuilder.Compose(parameters))
+        Should.Throw<InvalidOperationException>(() => SystemContextBuilder.Compose(parameters))
             .Message.ShouldContain("placement");
     }
 
     [Fact]
     public void Build_OrdersCoreWorldPersonaCapabilitiesThenRuntimeMemoryAndConversation()
     {
-        var prompt = SystemPromptBuilder.Build(CreateParams());
+        var prompt = SystemContextBuilder.Build(CreateParams());
         var anchors = new[]
         {
             "<core>", "WORLD_SENTINEL", "SOUL_SENTINEL", "AGENT_SENTINEL", "<tooling>",
@@ -89,20 +89,20 @@ public sealed class VersionedSystemPromptTests
                         ? file with { Content = "CHANGED_MEMORY" } : file).ToList()
         };
 
-        Prefix(SystemPromptBuilder.Build(original)).ShouldBe(Prefix(SystemPromptBuilder.Build(changed)));
-        Prefix(SystemPromptBuilder.Build(original with { ExtraSystemPrompt = "NEW_PERSONA" }))
-            .ShouldNotBe(Prefix(SystemPromptBuilder.Build(original)));
+        Prefix(SystemContextBuilder.Build(original)).ShouldBe(Prefix(SystemContextBuilder.Build(changed)));
+        Prefix(SystemContextBuilder.Build(original with { ExtraSystemContext = "NEW_PERSONA" }))
+            .ShouldNotBe(Prefix(SystemContextBuilder.Build(original)));
     }
 
     private static string Prefix(string text) =>
         text.Split("<!-- BOTNEXUS_CACHE_BOUNDARY -->", StringSplitOptions.None)[0];
 
-    private static SystemPromptParams CreateParams() => new()
+    private static SystemContextParams CreateParams() => new()
     {
         WorkspaceDir = Path.GetTempPath(),
         ToolNames = ["read", "conversation"],
-        ExtraSystemPrompt = "AGENT_SENTINEL",
-        Runtime = new RuntimeInfo { Model = "test", Host = "host-a", SessionId = "session-a" },
+        ExtraSystemContext = "AGENT_SENTINEL",
+        Runtime = new ContextRuntimeInfo { Model = "test", Host = "host-a", SessionId = "session-a" },
         ContextFiles =
         [
             new ContextFile("WORLD.md", "WORLD_SENTINEL"),

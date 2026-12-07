@@ -128,7 +128,7 @@ switch (172-175), and a property default (205).
 These were wire values. At that baseline, the server declared them in
 `src/gateway/BotNexus.Gateway/Tools/TodoTool.cs` as a JSON schema enum at lines 58 and 73, normalised
 them at line 374 and mapped them to prompt glyphs at line 389;
-`src/gateway/BotNexus.Gateway.Prompts/TodoPromptFormatter.cs` carried a third copy of the glyph
+`src/gateway/BotNexus.Gateway.Context/TodoContextFormatter.cs` carried a third copy of the glyph
 mapping.
 
 The original scan of all 1,441 `src` files found **zero** occurrences of `TodoStatus` or

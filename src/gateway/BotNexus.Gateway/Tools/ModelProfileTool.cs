@@ -4,7 +4,7 @@ using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Tools;
 
@@ -24,7 +24,7 @@ namespace BotNexus.Gateway.Tools;
 /// </para>
 /// <para>
 /// <b>Everything reported is read from the shipping machinery, never re-derived.</b> The resolved
-/// rungs come from <see cref="PromptVariantRegistry.ResolveDeclarations"/> — the same frozen corpus the
+/// rungs come from <see cref="ContextVariantRegistry.ResolveDeclarations"/> — the same frozen corpus the
 /// prompt path resolves against — the version comes from <see cref="ModelFamilyVersion"/> (#2374),
 /// the family from <see cref="ModelFamilyDetector"/>, the on-disk variants from
 /// <see cref="ContextFileVariants"/> (#2435), and the capabilities from the provider's own
@@ -46,7 +46,7 @@ public sealed class ModelProfileTool : IAgentTool
     private readonly string? _providerId;
     private readonly ProviderCapabilities _capabilities;
     private readonly string? _workspaceDir;
-    private readonly PromptVariantRegistry _registry;
+    private readonly ContextVariantRegistry _registry;
     private readonly Func<string, IReadOnlyList<string>> _listDirectory;
 
     /// <summary>
@@ -56,7 +56,7 @@ public sealed class ModelProfileTool : IAgentTool
     /// <param name="providerId">The active provider instance key, e.g. <c>github-copilot</c>.</param>
     /// <param name="capabilities">The capabilities declared by the serving provider (#2432).</param>
     /// <param name="workspaceDir">The agent workspace directory scanned for variant files.</param>
-    /// <param name="registry">The frozen variant registry; defaults to <see cref="PromptVariantRegistry.Shared"/>.</param>
+    /// <param name="registry">The frozen variant registry; defaults to <see cref="ContextVariantRegistry.Shared"/>.</param>
     /// <param name="listDirectory">
     /// Bare-file-name enumerator for a directory. Injected so the variant scan is testable without a
     /// real filesystem; defaults to a non-throwing directory listing.
@@ -66,14 +66,14 @@ public sealed class ModelProfileTool : IAgentTool
         string? providerId,
         ProviderCapabilities? capabilities = null,
         string? workspaceDir = null,
-        PromptVariantRegistry? registry = null,
+        ContextVariantRegistry? registry = null,
         Func<string, IReadOnlyList<string>>? listDirectory = null)
     {
         _modelId = modelId;
         _providerId = providerId;
         _capabilities = capabilities ?? ProviderCapabilities.Default;
         _workspaceDir = workspaceDir;
-        _registry = registry ?? PromptVariantRegistry.Shared;
+        _registry = registry ?? ContextVariantRegistry.Shared;
         _listDirectory = listDirectory ?? SafeListDirectory;
     }
 
@@ -189,7 +189,7 @@ public sealed class ModelProfileTool : IAgentTool
         }
     }
 
-    private static string DescribeRung(PromptVariantDeclaration declaration) =>
+    private static string DescribeRung(ContextVariantDeclaration declaration) =>
         declaration.IsDefault
             ? "default"
             : declaration.Version is null

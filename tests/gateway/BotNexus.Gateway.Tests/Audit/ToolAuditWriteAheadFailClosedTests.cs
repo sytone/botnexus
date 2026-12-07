@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.ExtensionPoints.ToolExecution;
 using BotNexus.Agent.Core.Tools;
@@ -43,7 +44,7 @@ public sealed class ToolAuditWriteAheadFailClosedTests
         var hook = BuildHook(writeAhead);
 
         await Should.ThrowAsync<InvalidOperationException>(
-            () => hook(Context(tool, "call-1", "exec"), CancellationToken.None));
+            () => hook(ProviderContext(tool, "call-1", "exec"), CancellationToken.None));
 
         tool.Executions.ShouldBe(0);
     }
@@ -63,7 +64,7 @@ public sealed class ToolAuditWriteAheadFailClosedTests
         var tool = new SpyTool("exec");
         var hook = BuildHook(writeAhead);
 
-        var verdict = await hook(Context(tool, "call-1", "exec"), CancellationToken.None);
+        var verdict = await hook(ProviderContext(tool, "call-1", "exec"), CancellationToken.None);
         if (verdict is null || verdict.IsUnambiguousAllow)
             await tool.ExecuteAsync("call-1", new Dictionary<string, object?>());
 
@@ -125,7 +126,7 @@ public sealed class ToolAuditWriteAheadFailClosedTests
             return null;
         };
 
-    private static ToolExecutionContext Context(IAgentTool tool, string callId, string toolName)
+    private static ToolExecutionContext ProviderContext(IAgentTool tool, string callId, string toolName)
     {
         var args = new Dictionary<string, object?> { ["command"] = "rm -rf /" };
         return new ToolExecutionContext(

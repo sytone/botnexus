@@ -430,7 +430,7 @@ public sealed record SessionEntry
     /// unclean restart and is being auto-replayed (#3046). Like <see cref="IsCompactionSummary"/>, this
     /// marks a <see cref="MessageRole.System"/> entry that MUST survive into the LLM view on cold resume
     /// even though raw system entries are otherwise dropped there (the agent's system prompt is rebuilt
-    /// separately by <c>SystemPromptBuilder</c>).
+    /// separately by <c>SystemContextBuilder</c>).
     /// </summary>
     /// <remarks>
     /// This exists as its own flag rather than reusing an existing role because the two honest choices

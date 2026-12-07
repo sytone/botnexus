@@ -25,7 +25,7 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
 {
     /// <summary>The one file permitted to reflect over prompt-variant declarations.</summary>
     private const string SanctionedRegistry =
-        "src/gateway/BotNexus.Gateway.Prompts/Variants/PromptVariantRegistry.cs";
+        "src/gateway/BotNexus.Gateway.Context/Variants/ContextVariantRegistry.cs";
 
     /// <summary>Reflection APIs that must not appear anywhere else in the prompts assembly.</summary>
     private static readonly Regex ReflectionUse = new(
@@ -64,7 +64,7 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
             "#2433 requires prompt-variant discovery to happen ONCE at startup, inside " +
             $"{SanctionedRegistry}, and never on the prompt-build path -- prompt assembly runs on " +
             "every turn of every agent, so a type scan there is a per-turn cost paid forever. " +
-            "Declare the variant with [PromptVariant] and let the frozen registry resolve it. " +
+            "Declare the variant with [ContextVariant] and let the frozen registry resolve it. " +
             "Offenders: " + string.Join("; ", offenders));
     }
 
@@ -81,7 +81,7 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
             .ToList();
 
         offenders.ShouldBeEmpty(
-            "Per-family prompt content is DECLARED with [PromptVariant(sectionId, Family = ...)] " +
+            "Per-family prompt content is DECLARED with [ContextVariant(sectionId, Family = ...)] " +
             "and resolved through the frozen ladder (#2433). A switch over ModelFamilyDetector " +
             "constants is the shape that was removed: it emitted nothing at all for any family it " +
             "had never heard of. Offenders: " + string.Join("; ", offenders));
@@ -115,7 +115,7 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
             $"{SanctionedRegistry} must exist; if the registry moved, update this fence deliberately.");
 
         // The detectors must fire on the shapes they claim to detect.
-        ReflectionUse.IsMatch("member.GetCustomAttributes<PromptVariantAttribute>()").ShouldBeTrue();
+        ReflectionUse.IsMatch("member.GetCustomAttributes<ContextVariantAttribute>()").ShouldBeTrue();
         FamilySwitch.IsMatch("ModelFamilyDetector.Claude => ClaudeGuidance,").ShouldBeTrue();
         FamilySwitch.IsMatch("var family = ModelFamilyDetector.Claude;").ShouldBeFalse();
     }
@@ -125,7 +125,7 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
     private List<string> EnumeratePromptSources() =>
         Directory
             .EnumerateFiles(
-                Path.Combine(Repository.Root, "src", "gateway", "BotNexus.Gateway.Prompts"),
+                Path.Combine(Repository.Root, "src", "gateway", "BotNexus.Gateway.Context"),
                 "*.cs",
                 SearchOption.AllDirectories)
             .Where(static path =>

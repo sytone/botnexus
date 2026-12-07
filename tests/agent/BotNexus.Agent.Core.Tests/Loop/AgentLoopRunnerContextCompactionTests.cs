@@ -73,7 +73,7 @@ public class AgentLoopRunnerContextCompactionTests
         const string apiId = "prompt-refresh-boundaries";
         var calls = 0;
         var prompts = new List<string?>();
-        var boundaries = new List<PromptRefreshBoundary>();
+        var boundaries = new List<ContextRefreshBoundary>();
         using var provider = RegisterProvider(apiId, (_, providerContext, _) =>
         {
             prompts.Add(providerContext.SystemPrompt);
@@ -87,7 +87,7 @@ public class AgentLoopRunnerContextCompactionTests
             PromptContextProvider = (boundary, _) =>
             {
                 boundaries.Add(boundary);
-                return Task.FromResult(new AgentPromptContext($"revision-{boundaries.Count}", [tool]));
+                return Task.FromResult(new AgentSystemContext($"revision-{boundaries.Count}", [tool]));
             }
         };
         var events = new List<AgentEvent>();
@@ -96,7 +96,7 @@ public class AgentLoopRunnerContextCompactionTests
             new AgentContext("old prompt", [], [tool]), config,
             evt => { events.Add(evt); return Task.CompletedTask; }, CancellationToken.None);
 
-        boundaries.ShouldBe([PromptRefreshBoundary.Interaction, PromptRefreshBoundary.ToolBatch]);
+        boundaries.ShouldBe([ContextRefreshBoundary.Interaction, ContextRefreshBoundary.ToolBatch]);
         prompts.ShouldBe(["revision-1", "revision-2"]);
         events.OfType<MessageEndEvent>().Count(evt => evt.Message is ToolResultAgentMessage).ShouldBe(1);
     }

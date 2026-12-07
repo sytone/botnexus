@@ -5,6 +5,6 @@
     <ProjectReference Include="..\..\src\agent\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
     <ProjectReference Include="..\..\src\agent\BotNexus.Agent.Providers.OpenAICompat\BotNexus.Agent.Providers.OpenAICompat.csproj" />
     <ProjectReference Include="..\..\src\agent\BotNexus.Agent.Providers.OpenAI\BotNexus.Agent.Providers.OpenAI.csproj" />
-    <ProjectReference Include="..\..\src\gateway\BotNexus.Gateway.Prompts\BotNexus.Gateway.Prompts.csproj" />
+    <ProjectReference Include="..\..\src\gateway\BotNexus.Gateway.Context\BotNexus.Gateway.Context.csproj" />
   </ItemGroup>
 </Project>

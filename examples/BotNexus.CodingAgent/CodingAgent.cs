@@ -52,7 +52,7 @@ public static class CodingAgent
         var configDirectoryName = Path.GetFileName(config.ConfigDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         var contextFiles = await ContextFileDiscovery.DiscoverAsync(fs, root, CancellationToken.None, configDirectoryName).ConfigureAwait(false);
 
-        var promptBuilder = new SystemPromptBuilder();
+        var promptBuilder = new SystemContextBuilder();
         var systemPrompt = promptBuilder.Build(new SystemPromptContext(
             WorkingDirectory: root,
             GitBranch: gitBranch,
@@ -400,4 +400,3 @@ public static class CodingAgent
         };
     }
 }
-

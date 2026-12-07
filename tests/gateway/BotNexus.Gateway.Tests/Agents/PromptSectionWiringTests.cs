@@ -1,5 +1,5 @@
 using BotNexus.Gateway.Agents;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Tests.Agents;
 
@@ -7,12 +7,12 @@ public sealed class PromptSectionWiringTests
 {
     private static string BuildFullPrompt(string? model = null, IReadOnlyList<string>? tools = null)
     {
-        return SystemPromptBuilder.Build(new SystemPromptParams
+        return SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "test-workspace"),
             ToolNames = tools ?? ["read", "write", "shell", "skills", "skill_manage"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "test-agent",
                 Channel = "signalr",
@@ -277,14 +277,14 @@ public sealed class PromptSectionWiringTests
     [Fact]
     public void RuntimeLine_WithMobileClientKind_EmitsClientField()
     {
-        // Proves the gateway-side RuntimeInfo.ClientKind threads through SystemPromptBuilder ->
-        // PromptRuntimeInfo -> the runtime line in a full prompt (#1209 AC#4).
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        // Proves the gateway-side ContextRuntimeInfo.ClientKind threads through SystemContextBuilder ->
+        // ContextRuntimeInfo -> the runtime line in a full prompt (#1209 AC#4).
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "test-workspace"),
             ToolNames = ["read", "write"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "test-agent",
                 Channel = "signalr",
@@ -299,12 +299,12 @@ public sealed class PromptSectionWiringTests
     public void RuntimeLine_WithoutClientKind_OmitsClientField()
     {
         // Back-compat (AC#5): a session with no client kind renders the existing runtime line.
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "test-workspace"),
             ToolNames = ["read", "write"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "test-agent",
                 Channel = "signalr"
@@ -319,12 +319,12 @@ public sealed class PromptSectionWiringTests
     {
         // Back-compat (AC#5): the default desktop kind is suppressed so desktop prompts are
         // unchanged from before this feature.
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "test-workspace"),
             ToolNames = ["read", "write"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "test-agent",
                 Channel = "signalr",

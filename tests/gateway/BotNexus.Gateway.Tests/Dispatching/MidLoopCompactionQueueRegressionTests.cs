@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -275,19 +276,19 @@ public sealed class MidLoopCompactionQueueRegressionTests
             ContextWindow: 32_000,
             MaxTokens: 1_024);
 
-        private readonly List<Context> _contexts = [];
+        private readonly List<ProviderContext> _contexts = [];
 
         public string Api => Model.Api;
 
-        public IReadOnlyList<Context> Contexts
+        public IReadOnlyList<ProviderContext> Contexts
         {
             get { lock (_contexts) { return _contexts.ToArray(); } }
         }
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             lock (_contexts) { _contexts.Add(context); }
             var stream = new LlmStream();

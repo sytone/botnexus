@@ -141,4 +141,4 @@ public record AgentOptions(
     int MaxToolResults = 128,
     ProviderRequestContextProvider? ProviderRequestContextProvider = null,
     ToolCapacityObserver? ToolCapacityObserver = null,
-    Func<PromptRefreshBoundary, CancellationToken, Task<AgentPromptContext>>? PromptContextProvider = null);
+    Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? PromptContextProvider = null);

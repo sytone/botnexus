@@ -36,8 +36,8 @@ namespace BotNexus.Gateway.Tests;
 /// 2. <strong>XPIA defence.</strong> Caller-controlled fields (<c>SourceWorldId</c>,
 ///    <c>SourceAgentId</c>) must NOT be promoted into <see cref="Conversation.Purpose"/>
 ///    or <see cref="Conversation.Title"/>, both of which are injected into the target
-///    agent's system prompt via <c>SystemPromptBuilder.BuildConversationContextSection</c>
-///    (<c>SystemPromptBuilder.cs:601</c>). The receiver must stash source identifiers on
+///    agent's system prompt via <c>SystemContextBuilder.BuildConversationContextSection</c>
+///    (<c>SystemContextBuilder.cs:601</c>). The receiver must stash source identifiers on
 ///    <see cref="Conversation.Metadata"/> only.
 /// 3. <strong>Session-reuse safety.</strong> Callers can supply a <c>RemoteSessionId</c>
 ///    to continue a multi-turn cross-world exchange in the same session — but the receiver
@@ -136,8 +136,8 @@ public sealed class CrossWorldFederationControllerTests
     [Fact]
     public async Task RelayAsync_StashesSourceIdentifiers_OnConversationMetadata_NotPurposeNotTitle()
     {
-        // SystemPromptBuilder.BuildConversationContextSection emits both Title and Purpose into
-        // the target agent's system prompt (cf. src/.../SystemPromptBuilder.cs:601). Placing caller-
+        // SystemContextBuilder.BuildConversationContextSection emits both Title and Purpose into
+        // the target agent's system prompt (cf. src/.../SystemContextBuilder.cs:601). Placing caller-
         // controlled SourceWorldId / SourceAgentId there is a textbook XPIA path. Metadata is the
         // diagnostic surface — it is NOT rendered into the prompt.
         var (controller, _, conversations, _) = BuildController();
@@ -154,7 +154,7 @@ public sealed class CrossWorldFederationControllerTests
                 "there is an XPIA vector. Source identity belongs on Metadata.");
         stored.Title.ShouldNotContain(SourceWorldId,
             customMessage: "Title is also rendered into the target system prompt " +
-                "(SystemPromptBuilder.cs:601). It must be a constant, not caller-derived.");
+                "(SystemContextBuilder.cs:601). It must be a constant, not caller-derived.");
         stored.Title.ShouldNotContain(malicious.SourceAgentId,
             customMessage: "Title must not echo caller-controlled SourceAgentId — XPIA path via prompt.");
         stored.Metadata["sourceWorldId"].ShouldBe(SourceWorldId,
@@ -237,7 +237,7 @@ public sealed class CrossWorldFederationControllerTests
         var stored = (await conversations.ListAsync()).ShouldHaveSingleItem();
         stored.Title.ShouldBe("Cross-world agent exchange",
             customMessage: "Title is injected verbatim into the target agent's system prompt at " +
-                "SystemPromptBuilder.cs:601. A fixed string is the only safe value; anything " +
+                "SystemContextBuilder.cs:601. A fixed string is the only safe value; anything " +
                 "containing SourceWorldId/SourceAgentId becomes an XPIA injection point.");
     }
 

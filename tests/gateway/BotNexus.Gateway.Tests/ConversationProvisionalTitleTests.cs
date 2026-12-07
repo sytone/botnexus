@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
@@ -354,9 +355,9 @@ public sealed class ConversationProvisionalTitleTests
         private readonly string _responseText;
         public FakeApiProvider(string responseText) => _responseText = responseText;
         public string Api => "fake-api";
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => throw new NotImplementedException("FakeApiProvider only supports StreamSimple/CompleteSimple");
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var msg = new AssistantMessage(
                 Content: [new TextContent(_responseText)], Api: "fake-api", Provider: "fake",
@@ -372,9 +373,9 @@ public sealed class ConversationProvisionalTitleTests
     private sealed class ThrowingApiProvider : IApiProvider
     {
         public string Api => "fake-api";
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => throw new NotImplementedException();
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
             => throw new InvalidOperationException("No API key for provider (simulated auth failure).");
     }
 }

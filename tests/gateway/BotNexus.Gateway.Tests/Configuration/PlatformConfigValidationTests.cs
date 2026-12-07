@@ -1862,7 +1862,7 @@ public sealed class PlatformConfigValidationTests
     [InlineData("full")]
     [InlineData("summary")]
     [InlineData("none")]
-    public async Task Validate_MemoryPromptInjection_AllowsSupportedValues(string promptInjection)
+    public async Task Validate_MemoryContextInjection_AllowsSupportedValues(string promptInjection)
     {
         await WithConfigFileAsync(
             $$"""
@@ -1892,7 +1892,7 @@ public sealed class PlatformConfigValidationTests
     }
 
     [Fact]
-    public async Task Validate_MemoryPromptInjection_InvalidValue_ThrowsValidationError()
+    public async Task Validate_MemoryContextInjection_InvalidValue_ThrowsValidationError()
     {
         await WithConfigFileAsync(
             """

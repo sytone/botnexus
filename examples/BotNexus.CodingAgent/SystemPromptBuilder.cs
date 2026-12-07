@@ -1,5 +1,5 @@
 using System.Text;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 
 namespace BotNexus.CodingAgent;
 
@@ -26,7 +26,7 @@ public sealed record SystemPromptContext(
     IReadOnlyList<PromptContextFile>? ContextFiles = null,
     DateTimeOffset? CurrentDateTime = null);
 
-public sealed class SystemPromptBuilder
+public sealed class SystemContextBuilder
 {
     public string Build(SystemPromptContext context)
     {

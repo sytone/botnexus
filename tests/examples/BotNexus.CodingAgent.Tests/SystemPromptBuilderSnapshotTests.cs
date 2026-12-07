@@ -10,7 +10,7 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_GitAndToolContributions_MatchesSnapshot()
     {
-        var builder = new SystemPromptBuilder();
+        var builder = new SystemContextBuilder();
         // Use fixed cross-platform directory path instead of Path.GetTempPath() to avoid platform differences
         var prompt = builder.Build(new SystemPromptContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),

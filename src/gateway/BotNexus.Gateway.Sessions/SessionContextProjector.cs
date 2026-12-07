@@ -26,7 +26,7 @@ public static class SessionContextProjector
     /// <item><see cref="SessionEntry.IsHistory"/> = true (folded into a later summary).</item>
     /// <item><see cref="SessionEntry.IsCrashSentinel"/> = true (recovery placeholder).</item>
     /// <item>Raw <see cref="MessageRole.System"/> entries (the agent's system prompt is
-    /// rebuilt separately by <c>SystemPromptBuilder</c>); compaction-summary system
+    /// rebuilt separately by <c>SystemContextBuilder</c>); compaction-summary system
     /// entries are kept because they carry the folded context, and #3046 restart-replay
     /// banners are kept because they carry the only signal telling the agent its prior
     /// work was interrupted at an unknown point.</item>

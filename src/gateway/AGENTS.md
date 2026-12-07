@@ -23,7 +23,7 @@ Projects in `src/gateway/` may depend on:
 | `BotNexus.Cron` | Cron job scheduling and tool contributions | Agent, Gateway.Contracts, Domain |
 | `BotNexus.Memory` | Agent memory store and search tools | Agent, Gateway.Contracts, Domain |
 | `BotNexus.Tools` | Core agent tools (workspace, sub-agent, session management) | Agent, Gateway.Contracts, Domain |
-| `BotNexus.Gateway.Prompts` | System prompt building and context file management | Domain only |
+| `BotNexus.Gateway.Context` | System prompt building and context file management | Domain only |
 
 ## Tool architecture
 

@@ -280,7 +280,7 @@ public sealed class AgentExchangeTurnEngine
     /// <para>
     /// <strong>Security:</strong> the caller-supplied <c>objective</c> is intentionally NOT
     /// stored in <see cref="Conversation.Purpose"/>. <c>Purpose</c> is consumed by
-    /// <c>SystemPromptBuilder.BuildConversationContextSection</c> and injected into the target
+    /// <c>SystemContextBuilder.BuildConversationContextSection</c> and injected into the target
     /// agent's system prompt as a trusted "## Conversation Context" instruction. Promoting
     /// caller-controlled text into that privileged position is an XPIA vector
     /// (initiator → target via Purpose). The objective is preserved on

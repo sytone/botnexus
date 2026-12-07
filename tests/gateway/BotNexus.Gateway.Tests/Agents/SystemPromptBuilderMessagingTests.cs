@@ -13,7 +13,7 @@ public sealed class SystemPromptBuilderMessagingTests
         if (hasMessageTool)
             tools.Add("message");
 
-        var text = string.Join('\n', SystemPromptBuilder.BuildMessagingSection(
+        var text = string.Join('\n', MessagingSection.Render(
             isMinimal: false, tools, runtimeChannel: "signalr", inlineButtonsEnabled: false));
 
         text.ShouldContain("LLM requests must use BotNexus platform LLM providers, not direct calls to external LLM provider APIs");
@@ -31,7 +31,7 @@ public sealed class SystemPromptBuilderMessagingTests
         if (hasMessageTool)
             tools.Add("message");
 
-        var text = string.Join('\n', SystemPromptBuilder.BuildMessagingSection(
+        var text = string.Join('\n', MessagingSection.Render(
             isMinimal: false, tools, runtimeChannel: "signalr", inlineButtonsEnabled: false));
 
         text.ShouldContain("Separately user-authorized SMS, iMessage, or email integrations are not LLM-provider messaging");
@@ -45,7 +45,7 @@ public sealed class SystemPromptBuilderMessagingTests
     [Fact]
     public void BuildMessagingSection_MinimalMode_RemainsEmpty()
     {
-        var lines = SystemPromptBuilder.BuildMessagingSection(
+        var lines = MessagingSection.Render(
             isMinimal: true,
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "message" },
             runtimeChannel: "signalr",

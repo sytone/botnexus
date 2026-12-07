@@ -69,7 +69,7 @@ Every LLM call is a single HTTP POST containing:
 
 | Component        | Source                       | Description                                                                                                                            |
 |------------------|------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| **System Prompt** | `SystemPromptBuilder.Build()` | Agent identity, workspace files (AGENTS.md, SOUL.md, USER.md, TOOLS.md), skills, runtime info, behavioral rules                       |
+| **System Prompt** | `SystemContextBuilder.Build()` | Agent identity, workspace files (AGENTS.md, SOUL.md, USER.md, TOOLS.md), skills, runtime info, behavioral rules                       |
 | **Messages**     | In-memory timeline           | The **entire conversation history** — every user message, assistant response, and tool result, converted to provider format             |
 | **Tools**        | Tool registry                | JSON schemas for all available tools                                                                                                   |
 | **Model ID**     | Agent config                 | Which model to use (e.g., `claude-opus-4.6`)                                                                                           |
@@ -229,7 +229,7 @@ An architecture fitness function — `NoDirect_ISessionEndMemoryFlusher_FlushAsy
 
 ## System Prompt Assembly
 
-The system prompt is the largest fixed cost per LLM call. `SystemPromptBuilder.Build()` assembles it from:
+The system prompt is the largest fixed cost per LLM call. `SystemContextBuilder.Build()` assembles it from:
 
 1. **Base instructions** — tooling guidance, execution bias, safety rules, CLI reference
 2. **Workspace context files** — AGENTS.md, SOUL.md, IDENTITY.md, USER.md, TOOLS.md (ordered by priority)

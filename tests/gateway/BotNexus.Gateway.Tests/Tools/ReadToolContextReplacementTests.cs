@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Text;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.Loop;
@@ -182,10 +183,10 @@ public sealed class ReadToolContextReplacementTests(ITestOutputHelper output)
 
         public string Api => "read-context-test";
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var turn = Interlocked.Increment(ref _turn);
             if (turn <= ReadsBeforeFinal)

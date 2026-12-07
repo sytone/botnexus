@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
@@ -345,9 +346,9 @@ public sealed class InProcessAgentHandleUsageTests
     {
         public string Api => "test-api";
         public int Calls { get; private set; }
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context);
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var turn = turns[Calls++];
             var content = new List<ContentBlock> { new TextContent(turn.Text) };

@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
@@ -103,8 +104,8 @@ public sealed class BackgroundAuthRetryCredentialTests
         var provider = new Mock<IApiProvider>();
         provider.SetupGet(item => item.Api).Returns(Model.Api);
         provider.Setup(item => item.StreamSimple(
-                It.IsAny<LlmModel>(), It.IsAny<Context>(), It.IsAny<SimpleStreamOptions?>()))
-            .Returns((LlmModel _, Context _, SimpleStreamOptions? options) =>
+                It.IsAny<LlmModel>(), It.IsAny<ProviderContext>(), It.IsAny<SimpleStreamOptions?>()))
+            .Returns((LlmModel _, ProviderContext _, SimpleStreamOptions? options) =>
             {
                 observed.Add(options);
                 callCount++;

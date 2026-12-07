@@ -4,7 +4,7 @@ Project context files — copilot-instructions, AGENTS.md, and project-specific 
 
 ## Overview
 
-When you create a coding agent, the `SystemPromptBuilder` asks: *"What files in this project should the agent know about?"* The answer comes from `ContextFileDiscovery` — an automatic, non-interactive process that walks from the working directory up to the git root, discovers context files at each level, and fits them into a token budget.
+When you create a coding agent, the `SystemContextBuilder` asks: *"What files in this project should the agent know about?"* The answer comes from `ContextFileDiscovery` — an automatic, non-interactive process that walks from the working directory up to the git root, discovers context files at each level, and fits them into a token budget.
 
 ```
 Working Directory (cwd)
@@ -23,7 +23,7 @@ Git Root (stop here)
               ↓
         IReadOnlyList<PromptContextFile>
               ↓
-        SystemPromptBuilder includes as context
+        SystemContextBuilder includes as context
               ↓
         Agent system prompt sent to LLM
 ```
@@ -201,9 +201,9 @@ Example output:
 ]
 ```
 
-## Integration with SystemPromptBuilder
+## Integration with SystemContextBuilder
 
-The `SystemPromptBuilder` includes discovered context files in the system prompt:
+The `SystemContextBuilder` includes discovered context files in the system prompt:
 
 ```csharp
 var contextFiles = await ContextFileDiscovery.DiscoverAsync(workingDirectory, ct);
@@ -278,6 +278,6 @@ To maximize the value of context file discovery:
 ## Related documentation
 
 - **[Coding Agent — System Prompt](03-coding-agent.md#system-prompt-construction)** — How discovered files are integrated into the full system prompt
-- **[SystemPromptBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/SystemPromptBuilder.cs)** — Source implementation
+- **[SystemContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/SystemContextBuilder.cs)** — Source implementation
 - **[WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs)** — Loads the workspace context files and delegates prompt assembly
 - **[AgentsMdPromptHookHandler.cs](../../src/gateway/BotNexus.Gateway/Agents/AgentsMdPromptHookHandler.cs)** — Pull-based `AGENTS.md` discovery via the `get_agent_files` tool

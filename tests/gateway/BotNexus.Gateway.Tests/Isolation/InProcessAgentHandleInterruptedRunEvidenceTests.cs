@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Text.Json;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.ExtensionPoints.RunCompletion;
@@ -617,9 +618,9 @@ public sealed class InProcessAgentHandleInterruptedRunEvidenceTests
         public string Text { get; set; } = "finished";
         public bool AbortFirst { get; set; }
         public bool FailAfterTool { get; set; }
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context);
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var index = Calls++;
             if (FailAfterTool && index > 0) throw new InvalidOperationException("provider failure 4101");

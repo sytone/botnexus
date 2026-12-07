@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot;
@@ -59,7 +60,7 @@ public sealed partial class CopilotQuotaControllerTests
             // Exercise normal StreamSimple policy selection, not a handcrafted provider options copy.
             CopilotResolvedModelDescriptors.Set(model, ["/responses", "ws:/responses"]);
             return new LlmClient(registry, new ModelRegistry()).StreamSimple(model,
-                new Context("test", [new UserMessage("hello", 1)]), new GenerationOptions(), execution)
+                new ProviderContext("test", [new UserMessage("hello", 1)]), new GenerationOptions(), execution)
                 .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
         }
         async Task Finish(Task<AssistantMessage> pending, AccountWebSocket socket)

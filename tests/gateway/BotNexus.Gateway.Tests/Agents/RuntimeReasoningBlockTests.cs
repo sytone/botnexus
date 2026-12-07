@@ -15,12 +15,12 @@ namespace BotNexus.Gateway.Tests.Agents;
 public sealed class RuntimeReasoningBlockTests
 {
     private static string BuildPrompt(string? reasoningLevel) =>
-        SystemPromptBuilder.Build(new SystemPromptParams
+        SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Channel = "signalr"

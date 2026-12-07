@@ -67,7 +67,7 @@ pipeline rather than guessing. These walkthroughs map the exact call path:
 
 - [Message flow](message-flow.md) — channel dispatch, routing, session lifecycle.
 - [LLM request lifecycle](llm-request-lifecycle.md) — how a user message becomes an LLM API call.
-- [Prompt pipeline](prompt-pipeline.md) — system-prompt construction and caching.
+- [Prompt pipeline](context-pipeline.md) — system-prompt construction and caching.
 - [Agent execution](agent-execution.md) — agent lifecycle, isolation, instance management.
 
 Set a breakpoint at the stage the walkthrough identifies rather than at the
@@ -156,7 +156,7 @@ bug, then fix until it passes.
 
 - [Developer setup](../getting-started-dev.md) — build, run, and configure BotNexus.
 - [Gateway crash diagnostics](gateway-crash-diagnostics.md) — minidumps and fault breadcrumbs.
-- [Message flow](message-flow.md), [LLM request lifecycle](llm-request-lifecycle.md), [Prompt pipeline](prompt-pipeline.md) — runtime walkthroughs.
+- [Message flow](message-flow.md), [LLM request lifecycle](llm-request-lifecycle.md), [Prompt pipeline](context-pipeline.md) — runtime walkthroughs.
 - [WebUI connection](webui-connection.md) — SignalR hub and multi-session model.
 - [Extension development](../extension-development.md) — building providers, channels, and tools.
 - [Running tests](running-tests.md) — impacted-test selection and local test flow.

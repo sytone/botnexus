@@ -553,7 +553,7 @@ BotNexus.Agent.Providers.Core (LLM abstraction, model registry)
 1. **Agent Creation**: `CodingAgent.CreateAsync()` builds an `Agent` from `AgentCore`
 2. **Tool Registration**: Built-in tools + extension tools are registered
 3. **Context Discovery**: `ContextFileDiscovery` walks from cwd to git root, finding `.github/copilot-instructions.md`, `INSTRUCTIONS.md`, `AGENTS.md`, and `.botnexus-agent/AGENTS.md`
-4. **System Prompt**: `SystemPromptBuilder` creates context-aware instructions with current date/time, tool-adaptive guidelines, and custom prompt override support
+4. **System Prompt**: `SystemContextBuilder` creates context-aware instructions with current date/time, tool-adaptive guidelines, and custom prompt override support
 5. **Hook Integration**: Safety and audit hooks intercept tool calls
 6. **Message Loop**: `Agent` handles LLM communication, streaming, and state management
 
@@ -639,7 +639,7 @@ src/coding-agent/BotNexus.CodingAgent/
 ├── Program.cs                  # Entry point
 ├── CodingAgent.cs              # Agent factory
 ├── CodingAgentConfig.cs        # Configuration loading
-├── SystemPromptBuilder.cs      # System prompt assembly
+├── SystemContextBuilder.cs      # System prompt assembly
 ├── Cli/
 │   ├── CommandParser.cs        # CLI argument parsing + CommandOptions record
 │   ├── InteractiveLoop.cs      # REPL loop
@@ -682,7 +682,7 @@ When extending the coding agent:
 2. **Extensions**: Implement `IExtension` in a separate assembly
 3. **Safety Rules**: Customize `SafetyHooks.cs` for environment-specific needs
 4. **Configuration**: Add properties to `CodingAgentConfig` class
-5. **System Prompt**: Update `SystemPromptBuilder` for new capabilities
+5. **System Prompt**: Update `SystemContextBuilder` for new capabilities
 
 ## License
 

@@ -355,7 +355,7 @@ Sections + Contributors → Order by Priority → Compose → System Prompt
 **Steps:**
 
 1. **Discover context files** from workspace (AGENTS.md, SOUL.md, etc.)
-2. **Build `PromptContext`**:
+2. **Build `ContextResolutionContext`**:
    - WorkspaceDir, ContextFiles, AvailableTools
    - Extensions (skills, MCP servers, etc.)
 3. **Order sections by `Order` property**: Identity (100) → Workspace (200) → Tools (300) → ContextFiles (400) → Guidelines (500) → Examples (600)
@@ -375,7 +375,7 @@ Sections + Contributors → Order by Priority → Compose → System Prompt
 | 500 | Guidelines | Best practices, safety rules |
 | 600 | Examples | Tool usage examples |
 
-**Participants:** `IContextBuilder`, `PromptPipeline`, `IPromptSection[]`, `IPromptContributor[]`
+**Participants:** `IContextBuilder`, `ContextPipeline`, `IContextSection[]`, `IContextContributor[]`
 
 **Output:** Complete system prompt ready for LLM call
 

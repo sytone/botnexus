@@ -1222,7 +1222,7 @@ public sealed class InProcessIsolationStrategyTests
         builder.LastTools.Order(StringComparer.Ordinal).ShouldBe(GetTools(handle).Select(tool => tool.Name).Order(StringComparer.Ordinal));
         var provider = GetAgentOptions(handle).PromptContextProvider.ShouldNotBeNull();
 
-        var refreshed = await provider(PromptRefreshBoundary.ToolBatch, CancellationToken.None);
+        var refreshed = await provider(ContextRefreshBoundary.ToolBatch, CancellationToken.None);
 
         refreshed.SystemPrompt.ShouldNotBeNull().ShouldContain("prompt-2");
         refreshed.SystemPrompt.ShouldContain("RETAINED_SUMMARY");

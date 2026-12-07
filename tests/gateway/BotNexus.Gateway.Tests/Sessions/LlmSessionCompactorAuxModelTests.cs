@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
@@ -271,9 +272,9 @@ public sealed class LlmSessionCompactorAuxModelTests
         provider.SetupGet(p => p.Api).Returns(PrimaryModel.Api);
         provider.Setup(p => p.StreamSimple(
                 It.IsAny<LlmModel>(),
-                It.IsAny<Context>(),
+                It.IsAny<ProviderContext>(),
                 It.IsAny<SimpleStreamOptions?>()))
-            .Returns<LlmModel, Context, SimpleStreamOptions?>((model, ctx, _) =>
+            .Returns<LlmModel, ProviderContext, SimpleStreamOptions?>((model, ctx, _) =>
             {
                 onModelCalled?.Invoke(model.Id);
                 var firstUser = ctx.Messages.OfType<UserMessage>().FirstOrDefault();

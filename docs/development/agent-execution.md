@@ -412,7 +412,7 @@ resolves workspace and conversation context, chooses prompt-file variants using
 the effective model/provider, loads configured instruction files and world
 instructions, and incorporates eligible memory/context-hook contributions.
 It filters owner-private context files for shared conversations before calling
-`SystemPromptBuilder.Build(SystemPromptParams)`, then merges prompt-hook results.
+`SystemContextBuilder.Build(SystemContextParams)`, then merges prompt-hook results.
 The resulting prompt includes workspace context, runtime and conversation data,
 heartbeat configuration, and configured prompt contributors. This is prompt
 composition, not a filesystem sandbox or a substitute for tool policy.

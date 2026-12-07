@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Reflection;
 using BotNexus.Domain.Text;
 using BotNexus.Domain.Primitives;
@@ -1110,7 +1111,7 @@ public sealed class LlmSessionCompactorTests(ITestOutputHelper output)
         provider.SetupGet(item => item.Api).Returns(TestModel.Api);
         provider.Setup(item => item.StreamSimple(
                 It.IsAny<LlmModel>(),
-                It.IsAny<Context>(),
+                It.IsAny<ProviderContext>(),
                 It.IsAny<SimpleStreamOptions?>()))
             .Returns(() => CreateStream(summary));
 
@@ -1979,9 +1980,9 @@ public sealed class LlmSessionCompactorTests(ITestOutputHelper output)
         provider.SetupGet(item => item.Api).Returns(TestModel.Api);
         provider.Setup(item => item.StreamSimple(
                 It.IsAny<LlmModel>(),
-                It.IsAny<Context>(),
+                It.IsAny<ProviderContext>(),
                 It.IsAny<SimpleStreamOptions?>()))
-            .Returns<LlmModel, Context, SimpleStreamOptions?>((_, ctx, options) =>
+            .Returns<LlmModel, ProviderContext, SimpleStreamOptions?>((_, ctx, options) =>
             {
                 onOptionsCaptured?.Invoke(options);
                 // Capture the summarization prompt from the first user message
@@ -2091,7 +2092,7 @@ public sealed class LlmSessionCompactorTests(ITestOutputHelper output)
         provider.SetupGet(item => item.Api).Returns(TestModel.Api);
         provider.Setup(item => item.StreamSimple(
                 It.IsAny<LlmModel>(),
-                It.IsAny<Context>(),
+                It.IsAny<ProviderContext>(),
                 It.IsAny<SimpleStreamOptions?>()))
             .Returns(() => CreateStream(summaryFactory()));
 

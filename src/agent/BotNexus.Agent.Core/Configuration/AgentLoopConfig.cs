@@ -180,7 +180,7 @@ public record AgentLoopConfig(
     int MaxToolResults = 128,
     ProviderRequestContextProvider? ProviderRequestContextProvider = null,
     ToolCapacityObserver? ToolCapacityObserver = null,
-    Func<PromptRefreshBoundary, CancellationToken, Task<AgentPromptContext>>? PromptContextProvider = null)
+    Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? PromptContextProvider = null)
 {
     /// <summary>Largest supported executed-result budget; zero never means unlimited.</summary>
     public const int MaximumToolResults = 1_000_000;

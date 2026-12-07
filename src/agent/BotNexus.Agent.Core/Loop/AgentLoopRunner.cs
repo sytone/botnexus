@@ -341,8 +341,8 @@ public static class AgentLoopRunner
                 if (config.PromptContextProvider is { } refreshPrompt)
                 {
                     var boundary = firstTurn || pendingMessages.Count > 0 || (!hasMoreToolCalls && deferredMessages.Count > 0)
-                        ? PromptRefreshBoundary.Interaction
-                        : PromptRefreshBoundary.ToolBatch;
+                        ? ContextRefreshBoundary.Interaction
+                        : ContextRefreshBoundary.ToolBatch;
                     var promptContext = await refreshPrompt(boundary, cancellationToken).ConfigureAwait(false);
                     currentContext = new AgentContext(promptContext.SystemPrompt, currentContext.Messages, promptContext.Tools);
                 }

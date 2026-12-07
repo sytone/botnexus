@@ -411,7 +411,7 @@ Record controlling LLM generation parameters: `Temperature`, `MaxTokens`, `Cance
 
 ---
 
-### SystemPromptBuilder
+### SystemContextBuilder
 
 Assembles the system prompt from multiple sources: environment context, tool contributions, skill files, and custom instructions. Produces the final string passed as the system prompt to the LLM.
 

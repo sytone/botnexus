@@ -880,7 +880,7 @@ public sealed class Agent
             PromptContextProvider: BuildPromptContextProvider());
     }
 
-    private Func<PromptRefreshBoundary, CancellationToken, Task<AgentPromptContext>>? BuildPromptContextProvider()
+    private Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? BuildPromptContextProvider()
     {
         var provider = _options.PromptContextProvider;
         if (provider is null)

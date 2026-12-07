@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Text.Json;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.Tools;
@@ -199,9 +200,9 @@ public sealed class ContextDiagnosticsReconciliationTests
     private sealed class UnusedProvider : IApiProvider
     {
         public string Api => "test-api";
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => throw new InvalidOperationException("Diagnostics must not invoke a provider.");
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
             => throw new InvalidOperationException("Diagnostics must not invoke a provider.");
     }
 

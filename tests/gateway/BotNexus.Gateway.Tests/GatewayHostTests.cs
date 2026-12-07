@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Domain.World;
 using ChannelAddress = BotNexus.Domain.Primitives.ChannelAddress;
@@ -222,10 +223,10 @@ public sealed partial class GatewayHostTests
         public FakeTitleApiProvider(string responseText) => _responseText = responseText;
         public string Api => "fake-api";
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => throw new NotImplementedException("FakeTitleApiProvider only supports StreamSimple");
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var msg = new AssistantMessage(
                 Content: [new TextContent(_responseText)],

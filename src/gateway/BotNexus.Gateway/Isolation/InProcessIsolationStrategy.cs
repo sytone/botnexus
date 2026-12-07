@@ -841,11 +841,11 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     refreshCancellationToken).ConfigureAwait(false);
                 var refreshedPrompt = await promptSession.BuildAsync(
                     refreshedTools.Select(static tool => tool.Name).ToList(),
-                    newInteraction: boundary == PromptRefreshBoundary.Interaction,
+                    newInteraction: boundary == ContextRefreshBoundary.Interaction,
                     refreshCancellationToken).ConfigureAwait(false);
                 tools = refreshedTools;
                 enrichedSystemPrompt = refreshedPrompt;
-                return new AgentPromptContext(WithSummary(refreshedPrompt), refreshedTools);
+                return new AgentSystemContext(WithSummary(refreshedPrompt), refreshedTools);
             },
             RunCompletionPolicy: evaluateRunCompletion,
             // #3015: the exhaustion lane's memory. The registry is a gateway singleton so a
@@ -2822,5 +2822,3 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         _deliberateStop.Dispose();
     }
 }
-
-

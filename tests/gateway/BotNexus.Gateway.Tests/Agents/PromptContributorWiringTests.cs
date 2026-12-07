@@ -7,7 +7,7 @@ using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Contracts.Memory;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 using BotNexus.Gateway.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,14 +18,14 @@ using Shouldly;
 namespace BotNexus.Gateway.Tests.Agents;
 
 /// <summary>
-/// A registered <see cref="IPromptContributor"/> must actually reach the assembled system prompt
+/// A registered <see cref="IContextContributor"/> must actually reach the assembled system prompt
 /// (#3667, acceptance criterion 2).
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every assertion here goes <b>through the composer</b> - <see cref="SystemPromptBuilder.Build"/>
-/// and <see cref="WorkspaceContextBuilder"/> - never through <see cref="PromptPipeline"/> directly.
-/// That distinction is the whole point of this file: <c>PromptPipeline</c> already honoured
+/// Every assertion here goes <b>through the composer</b> - <see cref="SystemContextBuilder.Build"/>
+/// and <see cref="WorkspaceContextBuilder"/> - never through <see cref="ContextPipeline"/> directly.
+/// That distinction is the whole point of this file: <c>ContextPipeline</c> already honoured
 /// contributors correctly in isolation before #3667, and <c>PromptPrimitivesTests</c> already
 /// covered it. A pipeline-level test would have passed on the broken tree and proved nothing. The
 /// defect was that the sole production composer never called <c>AddContributors</c>, so only a
@@ -42,15 +42,15 @@ public sealed class PromptContributorWiringTests
     [Fact]
     public void RegisteredContributor_ReachesTheAssembledSystemPrompt()
     {
-        var prompt = SystemPromptBuilder.Build(BuildParams(
+        var prompt = SystemContextBuilder.Build(BuildParams(
             new TestContributor(500, "Extension Block", [ContributionMarker])));
 
         prompt.ShouldContain("## Extension Block");
         prompt.ShouldContain(
             ContributionMarker,
             Case.Sensitive,
-            "A contributor handed to SystemPromptBuilder must reach the assembled prompt. Before " +
-            "#3667 the builder never called PromptPipeline.AddContributors, so this content was " +
+            "A contributor handed to SystemContextBuilder must reach the assembled prompt. Before " +
+            "#3667 the builder never called ContextPipeline.AddContributors, so this content was " +
             "silently dropped with no error and no log line.");
     }
 
@@ -61,7 +61,7 @@ public sealed class PromptContributorWiringTests
     [Fact]
     public void WithNoContributors_TheMarkerIsAbsentAndThePromptStillBuilds()
     {
-        var prompt = SystemPromptBuilder.Build(BuildParams());
+        var prompt = SystemContextBuilder.Build(BuildParams());
 
         prompt.ShouldNotContain(ContributionMarker);
         prompt.ShouldNotBeNullOrWhiteSpace(
@@ -75,7 +75,7 @@ public sealed class PromptContributorWiringTests
     [Fact]
     public void ContributorPriority_OrdersAgainstBuiltInSections()
     {
-        var prompt = SystemPromptBuilder.Build(BuildParams(
+        var prompt = SystemContextBuilder.Build(BuildParams(
             new TestContributor(5, "Early", ["EARLY-3667"]),
             new TestContributor(9000, "Late", ["LATE-3667"])));
 
@@ -94,12 +94,12 @@ public sealed class PromptContributorWiringTests
 
     /// <summary>
     /// A contributor whose <c>ShouldInclude</c> returns false contributes nothing. This proves the
-    /// wiring hands the real <see cref="PromptContext"/> through rather than short-circuiting it.
+    /// wiring hands the real <see cref="ContextResolutionContext"/> through rather than short-circuiting it.
     /// </summary>
     [Fact]
     public void ContributorThatOptsOut_ContributesNothing()
     {
-        var prompt = SystemPromptBuilder.Build(BuildParams(
+        var prompt = SystemContextBuilder.Build(BuildParams(
             new TestContributor(500, "Excluded", [ContributionMarker], include: false)));
 
         prompt.ShouldNotContain(ContributionMarker);
@@ -123,7 +123,7 @@ public sealed class PromptContributorWiringTests
         var workspaceManager = new MemoryInjectionToolPolicyTests.StubWorkspaceManager(workspacePath);
 
         var services = new ServiceCollection();
-        services.AddSingleton<IPromptContributor>(
+        services.AddSingleton<IContextContributor>(
             new TestContributor(500, "Extension Block", [ContributionMarker]));
         using var provider = services.BuildServiceProvider();
 
@@ -140,7 +140,7 @@ public sealed class PromptContributorWiringTests
             new DefaultToolPolicyProvider(
                 new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<DefaultToolPolicyProvider>.Instance),
-            provider.GetServices<IPromptContributor>());
+            provider.GetServices<IContextContributor>());
 
         var prompt = await builder.BuildSystemPromptAsync(
             new AgentDescriptor
@@ -155,7 +155,7 @@ public sealed class PromptContributorWiringTests
         prompt.ShouldContain(
             ContributionMarker,
             Case.Sensitive,
-            "An IPromptContributor resolved from the container must reach the prompt assembled by " +
+            "An IContextContributor resolved from the container must reach the prompt assembled by " +
             "WorkspaceContextBuilder. This is the production path #3667 wired; without the " +
             "AddContributors call it is silently dropped.");
     }
@@ -172,7 +172,7 @@ public sealed class PromptContributorWiringTests
         var contributorConstructors = typeof(WorkspaceContextBuilder)
             .GetConstructors()
             .Where(c => c.GetParameters()
-                .Any(p => p.ParameterType == typeof(IEnumerable<IPromptContributor>)))
+                .Any(p => p.ParameterType == typeof(IEnumerable<IContextContributor>)))
             .ToList();
 
         contributorConstructors.Count.ShouldBe(
@@ -194,32 +194,32 @@ public sealed class PromptContributorWiringTests
             "one and contributors will stop reaching the prompt - exactly the #3667 defect.");
     }
 
-    private static SystemPromptParams BuildParams(params IPromptContributor[] contributors) => new()
+    private static SystemContextParams BuildParams(params IContextContributor[] contributors) => new()
     {
         WorkspaceDir = Path.Combine(Path.GetTempPath(), "bn-3667-workspace"),
         ToolNames = ["read", "write", "shell"],
-        PromptMode = PromptMode.Full,
-        Runtime = new RuntimeInfo
+        SystemContextMode = SystemContextMode.Full,
+        Runtime = new ContextRuntimeInfo
         {
             AgentId = "test-agent",
             Channel = "signalr"
         },
-        PromptContributors = contributors
+        ContextContributors = contributors
     };
 
     private sealed class TestContributor(
         int priority,
         string heading,
         IReadOnlyList<string> lines,
-        bool include = true) : IPromptContributor
+        bool include = true) : IContextContributor
     {
-        public PromptSection? Target => null;
+        public ContextSectionKind? Target => null;
 
         public int Priority => priority;
 
-        public bool ShouldInclude(PromptContext context) => include;
+        public bool ShouldInclude(ContextResolutionContext context) => include;
 
-        public PromptContribution GetContribution(PromptContext context) => new()
+        public ContextContribution GetContribution(ContextResolutionContext context) => new()
         {
             SectionHeading = heading,
             Lines = lines

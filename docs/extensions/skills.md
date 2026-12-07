@@ -316,4 +316,4 @@ The telemetry surface is passive — it never changes skill discovery, loading, 
 
 - [Skills Guide](/skills) — comprehensive guide to writing and using skills
 - [Extension Development](../extension-development.md) — building custom extensions
-- [Prompt Pipeline](../development/prompt-pipeline.md) — how skills integrate with the prompt system
+- [Prompt Pipeline](../development/context-pipeline.md) — how skills integrate with the prompt system

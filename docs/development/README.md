@@ -36,7 +36,7 @@ These are deeper explanations, also grouped under **Architecture → Runtime and
 - **[agent-run-completion.md](agent-run-completion.md)** — Completion, continuation, parked work, and incomplete outcomes
 - **[llm-request-lifecycle.md](llm-request-lifecycle.md)** — How user messages become LLM API calls (stateless context)
 - **[message-flow.md](message-flow.md)** — Channel dispatch, routing, session lifecycle
-- **[prompt-pipeline.md](prompt-pipeline.md)** — System prompt construction and caching
+- **[context-pipeline.md](context-pipeline.md)** — System prompt construction and caching
 - **[session-stores.md](session-stores.md)** — Session persistence implementations
 - **[compat-shim-lifecycle.md](compat-shim-lifecycle.md)** — Migrate forward, then delete: convention for schema/model compatibility shims
 - **[gateway-crash-diagnostics.md](gateway-crash-diagnostics.md)** — Minidump-on-crash, last-chance fault breadcrumb, and unclean-shutdown detection

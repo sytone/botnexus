@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Reflection;
 using System.Text.Json;
 using BotNexus.Agent.Core.Types;
@@ -497,11 +498,11 @@ public sealed class StreamingTurnPersistenceBoundaryTests
             32_000,
             1_024);
 
-        private readonly List<Context> _contexts = [];
+        private readonly List<ProviderContext> _contexts = [];
         private int _calls;
 
         internal int Calls => Volatile.Read(ref _calls);
-        internal IReadOnlyList<Context> Contexts
+        internal IReadOnlyList<ProviderContext> Contexts
         {
             get
             {
@@ -512,12 +513,12 @@ public sealed class StreamingTurnPersistenceBoundaryTests
 
         public string Api => Model.Api;
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
         public LlmStream StreamSimple(
             LlmModel model,
-            Context context,
+            ProviderContext context,
             SimpleStreamOptions? options = null)
         {
             lock (_contexts)
@@ -659,7 +660,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
 
 internal static class StreamingContextAssertions
 {
-    internal static Context ShouldHaveSingleItemAfterFirst(this IReadOnlyList<Context> contexts)
+    internal static ProviderContext ShouldHaveSingleItemAfterFirst(this IReadOnlyList<ProviderContext> contexts)
     {
         contexts.Count.ShouldBe(2);
         return contexts[1];

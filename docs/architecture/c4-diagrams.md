@@ -68,7 +68,7 @@ C4Container
         Container(gateway, "Gateway Core / Supervisor", ".NET library", "Composition root: agent supervision, config, isolation. src/gateway/BotNexus.Gateway")
         Container(channels, "Channel Adapters", "Extensions", "SignalR, Telegram, TUI, ServiceBus, Agent365. src/extensions/BotNexus.Extensions.Channels.*")
         Container(dispatch, "Dispatching + Conversations + Sessions", ".NET libraries", "Routes messages, rehydrates history, isolates each agent+channel pair. src/gateway/BotNexus.Gateway.{Dispatching,Conversations,Sessions}")
-        Container(prompts, "Prompt Pipeline", ".NET library", "Assembles system prompt & context. src/gateway/BotNexus.Gateway.Prompts")
+        Container(prompts, "Prompt Pipeline", ".NET library", "Assembles system prompt & context. src/gateway/BotNexus.Gateway.Context")
         Container(agentcore, "Agent Core", ".NET library", "Runs the agent loop, tool execution, hooks. src/agent/BotNexus.Agent.Core")
         Container(providers, "Provider Clients", ".NET libraries", "LLM client abstraction + per-provider impls. src/agent/BotNexus.Agent.Providers.*")
         Container(tools, "Tools & Capability Extensions", "Extensions", "exec, process, web, MCP, skills, data store, memory. src/gateway/BotNexus.Tools + src/extensions/*")
@@ -105,7 +105,7 @@ C4Container
 | Gateway Core / Supervisor | `src/gateway/BotNexus.Gateway` |
 | Channel Adapters | `src/extensions/BotNexus.Extensions.Channels.{SignalR,Telegram,Tui,ServiceBus,Agent365}` |
 | Dispatching / Conversations / Sessions | `src/gateway/BotNexus.Gateway.{Dispatching,Conversations,Sessions}` |
-| Prompt Pipeline | `src/gateway/BotNexus.Gateway.Prompts` |
+| Prompt Pipeline | `src/gateway/BotNexus.Gateway.Context` |
 | Agent Core | `src/agent/BotNexus.Agent.Core` |
 | Provider Clients | `src/agent/BotNexus.Agent.Providers.{Core,Anthropic,OpenAI,OpenAICompat,Copilot,GitHubModels,IntegrationMock}` |
 | Tools & Capabilities | `src/gateway/BotNexus.Tools`, `src/extensions/BotNexus.Extensions.{ExecTool,ProcessTool,WebTools,Mcp,McpInvoke,Skills,Qmd,DataStore,DebugTool,AudioTranscription}`, `src/gateway/BotNexus.Memory` |

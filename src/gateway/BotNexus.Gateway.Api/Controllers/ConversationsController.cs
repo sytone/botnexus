@@ -674,7 +674,7 @@ public sealed class ConversationsController : ControllerBase
         // Security (#615 critique): refuse to modify resolver-owned legacy conversations
         // through the public REST surface. These rows are created by
         // LegacyConversationResolver to group orphan sessions and are injected into the
-        // agent's system prompt via SystemPromptBuilder. Allowing arbitrary REST callers
+        // agent's system prompt via SystemContextBuilder. Allowing arbitrary REST callers
         // to overwrite Title/Purpose/Instructions would let an attacker inject prompt
         // content into the agent's trusted context (XPIA). The identifying signature is
         // Title == "legacy:{agentId}" AND Initiator == CitizenId.Of(agentId) — only the

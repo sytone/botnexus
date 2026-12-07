@@ -4,7 +4,7 @@ namespace BotNexus.CodingAgent.Tests;
 
 public sealed class SystemPromptBuilderTests
 {
-    private readonly SystemPromptBuilder _builder = new();
+    private readonly SystemContextBuilder _builder = new();
 
     [Fact]
     public void Build_IncludesRoleToolsAndEnvironmentSections()

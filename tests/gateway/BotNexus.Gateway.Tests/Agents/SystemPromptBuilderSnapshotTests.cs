@@ -43,11 +43,11 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void ContextFileOrdering_DailyMemoryNotes_RenderAfterCacheBoundary()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Full,
+            SystemContextMode = SystemContextMode.Full,
             ContextFiles =
             [
                 new ContextFile("AGENTS.md", "Agent instructions"),
@@ -55,7 +55,7 @@ public sealed class SystemPromptBuilderSnapshotTests
                 new ContextFile("memory/2026-05-07.md", "Older daily note"),
                 new ContextFile("memory/2026-05-08.md", "Latest daily note")
             ],
-            Runtime = new RuntimeInfo
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Channel = "signalr"
@@ -78,11 +78,11 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_FullMode_DoesNotIncludeReplyTagsByDefault()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Full
+            SystemContextMode = SystemContextMode.Full
         });
 
         prompt.ShouldNotContain("## Reply Tags");
@@ -91,7 +91,7 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_ShouldIncludeConversationContextWhenPurposeOrCustomTitleExists()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ConversationContext = new ConversationContext(
@@ -109,7 +109,7 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_ShouldIncludeConversationTodoSectionWhenItemsExist()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ConversationContext = new ConversationContext(
@@ -135,7 +135,7 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_ShouldOmitConversationTodoSectionWhenNoItems()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ConversationContext = new ConversationContext(
@@ -153,11 +153,11 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_MinimalMode_DoesNotIncludeReplyTagsByDefault()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Minimal
+            SystemContextMode = SystemContextMode.Minimal
         });
 
         prompt.ShouldNotContain("## Reply Tags");
@@ -166,12 +166,12 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_FullMode_WrapsRuntimeContextInDelimiters()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Host = "host-a",
@@ -196,12 +196,12 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_MinimalMode_WrapsRuntimeContextInDelimiters()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Minimal,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Minimal,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Channel = "signalr"
@@ -221,12 +221,12 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_RuntimeContextEndDelimiter_ClosesRuntimeContextBody()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read"],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Channel = "signalr"
@@ -254,10 +254,10 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_FullMode_MatchesSnapshot()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
-            ExtraSystemPrompt = "Custom context line 1\n\nCustom context line 2",
+            ExtraSystemContext = "Custom context line 1\n\nCustom context line 2",
             ToolNames = ["read", "exec", "process", "cron", "update_plan", "gateway", "message", "conversation"],
             UserTimezone = "Pacific/Auckland",
             ContextFiles =
@@ -271,8 +271,8 @@ public sealed class SystemPromptBuilderSnapshotTests
             DocsPath = Path.Combine(Path.GetTempPath(), "repo", "docs"),
             WorkspaceNotes = ["Note one", "Note two"],
             TtsHint = "Speak naturally.",
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Host = "host-a",
@@ -297,10 +297,10 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_MinimalMode_MatchesSnapshot()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
-            ExtraSystemPrompt = "Sub-agent context",
+            ExtraSystemContext = "Sub-agent context",
             ToolNames = ["read", "exec", "process"],
             UserTimezone = "UTC",
             ContextFiles =
@@ -312,8 +312,8 @@ public sealed class SystemPromptBuilderSnapshotTests
             DocsPath = Path.Combine(Path.GetTempPath(), "repo", "docs"),
             WorkspaceNotes = ["Minimal note"],
             TtsHint = "Speak naturally.",
-            PromptMode = PromptMode.Minimal,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Minimal,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Host = "host-a",
@@ -337,12 +337,12 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_NoTools_MatchesSnapshot()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = [],
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo
             {
                 AgentId = "agent-a",
                 Channel = "signalr"
@@ -355,9 +355,9 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void PublicStaticMembers_AreAllPascalCase()
     {
-        // #1633(b): every public member of SystemPromptBuilder must follow .NET PascalCase. The
+        // #1633(b): every public member of SystemContextBuilder must follow .NET PascalCase. The
         // section builders were camelCase port artifacts (buildXxx); this guards against regressing.
-        var camelCase = typeof(SystemPromptBuilder)
+        var camelCase = typeof(SystemContextBuilder)
             .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
             .Where(m => !m.IsSpecialName) // exclude property/operator accessors
             .Select(m => m.Name)
@@ -366,21 +366,21 @@ public sealed class SystemPromptBuilderSnapshotTests
             .ToList();
 
         camelCase.ShouldBeEmpty(
-            "SystemPromptBuilder public static methods must be PascalCase; found camelCase: " + string.Join(", ", camelCase));
+            "SystemContextBuilder public static methods must be PascalCase; found camelCase: " + string.Join(", ", camelCase));
     }
 
     [Fact]
     public void Build_FullPrompt_RendersSectionsInDeclaredOrder()
     {
         // Placement precedes the within-zone order: core safety, selected capabilities, then runtime.
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read", "exec", "gateway", "memory_save"],
-            PromptMode = PromptMode.Full,
+            SystemContextMode = SystemContextMode.Full,
             OwnerIdentity = "owner: Test User",
             UserTimezone = "America/Los_Angeles",
-            Runtime = new RuntimeInfo { AgentId = "agent-a", Channel = "signalr" }
+            Runtime = new ContextRuntimeInfo { AgentId = "agent-a", Channel = "signalr" }
         });
 
         int IndexOf(string anchor)
@@ -409,12 +409,12 @@ public sealed class SystemPromptBuilderSnapshotTests
     // ---------------------------------------------------------------------------------------
 
     private static string BuildPromptWithTools(params string[] toolNames) =>
-        SystemPromptBuilder.Build(new SystemPromptParams
+        SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = toolNames,
-            PromptMode = PromptMode.Full,
-            Runtime = new RuntimeInfo { AgentId = "agent-a", Channel = "signalr" }
+            SystemContextMode = SystemContextMode.Full,
+            Runtime = new ContextRuntimeInfo { AgentId = "agent-a", Channel = "signalr" }
         });
 
     [Fact]
@@ -437,12 +437,12 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_MinimalMode_OmitsConversationsSection()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read", "conversation"],
-            PromptMode = PromptMode.Minimal,
-            Runtime = new RuntimeInfo { AgentId = "agent-a", Channel = "signalr" }
+            SystemContextMode = SystemContextMode.Minimal,
+            Runtime = new ContextRuntimeInfo { AgentId = "agent-a", Channel = "signalr" }
         });
 
         prompt.ShouldNotContain("<conversations>");
@@ -451,11 +451,11 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_PromptModeNone_OmitsConversationsSection()
     {
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var prompt = SystemContextBuilder.Build(new SystemContextParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
             ToolNames = ["read", "conversation"],
-            PromptMode = PromptMode.None
+            SystemContextMode = SystemContextMode.None
         });
 
         prompt.ShouldNotContain("<conversations>");
@@ -619,11 +619,11 @@ public sealed class SystemPromptBuilderSnapshotTests
     private static IReadOnlyList<string> InvokeBuildMemorySection(bool isMinimal, string promptInjection)
     {
         var availableTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "memory_save", "memory_search" };
-        var methods = typeof(SystemPromptBuilder)
+        var methods = typeof(SystemContextBuilder)
             .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(method => string.Equals(method.Name, "BuildMemorySection", StringComparison.Ordinal))
             .ToList();
-        methods.ShouldNotBeEmpty("SystemPromptBuilder.BuildMemorySection should exist.");
+        methods.ShouldNotBeEmpty("MemoryGuidanceSection.Render should exist.");
 
         var threeArgMethod = methods.SingleOrDefault(method =>
         {
@@ -651,12 +651,12 @@ public sealed class SystemPromptBuilderSnapshotTests
         if (twoArgMethod is not null)
         {
             if (!string.Equals(promptInjection, "full", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("SystemPromptBuilder.BuildMemorySection must support memory.promptInjection (full/summary/none).");
+                throw new InvalidOperationException("MemoryGuidanceSection.Render must support memory.promptInjection (full/summary/none).");
             var result = twoArgMethod.Invoke(null, [isMinimal, availableTools]);
             result.ShouldNotBeNull();
             return (IReadOnlyList<string>)result!;
         }
 
-        throw new InvalidOperationException("No supported SystemPromptBuilder.BuildMemorySection overload found.");
+        throw new InvalidOperationException("No supported MemoryGuidanceSection.Render overload found.");
     }
 }

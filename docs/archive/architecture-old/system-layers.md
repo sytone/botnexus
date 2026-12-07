@@ -17,7 +17,7 @@ BotNexus is a modular AI agent execution platform built in C#/.NET. It separates
                       │                ├── State (messages, tools, model)
                       │                └── PendingMessageQueue (steering + follow-ups)
                       │
-                      ├── SystemPromptBuilder
+                      ├── SystemContextBuilder
                       ├── Built-in Tools (read, write, edit, bash, grep, find, ls)
                       ├── Extensions (IExtension plugins)
                       ├── SafetyHooks (command/path validation)
@@ -74,7 +74,7 @@ The application. Wires everything together into a coding assistant with file too
 
 - Construct the agent with all tools and configuration (`CodingAgent.CreateAsync`)
 - Provide built-in tools: `read`, `write`, `edit`, `bash`, `grep`, `glob`, `list-directory`
-- Build the system prompt (`SystemPromptBuilder`)
+- Build the system prompt (`SystemContextBuilder`)
 - Manage sessions (create, save, resume, branch, compact)
 - Load extensions and skills
 - Enforce safety rules (`SafetyHooks`)
@@ -178,7 +178,7 @@ BotNexus.Agent.Core/
 BotNexus.CodingAgent/
 ├── CodingAgent.cs                 # Factory: CreateAsync wires everything
 ├── CodingAgentConfig.cs           # Config: model, provider, limits, paths
-├── SystemPromptBuilder.cs         # Dynamic system prompt construction
+├── SystemContextBuilder.cs         # Dynamic system prompt construction
 ├── Program.cs                     # CLI entry point
 ├── Tools/
 │   ├── ReadTool.cs                # Read files/directories with line numbers
