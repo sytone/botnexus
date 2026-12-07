@@ -71,7 +71,8 @@ public sealed class SystemPromptBuilderSnapshotTests
         memorySummaryIndex.ShouldBeGreaterThanOrEqualTo(0);
         olderDailyIndex.ShouldBeGreaterThan(cacheBoundaryIndex);
         newerDailyIndex.ShouldBeGreaterThan(cacheBoundaryIndex);
-        memorySummaryIndex.ShouldBeLessThan(cacheBoundaryIndex);
+        memorySummaryIndex.ShouldBeGreaterThan(cacheBoundaryIndex);
+        memorySummaryIndex.ShouldBeLessThan(olderDailyIndex);
     }
 
     [Fact]
@@ -371,9 +372,7 @@ public sealed class SystemPromptBuilderSnapshotTests
     [Fact]
     public void Build_FullPrompt_RendersSectionsInDeclaredOrder()
     {
-        // #1633(c): replacing the scattered magic ordering ints with named PromptOrder constants must
-        // preserve the existing section sequence. Assert a representative set of section anchors render
-        // in the declared order (Tooling -> Safety -> ... -> cache boundary -> dynamic context -> runtime).
+        // Placement precedes the within-zone order: core safety, selected capabilities, then runtime.
         var prompt = SystemPromptBuilder.Build(new SystemPromptParams
         {
             WorkspaceDir = Path.Combine(Path.GetTempPath(), "repo", "workspace"),
@@ -397,7 +396,7 @@ public sealed class SystemPromptBuilderSnapshotTests
         var cacheBoundary = IndexOf("BOTNEXUS_CACHE_BOUNDARY");
         var runtime = IndexOf("<runtime>");
 
-        tooling.ShouldBeLessThan(safety);
+        safety.ShouldBeLessThan(tooling);
         safety.ShouldBeLessThan(workspace);
         workspace.ShouldBeLessThan(cacheBoundary);
         cacheBoundary.ShouldBeLessThan(runtime);

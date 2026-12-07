@@ -16,6 +16,57 @@ public sealed class WorkspaceContextBuilderTests
     private readonly MockFileSystem _fileSystem = new();
 
     [Fact]
+    public async Task PromptSession_UsesEffectiveToolsAndRefreshesChangedFiles()
+    {
+        var workspacePath = CreateWorkspace(("SOUL.md", "PERSONA_BEFORE"));
+        var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
+        var session = builder.CreatePromptSession(new AgentDescriptor
+        {
+            AgentId = BotNexus.Domain.Primitives.AgentId.From("refresh-test"),
+            DisplayName = "Refresh test",
+            ModelId = "test",
+            ApiProvider = "test"
+        }, null, null);
+        var first = await session.BuildAsync(["read"], newInteraction: true);
+        first.ShouldNotContain("<conversations>");
+
+        var path = Path.Combine(workspacePath, "SOUL.md");
+        _fileSystem.File.WriteAllText(path, "PERSONA_AFTER");
+        var second = await session.BuildAsync(["read", "conversation"], newInteraction: false);
+        second.ShouldContain("PERSONA_AFTER");
+        second.ShouldNotContain("PERSONA_BEFORE");
+        second.ShouldContain("<conversations>");
+
+        var stamp = _fileSystem.File.GetLastWriteTimeUtc(path);
+        _fileSystem.File.WriteAllText(path, "PERSONA_OTHER");
+        _fileSystem.File.SetLastWriteTimeUtc(path, stamp);
+        var third = await session.BuildAsync(["read"], newInteraction: true);
+        third.ShouldContain("PERSONA_OTHER");
+        third.ShouldNotContain("<conversations>");
+    }
+
+    [Fact]
+    public async Task PromptSession_RetainsConsumedBootstrapUntilTheNextInteraction()
+    {
+        var workspacePath = CreateWorkspace(("BOOTSTRAP.md", "FIRST_RUN_BOOTSTRAP"));
+        var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
+        var session = builder.CreatePromptSession(new AgentDescriptor
+        {
+            AgentId = BotNexus.Domain.Primitives.AgentId.From("bootstrap-session"),
+            DisplayName = "Bootstrap",
+            ModelId = "test",
+            ApiProvider = "test"
+        }, null, null);
+
+        _ = await session.BuildAsync(["read"], newInteraction: true);
+        _fileSystem.File.Exists(Path.Combine(workspacePath, "BOOTSTRAP.md")).ShouldBeTrue();
+        (await session.BuildAsync(["read"], newInteraction: true)).ShouldContain("FIRST_RUN_BOOTSTRAP");
+        _fileSystem.File.Exists(Path.Combine(workspacePath, "BOOTSTRAP.md")).ShouldBeFalse();
+        (await session.BuildAsync(["read"], newInteraction: false)).ShouldContain("FIRST_RUN_BOOTSTRAP");
+        (await session.BuildAsync(["read"], newInteraction: true)).ShouldNotContain("FIRST_RUN_BOOTSTRAP");
+    }
+
+    [Fact]
     public async Task BuildSystemPromptAsync_StandardPromptFiles_LoadInOrderAndDeleteBootstrap()
     {
         var workspacePath = CreateWorkspace(

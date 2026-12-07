@@ -207,8 +207,6 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             Thinking: effectiveModel.Thinking.ToGatewayThinking(),
             ContextWindow: effectiveModel.ContextWindow);
 
-        var enrichedSystemPrompt = await _contextBuilder.BuildSystemPromptAsync(descriptor, context, effectiveSettings, cancellationToken);
-
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
         var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
         var workspaceTools = _toolFactory.CreateTools(WorkingDir.From(workspacePath), pathValidator, descriptor.ShellCommand);
@@ -356,11 +354,25 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // Narrowing-only by construction: SessionToolOverrideResolver filters THIS list and never
         // appends, so a conversation override cannot introduce a tool the agent was not already
         // going to receive. Pinned by SessionToolOverrideResolverTests on the resolved list.
+        var eligibleTools = tools.ToList();
         tools = await ApplySessionToolOverrideAsync(
             tools,
             conversationStore => GetConversationIdAsync(conversationStore, _serviceProvider.GetService<ISessionStore>()),
             descriptor.AgentId,
             cancellationToken).ConfigureAwait(false);
+
+        var promptSession = (_contextBuilder as IVersionedContextBuilder)?.CreatePromptSession(descriptor, context, effectiveSettings);
+        var enrichedSystemPrompt = promptSession is null
+            ? await _contextBuilder.BuildSystemPromptAsync(descriptor, context, effectiveSettings, cancellationToken).ConfigureAwait(false)
+            : await promptSession.BuildAsync(tools.Select(static tool => tool.Name).ToList(), newInteraction: true, cancellationToken)
+                .ConfigureAwait(false);
+        var retainedSummary = string.Empty;
+
+        string WithSummary(string prompt) => string.IsNullOrWhiteSpace(retainedSummary)
+            ? prompt
+            : string.IsNullOrWhiteSpace(prompt)
+                ? retainedSummary
+                : $"{prompt}\n\n## Prior conversation (compacted summary)\n{retainedSummary}";
 
         var hookDispatcher = _serviceProvider.GetService<IHookDispatcher>();
         ToolAuditGate? beforeToolAudit = null;
@@ -536,10 +548,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 .ToList();
             if (summaries.Count > 0)
             {
-                var summaryBlock = string.Join("\n\n", summaries);
-                resumeSystemPrompt = string.IsNullOrWhiteSpace(enrichedSystemPrompt)
-                    ? summaryBlock
-                    : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{summaryBlock}";
+                retainedSummary = string.Join("\n\n", summaries);
+                resumeSystemPrompt = WithSummary(enrichedSystemPrompt);
             }
 
             initialMessages = summaries.Count > 0
@@ -714,11 +724,6 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     .Select(entry => entry.Content)
                     .Where(content => !string.IsNullOrWhiteSpace(content))
                     .ToList();
-                var compactedSystemPrompt = compactedSummaries.Count == 0
-                    ? enrichedSystemPrompt
-                    : string.IsNullOrWhiteSpace(enrichedSystemPrompt)
-                        ? string.Join("\n\n", compactedSummaries)
-                        : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{string.Join("\n\n", compactedSummaries)}";
                 List<AgentMessage> compactedMessages;
                 try
                 {
@@ -730,7 +735,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                         "Required proactive compaction could not restore retained tool evidence.", retryable: false, ex);
                 }
 
-                return new AgentContext(compactedSystemPrompt, compactedMessages, tools);
+                retainedSummary = string.Join("\n\n", compactedSummaries);
+                return new AgentContext(WithSummary(enrichedSystemPrompt), compactedMessages, tools);
             };
         }
 
@@ -824,6 +830,23 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolTimeout: ResolveToolTimeout(descriptor),
             ClaimAudit: ResolveClaimAuditOptions(platformConfig?.Value.Gateway?.ClaimAudit),
             ContextCompactionService: maybeCompactAsync,
+            PromptContextProvider: promptSession is null ? null : async (boundary, refreshCancellationToken) =>
+            {
+                // Reapply only the narrowing overlay to the original eligible set. A prompt refresh
+                // cannot invent a new capability or bypass descriptor/provider authorization.
+                var refreshedTools = await ApplySessionToolOverrideAsync(
+                    eligibleTools,
+                    conversationStore => GetConversationIdAsync(conversationStore, sessionStore),
+                    descriptor.AgentId,
+                    refreshCancellationToken).ConfigureAwait(false);
+                var refreshedPrompt = await promptSession.BuildAsync(
+                    refreshedTools.Select(static tool => tool.Name).ToList(),
+                    newInteraction: boundary == PromptRefreshBoundary.Interaction,
+                    refreshCancellationToken).ConfigureAwait(false);
+                tools = refreshedTools;
+                enrichedSystemPrompt = refreshedPrompt;
+                return new AgentPromptContext(WithSummary(refreshedPrompt), refreshedTools);
+            },
             RunCompletionPolicy: evaluateRunCompletion,
             // #3015: the exhaustion lane's memory. The registry is a gateway singleton so a
             // suspension recorded on one turn is still visible on the next -- pre-#3015 all retry

@@ -876,7 +876,25 @@ public sealed class Agent
             ToolProgressPolicy: _options.ToolProgressPolicy,
             MaxToolResults: _options.MaxToolResults,
             ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
-            ToolCapacityObserver: _options.ToolCapacityObserver);
+            ToolCapacityObserver: _options.ToolCapacityObserver,
+            PromptContextProvider: BuildPromptContextProvider());
+    }
+
+    private Func<PromptRefreshBoundary, CancellationToken, Task<AgentPromptContext>>? BuildPromptContextProvider()
+    {
+        var provider = _options.PromptContextProvider;
+        if (provider is null)
+            return null;
+        return async (boundary, cancellationToken) =>
+        {
+            var refreshed = await provider(boundary, cancellationToken).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _state.SystemPrompt = refreshed.SystemPrompt;
+                _state.Tools = refreshed.Tools;
+            }
+            return refreshed;
+        };
     }
 
     private Func<CancellationToken, Task<AgentContext?>>? BuildContextCompactionService()

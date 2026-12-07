@@ -6,6 +6,11 @@ namespace BotNexus.Gateway.Prompts;
 public sealed record PromptContribution
 {
     /// <summary>
+    /// Optional producer metadata. Legacy contributions remain dynamically resolved; hosts may
+    /// assign a conservative dynamic placement when no ownership/refresh contract was declared.
+    /// </summary>
+    public PromptSectionDefinition? Definition { get; init; }
+    /// <summary>
     /// Gets or sets the order.
     /// </summary>
     public int? Order { get; init; }

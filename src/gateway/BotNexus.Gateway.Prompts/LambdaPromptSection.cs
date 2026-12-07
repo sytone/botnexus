@@ -23,7 +23,9 @@ public sealed class LambdaPromptSection : IPromptSection
         Func<PromptContext, IReadOnlyList<string>> buildFunc,
         string? sectionId = null,
         Func<PromptContext, bool>? shouldIncludeFunc = null,
-        string? xmlTag = null)
+        string? xmlTag = null,
+        PromptSectionDefinition? definition = null,
+        Func<PromptContext, string?>? sourceRevision = null)
     {
         ArgumentNullException.ThrowIfNull(buildFunc);
         Order = order;
@@ -31,7 +33,17 @@ public sealed class LambdaPromptSection : IPromptSection
         SectionId = sectionId;
         _shouldIncludeFunc = shouldIncludeFunc;
         XmlTag = xmlTag;
+        Definition = definition;
+        _sourceRevision = sourceRevision;
     }
+
+    private readonly Func<PromptContext, string?>? _sourceRevision;
+
+    /// <inheritdoc/>
+    public PromptSectionDefinition? Definition { get; }
+
+    /// <inheritdoc/>
+    public string? GetSourceRevision(PromptContext context) => _sourceRevision?.Invoke(context);
 
     /// <inheritdoc/>
     public int Order { get; }

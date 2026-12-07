@@ -1,17 +1,13 @@
 namespace BotNexus.Gateway.Prompts;
 
-/// <summary>
-/// Assembles system prompt content from ordered sections and contributors,
-/// optionally wrapping each block in XML tags for improved model attention.
-/// </summary>
-public sealed class PromptPipeline
+/// <summary>Resolves eligible producers into versioned snapshots before deterministic assembly.</summary>
+public sealed class PromptPipeline(PromptSnapshotCache? snapshotCache = null, PromptPlacement legacyPlacement = PromptPlacement.Capability)
 {
     private readonly List<IPromptSection> _sections = [];
     private readonly List<IPromptContributor> _contributors = [];
+    private readonly PromptSnapshotCache _cache = snapshotCache ?? new();
 
-    /// <summary>
-    /// Adds a prompt section to the pipeline.
-    /// </summary>
+    /// <summary>Registers a producer; its definition owns placement and within-zone ordering.</summary>
     public PromptPipeline Add(IPromptSection section)
     {
         ArgumentNullException.ThrowIfNull(section);
@@ -19,72 +15,75 @@ public sealed class PromptPipeline
         return this;
     }
 
-    /// <summary>
-    /// Adds prompt contributors to the pipeline.
-    /// </summary>
+    /// <summary>Registers standalone extension producers without resolving their content yet.</summary>
     public PromptPipeline AddContributors(IEnumerable<IPromptContributor> contributors)
     {
         ArgumentNullException.ThrowIfNull(contributors);
-        _contributors.AddRange(contributors.Where(static contributor => contributor is not null)!);
+        _contributors.AddRange(contributors);
         return this;
     }
 
-    /// <summary>
-    /// Builds the complete system prompt string from all sections and contributors.
-    /// </summary>
-    public string Build(PromptContext context)
-    {
-        return string.Join("\n", BuildLines(context));
-    }
+    /// <summary>Serializes ordered sections without an application cache marker for standalone consumers.</summary>
+    public string Build(PromptContext context) => string.Join("\n", BuildLines(context));
+
+    /// <summary>Returns ordered serialized lines, including declared XML wrappers.</summary>
+    public IReadOnlyList<string> BuildLines(PromptContext context) =>
+        Compose(context).Sections.SelectMany(static section => section.Lines).ToList();
 
     /// <summary>
-    /// Builds the ordered list of prompt lines from all sections and contributors,
-    /// wrapping each block in XML tags when the section specifies an <see cref="IPromptSection.XmlTag"/>.
+    /// Checks visibility before resolution, reuses valid snapshots, and fails explicitly for
+    /// duplicate identities or exceeded budgets. A composition is published only after all producers succeed.
     /// </summary>
-    public IReadOnlyList<string> BuildLines(PromptContext context)
+    public PromptComposition Compose(PromptContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        _cache.SelectIdentity($"{context.WorkspaceDir}\n{context.CacheIdentity}\n{context.IsShared}");
+        var resolved = new List<(PromptSectionSnapshot Snapshot, int Index)>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var section in _sections)
+            Resolve(section, section.Definition ?? LegacyDefinition(section.SectionId, section.Order), index++);
 
-        var blocks = new List<(int Order, int TieBreaker, string? XmlTag, IReadOnlyList<string> Lines)>();
-        var sectionIndex = 0;
-        foreach (var section in _sections.Where(section => section.ShouldInclude(context)).OrderBy(section => section.Order))
+        foreach (var contributor in _contributors)
         {
-            blocks.Add((section.Order, sectionIndex++, section.XmlTag, section.Build(context)));
-        }
-
-        foreach (var contributor in _contributors.Where(contributor => contributor.Target is null && contributor.ShouldInclude(context)))
-        {
+            if (contributor.Target is not null || !contributor.ShouldInclude(context))
+                continue;
             var contribution = contributor.GetContribution(context);
+            var definition = contribution.Definition ?? LegacyDefinition(null, contribution.Order ?? contributor.Priority);
             var lines = new List<string>();
             if (!string.IsNullOrWhiteSpace(contribution.SectionHeading))
-            {
                 lines.Add($"## {contribution.SectionHeading}");
-            }
-
             lines.AddRange(contribution.Lines);
-            blocks.Add((contribution.Order ?? contributor.Priority, sectionIndex++, null, lines));
+            Resolve(new LambdaPromptSection(definition.Order, _ => lines, definition: definition), definition, index++);
         }
 
-        var result = new List<string>();
-        foreach (var block in blocks.OrderBy(static item => item.Order).ThenBy(static item => item.TieBreaker))
+        return new PromptComposition
         {
-            if (block.Lines.Count == 0)
-            {
-                continue;
-            }
+            Sections = resolved.OrderBy(static entry => entry.Snapshot.Definition.Placement)
+                .ThenBy(static entry => entry.Snapshot.Definition.Order)
+                .ThenBy(static entry => entry.Index)
+                .Select(static entry => entry.Snapshot).ToList().AsReadOnly()
+        };
 
-            if (!string.IsNullOrEmpty(block.XmlTag))
-            {
-                result.Add($"<{block.XmlTag}>");
-                result.AddRange(block.Lines);
-                result.Add($"</{block.XmlTag}>");
-            }
-            else
-            {
-                result.AddRange(block.Lines);
-            }
+        PromptSectionDefinition LegacyDefinition(string? id, int order) => new(
+            id ?? $"legacy-{index}", id ?? "Legacy contribution", "extension",
+            PromptKind.Context, PromptScope.Session, PromptVisibility.Shared,
+            legacyPlacement, order, PromptRefresh.Interaction | PromptRefresh.ToolBatch);
+
+        void Resolve(IPromptSection section, PromptSectionDefinition definition, int position)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(definition.Id);
+            ArgumentException.ThrowIfNullOrWhiteSpace(definition.Name);
+            ArgumentException.ThrowIfNullOrWhiteSpace(definition.Owner);
+            if (definition.MaxBytes is <= 0)
+                throw new ArgumentOutOfRangeException(nameof(definition), $"Prompt section '{definition.Id}' has an invalid budget.");
+            if (!ids.Add(definition.Id))
+                throw new InvalidOperationException($"Duplicate prompt section identity '{definition.Id}'.");
+            if ((context.IsShared && definition.Visibility == PromptVisibility.OwnerPrivate) || !section.ShouldInclude(context))
+                return;
+            var snapshot = _cache.Resolve(section, definition, context);
+            if (snapshot.Lines.Count > 0)
+                resolved.Add((snapshot, position));
         }
-
-        return result;
     }
 }

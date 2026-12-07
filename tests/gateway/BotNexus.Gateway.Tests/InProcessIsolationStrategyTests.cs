@@ -1115,7 +1115,8 @@ public sealed class InProcessIsolationStrategyTests
 
     private static InProcessIsolationStrategy CreateStrategyWithRegisteredModel(
         IReadOnlyList<IAgentToolContributor>? contributors = null,
-        IServiceProvider? serviceProvider = null)
+        IServiceProvider? serviceProvider = null,
+        IContextBuilder? contextBuilder = null)
     {
         var modelRegistry = new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
@@ -1134,7 +1135,7 @@ public sealed class InProcessIsolationStrategyTests
         return new InProcessIsolationStrategy(
             llmClient,
             new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
-            new PassthroughContextBuilder(),
+            contextBuilder ?? new PassthroughContextBuilder(),
             new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
             new DefaultToolRegistry(Array.Empty<IAgentTool>()),
@@ -1196,6 +1197,57 @@ public sealed class InProcessIsolationStrategyTests
             EffectiveExecutionSettings? effectiveSettings = null,
             CancellationToken ct = default)
             => Task.FromResult(descriptor.SystemPrompt ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task CreateAsync_VersionedPromptSeesAllEffectiveToolsAndRefreshKeepsSummary()
+    {
+        var builder = new RecordingVersionedContextBuilder();
+        var strategy = CreateStrategyWithRegisteredModel(
+            contributors: [new TestToolContributor()], contextBuilder: builder);
+        await using var handle = await strategy.CreateAsync(CreateDescriptor(), new AgentExecutionContext
+        {
+            SessionId = SessionId.From("versioned-prompt-session"),
+            History =
+            [
+                new SessionEntry
+                {
+                    Role = MessageRole.System,
+                    Content = "RETAINED_SUMMARY",
+                    IsCompactionSummary = true
+                }
+            ]
+        });
+        builder.LastTools.ShouldContain("contributed_tool");
+        builder.LastTools.Order(StringComparer.Ordinal).ShouldBe(GetTools(handle).Select(tool => tool.Name).Order(StringComparer.Ordinal));
+        var provider = GetAgentOptions(handle).PromptContextProvider.ShouldNotBeNull();
+
+        var refreshed = await provider(PromptRefreshBoundary.ToolBatch, CancellationToken.None);
+
+        refreshed.SystemPrompt.ShouldNotBeNull().ShouldContain("prompt-2");
+        refreshed.SystemPrompt.ShouldContain("RETAINED_SUMMARY");
+        builder.LastWasInteraction.ShouldBeFalse();
+        refreshed.Tools.Select(tool => tool.Name).Order(StringComparer.Ordinal).ShouldBe(builder.LastTools.Order(StringComparer.Ordinal));
+    }
+
+    private sealed class RecordingVersionedContextBuilder : IVersionedContextBuilder, IContextPromptSession
+    {
+        private int _calls;
+        public IReadOnlyList<string> LastTools { get; private set; } = [];
+        public bool LastWasInteraction { get; private set; }
+        public IContextPromptSession CreatePromptSession(
+            AgentDescriptor descriptor, AgentExecutionContext? context, EffectiveExecutionSettings? settings) => this;
+        public Task<string> BuildAsync(
+            IReadOnlyList<string> effectiveToolNames, bool newInteraction, CancellationToken cancellationToken = default)
+        {
+            LastTools = effectiveToolNames;
+            LastWasInteraction = newInteraction;
+            return Task.FromResult($"prompt-{++_calls}");
+        }
+        public Task<string> BuildSystemPromptAsync(
+            AgentDescriptor descriptor, AgentExecutionContext? context, EffectiveExecutionSettings? settings = null,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Production must use the versioned session.");
     }
 
     private sealed class StaticAgentToolFactory : IAgentToolFactory

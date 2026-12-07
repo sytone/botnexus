@@ -42,7 +42,11 @@ public static class SkillsGuidanceSection
     /// The section is only included when the agent has skill-related tools available.
     /// </summary>
     public static LambdaPromptSection Create() =>
-        new(SectionOrder, static _ => Lines, sectionId: Id, shouldIncludeFunc: HasSkillTools, xmlTag: Tag);
+        new(SectionOrder, static _ => Lines, sectionId: Id, shouldIncludeFunc: HasSkillTools, xmlTag: Tag,
+            definition: new(Id, "Skills guidance", "platform", PromptKind.Instruction,
+                PromptScope.Platform, PromptVisibility.Shared, PromptPlacement.Capability,
+                SectionOrder, PromptRefresh.Handle | PromptRefresh.SourceChange),
+            sourceRevision: static _ => "1");
 
     private static bool HasSkillTools(PromptContext context) =>
         context.AvailableTools.Contains("skills") || context.AvailableTools.Contains("skill_manage");

@@ -12,6 +12,18 @@ public interface IPromptSection
     int Order { get; }
 
     /// <summary>
+    /// Metadata for versioned composition. Legacy extension sections may omit it; the composer
+    /// assigns an invocation-local identity and never assumes their content is revision-stable.
+    /// </summary>
+    PromptSectionDefinition? Definition => null;
+
+    /// <summary>
+    /// Cheap dependency revision used to skip rendering unchanged content. Null requires resolution
+    /// on every composition; a producer must not return a revision that omits any rendering input.
+    /// </summary>
+    string? GetSourceRevision(PromptContext context) => null;
+
+    /// <summary>
     /// Gets the optional stable identifier for this section. Used for override resolution
     /// and diagnostics. Null indicates an anonymous section that cannot be overridden.
     /// </summary>

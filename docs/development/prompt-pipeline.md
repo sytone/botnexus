@@ -1,6 +1,7 @@
 # Prompt Pipeline and System Prompt Building
 
-This document describes BotNexus's prompt construction system, which assembles dynamic system prompts from multiple sources.
+This document describes how BotNexus resolves instruction producers into versioned snapshots,
+orders them, and refreshes active context without replacing chronological history.
 
 ## Overview
 
@@ -15,17 +16,25 @@ BotNexus uses a **pipeline-based prompt builder** (`PromptPipeline`) that compos
 ## Architecture
 
 ```text
-IPromptSection[] → PromptPipeline → Order & Compose → System Prompt String
+IPromptSection[] → Definition + source revision → Snapshot cache → PromptPipeline
      ↑
 IPromptContributor[]
+
+core → world → agent → capability | runtime → memory → skills → conversation
+                                cache boundary
+
+History, structured tool schemas and execution authorization remain separate.
 ```
 
 **Key Components:**
 
-- `IPromptSection`: Ordered prompt blocks (identity, tools, guidelines)
+- `IPromptSection`: A meaningful producer with definition, eligibility, revision and rendering
+- `PromptSectionDefinition`: ID/name, owner, kind, scope, visibility, placement, order, refresh and budget
+- `PromptSectionSnapshot`: Immutable resolved lines, dependency revision, checksum and UTF-8 size
+- `PromptSnapshotCache`: Handle-local reuse and explicit section invalidation
 - `IPromptContributor`: Extension-based prompt contributions
 - `PromptContext`: Runtime environment and parameters
-- `PromptPipeline`: Composer that orders and concatenates sections
+- `PromptPipeline`: Eligibility/privacy checks, snapshot resolution and deterministic assembly
 - `SystemPromptBuilder`: Gateway-specific builder (uses `PromptPipeline`)
 
 ## IPromptSection Interface
@@ -34,6 +43,8 @@ IPromptContributor[]
 public interface IPromptSection
 {
     int Order { get; }
+    PromptSectionDefinition? Definition => null;
+    string? GetSourceRevision(PromptContext context) => null;
 
     /// Stable identifier for override resolution and diagnostics.
     /// Null indicates an anonymous section that cannot be overridden.
@@ -47,10 +58,29 @@ public interface IPromptSection
 
 **Responsibilities:**
 
-- Define relative ordering (lower = earlier in prompt)
+- Declare placement, then relative ordering within that placement
 - Provide a stable `SectionId` for override resolution (optional, default interface member)
 - Conditional inclusion based on context
 - Generate prompt lines
+- Include every rendering dependency in the source revision. Returning `null` requests fresh
+  resolution on every composition; it must not be replaced with a guessed constant.
+
+Built-in gateway producers are named classes in
+[SystemPromptBuilder.Sections.cs](../../src/gateway/BotNexus.Gateway/Agents/SystemPromptBuilder.Sections.cs).
+The extracted model/tool guidance factories also declare metadata. Legacy extension sections remain
+supported; without a definition/revision they cannot claim stable snapshot reuse.
+
+`PromptPipeline.Compose` returns a manifest with `StablePrefix`, `DynamicContext` and `Text`.
+`SystemPromptBuilder.Compose` exposes the gateway manifest for diagnostics. Checksums and revisions
+are never inserted into model-visible instructions. A producer can invalidate a changed section with
+`PromptSnapshotCache.Invalidate(id)`; this does not rebuild on the notifying path. Composition and
+invalidation are owned by the serialized handle boundary. Built-in workspace sources are polled at
+safe boundaries; they do not currently subscribe to change notifications.
+
+An optional `MaxBytes` is a UTF-8 ceiling for serialized content, including the wrapper and excluding
+empty lines omitted by serialization. Checksums describe that same emitted content. Duplicate IDs, invalid budgets and
+oversized required content fail explicitly; the composer does not silently truncate instructions.
+No new global token ceiling or tokenizer is introduced.
 
 **Example Section:**
 
@@ -91,6 +121,7 @@ public interface IPromptContributor
 
 public record PromptContribution
 {
+    public PromptSectionDefinition? Definition { get; init; }
     public IReadOnlyList<string> Lines { get; init; }
     public string? SectionHeading { get; init; }
     public int? Order { get; init; }  // Override priority
@@ -117,6 +148,8 @@ Runtime parameters passed to all sections and contributors:
 public record PromptContext
 {
     public string WorkspaceDir { get; init; }
+    public string CacheIdentity { get; init; }
+    public bool IsShared { get; init; }
     public IReadOnlyList<ContextFile> ContextFiles { get; init; }
     public IReadOnlySet<string> AvailableTools { get; init; }
     public bool IsMinimal { get; init; }
@@ -143,7 +176,10 @@ context.Extensions = new Dictionary<string, object?>
 
 ## PromptPipeline
 
-Composes prompt from ordered `IPromptSection`s and `IPromptContributor`s. Sections are sorted by `Order`, contributors by `Priority`. Tie-broken by insertion order. Contributors with `Target = null` are added as top-level blocks with optional section headings.
+Composes eligible `IPromptSection`s and standalone `IPromptContributor`s. Definitions own placement
+and within-placement ordering; ties retain registration order. Owner-private producers are excluded
+before resolution in shared scope. Gateway legacy contributions without definitions use dynamic
+conversation placement; standalone pipeline consumers retain the legacy capability placement.
 
 ```csharp
 public sealed class PromptPipeline
@@ -152,6 +188,7 @@ public sealed class PromptPipeline
     public PromptPipeline AddContributors(IEnumerable<IPromptContributor> contributors);
     public string Build(PromptContext context);
     public IReadOnlyList<string> BuildLines(PromptContext context);
+    public PromptComposition Compose(PromptContext context);
 }
 ```
 
@@ -159,13 +196,19 @@ See [PromptPipeline.cs](../../src/gateway/BotNexus.Gateway.Prompts/PromptPipelin
 
 **Ordering Strategy:**
 
-1. Sort by `Order` (or `Priority` for contributors)
-2. Tie-break by insertion order (preserves registration order)
-3. Flatten to single line list
+1. Sort by declared placement
+2. Sort by within-placement `Order` (or legacy contribution priority)
+3. Tie-break by insertion order
+4. Serialize stable and dynamic snapshots with one application cache marker
 
 ## SystemPromptBuilder (Gateway)
 
-Gateway-specific prompt builder. In `None` mode it returns a minimal identity string. Otherwise it creates a `PromptPipeline` from the named `PromptOrder` sections in source, appends DI-resolved contributors, builds a `PromptContext` from `SystemPromptParams`, and returns the assembled prompt. The source order is authoritative; this guide does not restate the full list because new runtime and safety sections are added frequently.
+Gateway-specific prompt builder. `None` retains the one-line identity response without a marker.
+Other modes use explicit producer definitions. The small core and safety contract precede world
+guidelines and agent descriptors; selected capability guidance completes the stable prefix.
+Runtime facts, consolidated and daily memory, hook/skill context, conversation instructions and
+todo state follow the marker. Descriptor `ExtraSystemPrompt` is agent-wide and stays with persona.
+Placement is not instruction authority and cannot authorize a tool operation.
 
 See [SystemPromptBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/SystemPromptBuilder.cs)
 
@@ -194,6 +237,9 @@ public record SystemPromptParams
 ```
 
 ## Gateway-Specific Sections
+
+The examples below illustrate possible section content, not current literal renderer output or
+authoritative sort keys. Refer to the section definitions for current placement and eligibility.
 
 ### Identity Section (Order: 100)
 
@@ -388,12 +434,13 @@ public bool ShouldInclude(PromptContext context)
 
 ## Cache Boundaries
 
-BotNexus supports prompt caching via providers (Anthropic, OpenAI).
+The composer preserves a deterministic eligible prefix. Provider cache support is separate from
+application snapshot reuse; the marker alone does not guarantee a cache hit or alter a provider API.
 
 **Cache Boundary Marker:**
 
 ```csharp
-const string SystemPromptCacheBoundary = "\n<!-- BOTNEXUS_CACHE_BOUNDARY -->\n";
+PromptComposition.CacheBoundary // "<!-- BOTNEXUS_CACHE_BOUNDARY -->"
 ```
 
 **Placement Strategy:**
@@ -423,15 +470,55 @@ const string SystemPromptCacheBoundary = "\n<!-- BOTNEXUS_CACHE_BOUNDARY -->\n";
 [User-specific instructions - changes per prompt]
 ```
 
-**Benefits:**
+**Caching boundaries:**
 
-- Cache stable sections (identity, tools, guidelines)
-- Reduce latency for dynamic sections (context files, current task)
-- Lower costs (cached tokens are cheaper)
+- Application snapshots avoid rerendering unchanged producers.
+- Stable serialization can support provider prefix caching, including the provider's separate tool schemas.
+- Provider caching generally reduces processing cost/latency, not submitted message bytes.
+- No live cache-hit or cost improvement is established by string/checksum tests.
+
+## Active-handle refresh
+
+`WorkspaceContextBuilder` implements `IVersionedContextBuilder`. The isolation strategy creates a
+handle-local `IContextPromptSession` **after** workspace, registry, memory, provider and contributor
+tools have been assembled and the conversation narrowing overlay applied. This same effective
+tool list supplies capability awareness. Each later refresh reapplies narrowing to the original
+eligible set; it cannot add a capability outside that set.
+
+| Boundary | Work |
+| --- | --- |
+| Handle construction | Initial composition; per-handle caches, no cross-session private-content reuse |
+| Admitted request/steering/follow-up | Re-read selected files; resolve live conversation instructions/todo/scope |
+| Completed tool batch/internal continuation | Check filesystem revisions; resolve live conversation, selected memory and hooks |
+| Provider retry | Reuse the coherent boundary snapshot; do not reread every source per attempt |
+| Compaction/resume | Preserve the retained summary and typed exchanges; refreshed prompt does not replace history |
+
+Between tool batches, file reuse checks last-write time and length. New interactions force reads
+even when an editor preserves both metadata values. A source that changes repeatedly while read
+fails explicitly. Memory providers and legacy hooks without revision contracts are resolved at
+boundaries rather than assumed static.
+
+Context files can declare World, Agent, Memory or Conversation placement independently of their
+filenames. Other zones require dedicated section producers and fail explicitly in gateway file
+assembly instead of silently becoming agent or conversation context.
+
+`AgentOptions.PromptContextProvider` publishes prompt and effective schemas atomically, after the
+preceding tool batch and before generation. Failures propagate instead of using stale instructions.
+The core does not replace chronological messages or reset tool-result consumption leases on a
+prompt refresh. Consumed bootstrap instructions remain available for their originating tool chain,
+then disappear at the next admitted interaction. Private files are withheld before rendering when
+the live participant set becomes shared, even if the initial handle was private.
+
+Before-prompt prepend/append hook text is mapped to owned dynamic skill-context blocks, retaining
+its mutual order without prepending ahead of platform policy. Context-file hooks still run before
+privacy filtering. Legacy `IContextBuilder` implementations keep their creation-time behavior; hosts
+must implement the versioned contract to participate in active refresh.
 
 ## Prompt Section Overrides
 
-BotNexus supports overriding built-in prompt sections with custom content from the filesystem. This enables per-deployment customization without modifying source code.
+`FilePromptOverrideResolver` exists as a standalone resolver, but the production composer does not
+call it. The filename rules below describe that resolver, **not** an active deployment hot-reload
+feature. This migration does not wire a new filesystem policy override.
 
 ### IPromptOverrideResolver
 
@@ -458,7 +545,8 @@ The `FilePromptOverrideResolver` reads overrides from markdown files:
 2. For `model-guidance` with a known family, check `system/model/{family}.md` first
 3. Fall back to `system/{sectionId}.md`
 
-Files are read fresh on every call — hot-reload, no restart required.
+When explicitly invoked, the standalone resolver reads fresh on each call. Editing these files
+does not change the active production prompt.
 
 ### Non-Overridable Sections
 
@@ -473,7 +561,7 @@ The following section IDs cannot be overridden (safety-critical or runtime data)
 
 | Section ID | Order | Description |
 |-----------|-------|-------------|
-| `tool-enforcement` | 32 | Tool calling rules and constraints |
+| `tool-enforcement` | 30 | Tool calling rules and constraints |
 | `shell-efficiency` | 35 | Shell scripting best practices |
 | `skills-guidance` | 55 | Skills loading and creation guidance (conditional: only when skills tools available) |
 | `subagent-scoping` | 57 | Sub-agent dispatch scoping: stage budgets, staged sequencing, snapshot/commit discipline (conditional: only when `spawn_subagent` is available) |
@@ -584,8 +672,8 @@ deploys a new build. Existing filesystem prompt-section overrides retain their s
 semantics; no version-specific filenames are added under `prompts/system/model/` by this change.
 Workspace instruction-file variants still select a single file rather than overlaying stable rule IDs.
 
-The gateway's `SystemPromptBuilder` registers further sections by `PromptOrder` key rather than by
-section ID, including the `<conversations>` capability guidance at order 145 (conditional: only when
+The gateway's `SystemPromptBuilder` registers further named section definitions, including the
+`<conversations>` capability guidance at within-placement order 145 (conditional: only when
 the agent's tool list contains `conversation`) and the `<canvas>` guidance at order 155 (conditional:
 only when the agent's tool list contains `canvas`). The canvas section states when the canvas is the
 right output surface and when a file is — it does not restate the canvas tool's mechanics, which the
@@ -654,7 +742,8 @@ public sealed class ExtensionPromptContributor : IPromptContributor
 
 **WorkspaceContextBuilder (IContextBuilder):**
 
-Discovers context files from workspace, builds `SystemPromptParams` with runtime info (agent ID, host, OS, architecture, provider, model), skills, heartbeat, and timezone, then delegates to `SystemPromptBuilder.Build()`.
+Discovers selected context files, applies privacy filtering, resolves live conversation state and
+hook additions, then delegates all system-text assembly to the versioned composer.
 
 See [WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs)
 

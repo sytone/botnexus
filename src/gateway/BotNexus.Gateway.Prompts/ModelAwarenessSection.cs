@@ -114,7 +114,15 @@ public static class ModelAwarenessSection
     /// <summary>Creates a <see cref="LambdaPromptSection"/> for model-awareness.</summary>
     /// <returns>The configured section.</returns>
     public static LambdaPromptSection Create() =>
-        new(SectionOrder, BuildLines, sectionId: Id, shouldIncludeFunc: ShouldInclude, xmlTag: Tag);
+        new(SectionOrder, BuildLines, sectionId: Id, shouldIncludeFunc: ShouldInclude, xmlTag: Tag,
+            definition: new(Id, "Model awareness", "platform", PromptKind.Instruction,
+                PromptScope.Platform, PromptVisibility.Shared, PromptPlacement.Capability,
+                SectionOrder, PromptRefresh.Handle | PromptRefresh.SourceChange),
+            sourceRevision: static context => PromptRevision.Compute(new[]
+            {
+                context.Get<string>(ModelGuidanceSection.ModelIdExtensionKey),
+                context.Get<string>(ModelGuidanceSection.ProviderIdExtensionKey)
+            }));
 
     private static bool ShouldInclude(PromptContext context) => BuildLines(context).Count > 0;
 

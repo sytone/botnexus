@@ -68,6 +68,60 @@ public class AgentLoopRunnerContextCompactionTests
     }
 
     [Fact]
+    public async Task RunAsync_RefreshesPromptAfterCompletedToolsWithoutReplacingHistory()
+    {
+        const string apiId = "prompt-refresh-boundaries";
+        var calls = 0;
+        var prompts = new List<string?>();
+        var boundaries = new List<PromptRefreshBoundary>();
+        using var provider = RegisterProvider(apiId, (_, providerContext, _) =>
+        {
+            prompts.Add(providerContext.SystemPrompt);
+            return ++calls == 1
+                ? TestStreamFactory.CreateToolCallResponse(("call-refresh", "large_result", new Dictionary<string, object?>()))
+                : TestStreamFactory.CreateTextResponse("done");
+        });
+        var tool = new LargeResultTool();
+        var config = CreateConfig(apiId, _ => Task.FromResult<AgentContext?>(null)) with
+        {
+            PromptContextProvider = (boundary, _) =>
+            {
+                boundaries.Add(boundary);
+                return Task.FromResult(new AgentPromptContext($"revision-{boundaries.Count}", [tool]));
+            }
+        };
+        var events = new List<AgentEvent>();
+        _ = await AgentLoopRunner.RunAsync(
+            [new AgentUserMessage("original user request")],
+            new AgentContext("old prompt", [], [tool]), config,
+            evt => { events.Add(evt); return Task.CompletedTask; }, CancellationToken.None);
+
+        boundaries.ShouldBe([PromptRefreshBoundary.Interaction, PromptRefreshBoundary.ToolBatch]);
+        prompts.ShouldBe(["revision-1", "revision-2"]);
+        events.OfType<MessageEndEvent>().Count(evt => evt.Message is ToolResultAgentMessage).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenPromptRefreshFails_DoesNotUseStaleInstructions()
+    {
+        const string apiId = "prompt-refresh-failure";
+        var calls = 0;
+        using var provider = RegisterProvider(apiId, (_, _, _) =>
+        {
+            calls++;
+            return TestStreamFactory.CreateTextResponse("must not run");
+        });
+        var config = CreateConfig(apiId, _ => Task.FromResult<AgentContext?>(null)) with
+        {
+            PromptContextProvider = (_, _) => throw new IOException("Context source unavailable")
+        };
+        await Should.ThrowAsync<IOException>(() => AgentLoopRunner.RunAsync(
+            [new AgentUserMessage("request")], new AgentContext("stale", [], []), config,
+            _ => Task.CompletedTask, CancellationToken.None));
+        calls.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task RunAsync_InvokesContextCompaction_AtLeastOncePerRun()
     {
         var compactCalls = 0;

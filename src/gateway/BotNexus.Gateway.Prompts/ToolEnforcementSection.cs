@@ -50,5 +50,9 @@ public static class ToolEnforcementSection
     /// Creates a <see cref="LambdaPromptSection"/> for the unified tool-use guidance.
     /// </summary>
     public static LambdaPromptSection Create() =>
-        new(SectionOrder, static _ => Lines, sectionId: Id, xmlTag: Tag);
+        new(SectionOrder, static _ => Lines, sectionId: Id, xmlTag: Tag,
+            definition: new(Id, "Tool enforcement", "platform", PromptKind.Instruction,
+                PromptScope.Platform, PromptVisibility.Shared, PromptPlacement.Capability,
+                SectionOrder, PromptRefresh.Handle | PromptRefresh.SourceChange),
+            sourceRevision: static _ => "1");
 }

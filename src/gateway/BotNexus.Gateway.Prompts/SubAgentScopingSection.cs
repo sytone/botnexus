@@ -63,7 +63,11 @@ public static class SubAgentScopingSection
     /// The section is only included when sub-agent dispatch tooling is actually available.
     /// </summary>
     public static LambdaPromptSection Create() =>
-        new(SectionOrder, static _ => Lines, sectionId: Id, shouldIncludeFunc: HasSpawnTool, xmlTag: Tag);
+        new(SectionOrder, static _ => Lines, sectionId: Id, shouldIncludeFunc: HasSpawnTool, xmlTag: Tag,
+            definition: new(Id, "Sub-agent scoping", "platform", PromptKind.Instruction,
+                PromptScope.Platform, PromptVisibility.Shared, PromptPlacement.Capability,
+                SectionOrder, PromptRefresh.Handle | PromptRefresh.SourceChange),
+            sourceRevision: static _ => "1");
 
     private static bool HasSpawnTool(PromptContext context) =>
         context.AvailableTools.Contains(SpawnToolName);

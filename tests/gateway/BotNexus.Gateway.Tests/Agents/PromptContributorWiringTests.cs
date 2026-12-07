@@ -69,9 +69,8 @@ public sealed class PromptContributorWiringTests
     }
 
     /// <summary>
-    /// Contributor ordering is honoured against the builder's own section order keys, not merely
-    /// appended at the end. <c>Runtime</c> is the last built-in section (order 240), so a
-    /// contributor at 5 must precede it and one at 9000 must follow it.
+    /// Legacy contributors retain their mutual ordering, but no longer enter the stable prefix
+    /// without an explicit ownership/placement contract.
     /// </summary>
     [Fact]
     public void ContributorPriority_OrdersAgainstBuiltInSections()
@@ -88,8 +87,9 @@ public sealed class PromptContributorWiringTests
         runtime.ShouldBeGreaterThanOrEqualTo(0, "Sanity: the runtime block must be present.");
         late.ShouldBeGreaterThanOrEqualTo(0);
 
-        early.ShouldBeLessThan(runtime, "A contributor priced below every section key renders first.");
+        early.ShouldBeGreaterThan(runtime, "Undeclared extension content belongs in the dynamic context.");
         late.ShouldBeGreaterThan(runtime, "A contributor priced above every section key renders last.");
+        early.ShouldBeLessThan(late);
     }
 
     /// <summary>

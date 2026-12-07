@@ -236,7 +236,7 @@ public sealed class PromptSectionWiringTests
     }
 
     [Fact]
-    public void SectionOrder_ToolEnforcement_BeforeSafety()
+    public void SectionOrder_Safety_BeforeToolEnforcement()
     {
         var prompt = BuildFullPrompt();
 
@@ -245,11 +245,11 @@ public sealed class PromptSectionWiringTests
 
         toolEnforcementIdx.ShouldBeGreaterThan(-1);
         safetyIdx.ShouldBeGreaterThan(-1);
-        toolEnforcementIdx.ShouldBeLessThan(safetyIdx);
+        safetyIdx.ShouldBeLessThan(toolEnforcementIdx);
     }
 
     [Fact]
-    public void SectionOrder_ShellEfficiency_BeforeSafety()
+    public void SectionOrder_Safety_BeforeShellEfficiency()
     {
         var prompt = BuildFullPrompt();
 
@@ -258,15 +258,15 @@ public sealed class PromptSectionWiringTests
 
         shellIdx.ShouldBeGreaterThan(-1);
         safetyIdx.ShouldBeGreaterThan(-1);
-        shellIdx.ShouldBeLessThan(safetyIdx);
+        safetyIdx.ShouldBeLessThan(shellIdx);
     }
 
     [Fact]
-    public void SectionOrder_ModelGuidance_AfterWorkspaceFiles()
+    public void SectionOrder_ModelGuidance_AfterWorkspaceCapability()
     {
         var prompt = BuildFullPrompt(model: "claude-sonnet-4-20250514");
 
-        var workspaceIdx = prompt.IndexOf("## Workspace Files (injected)", StringComparison.Ordinal);
+        var workspaceIdx = prompt.IndexOf("<workspace>", StringComparison.Ordinal);
         var modelIdx = prompt.IndexOf("<model_guidance>", StringComparison.Ordinal);
 
         workspaceIdx.ShouldBeGreaterThan(-1);

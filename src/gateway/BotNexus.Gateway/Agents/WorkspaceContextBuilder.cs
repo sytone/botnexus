@@ -16,7 +16,7 @@ namespace BotNexus.Gateway.Agents;
 /// <summary>
 /// Loads workspace context files and delegates prompt assembly to <see cref="SystemPromptBuilder"/>.
 /// </summary>
-public sealed class WorkspaceContextBuilder : IContextBuilder
+public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
 {
     private const string BootstrapFileName = "BOOTSTRAP.md";
     private const string MemoryFileName = "MEMORY.md";
@@ -208,6 +208,59 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         EffectiveExecutionSettings? effectiveSettings,
         ConversationScope scope,
         CancellationToken cancellationToken = default)
+        => await BuildPromptAsync(descriptor, executionContext, effectiveSettings, scope, null, null, null, true, cancellationToken)
+            .ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public IContextPromptSession CreatePromptSession(
+        AgentDescriptor descriptor, AgentExecutionContext? executionContext, EffectiveExecutionSettings? effectiveSettings)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return new PromptSession(this, descriptor, executionContext, effectiveSettings);
+    }
+
+    private sealed class PromptSession(
+        WorkspaceContextBuilder builder, AgentDescriptor descriptor,
+        AgentExecutionContext? executionContext, EffectiveExecutionSettings? settings) : IContextPromptSession
+    {
+        private readonly PromptSnapshotCache _snapshots = new();
+        private readonly PromptFileCache _files = new(builder._fileSystem);
+        private int _building;
+        private bool _hasBuilt;
+
+        public async Task<string> BuildAsync(
+            IReadOnlyList<string> effectiveToolNames, bool newInteraction, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(effectiveToolNames);
+            if (Interlocked.CompareExchange(ref _building, 1, 0) != 0)
+                throw new InvalidOperationException("A prompt session must be composed serially at safe boundaries.");
+            try
+            {
+                _files.ForceRead = newInteraction;
+                if (newInteraction)
+                    _files.Bootstrap = null;
+                var prompt = await builder.BuildPromptAsync(descriptor, executionContext, settings, ConversationScope.Private,
+                    effectiveToolNames, _snapshots, _files, _hasBuilt, cancellationToken).ConfigureAwait(false);
+                _hasBuilt = true;
+                return prompt;
+            }
+            finally
+            {
+                Volatile.Write(ref _building, 0);
+            }
+        }
+    }
+
+    private async Task<string> BuildPromptAsync(
+        AgentDescriptor descriptor,
+        AgentExecutionContext? executionContext,
+        EffectiveExecutionSettings? effectiveSettings,
+        ConversationScope scope,
+        IReadOnlyList<string>? effectiveToolNames,
+        PromptSnapshotCache? snapshots,
+        PromptFileCache? fileCache,
+        bool consumeBootstrap,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
 
@@ -223,6 +276,9 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
 
         var memoryPromptInjection = ResolveMemoryPromptInjection(descriptor.Memory?.PromptInjection);
         var promptFiles = ResolvePromptFiles(descriptor, includeMemoryFile: !IsMemoryPromptInjectionNone(memoryPromptInjection));
+        if (scope == ConversationScope.Shared)
+            promptFiles = promptFiles.Where(static file =>
+                !OwnerPrivateFileNames.Contains(ContextFileOrdering.GetInstructionBaseName(file), StringComparer.OrdinalIgnoreCase)).ToList();
         if (descriptor.AgentId.Value.Equals(TrailguideAgentId, StringComparison.OrdinalIgnoreCase)
             && !promptFiles.Contains(TrailguideCustomFileName, StringComparer.OrdinalIgnoreCase))
         {
@@ -242,7 +298,8 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         // remains outside this agent policy boundary.
         var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
         var contextFiles = (await LoadContextFilesAsync(
-            _fileSystem, pathValidator, workspacePath, promptFiles, effectiveModelId, effectiveProviderId, cancellationToken)).ToList();
+            _fileSystem, pathValidator, workspacePath, promptFiles, effectiveModelId, effectiveProviderId, cancellationToken,
+            fileCache, consumeBootstrap)).ToList();
 
         // Inject world-level instructions if WORLD.md exists at ~/.botnexus/WORLD.md
         if (!string.IsNullOrWhiteSpace(_homePath))
@@ -255,7 +312,7 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
             var worldFilePath = Path.Combine(_homePath, worldFileName);
             if (_fileSystem.File.Exists(worldFilePath))
             {
-                var worldContent = await _fileSystem.File.ReadAllTextAsync(worldFilePath, cancellationToken);
+                var worldContent = await ReadPromptTextAsync(_fileSystem, worldFilePath, fileCache, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(worldContent))
                     contextFiles.Insert(0, new ContextFile(worldFileName, worldContent.Trim()));
             }
@@ -267,9 +324,9 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         // NOTE: like MEMORY.md and USER.md, daily notes are owner-private content. They are loaded
         // unconditionally here and withheld later by FilterOwnerPrivateContextFiles when the
         // conversation is shared (#2846), so this pass stays concerned only with memory config.
-        if (!IsMemoryPromptInjectionNone(memoryPromptInjection))
+        if (scope != ConversationScope.Shared && !IsMemoryPromptInjectionNone(memoryPromptInjection))
         {
-            var recentMemoryFiles = await LoadDailyMemoryAsync(descriptor, workspacePath, cancellationToken);
+            var recentMemoryFiles = await LoadDailyMemoryAsync(descriptor, workspacePath, cancellationToken, fileCache, effectiveToolNames);
             AddContextFilesWithoutDuplicates(contextFiles, recentMemoryFiles);
         }
 
@@ -286,10 +343,12 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         // builder omits, so desktop / no-hint sessions render an unchanged line (#1209).
         var clientKind = ResolveClientKindParameter(executionContext);
 
-        var prompt = SystemPromptBuilder.Build(new SystemPromptParams
+        var parameters = new SystemPromptParams
         {
             WorkspaceDir = workspacePath,
             ExtraSystemPrompt = descriptor.SystemPrompt,
+            ToolNames = effectiveToolNames,
+            SnapshotCache = snapshots,
             ContextFiles = contextFiles,
             Runtime = new RuntimeInfo
             {
@@ -321,7 +380,8 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
             // #3667: DI-resolved prompt contributors. Null (non-composing constructor) means an
             // empty set, which the builder treats as a no-op.
             PromptContributors = _promptContributors
-        });
+        };
+        var prompt = SystemPromptBuilder.Build(parameters);
 
         // Dispatch BeforePromptBuild hooks (e.g. skills injection)
         if (_hookDispatcher is not null)
@@ -338,7 +398,7 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
             var results = await _hookDispatcher
                 .DispatchAsync<BeforePromptBuildEvent, BeforePromptBuildResult>(hookEvent, cancellationToken)
                 .ConfigureAwait(false);
-            prompt = MergeHookResults(prompt, results);
+            prompt = SystemPromptBuilder.Build(parameters with { HookContributions = MapHookResults(results) });
         }
 
         return prompt;
@@ -493,13 +553,21 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         IReadOnlyList<string> promptFiles,
         string? modelId,
         string? providerId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PromptFileCache? fileCache = null,
+        bool consumeBootstrap = true)
     {
         List<ContextFile> contextFiles = [];
         foreach (var promptFile in promptFiles)
         {
             if (string.IsNullOrWhiteSpace(promptFile))
                 continue;
+            if (ContextFileOrdering.GetInstructionBaseName(promptFile) == "bootstrap.md"
+                && fileCache is { ForceRead: false, Bootstrap: { } retained })
+            {
+                contextFiles.Add(retained);
+                continue;
+            }
 
             // #2435: swap in the most specific model variant that exists next to the requested
             // file. Containment is re-checked below against the RESOLVED path, so a variant can
@@ -514,7 +582,7 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
                 continue;
             }
 
-            var content = await fileSystem.File.ReadAllTextAsync(filePath, cancellationToken);
+            var content = await ReadPromptTextAsync(fileSystem, filePath, fileCache, cancellationToken);
             if (!string.IsNullOrWhiteSpace(content))
                 contextFiles.Add(new ContextFile(resolvedPromptFile, content.Trim()));
 
@@ -523,9 +591,12 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
             // instructions on every turn.
             if (ContextFileVariants.GetBaseFileName(Path.GetFileName(resolvedPromptFile))
                 .Equals(BootstrapFileName, StringComparison.OrdinalIgnoreCase)
+                && consumeBootstrap
                 && pathValidator.ValidateAndResolve(filePath, FileAccessMode.Write) is not null)
             {
                 DeleteBootstrapFile(fileSystem, filePath);
+                if (fileCache is not null && !string.IsNullOrWhiteSpace(content))
+                    fileCache.Bootstrap = new ContextFile(resolvedPromptFile, content.Trim());
             }
         }
 
@@ -768,7 +839,9 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
     private async Task<IReadOnlyList<ContextFile>> LoadDailyMemoryAsync(
         AgentDescriptor descriptor,
         string workspacePath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PromptFileCache? fileCache = null,
+        IReadOnlyList<string>? effectiveToolNames = null)
     {
         if (_agentMemoryFactory is not null)
         {
@@ -780,8 +853,12 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
                 // entitled to know about tool policy, and hand the memory provider a resolved
                 // answer. Passing the provider itself would invert the dependency and couple the
                 // memory assembly to gateway security.
-                var memoryToolsAvailable = IsAnyMemoryToolAvailable(descriptor);
-                var memorySearchAvailable = IsToolAvailable(descriptor, MemorySearchToolName);
+                var memoryToolsAvailable = effectiveToolNames is null
+                    ? IsAnyMemoryToolAvailable(descriptor)
+                    : MemoryRecallTools.Any(tool => effectiveToolNames.Contains(tool, StringComparer.OrdinalIgnoreCase));
+                var memorySearchAvailable = effectiveToolNames is null
+                    ? IsToolAvailable(descriptor, MemorySearchToolName)
+                    : effectiveToolNames.Contains(MemorySearchToolName, StringComparer.OrdinalIgnoreCase);
 
                 // Pass the budget explicitly rather than leaning on the record default, so the
                 // cap that reaches the provider is visible at the call site and a change to the
@@ -800,7 +877,7 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
             }
         }
 
-        return await LoadRecentDailyMemoryFilesAsync(_fileSystem, workspacePath, descriptor.Memory?.Path, cancellationToken);
+        return await LoadRecentDailyMemoryFilesAsync(_fileSystem, workspacePath, descriptor.Memory?.Path, cancellationToken, fileCache);
     }
 
     /// <summary>The retrieval tool the exclusion disclosure names (#3468 clause 3).</summary>
@@ -846,7 +923,7 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
             if (!string.IsNullOrWhiteSpace(note.Content))
             {
                 var relativePath = $"{memoryDir}/{note.Date:yyyy-MM-dd}.md";
-                result.Add(new ContextFile(relativePath, RenderNoteWithProvenance(note)));
+                result.Add(new ContextFile(relativePath, RenderNoteWithProvenance(note)) { Placement = PromptPlacement.Memory });
             }
         }
 
@@ -873,7 +950,8 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         IFileSystem fileSystem,
         string workspacePath,
         string? memoryPathOverride,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PromptFileCache? fileCache = null)
     {
         var memoryRoot = ResolveMemoryRoot(fileSystem, workspacePath, memoryPathOverride);
         if (!fileSystem.Directory.Exists(memoryRoot))
@@ -901,9 +979,9 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
         List<ContextFile> result = [];
         foreach (var file in files)
         {
-            var content = await fileSystem.File.ReadAllTextAsync(file.FullPath, cancellationToken);
+            var content = await ReadPromptTextAsync(fileSystem, file.FullPath, fileCache, cancellationToken);
             if (!string.IsNullOrWhiteSpace(content))
-                result.Add(new ContextFile(file.RelativePath, content.Trim()));
+                result.Add(new ContextFile(file.RelativePath, content.Trim()) { Placement = PromptPlacement.Memory });
         }
 
         return result;
@@ -943,25 +1021,31 @@ public sealed class WorkspaceContextBuilder : IContextBuilder
     private static StringComparison GetPathComparison()
         => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private static string MergeHookResults(string prompt, IReadOnlyList<BeforePromptBuildResult> results)
+    private static IReadOnlyList<PromptContribution> MapHookResults(IReadOnlyList<BeforePromptBuildResult> results)
     {
-        if (results.Count == 0)
-            return prompt;
+        List<PromptContribution> contributions = [];
+        for (var index = 0; index < results.Count; index++)
+        {
+            Add(results[index].PrependSystemContext, "prepend", index);
+            Add(results[index].AppendSystemContext, "append", index + results.Count);
+        }
+        return contributions;
 
-        var prepend = string.Join("\n", results
-            .Where(r => !string.IsNullOrWhiteSpace(r.PrependSystemContext))
-            .Select(r => r.PrependSystemContext));
-
-        var append = string.Join("\n", results
-            .Where(r => !string.IsNullOrWhiteSpace(r.AppendSystemContext))
-            .Select(r => r.AppendSystemContext));
-
-        if (!string.IsNullOrWhiteSpace(prepend))
-            prompt = prepend + "\n" + prompt;
-
-        if (!string.IsNullOrWhiteSpace(append))
-            prompt = prompt + "\n" + append;
-
-        return prompt;
+        void Add(string? text, string position, int order)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+            contributions.Add(new PromptContribution
+            {
+                Definition = new($"hook-{position}-{order}", "Hook context", "extension",
+                    PromptKind.Context, PromptScope.Session, PromptVisibility.Shared, PromptPlacement.Skills,
+                    order, PromptRefresh.Interaction | PromptRefresh.ToolBatch | PromptRefresh.SourceChange),
+                Lines = [text]
+            });
+        }
     }
+
+    private static Task<string> ReadPromptTextAsync(
+        IFileSystem fileSystem, string path, PromptFileCache? cache, CancellationToken cancellationToken) =>
+        cache is null ? fileSystem.File.ReadAllTextAsync(path, cancellationToken) : cache.ReadAsync(path, cancellationToken);
 }

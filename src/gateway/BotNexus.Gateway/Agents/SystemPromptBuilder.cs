@@ -10,7 +10,14 @@ public enum PromptMode
     None
 }
 
-public sealed record ContextFile(string Path, string Content);
+public sealed record ContextFile(string Path, string Content)
+{
+    /// <summary>
+    /// Source-declared World, Agent, Memory or Conversation placement; null retains canonical file classification.
+    /// Other placements require a dedicated section rather than a workspace file.
+    /// </summary>
+    public PromptPlacement? Placement { get; init; }
+}
 
 public sealed record RuntimeInfo
 {
@@ -84,12 +91,17 @@ public sealed record SystemPromptParams
     /// snapshot tests depend on.
     /// </remarks>
     public IReadOnlyList<IPromptContributor>? PromptContributors { get; init; }
+
+    /// <summary>Handle-local rendered snapshot cache; never an application-global private-content cache.</summary>
+    public PromptSnapshotCache? SnapshotCache { get; init; }
+
+    /// <summary>Resolved hook blocks participate in the same ordered composition as other producers.</summary>
+    public IReadOnlyList<PromptContribution> HookContributions { get; init; } = [];
 }
 
-public static class SystemPromptBuilder
+public static partial class SystemPromptBuilder
 {
     private const string SilentReplyToken = "NO_REPLY";
-    private const string SystemPromptCacheBoundary = "\n<!-- BOTNEXUS_CACHE_BOUNDARY -->\n";
     private const string MemoryPromptInjectionFull = "full";
     private const string MemoryPromptInjectionSummary = "summary";
     private const string MemoryPromptInjectionNone = "none";
@@ -97,7 +109,7 @@ public static class SystemPromptBuilder
 
     /// <summary>
     /// Declarative ordering for the prompt pipeline sections. Each value is the sort key passed to
-    /// <see cref="LambdaPromptSection"/>; the section with the lowest key renders first. Naming the
+    /// section definitions; placement is sorted first, then these within-placement keys. Naming the
     /// keys (rather than scattering bare int literals across the pipeline) makes the section order
     /// readable and keeps the gaps that leave room for future sections to slot in between.
     /// </summary>
@@ -116,7 +128,6 @@ public static class SystemPromptBuilder
         public const int ConversationContext = 125;
         public const int ConversationInstructions = 127;
         public const int ConversationTodo = 128;
-        public const int WorkspaceFilesHeader = 130;
         public const int ReplyTags = 140;
         public const int Conversations = 145;
         public const int Messaging = 150;
@@ -125,26 +136,35 @@ public static class SystemPromptBuilder
         public const int Reasoning = 170;
         public const int StableProjectContext = 180;
         public const int SilentReplies = 190;
-        public const int CacheBoundary = 200;
         public const int DynamicProjectContext = 210;
         public const int ExtraSystemPrompt = 220;
         public const int Heartbeat = 230;
         public const int Runtime = 240;
     }
 
-        public static string Build(SystemPromptParams @params)
+    /// <summary>Serializes the versioned manifest; provider history, schemas and permissions stay separate.</summary>
+    public static string Build(SystemPromptParams @params) => Compose(@params).Text;
+
+    /// <summary>Exposes source metadata, sizes and revisions without injecting diagnostics into the prompt.</summary>
+    public static PromptComposition Compose(SystemPromptParams @params)
     {
         ArgumentNullException.ThrowIfNull(@params);
 
         if (@params.PromptMode == PromptMode.None)
-            return "You are a personal assistant running inside BotNexus.";
+        {
+            var identity = new PromptPipeline().Add(new LambdaPromptSection(
+                0, static _ => ["You are a personal assistant running inside BotNexus."],
+                definition: new("core", "Platform identity", "platform", PromptKind.Instruction,
+                    PromptScope.Platform, PromptVisibility.Shared, PromptPlacement.Core, 0, PromptRefresh.Handle)));
+            return identity.Compose(new PromptContext { WorkspaceDir = @params.WorkspaceDir }) with { IncludeCacheBoundary = false };
+        }
 
         var toolRegistry = new ToolNameRegistry(@params.ToolNames);
         var rawToolNames = toolRegistry.RawTools;
         var normalizedTools = toolRegistry.NormalizedTools;
         var isMinimal = @params.PromptMode is PromptMode.Minimal;
         var hasGateway = normalizedTools.Contains("gateway");
-        var hasCronTool = normalizedTools.Contains("cron") || rawToolNames.Count == 0;
+        var hasCronTool = normalizedTools.Contains("cron") || @params.ToolNames is null;
         var hasUpdatePlanTool = normalizedTools.Contains("update_plan");
         var readToolName = toolRegistry.Resolve("read");
         var execToolName = toolRegistry.Resolve("exec");
@@ -155,14 +175,17 @@ public static class SystemPromptBuilder
 
         var contextFiles = (@params.ContextFiles ?? []).Where(static file => !string.IsNullOrWhiteSpace(file.Path)).ToList();
         var orderedContextFiles = SortContextFilesForPrompt(contextFiles);
-        var stableContextFiles = orderedContextFiles.Where(static file => !IsDynamicContextFile(file.Path)).ToList();
-        var dynamicContextFiles = orderedContextFiles.Where(static file => IsDynamicContextFile(file.Path)).ToList();
+        var stableContextFiles = orderedContextFiles.Where(static file => GetContextFilePlacement(file) <= PromptPlacement.Capability).ToList();
+        var dynamicContextFiles = orderedContextFiles.Where(static file => GetContextFilePlacement(file) > PromptPlacement.Capability).ToList();
 
         var promptContext = new PromptContext
         {
             WorkspaceDir = @params.WorkspaceDir,
-            ContextFiles = contextFiles.Select(static file => new BotNexus.Gateway.Prompts.ContextFile(file.Path, file.Content)).ToList(),
+            ContextFiles = contextFiles.Select(static file =>
+                new BotNexus.Gateway.Prompts.ContextFile(file.Path, file.Content) { Placement = file.Placement }).ToList(),
             AvailableTools = normalizedTools,
+            CacheIdentity = $"{@params.Runtime?.AgentId}\n{@params.Runtime?.SessionId}\n{@params.Scope}",
+            IsShared = @params.Scope == ConversationScope.Shared,
             IsMinimal = isMinimal,
             Channel = runtimeChannel,
             Extensions = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -187,54 +210,61 @@ public static class SystemPromptBuilder
             }
         };
 
-        var pipeline = new PromptPipeline()
-            .Add(new LambdaPromptSection(PromptOrder.Tooling, BuildToolingSection, xmlTag: "tooling"))
+        var pipeline = new PromptPipeline(@params.SnapshotCache, PromptPlacement.Conversation)
+            .Add(new CoreSection())
+            .Add(new SafetySection())
+            .Add(new WorldContextSection())
+            .Add(new AgentContextSection())
+            .Add(new ExtraInstructionsSection())
+            .Add(new ToolingSection())
             .Add(ToolEnforcementSection.Create())
             .Add(ShellEfficiencySection.Create())
-            .Add(new LambdaPromptSection(PromptOrder.Safety, BuildSafetySection, xmlTag: "safety"))
-            .Add(new LambdaPromptSection(PromptOrder.Cli, BuildCliSection, xmlTag: "cli"))
+            .Add(new CliSection())
             .Add(SkillsGuidanceSection.Create())
             .Add(SubAgentScopingSection.Create())
-            .Add(new LambdaPromptSection(PromptOrder.Memory, BuildMemoryGuidanceSection, xmlTag: "memory"))
-            .Add(new LambdaPromptSection(PromptOrder.SelfUpdate, BuildSelfUpdateSection, static context => GetGatewayData(context).HasGateway && !GetGatewayData(context).IsMinimal))
-            .Add(new LambdaPromptSection(PromptOrder.ModelAliases, BuildModelAliasesSection))
-            .Add(new LambdaPromptSection(PromptOrder.Workspace, BuildWorkspaceSection, xmlTag: "workspace"))
-            .Add(new LambdaPromptSection(PromptOrder.Docs, BuildDocsGuidanceSection))
-            .Add(new LambdaPromptSection(PromptOrder.UserIdentity, BuildUserIdentityGuidanceSection))
-            .Add(new LambdaPromptSection(PromptOrder.Time, BuildTimeGuidanceSection))
-            .Add(new LambdaPromptSection(PromptOrder.ConversationContext, BuildConversationContextSection, HasConversationContext))
-            .Add(new LambdaPromptSection(PromptOrder.ConversationInstructions, BuildConversationInstructionsSection, HasConversationInstructions))
-            .Add(new LambdaPromptSection(PromptOrder.ConversationTodo, BuildConversationTodoSection, HasConversationTodo, xmlTag: "conversation_todo"))
-            .Add(new LambdaPromptSection(PromptOrder.WorkspaceFilesHeader, static _ => ["## Workspace Files (injected)", "These user-editable files are loaded by BotNexus and included below in Project Context.", string.Empty]))
+            .Add(new MemoryGuidanceSection())
+            .Add(new SelfUpdateSection())
+            .Add(new ModelAliasesSection())
+            .Add(new WorkspaceSection())
+            .Add(new DocsSection())
+            .Add(new UserIdentitySection())
+            .Add(new TimeSection())
+            .Add(new ConversationMetadataSection())
+            .Add(new ConversationInstructionsSection())
+            .Add(new ConversationTodoSection())
             .Add(ModelGuidanceSection.Create())
             .Add(ModelAwarenessSection.Create())
-            .Add(new LambdaPromptSection(PromptOrder.ReplyTags, BuildReplyTagsGuidanceSection, static _ => IncludeReplyTagsSectionByDefault))
-            .Add(new LambdaPromptSection(PromptOrder.Conversations, BuildConversationsGuidanceSection, HasConversationTool, xmlTag: "conversations"))
-            .Add(new LambdaPromptSection(PromptOrder.Messaging, BuildMessagingGuidanceSection, xmlTag: "messaging"))
-            .Add(new LambdaPromptSection(PromptOrder.Canvas, BuildCanvasGuidanceSection, HasCanvasTool, xmlTag: "canvas"))
-            .Add(new LambdaPromptSection(PromptOrder.Voice, BuildVoiceGuidanceSection))
-            .Add(new LambdaPromptSection(PromptOrder.Reasoning, BuildReasoningSection, static context => GetGatewayData(context).Parameters.ReasoningTagHint))
-            .Add(new LambdaPromptSection(PromptOrder.StableProjectContext, BuildStableProjectContextSection))
-            .Add(new LambdaPromptSection(PromptOrder.SilentReplies, BuildSilentRepliesSection, static context => !GetGatewayData(context).IsMinimal, xmlTag: "silent_replies"))
-            .Add(new LambdaPromptSection(PromptOrder.CacheBoundary, static _ => [SystemPromptCacheBoundary]))
-            .Add(new LambdaPromptSection(PromptOrder.DynamicProjectContext, BuildDynamicProjectContextSection))
-            .Add(new LambdaPromptSection(PromptOrder.ExtraSystemPrompt, BuildExtraSystemPromptSection))
-            .Add(new LambdaPromptSection(PromptOrder.Heartbeat, BuildHeartbeatSection, static context => !GetGatewayData(context).IsMinimal))
-            .Add(new LambdaPromptSection(PromptOrder.Runtime, BuildRuntimeSection, xmlTag: "runtime"));
+            .Add(new ReplyTagsSection())
+            .Add(new ConversationsSection())
+            .Add(new MessagingSection())
+            .Add(new CanvasSection())
+            .Add(new VoiceSection())
+            .Add(new ReasoningSection())
+            .Add(new SilentRepliesSection())
+            .Add(new MemoryContextSection())
+            .Add(new DynamicProjectContextSection())
+            .Add(new HeartbeatSection())
+            .Add(new RuntimeSection());
 
         // #3667: the one call that makes IPromptContributor a real extension point. Contributors
         // are ordered against the PromptOrder keys above by their Priority (or the contribution's
         // own Order), so an extension can place its block between built-in sections. Passing an
         // empty collection is a no-op, which is why every existing caller renders unchanged.
         pipeline.AddContributors(@params.PromptContributors ?? []);
+        foreach (var contribution in @params.HookContributions)
+        {
+            var definition = contribution.Definition
+                ?? throw new InvalidOperationException("Host hook contributions must declare section metadata.");
+            pipeline.Add(new LambdaPromptSection(definition.Order, _ => contribution.Lines, definition: definition));
+        }
 
-        var lines = pipeline.BuildLines(promptContext);
-        return string.Join("\n", lines.Where(static line => !string.IsNullOrEmpty(line)));
+        return pipeline.Compose(promptContext);
     }
     public static IReadOnlyList<ContextFile> SortContextFilesForPrompt(IReadOnlyList<ContextFile> contextFiles)
     {
-        return ContextFileOrdering.SortForPrompt(contextFiles.Select(static file => new BotNexus.Gateway.Prompts.ContextFile(file.Path, file.Content)).ToList())
-            .Select(static file => new ContextFile(file.Path, file.Content))
+        return ContextFileOrdering.SortForPrompt(contextFiles.Select(static file =>
+                new BotNexus.Gateway.Prompts.ContextFile(file.Path, file.Content) { Placement = file.Placement }).ToList())
+            .Select(static file => new ContextFile(file.Path, file.Content) { Placement = file.Placement })
             .ToList();
     }
 
@@ -309,20 +339,20 @@ public static class SystemPromptBuilder
         {
             return
             [
-                "Memory context is a snapshot loaded at session start and does not auto-refresh during this turn.",
+                "Memory context is a selected snapshot refreshed at safe interaction and completed-tool boundaries.",
                 BuildMemoryWriteGuidance(availableTools),
-                "Durable memory writes become available in future sessions after persistence.",
+                "Persisted changes become eligible for the next context refresh; retrieval tools can provide additional detail.",
                 ""
             ];
         }
 
         return
         [
-            "Memory context in this prompt is frozen at session start; do not assume memory files changed unless a new session starts.",
+            "Memory context is a selected snapshot refreshed at safe interaction and completed-tool boundaries.",
             BuildMemoryWriteGuidance(availableTools),
             "Use `MEMORY.md` as long-lived consolidated context and `memory/YYYY-MM-DD.md` as append-only daily notes.",
             "Do not rewrite prior memory notes in-place during normal turns; append durable updates instead.",
-            "Durable memory writes appear in subsequent sessions after persistence and prompt rebuild.",
+            "Persisted changes become eligible for the next context refresh; retrieval tools can provide additional detail.",
             ""
         ];
     }
@@ -606,17 +636,11 @@ public static class SystemPromptBuilder
         return BuildCanvasSection(data.IsMinimal, data.NormalizedTools);
     }
 
-    private static IReadOnlyList<string> BuildStableProjectContextSection(PromptContext context)
-    {
-        var data = GetGatewayData(context);
-        return BuildProjectContextSection(data.StableContextFiles, "# Project Context", dynamic: false);
-    }
-
     private static IReadOnlyList<string> BuildDynamicProjectContextSection(PromptContext context)
     {
         var data = GetGatewayData(context);
         return BuildProjectContextSection(
-            data.DynamicContextFiles,
+            data.DynamicContextFiles.Where(static file => GetContextFilePlacement(file) != PromptPlacement.Memory).ToList(),
             data.StableContextFiles.Count > 0 ? "# Dynamic Project Context" : "# Project Context",
             dynamic: true);
     }
@@ -626,8 +650,6 @@ public static class SystemPromptBuilder
         var data = GetGatewayData(context);
         var lines = new List<string>
         {
-            "You are a personal assistant running inside BotNexus.",
-            string.Empty,
             "Structured tool definitions are the source of truth for tool names, descriptions, and parameters.",
             "Tool names are case-sensitive. Call tools exactly as listed in the structured tool definitions.",
             "If a tool is present in the structured tool definitions, it is available unless a later tool call reports a policy/runtime restriction.",
@@ -884,21 +906,6 @@ public static class SystemPromptBuilder
         return TodoPromptFormatter.BuildSection(conversationContext.Todo, conversationContext.RunStartedAt);
     }
 
-    private sealed class LambdaPromptSection(
-        int order,
-        Func<PromptContext, IReadOnlyList<string>> build,
-        Func<PromptContext, bool>? shouldInclude = null,
-        string? xmlTag = null) : IPromptSection
-    {
-        public int Order => order;
-
-        public string? XmlTag => xmlTag;
-
-        public bool ShouldInclude(PromptContext context) => shouldInclude?.Invoke(context) ?? true;
-
-        public IReadOnlyList<string> Build(PromptContext context) => build(context);
-    }
-
     private sealed record GatewayPromptData(
         SystemPromptParams Parameters,
         IReadOnlyList<string> RawToolNames,
@@ -964,8 +971,21 @@ public static class SystemPromptBuilder
             ? "Use `memory_save` for durable memory writes."
             : "Use the runtime's memory-write capability for durable memory writes when available.";
 
-    private static bool IsDynamicContextFile(string pathValue) =>
-        ContextFileOrdering.IsDynamic(pathValue);
+    private static PromptPlacement GetContextFilePlacement(ContextFile file)
+    {
+        if (file.Placement is { } placement)
+        {
+            if (placement is PromptPlacement.World or PromptPlacement.Agent or PromptPlacement.Memory or PromptPlacement.Conversation)
+                return placement;
+
+            throw new InvalidOperationException($"Context file '{file.Path}' cannot use placement '{placement}'. Use a dedicated prompt section.");
+        }
+
+        return ContextFileOrdering.IsMemory(file.Path) ? PromptPlacement.Memory
+            : ContextFileOrdering.IsDynamic(file.Path) ? PromptPlacement.Conversation
+            : ContextFileOrdering.GetInstructionBaseName(file.Path) == "world.md" ? PromptPlacement.World
+            : PromptPlacement.Agent;
+    }
 
     private static string NormalizeContextFilePath(string pathValue) =>
         ContextFileOrdering.NormalizePath(pathValue);

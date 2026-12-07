@@ -338,6 +338,15 @@ public static class AgentLoopRunner
                         "Proactive durable compaction applied before the next provider turn; live context resynchronized.");
                 }
 
+                if (config.PromptContextProvider is { } refreshPrompt)
+                {
+                    var boundary = firstTurn || pendingMessages.Count > 0 || (!hasMoreToolCalls && deferredMessages.Count > 0)
+                        ? PromptRefreshBoundary.Interaction
+                        : PromptRefreshBoundary.ToolBatch;
+                    var promptContext = await refreshPrompt(boundary, cancellationToken).ConfigureAwait(false);
+                    currentContext = new AgentContext(promptContext.SystemPrompt, currentContext.Messages, promptContext.Tools);
+                }
+
                 // Release deferred (defer-while-busy) messages only once the original run is idle:
                 // no more tool calls in flight and nothing else already queued for this turn.
                 if (!hasMoreToolCalls && pendingMessages.Count == 0 && deferredMessages.Count > 0)

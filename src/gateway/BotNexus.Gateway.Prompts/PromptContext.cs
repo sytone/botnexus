@@ -10,6 +10,12 @@ public sealed record PromptContext
     /// </summary>
     public required string WorkspaceDir { get; init; }
 
+    /// <summary>Handle/scope partition for snapshot reuse; never shared between unrelated sessions.</summary>
+    public string CacheIdentity { get; init; } = string.Empty;
+
+    /// <summary>Withholds owner-private producers before their content is resolved.</summary>
+    public bool IsShared { get; init; }
+
     /// <summary>
     /// Gets or sets the context files.
     /// </summary>

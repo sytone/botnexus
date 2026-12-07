@@ -202,7 +202,14 @@ public static class ModelGuidanceSection
     /// Creates a <see cref="LambdaPromptSection"/> for model-guidance.
     /// </summary>
     public static LambdaPromptSection Create() =>
-        new(SectionOrder, BuildLines, sectionId: Id, shouldIncludeFunc: ShouldInclude, xmlTag: Tag);
+        new(SectionOrder, BuildLines, sectionId: Id, shouldIncludeFunc: ShouldInclude, xmlTag: Tag,
+            definition: new(Id, "Model guidance", "platform", PromptKind.Instruction,
+                PromptScope.Platform, PromptVisibility.Shared, PromptPlacement.Capability,
+                SectionOrder, PromptRefresh.Handle | PromptRefresh.SourceChange),
+            sourceRevision: static context => PromptRevision.Compute(new[]
+            {
+                context.Get<string>(ModelIdExtensionKey), context.Get<string>(ProviderIdExtensionKey)
+            }));
 
     private static bool ShouldInclude(PromptContext context) => BuildLines(context).Count > 0;
 

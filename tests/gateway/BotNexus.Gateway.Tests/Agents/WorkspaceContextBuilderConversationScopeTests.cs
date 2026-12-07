@@ -32,6 +32,32 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
 
     private readonly MockFileSystem _fileSystem = new();
 
+    [Fact]
+    public async Task PromptSession_RefreshesConversationInstructionsAndNewSharingBoundary()
+    {
+        var workspacePath = CreateFullWorkspace();
+        var conversation = CreateConversation(Participant(CitizenId.Of(UserId.From("owner"))));
+        conversation.Instructions = "ORIGINAL_INSTRUCTION";
+        var builder = CreateBuilderWithConversation(workspacePath, conversation, out var context);
+        var session = builder.CreatePromptSession(CreateDescriptor(), context, null);
+        var before = await session.BuildAsync(["read"], newInteraction: true);
+        before.ShouldContain(MemorySentinel);
+        before.ShouldContain("ORIGINAL_INSTRUCTION");
+
+        conversation.Instructions = "REVISED_INSTRUCTION";
+        conversation.TodoJson = """{"items":[{"text":"CURRENT_WORK_ITEM","status":"pending"}]}""";
+        conversation.Participants.Add(Participant(CitizenId.Of(UserId.From("guest"))));
+        var after = await session.BuildAsync(["read"], newInteraction: false);
+
+        after.ShouldContain("REVISED_INSTRUCTION");
+        after.ShouldContain("CURRENT_WORK_ITEM");
+        after.ShouldNotContain("ORIGINAL_INSTRUCTION");
+        after.ShouldNotContain(MemorySentinel);
+        after.ShouldNotContain(UserSentinel);
+        after.ShouldNotContain(DailySentinel);
+        after.ShouldContain(PublicSentinel);
+    }
+
     // ── AC#2: shared conversation excludes both files from the assembled prompt ──────────
 
     [Fact]

@@ -39,8 +39,17 @@ public static class ContextFileOrdering
     /// <param name="pathValue">The path value.</param>
     /// <returns>The is dynamic result.</returns>
     public static bool IsDynamic(string pathValue) =>
-        string.Equals(GetBasename(pathValue), "heartbeat.md", StringComparison.Ordinal) ||
+        string.Equals(GetInstructionBaseName(pathValue), "heartbeat.md", StringComparison.Ordinal) ||
+        IsMemory(pathValue);
+
+    /// <summary>Recognizes consolidated variants and dated notes without elevating evidence into stable policy.</summary>
+    public static bool IsMemory(string pathValue) =>
+        string.Equals(GetInstructionBaseName(pathValue), "memory.md", StringComparison.Ordinal) ||
         IsDailyMemoryNote(pathValue);
+
+    /// <summary>Source identity used to place a selected instruction variant with its base producer.</summary>
+    public static string GetInstructionBaseName(string pathValue) =>
+        ContextFileVariants.GetBaseFileName(GetRawBasename(pathValue)).ToLowerInvariant();
 
     /// <summary>
     /// Produces the canonical comparison key for a context-file path: trimmed, forward-slashed,
