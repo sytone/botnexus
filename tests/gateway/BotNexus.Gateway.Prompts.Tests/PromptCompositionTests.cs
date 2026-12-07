@@ -92,6 +92,28 @@ public sealed class PromptCompositionTests
         new PromptPipeline().Add(exact).Compose(context).Sections.ShouldHaveSingleItem().Utf8Bytes.ShouldBe(4);
     }
 
+    [Fact]
+    public void Compose_OmitsSectionsWhoseResolvedContentContainsOnlyEmptyLines()
+    {
+        var section = new LambdaPromptSection(0, _ => [string.Empty, string.Empty], xmlTag: "empty");
+        var context = new PromptContext { WorkspaceDir = Path.GetTempPath() };
+
+        new PromptPipeline().Add(section).Compose(context).Sections.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void BuildLines_RefreshesLegacyFormattingEvenWhenSerializedChecksumIsUnchanged()
+    {
+        IReadOnlyList<string> lines = ["CONTENT", string.Empty];
+        var section = new LambdaPromptSection(0, _ => lines);
+        var pipeline = new PromptPipeline().Add(section);
+        var context = new PromptContext { WorkspaceDir = Path.GetTempPath() };
+        pipeline.BuildLines(context).ShouldBe(lines);
+
+        lines = [string.Empty, "CONTENT"];
+        pipeline.BuildLines(context).ShouldBe(lines);
+    }
+
     private sealed class CountingSection(
         string id,
         PromptPlacement placement,

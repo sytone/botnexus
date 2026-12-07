@@ -80,6 +80,8 @@ safe boundaries; they do not currently subscribe to change notifications.
 An optional `MaxBytes` is a UTF-8 ceiling for serialized content, including the wrapper and excluding
 empty lines omitted by serialization. Checksums describe that same emitted content. Duplicate IDs, invalid budgets and
 oversized required content fail explicitly; the composer does not silently truncate instructions.
+Producers resolving to no content, including only empty lines, are omitted from the manifest.
+Legacy line-oriented callers still receive fresh formatting when empty-line positions change.
 No new global token ceiling or tokenizer is introduced.
 
 **Example Section:**

@@ -80,11 +80,11 @@ public sealed class PromptSnapshotCache
             return previous;
 
         var content = section.Build(context);
-        var lines = string.IsNullOrEmpty(section.XmlTag)
-            ? content.ToArray()
-            : new[] { $"<{section.XmlTag}>" }.Concat(content).Append($"</{section.XmlTag}>").ToArray();
-        if (content.Count == 0)
-            lines = [];
+        var lines = content.Any(static line => line.Length > 0)
+            ? string.IsNullOrEmpty(section.XmlTag)
+                ? content.ToArray()
+                : new[] { $"<{section.XmlTag}>" }.Concat(content).Append($"</{section.XmlTag}>").ToArray()
+            : [];
         var text = string.Join("\n", lines.Where(static line => line.Length > 0));
         var bytes = Encoding.UTF8.GetBytes(text);
         if (definition.MaxBytes is { } limit && bytes.Length > limit)
@@ -92,7 +92,8 @@ public sealed class PromptSnapshotCache
                 $"Prompt section '{definition.Id}' requires {bytes.Length} UTF-8 bytes, exceeding its {limit}-byte budget.");
         var checksum = Convert.ToHexString(SHA256.HashData(bytes));
         if (previous is not null && previous.Definition == definition
-            && previous.SourceRevision == revision && previous.Checksum == checksum && previous.XmlTag == section.XmlTag)
+            && previous.SourceRevision == revision && previous.Checksum == checksum && previous.XmlTag == section.XmlTag
+            && previous.Lines.SequenceEqual(lines, StringComparer.Ordinal))
             return previous;
         var snapshot = new PromptSectionSnapshot(
             definition, revision, checksum, bytes.Length, Array.AsReadOnly(lines)) { XmlTag = section.XmlTag };
