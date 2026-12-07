@@ -12,6 +12,8 @@ Build with package-network access, or test with networking disabled.
 Container-owned evidence directory.
 .PARAMETER TimeoutSeconds
 Remaining bounded phase budget.
+.PARAMETER RestoreConfigPath
+Optional adapter-owned offline NuGet configuration; never host runtime configuration.
 .EXAMPLE
 pwsh -File scripts/repo/test-adapters/ContainerWorker.ps1 -RequestPath /input/request.json -Phase test
 .OUTPUTS
@@ -22,7 +24,8 @@ param(
     [Parameter(Mandatory)][string]$RequestPath,
     [ValidateSet('build', 'test')][string]$Phase,
     [string]$OutputPath = '/evidence',
-    [int]$TimeoutSeconds = 2100
+    [int]$TimeoutSeconds = 2100,
+    [string]$RestoreConfigPath
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -53,11 +56,14 @@ try {
     if ($Phase -eq 'build') {
         $project = if ($request.project) { $request.project } else { 'dirs.proj' }
         if ($request.project.EndsWith('.ps1')) { throw 'Script fixtures use the source-reviewed local adapter; container script execution is not qualified.' }
-        Invoke-WorkerCommand -Name tool-restore -Executable dotnet -Arguments @('tool', 'restore')
-        Invoke-WorkerCommand -Name build -Executable dotnet -Arguments @('build', $project, '--nologo', '--tl:off')
+        $restoreOptions = if ($RestoreConfigPath) { @('--configfile', $RestoreConfigPath) } else { @() }
+        Invoke-WorkerCommand -Name tool-restore -Executable dotnet -Arguments (@('tool', 'restore') + $restoreOptions)
+        Invoke-WorkerCommand -Name restore -Executable dotnet -Arguments (@('restore', $project) + $restoreOptions)
+        Invoke-WorkerCommand -Name build -Executable dotnet -Arguments @('build', $project, '--no-restore', '--nologo', '--tl:off')
         if (-not $request.buildOnly) {
             # Existing gateway/browser fixtures consume Release production binaries.
-            Invoke-WorkerCommand -Name release-build -Executable dotnet -Arguments @('build', 'src/dirs.proj', '-c', 'Release', '--nologo', '--tl:off')
+            $releaseOptions = if ($RestoreConfigPath) { @("-p:RestoreConfigFile=$RestoreConfigPath") } else { @() }
+            Invoke-WorkerCommand -Name release-build -Executable dotnet -Arguments (@('build', 'src/dirs.proj', '-c', 'Release', '--nologo', '--tl:off') + $releaseOptions)
         }
         $result.build = [pscustomobject]@{ status = 'passed'; exitCode = 0 }
         $result.completion.processExited = $true

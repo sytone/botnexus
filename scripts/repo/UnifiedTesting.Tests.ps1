@@ -58,6 +58,40 @@ Describe 'Target adapter boundaries' {
         $adapterResult.execution.qualified | Should -BeFalse
     }
 
+    It 'maps only run-owned Sandbox inputs and evidence with escaped paths' {
+        $runRoot = Join-Path $TestDrive 'artifacts/testing/run & fixture'
+        [xml]$configuration = Get-WindowsSandboxConfiguration -Root $TestDrive -RunRoot $runRoot -TimeoutSeconds 30
+        $folders = @($configuration.Configuration.MappedFolders.MappedFolder)
+        $folders.Count | Should -Be 2
+        $folders[0].HostFolder | Should -Be (Join-Path $runRoot 'payload')
+        $folders[0].ReadOnly | Should -Be 'true'
+        $folders[1].HostFolder | Should -Be (Join-Path $runRoot 'sandbox-evidence')
+        $folders[1].ReadOnly | Should -Be 'false'
+        $configuration.Configuration.Networking | Should -Be 'Disable'
+        $configuration.Configuration.ClipboardRedirection | Should -Be 'Disable'
+    }
+
+    It 'refuses Sandbox mapping roots outside task-owned artifacts' {
+        { Get-WindowsSandboxConfiguration -Root $TestDrive -RunRoot (Join-Path $TestDrive 'live-home') -TimeoutSeconds 30 } |
+            Should -Throw '*run-owned*'
+    }
+
+    It 'refuses an artifact reparse point into host state' {
+        Mock Test-Path { $true }
+        Mock Get-Item { [pscustomobject]@{ Attributes = [IO.FileAttributes]::ReparsePoint } }
+        { Get-WindowsSandboxConfiguration -Root $TestDrive -RunRoot (Join-Path $TestDrive 'artifacts/testing/run') -TimeoutSeconds 30 } |
+            Should -Throw '*reparse*'
+    }
+
+    It 'rejects a live network adapter in Sandbox readiness proof' {
+        $proof = [pscustomobject]@{
+            version = 1; runId = $adapterRequest.runId; head = $adapterRequest.candidate.head
+            digest = $adapterRequest.candidate.sourceSnapshot.digest; verified = $true
+            guestUser = 'WDAGUtilityAccount'; networkAdaptersUp = 1
+        }
+        { Assert-WindowsSandboxReady -Request $adapterRequest -Proof $proof } | Should -Throw '*network*'
+    }
+
     It 'does not select the implicit container engine connection' {
         { Invoke-LocalContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
             -TimeoutSeconds 30 -Engine podman -Connection '' -Image test-image } | Should -Throw '*explicit*'

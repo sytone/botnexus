@@ -8,7 +8,7 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '489F811BED31866B4CE9B748AD6E5E5C08D52D2AAC6659E62D5AAB0EDC31D1FC'
+            Sha256 = 'EE98FEA29FFBFD1FEF569F4DC94B1A93D5DDFB3CAC1060027ED614E50326582C'
         }
         @{
             Path = 'scripts/repo/test-adapters/Local.ps1'
@@ -24,7 +24,7 @@
         }
         @{
             Path = 'scripts/repo/test-adapters/WindowsSandbox.ps1'
-            Sha256 = '496FB47D255C48A812825CA98C83766ABFD2DC24260A9DB7EA2CE858C46DBCBC'
+            Sha256 = '5103C5115C00DCA099C9058CD4BF8C556327C87B48D680D82FC4E39B57E6E5DD'
         }
         @{
             Path = 'scripts/repo/SourceSnapshot.psm1'

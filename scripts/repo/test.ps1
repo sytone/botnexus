@@ -29,6 +29,8 @@ Docker or Podman executable.
 Explicit dedicated Docker context or Podman connection; never the implicit default.
 .PARAMETER ContainerImage
 Toolchain image with .NET, PowerShell, Node and any required browser dependencies.
+.PARAMETER SandboxToolchainPath
+Prepared offline Windows tools/package feed under worktree artifacts/test-toolchains.
 .EXAMPLE
 pwsh -File scripts/repo/test.ps1 -Scope core -Target local -BuildOnly
 .OUTPUTS
@@ -47,7 +49,8 @@ param(
     [ValidateRange(30, 7200)][int]$TimeoutSeconds = 3600,
     [ValidateSet('docker', 'podman')][string]$ContainerEngine = 'podman',
     [string]$ContainerConnection,
-    [string]$ContainerImage
+    [string]$ContainerImage,
+    [string]$SandboxToolchainPath
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -79,7 +82,7 @@ try {
         }
         'sandbox' {
             . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
-            Invoke-WindowsSandboxTestAdapter -Result $result
+            Invoke-WindowsSandboxTestAdapter @common -ToolchainPath $SandboxToolchainPath
         }
         'remote-container' {
             . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')

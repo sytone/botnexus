@@ -49,9 +49,9 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 
 | Target | Adapter and current support |
 | --- | --- |
-| `local` | Build-only or the hash-qualified pure `UnifiedTesting.Tests.ps1` fixture; arbitrary .NET tests are not yet qualified |
+| `local` | Build-only or the hash-qualified synthetic `UnifiedTesting.Tests.ps1` fixture; arbitrary .NET tests are not yet qualified |
 | `local-container` | Docker/Podman, explicit dedicated context/connection and toolchain image; source is copied, never mounted |
-| `sandbox` | Windows Sandbox, a separate technology; currently blocked until source/evidence transport and disabled host mappings, clipboard and live-gateway networking are qualified |
+| `sandbox` | Windows Sandbox on Windows with an explicit offline toolchain; only run-owned input/evidence mappings, networking and clipboard disabled; missing qualification/dependencies block execution |
 | `remote-container` | Existing Azure CORE/full protocol; focused filters and build-only contracts are unsupported and blocked |
 
 The local-container adapter builds in a mount-free container with package-network
@@ -62,7 +62,25 @@ containers/image. Missing toolchain dependencies or test-required external netwo
 access are failures, not permission to connect a test container to the host.
 It never selects an implicit engine connection or provisions infrastructure.
 
-`LocalTestSafety.psd1` records the reviewed pure fixture and module hashes. Changed
+Windows Sandbox is separate from Docker/Podman. Its only mappings are read-only
+run-owned inputs and a separate writable evidence directory under the worktree's
+`artifacts/testing/`. Reparse points and existing Sandbox clients block a launch.
+The guest verifies exact restored source and no active non-loopback network before
+building or testing; it uses fresh guest runtime state and shuts down afterward.
+No host configuration, home directory or live stores are mapped.
+
+Supply `-SandboxToolchainPath` pointing to a prepared directory under this worktree's
+`artifacts/test-toolchains/`. It must contain portable `pwsh/`, `dotnet/`, `git/`
+(including `cmd/git.exe`), `node/`, and a `feed/` of all required `.nupkg` archives.
+An optional `browsers/` supplies offline Playwright browsers for explicit diagnostics.
+Copy only installed tools and package archives into that task-owned directory, never
+configuration, credentials or runtime stores. The adapter copies it into the
+read-only payload; it never maps installed tool directories directly. NuGet restore
+uses an explicit guest-only offline feed. Missing packages/browsers fail, not fall
+back to host networking or host tests. A custom Sandbox `OutputPath` must also be
+under `artifacts/testing/`.
+
+`LocalTestSafety.psd1` records the reviewed synthetic fixture closure hashes. Changed
 bytes invalidate local eligibility. Renew that review only after inspecting the
 entire execution closure, not merely updating hashes to make a failing run pass.
 
