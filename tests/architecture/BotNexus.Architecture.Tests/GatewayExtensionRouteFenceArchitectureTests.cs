@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace BotNexus.Architecture.Tests;
 
@@ -42,6 +43,30 @@ public sealed class GatewayExtensionRouteFenceArchitectureTests : ArchitectureTe
         ExtensionRoutes("""var channel = "example";""", names, authFile: true).ShouldHaveSingleItem();
         ExtensionRoutes("""// "/example/webhook" """, names).ShouldBeEmpty();
         ExtensionRoutes("""var route = "/api/examples";""", names).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GatewayAuth_HardCodedExemptionsRemainLimitedToPlatformRoutes()
+    {
+        var path = Path.Combine(Repository.SourceRoot, "gateway", "BotNexus.Gateway.Api", "GatewayAuthMiddleware.cs");
+        var method = CSharpSyntaxTree.ParseText(File.ReadAllText(path)).GetRoot().DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
+            .Single(declaration => declaration.Identifier.ValueText == "ShouldSkipAuth");
+        var paths = method.DescendantTokens()
+            .Where(token => token.IsKind(SyntaxKind.StringLiteralToken))
+            .Select(token => token.ValueText)
+            .Where(value => value.StartsWith('/'))
+            .OrderBy(value => value, StringComparer.Ordinal)
+            .ToArray();
+
+        paths.ShouldBe([
+            "/api/federation/cross-world",
+            "/api/webhooks",
+            "/api/webhooks/registrations",
+            "/api/webhooks/runs",
+            "/health",
+            "/swagger"
+        ], "Extensions must declare endpoint-owned authentication instead of adding gateway path exemptions.");
     }
 
     private static IReadOnlyList<string> ExtensionRoutes(string source, HashSet<string> extensionNames, bool authFile = false) =>
