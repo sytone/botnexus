@@ -1,22 +1,25 @@
 <#
 .SYNOPSIS
-    Runs the pre-commit Gateway test subset with temporary firewall rules.
+Routes the legacy gateway subset to isolated execution.
+.DESCRIPTION
+Testing policy: docs/development/running-tests.md. This compatibility selection
+cannot authorize host execution or certify CORE.
+.PARAMETER ContainerConnection
+Explicit dedicated container connection.
+.PARAMETER ContainerImage
+Container-owned toolchain image.
+.EXAMPLE
+./Invoke-GatewayTestsWithFirewall.ps1 -ContainerConnection test-machine -ContainerImage test-toolchain
+.OUTPUTS
+Unified focused evidence and process exit code.
 #>
 [CmdletBinding()]
-param()
-
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-$repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$projectPath = Join-Path $repoRoot 'tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj'
-$testRunner = Join-Path $PSScriptRoot 'Invoke-TestWithFirewall.ps1'
-$arguments = @(
-    $projectPath,
-    '--nologo',
-    '--verbosity', 'minimal',
-    '--tl:off',
-    '--no-build'
+param(
+    [string]$ContainerConnection = $env:BOTNEXUS_TEST_CONTAINER_CONNECTION,
+    [string]$ContainerImage = $env:BOTNEXUS_TEST_CONTAINER_IMAGE
 )
-
-& $testRunner -ProjectPath $projectPath -DotnetTestArguments $arguments
+$ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'test.ps1') -Scope focused -Target local-container `
+    -Project 'tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj' `
+    -ContainerConnection $ContainerConnection -ContainerImage $ContainerImage
 exit $LASTEXITCODE

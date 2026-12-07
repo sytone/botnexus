@@ -203,18 +203,9 @@ code you are changing.
 **All tests must pass before a change is complete.** Prefer Test-Driven
 Development: write the failing test first, then implement until it passes.
 
-Run only the tests impacted by your change (plus the Architecture and Scenario
-safety-net suites):
-
-```powershell
-scripts/repo/test-impacted.ps1
-```
-
-This uses `dotnet-affected` to select affected test projects and always adds the
-`*.Architecture.Tests` and `*.Scenarios.Tests` projects as a safety net. See
-[Running Impacted Tests](docs/development/running-tests.md) for parameters
-(`-From`, `-Configuration`, `-All`, `-NoBuild`, `-DryRun`) and the Windows
-testhost firewall pre-authorization details.
+Follow [Running tests](docs/development/running-tests.md), the canonical owner of
+scope/target selection, host-safe focused feedback, isolated platform suites,
+browser quarantine and result acceptance.
 
 Architecture fitness functions live in
 `tests/architecture/BotNexus.Architecture.Tests/` and structurally enforce the
@@ -226,11 +217,8 @@ Blazor `.razor` component requires a corresponding bUnit component test.
 
 ## Validation
 
-The authoritative pre-push gate is:
-
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
+The session-specific candidate and publishing gate is defined in
+[Running tests](docs/development/running-tests.md#final-candidate-and-publishing).
 
 The canonical command was renamed from `scripts/repo/Validate-PreCommit.ps1` to
 `scripts/repo/Invoke-PreCommitValidation.ps1`. This is a breaking path change: the old
@@ -241,19 +229,8 @@ the same. The policy identity changes, so pre-migration receipts must not be reu
 The paired offline fixtures are now `Test-PreCommitValidation.ps1` and
 `Test-AzureBuildTestArtifacts.ps1` under `scripts/repo/`.
 
-Mode is selected via `BOTNEXUS_VALIDATION_MODE` (`local` or `remote`); the
-operational default is **`remote`** (#2158). Local validation spawns real gateway
-processes that outlive their parent and steal the live gateway's scheduled jobs, so
-it is opt-in and must not be run on a host with a live gateway. Select it explicitly
-only when remote infrastructure is genuinely unavailable:
-
-```powershell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
 Install the versioned git hooks (the #1602 `core.bare` guard on push). There is
-deliberately no pre-commit hook - commit-time local validation is banned:
+deliberately no pre-commit hook:
 
 ```powershell
 pwsh scripts/repo/install-hooks.ps1

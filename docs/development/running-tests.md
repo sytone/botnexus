@@ -1,22 +1,148 @@
-# Running Impacted Tests
+# Running tests
 
-**Purpose:** How `scripts/repo/test-impacted.ps1` selects and runs tests, and how the
-Windows testhost firewall pre-authorization works.
+For contributors and coding agents. This is the canonical repository owner of
+testing policy and workflows. Other instructions and operator references link here.
+Implementation details below remain useful; they do not authorize host test execution.
 
----
+## Choose scope and target
 
-## Overview
+Build-only checks may run locally, in a local container, in Windows Sandbox or
+remotely. Prefer local builds to catch compiler errors efficiently.
 
-`scripts/repo/test-impacted.ps1` runs only the test projects affected by your
-changes (via `dotnet-affected`), plus the `*.Architecture.Tests` and
-`*.Scenarios.Tests` safety-net projects. Run it before every push:
+Focused execution of tests just added or changed may run locally **only when their
+actual source and dependency closure are reviewed as host-safe**. A test name,
+project, category, selected filter, custom port or changed environment variable
+does not establish safety. Unknown or unsupported selections fail closed.
+
+Full/CORE suites and **every browser or gateway-interacting test**, including a
+single selected case, require isolation. Never mount or use the live host's
+BotNexus configuration, cron/session stores, home-rooted runtime state or gateway.
+Tests must use candidate-owned runtime state and gateways. No adapter may silently
+fall back to host execution.
+
+The public entry point is [`test.ps1`](../../scripts/repo/test.ps1):
 
 ```powershell
-scripts/repo/test-impacted.ps1
+# Cheapest compiler feedback; no test host.
+pwsh -File scripts/repo/test.ps1 -Scope core -Target local -BuildOnly
+
+# Complete non-browser suite on a dedicated engine connection/context.
+pwsh -File scripts/repo/test.ps1 -Scope core -Target local-container `
+  -ContainerEngine podman -ContainerConnection '<dedicated-connection>' `
+  -ContainerImage '<toolchain-image>'
+
+# Changed cases; isolation is required even if only one case matches.
+pwsh -File scripts/repo/test.ps1 -Scope focused -Target local-container `
+  -Project 'tests/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj' `
+  -Filter 'FullyQualifiedName~ChangedTests' `
+  -ContainerConnection '<dedicated-connection>' -ContainerImage '<toolchain-image>'
+
+# Existing Azure adapter; ordinary operator qualification remains required.
+pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 ```
 
-See the script's comment-based help (`Get-Help scripts/repo/test-impacted.ps1 -Detailed`)
-for parameters (`-From`, `-Configuration`, `-All`, `-NoBuild`, `-DryRun`).
+| Scope | Meaning |
+| --- | --- |
+| `focused` | Explicit project and optional filter; does not replace CORE |
+| `core` | Complete non-browser traversal and existing 12,000-test minimum |
+| `full` | Explicit diagnostics including quarantined browser projects; not ordinary validation |
+
+| Target | Adapter and current support |
+| --- | --- |
+| `local` | Build-only or the hash-qualified pure `UnifiedTesting.Tests.ps1` fixture; arbitrary .NET tests are not yet qualified |
+| `local-container` | Docker/Podman, explicit dedicated context/connection and toolchain image; source is copied, never mounted |
+| `sandbox` | Windows Sandbox, a separate technology; currently blocked until source/evidence transport and disabled host mappings, clipboard and live-gateway networking are qualified |
+| `remote-container` | Existing Azure CORE/full protocol; focused filters and build-only contracts are unsupported and blocked |
+
+The local-container adapter builds in a mount-free container with package-network
+access, then runs tests in a second container with **network disabled** and zero
+mounts. It uses a standalone clone with a real `.git` directory, restores the exact
+source snapshot, and retains partial evidence before removing only its own
+containers/image. Missing toolchain dependencies or test-required external network
+access are failures, not permission to connect a test container to the host.
+It never selects an implicit engine connection or provisions infrastructure.
+
+`LocalTestSafety.psd1` records the reviewed pure fixture and module hashes. Changed
+bytes invalidate local eligibility. Renew that review only after inspecting the
+entire execution closure, not merely updating hashes to make a failing run pass.
+
+## Result and acceptance contract
+
+Every adapter uses version 1 `result.json`: exact candidate HEAD, base, tree,
+fingerprint and raw source digest; facade run ID and provider/container identity;
+requested scope/project/filter/target; build status; numeric total/executed/passed/
+failed/skipped/fixture-failure counts plus independent raw terminal-row counts;
+completion, failure, timeout or cancellation;
+expected/completed/unfinished projects; expected and completed case counts; skip-policy
+judgment; and evidence locations. Unsupported targets return `blocked`, not success.
+
+Focused .NET execution discovers the filtered case count before execution. CORE/full
+retain the independently required traversal and minimum: their `expectedCases` is
+explicitly `null` (no exact-case charter), not fabricated from completed results.
+Exact browser case/screenshot charters remain separate open work in #5111.
+Keep TRX raw rows as evidence; aggregate counters alone cannot prove execution.
+
+Reuse [`SourceSnapshot.psm1`](../../scripts/repo/SourceSnapshot.psm1),
+[`RunnerResult.ps1`](https://github.com/sytone/botnexus/blob/main/infra/buildtest/runner/RunnerResult.ps1),
+[`Invoke-BoundedCoreTests.ps1`](../../scripts/repo/Invoke-BoundedCoreTests.ps1) and
+[`Assert-TestResultContract.ps1`](../../scripts/repo/Assert-TestResultContract.ps1).
+CORE still requires terminal results from every expected project, valid raw-row
+evidence, approved deliberate skips and at least 12,000 tests. Missing/malformed
+results, partial completion, failed tests and unexplained skips never pass.
+Explicit focused/full diagnostics additionally reject skips.
+
+A unified result is **not** a validation receipt. The Azure adapter alone retains
+the existing independently qualified receipt/recovery mechanism; other adapters do
+not fabricate receipts or upgrade old evidence.
+
+## Final candidate and publishing
+
+Write focused failing tests before implementation. Compile changed projects without
+warnings, then stage and commit the intended candidate in its dedicated worktree.
+Confirm source is clean before authoritative validation. Do not amend or add a
+commit after final validation without revalidating the resulting candidate.
+
+### Cloud-session validation
+
+Cloud/remote coding-agent sessions use the current candidate's PR GitHub Actions
+as authoritative validation. A push may start/retry CI when publishing is authorized;
+it is not readiness evidence. Require `CI: Build & Test` CORE and every applicable
+required check, with numeric results and run links. Missing Azure tooling is not a
+blocker for this route. Do not substitute a local build or host suite.
+
+### Configured developer workstations
+
+The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`, remote
+by default. It checks current qualification and exact-candidate receipts before
+dispatch. Legacy local selection must not authorize host suites; use an explicit
+isolated target. The sequence remains **stage -> commit -> validate -> push**.
+Do not push or claim readiness until the applicable gate passes. No automatic push,
+merge, deployment or qualification is implied by running tests.
+
+Browser-emulated E2E remains quarantined under #3601/#4178. CORE exclusions are
+not passing browser evidence. Preserve all required CI checks and coverage/result
+thresholds. Documentation-only changes require `npm run docs:build`, not CORE;
+mixed documentation/code changes require CORE. Install dependencies only if missing.
+
+## Existing work and ownership
+
+Shipped: #5157 candidate ordering, #5110 interrupted receipt recovery, #4178 browser
+quarantine. #5151 was closed as a duplicate of open #5150, not delivered orchestration.
+#1958 owns test taxonomy; #5159 owns the unverified registered-agent pilot; #5111
+owns independent exact-browser evidence. #5207 owns this facade/consolidation.
+Provider provisioning remains adapter-owned; standalone infrastructure extraction
+is separate #5162. Qualification/approval and operator maintenance controls are
+unchanged. See [Azure operator reference](azure-build-test-runner.md),
+[release qualification](runner-release-contract.md) and
+[receipt/recovery implementation](validation-receipts.md).
+
+## Impacted-selection implementation reference
+
+`test-impacted.ps1` selects projects through `dotnet-affected`, plus architecture and
+scenario safety nets. It is diagnostic implementation material, **not** an additional
+before-every-push requirement. `-DryRun` previews selection without execution.
+Any execution must follow the isolation policy above. Its comment-based help lists
+`-From`, `-Configuration`, `-All`, `-NoBuild` and `-DryRun`.
 
 ---
 

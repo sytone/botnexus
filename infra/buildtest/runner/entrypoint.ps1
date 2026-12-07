@@ -363,7 +363,7 @@ try {
         }
         'strict' {
             $impacted = Invoke-BoundedProcess -FilePath 'pwsh' -TimeoutSeconds $testBudgetSeconds -LogPath $testLog -ArgumentList @(
-                '-NoProfile', '-File', './scripts/repo/test-impacted.ps1', '-From', $baseRef, '-NoBuild', '-ResultsDirectory', $resultsRoot)
+                '-NoProfile', '-File', './scripts/repo/test-adapters/LegacyImpacted.ps1', '-From', $baseRef, '-NoBuild', '-ResultsDirectory', $resultsRoot)
             if ($impacted.ExitCode -ne 0 -or $impacted.TimedOut) {
                 $impacted
             }
@@ -381,7 +381,7 @@ try {
         }
         default {
             Invoke-BoundedProcess -FilePath 'pwsh' -TimeoutSeconds $testBudgetSeconds -LogPath $testLog -ArgumentList @(
-                '-NoProfile', '-File', './scripts/repo/test-impacted.ps1', '-From', $baseRef, '-NoBuild', '-ResultsDirectory', $resultsRoot)
+                '-NoProfile', '-File', './scripts/repo/test-adapters/LegacyImpacted.ps1', '-From', $baseRef, '-NoBuild', '-ResultsDirectory', $resultsRoot)
         }
     }
     $exitCode = $run.ExitCode

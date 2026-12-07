@@ -16,9 +16,9 @@ Git comparison base.
 .PARAMETER WorktreePath
 Candidate repository path.
 .PARAMETER ValidationMode
-Explicit local or remote selection through the existing mode resolver.
+Legacy local-container or remote selection through the existing mode resolver.
 .PARAMETER LocalFallback
-Legacy alias selecting local validation.
+Legacy alias selecting isolated local-container validation, never host suites.
 .PARAMETER RemoteMode
 Required remote certification mode, core or strict.
 .PARAMETER Hook
@@ -95,22 +95,16 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
 # running the normal gate below. This applies to the advisory hook too - it is the
 # common case where strict validation has just been run by hand.
 if ($selectedMode -eq 'local' -or $Hook) {
-    Import-Module (Join-Path $PSScriptRoot 'ValidationReceipt.psm1') -Force
-    $verification = Test-BotNexusValidationReceipt -WorktreePath $repoRoot -BaseRef $BaseRef -RequiredScopes @('strict')
-    if ($verification.Match) {
-        Write-Information -MessageData "Content-addressed validation receipt matches the exact staged candidate; skipping redundant local validation. $($verification.Reason)" -InformationAction Continue
-        exit 0
-    }
-
+    # Historical host-suite receipts cannot qualify the new isolated execution target.
     if ($Hook) {
         # Impacted-only, bounded, and non-blocking on contention. A pre-commit gate that
         # fails when someone else is validating simply trains everyone to use --no-verify.
-        Write-Information -MessageData "No qualifying exact-content receipt ($($verification.Reason)); running the bounded impacted-only pre-commit gate." -InformationAction Continue
+        Write-Information -MessageData 'Legacy advisory hook requested; subset execution requires explicit isolated selection.' -InformationAction Continue
         & $LocalValidationScript -WorktreePath $repoRoot -BaseRef $BaseRef -Mode hook -SkipOnLockContention
         exit $LASTEXITCODE
     }
 
-    Write-Information -MessageData "No qualifying exact-content receipt ($($verification.Reason)); running globally serialized local validation." -InformationAction Continue
+    Write-Information -MessageData 'Selected isolated local-container validation; historical host receipts are not reused.' -InformationAction Continue
     & $LocalValidationScript -WorktreePath $repoRoot -BaseRef $BaseRef -Mode strict
     exit $LASTEXITCODE
 }

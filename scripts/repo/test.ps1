@@ -1,32 +1,107 @@
 <#
 .SYNOPSIS
-    Runs the full BotNexus test suite with temporary testhost firewall rules.
-
-.PARAMETER Configuration
-    Build configuration. Defaults to Debug.
+Runs one requested test scope through an explicit execution target.
+.DESCRIPTION
+Policy and workflows: docs/development/running-tests.md. Adapters own transport and
+execution; this facade owns request identity and fail-closed result acceptance.
+It never falls back to host execution and does not issue validation receipts.
+.PARAMETER Scope
+Focused selection, complete non-browser CORE, or explicit full diagnostics.
+.PARAMETER Target
+Local, local-container (Docker/Podman), sandbox (Windows Sandbox), or remote-container.
+.PARAMETER Project
+Repository-relative focused test or build project.
+.PARAMETER Filter
+Focused VSTest filter; not a host-safety qualification.
+.PARAMETER BuildOnly
+Compile without executing tests.
+.PARAMETER WorktreePath
+Exact candidate source checkout.
+.PARAMETER BaseRef
+Git comparison base for the existing fingerprint.
+.PARAMETER OutputPath
+New evidence directory, outside source files.
+.PARAMETER TimeoutSeconds
+Bounded execution budget.
+.PARAMETER ContainerEngine
+Docker or Podman executable.
+.PARAMETER ContainerConnection
+Explicit dedicated Docker context or Podman connection; never the implicit default.
+.PARAMETER ContainerImage
+Toolchain image with .NET, PowerShell, Node and any required browser dependencies.
+.EXAMPLE
+pwsh -File scripts/repo/test.ps1 -Scope core -Target local -BuildOnly
+.OUTPUTS
+A version 1 result.json and process exit code. Blocked/failed/partial runs are not receipts.
 #>
 [CmdletBinding()]
 param(
-    [string]$Configuration = 'Debug'
+    [ValidateSet('focused', 'core', 'full')][string]$Scope = 'core',
+    [ValidateSet('local', 'local-container', 'sandbox', 'remote-container')][string]$Target = 'local-container',
+    [string]$Project = '',
+    [string]$Filter = '',
+    [switch]$BuildOnly,
+    [string]$WorktreePath = (Get-Location).Path,
+    [string]$BaseRef = 'origin/main',
+    [string]$OutputPath,
+    [ValidateRange(30, 7200)][int]$TimeoutSeconds = 3600,
+    [ValidateSet('docker', 'podman')][string]$ContainerEngine = 'podman',
+    [string]$ContainerConnection,
+    [string]$ContainerImage
 )
-
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$testRunner = Join-Path $PSScriptRoot 'Invoke-TestWithFirewall.ps1'
-
-# #2842: discover test projects from disk, matching how tests/dirs.proj defines the graph.
-# Maintaining a separate project list made this a second spelling of the traversal set, so a
-# project added to the traversal but absent from the solution was silently never run here.
-$testProjects = @(Get-ChildItem -Path (Join-Path $repoRoot 'tests') -Filter '*.Tests.csproj' -Recurse -File |
-    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' } |
-    Select-Object -ExpandProperty FullName |
-    Sort-Object)
-
-$runnerParameters = @{
-    ProjectPath = $testProjects
-    Configuration = $Configuration
-    DotnetTestArguments = @($solutionPath, '--nologo', '--tl:off', '-c', $Configuration)
+$repoRoot = (git -C $WorktreePath rev-parse --show-toplevel).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Candidate must be a Git worktree.' }
+. (Join-Path $PSScriptRoot 'TestingPolicy.ps1')
+. (Join-Path $repoRoot 'infra/buildtest/runner/RunnerTimeout.ps1')
+$candidate = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repoRoot -BaseRef $BaseRef
+$request = [pscustomobject]@{
+    version = 1; runId = [guid]::NewGuid().ToString('N'); candidate = $candidate
+    scope = $Scope; target = $Target; project = $Project.Replace('\', '/'); filter = $Filter; buildOnly = [bool]$BuildOnly
 }
-& $testRunner @runnerParameters
-exit $LASTEXITCODE
+if (-not $OutputPath) { $OutputPath = Join-Path $repoRoot "artifacts/testing/$($request.runId)" }
+$OutputPath = [IO.Path]::GetFullPath($OutputPath)
+if (Test-Path -LiteralPath $OutputPath) { throw 'OutputPath must be new; stale evidence cannot be reused.' }
+[IO.Directory]::CreateDirectory($OutputPath) | Out-Null
+$result = Get-EmptyUnifiedTestResult $request
+try {
+    Assert-TestRequest -Scope $Scope -Target $Target -Project $request.project -Filter $Filter -BuildOnly:$BuildOnly
+    $common = @{ Request = $request; Result = $result; Root = $repoRoot; OutputPath = $OutputPath; TimeoutSeconds = $TimeoutSeconds }
+    switch ($Target) {
+        'local' {
+            . (Join-Path $PSScriptRoot 'test-adapters/Local.ps1')
+            Invoke-LocalTestAdapter @common
+        }
+        'local-container' {
+            . (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1')
+            Invoke-LocalContainerTestAdapter @common -Engine $ContainerEngine -Connection $ContainerConnection -Image $ContainerImage
+        }
+        'sandbox' {
+            . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
+            Invoke-WindowsSandboxTestAdapter -Result $result
+        }
+        'remote-container' {
+            . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')
+            Invoke-AzureContainerTestAdapter @common -BaseRef $BaseRef
+        }
+    }
+    Assert-UnifiedTestResult -Request $request -Result $result
+    $after = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repoRoot -BaseRef $BaseRef
+    if ($after.fingerprint -cne $candidate.fingerprint) { throw 'Candidate source changed during execution.' }
+}
+catch [System.Management.Automation.PipelineStoppedException] {
+    $result.status = 'cancelled'; $result.exitCode = 130; $result.completion.cancelled = $true
+    $result.failureReason = 'Facade execution cancelled. Inspect provider recovery context before retrying.'
+}
+catch {
+    $result.failureReason = $_.Exception.Message
+    if ($result.status -eq 'completed') { $result.status = 'failed' }
+    if ($result.exitCode -eq 0) { $result.exitCode = 1 }
+    Write-Warning $result.failureReason
+}
+finally {
+    $result | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $OutputPath 'result.json') -Encoding utf8NoBOM
+}
+Write-Information "$($result.status): $($result.tests.passed)/$($result.tests.failed)/$($result.tests.skipped); evidence=$OutputPath" -InformationAction Continue
+exit $result.exitCode

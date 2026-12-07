@@ -61,19 +61,12 @@ Per test-run sandbox under `Path.GetTempPath()/botnexus-e2e/<runId>/`:
 9. Poll `GET /health` until `200 OK` (max 3 minutes).
 10. Playwright opens `http://127.0.0.1:<port>/` and asserts the portal renders.
 
-## Running locally
+## Running the suite
 
-```pwsh
-# One-time: install Chromium for Playwright.
-dotnet build dirs.proj -c Release
-pwsh tests/integration/BotNexus.Integration.E2E.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
-
-# Run the suite.
-dotnet test tests/integration/BotNexus.Integration.E2E.Tests --nologo --tl:off
-```
-
-The fixture installs Chromium on first run if it is missing, but a manual
-install up front makes the first test more predictable.
+Use the isolated scope/target workflow in [Running tests](running-tests.md).
+This fixture's temporary home is implementation isolation, not permission to
+execute a browser or gateway test on the live host. Install Chromium in the
+chosen isolated target's toolchain, never by sharing the host browser/home.
 
 ## Mock catalog
 

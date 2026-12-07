@@ -1,0 +1,265 @@
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestingPolicy.ps1')
+    . (Join-Path $PSScriptRoot 'test-adapters/Local.ps1')
+    . (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1')
+    . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')
+    . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
+    function Invoke-BoundedProcess {
+        param([string]$FilePath, [string[]]$ArgumentList, [string]$LogPath, [int]$TimeoutSeconds)
+        throw "Fixture must mock process execution: $FilePath ($($ArgumentList -join ' ')), $LogPath, $TimeoutSeconds."
+    }
+    function Invoke-TestEngine {
+        param([string[]]$Arguments, [int]$Budget)
+        throw "Fixture must mock engine execution: $($Arguments -join ' '), $Budget."
+    }
+}
+
+Describe 'Target adapter boundaries' {
+    BeforeEach {
+        $script:adapterRequest = [pscustomobject]@{
+            version = 1; runId = 'fixture-run'; scope = 'core'; target = 'local'; project = ''; filter = ''; buildOnly = $true
+            candidate = [pscustomobject]@{ head = 'head'; fingerprint = 'source'; sourceSnapshot = [pscustomobject]@{ digest = 'digest' } }
+        }
+        $script:adapterResult = Get-EmptyUnifiedTestResult $adapterRequest
+        $script:adapterOutput = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [IO.Directory]::CreateDirectory($adapterOutput) | Out-Null
+    }
+
+    It 'returns accepted build-only evidence without a test process' {
+        Mock Invoke-BoundedProcess {
+            Set-Content -LiteralPath (Join-Path $adapterOutput 'build.log') -Value 'mock build succeeded'
+            [pscustomobject]@{ ExitCode = 0; TimedOut = $false }
+        }
+        Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
+        { Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult } | Should -Not -Throw
+        Should -Invoke Invoke-BoundedProcess -Times 1 -ParameterFilter { $ArgumentList[0] -eq 'build' }
+        $adapterResult.tests.isComplete | Should -BeFalse
+    }
+
+    It 'preserves a build failure rather than fabricating test success' {
+        Mock Invoke-BoundedProcess { [pscustomobject]@{ ExitCode = 42; TimedOut = $false } }
+        Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
+        $adapterResult.status | Should -Be 'failed'
+        $adapterResult.exitCode | Should -Be 42
+        $adapterResult.tests.isComplete | Should -BeFalse
+    }
+
+    It 'distinguishes build timeout from ordinary failure' {
+        Mock Invoke-BoundedProcess { [pscustomobject]@{ ExitCode = 1; TimedOut = $true } }
+        Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
+        $adapterResult.status | Should -Be 'timed-out'
+        $adapterResult.exitCode | Should -Be 124
+    }
+
+    It 'blocks Windows Sandbox without claiming container equivalence' {
+        { Invoke-WindowsSandboxTestAdapter -Result $adapterResult } | Should -Throw '*Windows Sandbox*'
+        $adapterResult.status | Should -Be 'blocked'
+        $adapterResult.execution.qualified | Should -BeFalse
+    }
+
+    It 'does not select the implicit container engine connection' {
+        { Invoke-LocalContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
+            -TimeoutSeconds 30 -Engine podman -Connection '' -Image test-image } | Should -Throw '*explicit*'
+    }
+
+    It 'does not downgrade an unsupported Azure focused selection to CORE' {
+        $adapterRequest.scope = 'focused'
+        $adapterRequest.buildOnly = $false
+        { Invoke-AzureContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
+            -TimeoutSeconds 30 -BaseRef origin/main } | Should -Throw '*does not support*'
+        $adapterResult.tests.isComplete | Should -BeFalse
+    }
+
+    It 'attempts every owned cleanup even when the first container removal fails' {
+        $tokens = $null; $parseErrors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $cleanup = $ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.TryStatementAst] -and $null -ne $node.Finally
+        }, $true).Finally
+        $cleanupScript = [scriptblock]::Create(($cleanup.Statements | ForEach-Object { $_.Extent.Text }) -join "`n")
+        $testCreated = $true; $buildCreated = $true; $imageCreated = $true
+        $name = 'fixture-test'; $buildName = 'fixture-build'; $builtImage = 'fixture-image'
+        $payload = $TestDrive; $Request = $adapterRequest; $Result = $adapterResult
+        $Result.status = 'completed'
+        Mock Invoke-TestEngine {
+            if ($Arguments[0] -eq 'rm' -and $Arguments[-1] -eq 'fixture-test') { throw 'mock removal failure' }
+        }
+        Mock Remove-Item {}
+
+        { & $cleanupScript } | Should -Throw '*mock removal failure*'
+        Should -Invoke Invoke-TestEngine -Times 1 -ParameterFilter { $Arguments[0] -eq 'rm' -and $Arguments[-1] -eq 'fixture-build' }
+        Should -Invoke Invoke-TestEngine -Times 1 -ParameterFilter { $Arguments[0] -eq 'rmi' -and $Arguments[-1] -eq 'fixture-image' }
+        $Result.status | Should -Be 'failed'
+    }
+}
+
+Describe 'Unified testing safety' {
+    It 'rejects <Scope> platform execution on the host' -ForEach @(
+        @{ Scope = 'core' }
+        @{ Scope = 'full' }
+    ) {
+        { Assert-TestRequest -Scope $Scope -Target local -Project '' -Filter '' } | Should -Throw '*isolation*'
+    }
+
+    It 'permits build-only checks on every target' -ForEach @(
+        @{ Target = 'local' }
+        @{ Target = 'local-container' }
+        @{ Target = 'sandbox' }
+        @{ Target = 'remote-container' }
+    ) {
+        { Assert-TestRequest -Scope core -Target $Target -Project '' -Filter '' -BuildOnly } | Should -Not -Throw
+    }
+
+    It 'does not confuse a focused gateway filter with host safety' {
+        { Assert-TestRequest -Scope focused -Target local -Project 'tests/gateway/Gateway.Tests.csproj' -Filter 'FullyQualifiedName=One.Test' } |
+            Should -Throw '*source-reviewed*'
+    }
+
+    It 'requires a project for focused execution' {
+        { Assert-TestRequest -Scope focused -Target local-container -Project '' -Filter '' } | Should -Throw '*project*'
+    }
+
+    It 'does not silently narrow CORE with a filter' {
+        { Assert-TestRequest -Scope core -Target local-container -Project '' -Filter 'One.Test' } | Should -Throw '*focused*'
+    }
+
+    It 'rejects unqualified local script content' {
+        { Assert-LocalTestSafety -Root $PSScriptRoot -Project 'not-reviewed.Tests.ps1' } | Should -Throw
+    }
+
+    It 'rejects an empty local safety qualification rather than accepting unchecked code' {
+        $root = Join-Path $TestDrive 'empty-qualification'
+        [IO.Directory]::CreateDirectory((Join-Path $root 'scripts/repo')) | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'scripts/repo/LocalTestSafety.psd1') -Value '@{ Version = 1; Files = @() }'
+        { Assert-LocalTestSafety -Root $root -Project 'scripts/repo/UnifiedTesting.Tests.ps1' } | Should -Throw '*qualification*'
+    }
+
+    It 'rejects an arbitrary container mount' {
+        { Assert-TestContainer -Inspection ([pscustomobject]@{
+            Mounts = @([pscustomobject]@{ Source = 'live-home' })
+            HostConfig = [pscustomobject]@{ NetworkMode = 'none'; Privileged = $false; PidMode = ''; IpcMode = 'private' }
+        }) } | Should -Throw '*mount*'
+    }
+
+    It 'rejects host gateway network access' {
+        { Assert-TestContainer -Inspection ([pscustomobject]@{
+            Mounts = @()
+            HostConfig = [pscustomobject]@{ NetworkMode = 'host'; Privileged = $false; PidMode = ''; IpcMode = 'private' }
+        }) } | Should -Throw '*network*'
+    }
+
+    It 'accepts a mount-free network-isolated container' {
+        { Assert-TestContainer -Inspection ([pscustomobject]@{
+            Mounts = @()
+            HostConfig = [pscustomobject]@{ NetworkMode = 'none'; Privileged = $false; PidMode = ''; IpcMode = 'private' }
+        }) } | Should -Not -Throw
+    }
+}
+
+Describe 'Unified result acceptance' {
+    BeforeEach {
+        $request = [pscustomobject]@{
+            version = 1; runId = 'run-one'; scope = 'core'; target = 'local-container'
+            project = ''; filter = ''; buildOnly = $false
+            candidate = [pscustomobject]@{ head = 'head-one'; fingerprint = 'candidate-one'; sourceSnapshot = [pscustomobject]@{ digest = 'source-one' } }
+        }
+        $script:result = [pscustomobject]@{
+            version = 1; runId = 'run-one'; scope = 'core'; target = 'local-container'
+            project = ''; filter = ''; buildOnly = $false; candidate = $request.candidate
+            status = 'completed'; exitCode = 0; build = [pscustomobject]@{ status = 'passed'; exitCode = 0 }
+            tests = [pscustomobject]@{ total = 12000; executed = 12000; passed = 12000; failed = 0; skipped = 0; fixtureFailures = 0; isComplete = $true; failureReason = $null }
+            rawTests = [pscustomobject]@{ total = 12000; passed = 12000; failed = 0; skipped = 0; other = 0 }
+            completion = [pscustomobject]@{
+                processExited = $true; timedOut = $false; cancelled = $false
+                expectedProjects = @('One.Tests'); completedProjects = @('One.Tests'); unfinishedProjects = @()
+                expectedCases = $null; completedCases = 12000
+            }
+            skipPolicy = [pscustomobject]@{ accepted = $true }
+            evidence = @('results.trx', 'completion.json')
+        }
+    }
+
+    It 'accepts a complete CORE result at the existing floor' {
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Not -Throw
+    }
+
+    It 'rejects a collapsed CORE run' {
+        $result.tests.total = 11999
+        $result.tests.executed = 11999
+        $result.tests.passed = 11999
+        $result.rawTests.total = 11999
+        $result.rawTests.passed = 11999
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*12000*'
+    }
+
+    It 'rejects a stale <Field> identity' -ForEach @(
+        @{ Field = 'runId' }
+        @{ Field = 'target' }
+        @{ Field = 'filter' }
+        @{ Field = 'scope' }
+    ) {
+        $result.$Field = 'wrong'
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*identity*'
+    }
+
+    It 'rejects source identity drift' {
+        $result.candidate = [pscustomobject]@{ head = 'head-one'; fingerprint = 'wrong'; sourceSnapshot = [pscustomobject]@{ digest = 'source-one' } }
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*candidate*'
+    }
+
+    It 'rejects success without process completion' {
+        $result.completion.processExited = $false
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*completion*'
+    }
+
+    It 'rejects success without every requested project' {
+        $result.completion.completedProjects = @()
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*project*'
+    }
+
+    It 'rejects success-shaped timeout evidence' {
+        $result.completion.timedOut = $true
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*completion*'
+    }
+
+    It 'rejects cancellation even when counters pass' {
+        $result.completion.cancelled = $true
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*completion*'
+    }
+
+    It 'rejects missing evidence' {
+        $result.evidence = @()
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*evidence*'
+    }
+
+    It 'rejects unapproved skips' {
+        $result.skipPolicy.accepted = $false
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*skip*'
+    }
+
+    It 'rejects focused discovery mismatch' {
+        $request.scope = 'focused'
+        $result.scope = 'focused'
+        $result.completion.expectedCases = 12001
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*case*'
+    }
+
+    It 'rejects a raw NotExecuted row hidden by aggregate counters' {
+        $result.rawTests.passed = 11999
+        $result.rawTests.skipped = 1
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*raw*'
+    }
+
+    It 'rejects raw failure rows hidden by aggregate counters' {
+        $result.rawTests.passed = 11999
+        $result.rawTests.failed = 1
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*raw*'
+    }
+
+    It 'rejects an unknown raw terminal outcome' {
+        $result.rawTests.other = 1
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*raw*'
+    }
+}

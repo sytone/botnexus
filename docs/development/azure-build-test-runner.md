@@ -1,6 +1,10 @@
 # Azure build and test runner
 
-For developers running validation and operators maintaining its infrastructure. BotNexus validates worktrees remotely on an Azure Container Apps Job, and **remote is the default gate** (#2158). The runner captures the worktree as it exists—including staged, unstaged, and untracked files—without requiring a commit or push.
+For operators maintaining the Azure adapter and contributors diagnosing its protocol.
+[Running tests](running-tests.md) owns testing policy, scope/target selection and
+candidate workflows. This page preserves provider-specific implementation and
+operator reference. The runner captures committed, staged, unstaged and untracked
+source without requiring a push; authoritative candidate ordering is defined there.
 
 The #5140 compatibility implementation requires a current external operator qualification before upload or launch. Read [Qualify a remote runner release](runner-release-contract.md) for the manifest schema, capabilities, input digest, release lifecycle and trust limits. That contract keeps the immutable image, qualified execution inputs and exact candidate snapshot separate. It does **not** approve the currently installed image or authorize installation or deployment.
 
@@ -16,7 +20,7 @@ The workflow does not use connection strings, storage keys, registry passwords, 
 
 The storage and registry endpoints remain publicly routable but require Entra authentication. This permits the developer workstation and Container Apps consumption environment to access them without maintaining private networking infrastructure.
 
-## Run validation
+## Azure adapter prerequisites
 
 Before running, obtain the trusted coordinator-selected `BOTNEXUS_RUNNER_RELEASE_MANIFEST` launch-environment setting. It must name an absolute local profile file outside the repository under ordinary existing user-profile permissions. The coordinator and local shell are trusted. Native peer tool restrictions remain applicable, but provide no OS/shell isolation or operator-only ACL/nonreplacement guarantee. A missing, revoked or incompatible release blocks validation; neither a source tag nor a cached receipt supplies approval. Qualification and any required installation are separate operator-reviewed actions, not steps performed by validation.
 
