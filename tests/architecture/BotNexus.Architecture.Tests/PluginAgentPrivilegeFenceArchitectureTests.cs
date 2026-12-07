@@ -63,7 +63,7 @@ public sealed class PluginAgentPrivilegeFenceArchitectureTests : ArchitectureTes
         nameof(AgentDescriptor.Thinking),
         nameof(AgentDescriptor.ContextWindow),
         // Prompt content - text the agent reads, not a grant.
-        nameof(AgentDescriptor.SystemPrompt),
+        nameof(AgentDescriptor.SystemContext),
         // Tool ids name tools that must already be registered by the host; an unknown id resolves
         // to nothing. Declaring one cannot conjure a capability the host has not installed.
         nameof(AgentDescriptor.ToolIds),

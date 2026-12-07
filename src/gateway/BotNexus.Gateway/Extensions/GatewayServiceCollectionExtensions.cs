@@ -365,7 +365,7 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetRequiredService<DefaultToolPolicyProvider>(),
                 sp.GetRequiredService<ILogger<ToolPolicyHookHandler>>(),
                 sp.GetService<ISecurityEventSink>()));
-        services.AddSingleton<AgentsMdPromptHookHandler>();
+        services.AddSingleton<AgentsMdContextHookHandler>();
         // #2727: operator-supplied redaction patterns are compiled here, at startup. Compile()
         // throws on a malformed/all-matching pattern, which surfaces as a startup failure naming the
         // offending entry rather than an exception on the transcript-writing path later. The

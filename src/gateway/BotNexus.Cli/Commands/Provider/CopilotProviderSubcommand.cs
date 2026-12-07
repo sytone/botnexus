@@ -347,7 +347,7 @@ internal static class CopilotProviderSubcommand
         }
 
         var context = new Context(
-            SystemPrompt: null,
+            SystemContext: null,
             Messages: new Message[]
             {
                 new UserMessage(prompt, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())

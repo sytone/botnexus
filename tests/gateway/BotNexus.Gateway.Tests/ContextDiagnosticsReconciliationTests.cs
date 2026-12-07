@@ -48,7 +48,7 @@ public sealed class ContextDiagnosticsReconciliationTests
     {
         await using var handle = CreateHandle();
         var diag = handle.GetContextDiagnostics().ShouldNotBeNull();
-        diag.SystemPromptChars.ShouldBe(0);
+        diag.SystemContextChars.ShouldBe(0);
         diag.ToolCount.ShouldBe(0);
         diag.ToolDefinitionChars.ShouldBe(0);
         diag.ToolDefinitionTokens.ShouldBe(0);
@@ -93,7 +93,7 @@ public sealed class ContextDiagnosticsReconciliationTests
         var toolUnits = TokenEstimator.WeightedCharUnits(tool.Name)
             + TokenEstimator.WeightedCharUnits(tool.Definition.Description)
             + TokenEstimator.WeightedCharUnits(tool.Definition.Parameters.GetRawText());
-        diag.SystemPromptChars.ShouldBe(system.Length);
+        diag.SystemContextChars.ShouldBe(system.Length);
         diag.UserAssistantChars.ShouldBe(text.Sum(value => value.Length));
         diag.ToolResultChars.ShouldBe(results.Sum(value => value.Length));
         diag.HistoryChars.ShouldBe(diag.UserAssistantChars + diag.ToolResultChars);
@@ -113,8 +113,9 @@ public sealed class ContextDiagnosticsReconciliationTests
         root.GetProperty("usagePercent").GetDouble().ShouldBe(Math.Round(diag.TotalEstimatedTokens / 10d, 1));
         var sections = root.GetProperty("sections");
         sections.EnumerateObject().Select(property => property.Name).Order().ShouldBe(
-            new[] { "conversationHistory", "systemPrompt", "toolDefinitions", "toolResult", "userAssistant" });
-        AssertSection(sections, "systemPrompt", diag.SystemPromptTokens, "chars", diag.SystemPromptChars);
+            new[] { "conversationHistory", "systemContext", "systemPrompt", "toolDefinitions", "toolResult", "userAssistant" });
+        AssertSection(sections, "systemContext", diag.SystemContextTokens, "chars", diag.SystemContextChars);
+        AssertSection(sections, "systemPrompt", diag.SystemContextTokens, "chars", diag.SystemContextChars);
         AssertSection(sections, "toolDefinitions", diag.ToolDefinitionTokens, "toolCount", 1);
         AssertSection(sections, "conversationHistory", diag.HistoryTokens, "entryCount", 5);
         AssertSection(sections, "userAssistant", diag.UserAssistantTokens, "chars", diag.UserAssistantChars);
@@ -145,10 +146,10 @@ public sealed class ContextDiagnosticsReconciliationTests
         ]);
         var diag = handle.GetContextDiagnostics().ShouldNotBeNull();
         // Three independently truncated top-level sections can under-sum the total by at most 2.
-        var topLevel = diag.SystemPromptTokens + diag.ToolDefinitionTokens + diag.HistoryTokens;
+        var topLevel = diag.SystemContextTokens + diag.ToolDefinitionTokens + diag.HistoryTokens;
         (diag.TotalEstimatedTokens - topLevel).ShouldBeInRange(0, 2);
         // Four disjoint leaves can under-sum by at most 3, not including the history parent again.
-        var leaves = diag.SystemPromptTokens + diag.ToolDefinitionTokens + diag.UserAssistantTokens + diag.ToolResultTokens;
+        var leaves = diag.SystemContextTokens + diag.ToolDefinitionTokens + diag.UserAssistantTokens + diag.ToolResultTokens;
         (diag.TotalEstimatedTokens - leaves).ShouldBeInRange(0, 3);
         (diag.HistoryTokens - diag.UserAssistantTokens - diag.ToolResultTokens).ShouldBeInRange(0, 1);
         diag.TotalEstimatedTokens.ShouldBe(fragmentLength + 1);
@@ -188,7 +189,7 @@ public sealed class ContextDiagnosticsReconciliationTests
         var providers = new ApiProviderRegistry();
         providers.Register(new UnusedProvider());
         var options = new AgentOptions(
-            new AgentInitialState(SystemPrompt: system, Model: model, Tools: tools, Messages: messages), model,
+            new AgentInitialState(SystemContext: system, Model: model, Tools: tools, Messages: messages), model,
             new LlmClient(providers, models), null, null,
             (_, _) => Task.FromResult<ProviderExecutionOptions?>(null), null, null,
             ToolExecutionMode.Parallel, null, null, new GenerationOptions(), QueueMode.All, QueueMode.All,

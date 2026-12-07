@@ -22,7 +22,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     private readonly MockFileSystem _fileSystem = new();
 
     [Fact]
-    public async Task BuildSystemPromptAsync_SelectsMostSpecificVariant_ForTheEffectiveModel()
+    public async Task BuildSystemContextAsync_SelectsMostSpecificVariant_ForTheEffectiveModel()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "BASE-AGENTS"),
@@ -41,7 +41,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_SelectsADifferentVariant_ForADifferentModel_InTheSameWorkspace()
+    public async Task BuildSystemContextAsync_SelectsADifferentVariant_ForADifferentModel_InTheSameWorkspace()
     {
         // The headline scenario of #2435: identical workspace, two conversations, two files.
         var workspacePath = CreateWorkspace(
@@ -59,7 +59,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_PrefersEffectiveSettingsOverDescriptorModel()
+    public async Task BuildSystemContextAsync_PrefersEffectiveSettingsOverDescriptorModel()
     {
         // #2796's contract, exercised through the variant seam: a conversation pinned to Claude
         // must read the Claude file even though the descriptor still says GPT.
@@ -80,7 +80,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_FallsBackToBaseFile_WhenSuffixIsMalformed()
+    public async Task BuildSystemContextAsync_FallsBackToBaseFile_WhenSuffixIsMalformed()
     {
         // Sad path. An uppercase suffix, a doubled separator and an unknown family must ALL leave
         // the base file in force -- not throw, and emphatically not load the wrong instructions.
@@ -99,7 +99,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_FallsBackToBaseFile_WhenOnlyAnotherFamilysVariantExists()
+    public async Task BuildSystemContextAsync_FallsBackToBaseFile_WhenOnlyAnotherFamilysVariantExists()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "BASE-AGENTS"),
@@ -112,7 +112,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_VariantSortsAtItsBaseFilesPosition()
+    public async Task BuildSystemContextAsync_VariantSortsAtItsBaseFilesPosition()
     {
         // AC2 through the real prompt: the GPT variant of AGENTS.md must still precede SOUL.md and
         // MEMORY.md, exactly where AGENTS.md sits.
@@ -131,7 +131,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_ResolvesWorldFileVariant()
+    public async Task BuildSystemContextAsync_ResolvesWorldFileVariant()
     {
         var workspacePath = CreateWorkspace(("AGENTS.md", "BASE-AGENTS"));
         var homePath = Path.GetDirectoryName(workspacePath)!;
@@ -141,7 +141,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
         var builder = new WorkspaceContextBuilder(
             new StubVariantWorkspaceManager(workspacePath), _fileSystem, new BotNexusHome(homePath));
 
-        var result = await builder.BuildSystemPromptAsync(
+        var result = await builder.BuildSystemContextAsync(
             Descriptor("claude-opus-5", "anthropic"),
             executionContext: null,
             new EffectiveExecutionSettings("anthropic", "claude-opus-5", "claude-opus-5", null, null));
@@ -151,7 +151,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DeletesBootstrapVariant_AfterReadingIt()
+    public async Task BuildSystemContextAsync_DeletesBootstrapVariant_AfterReadingIt()
     {
         // BOOTSTRAP is consumed on read. A variant that survived would re-run its one-shot
         // instructions every turn, which is a worse failure than not supporting variants at all.
@@ -169,7 +169,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_SuppressesMemoryVariant_WhenPromptInjectionIsNone()
+    public async Task BuildSystemContextAsync_SuppressesMemoryVariant_WhenPromptInjectionIsNone()
     {
         // A variant of withheld content is still withheld: MEMORY.gpt.md must obey the same
         // memory.promptInjection switch that MEMORY.md obeys.
@@ -184,7 +184,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
         };
 
         var builder = new WorkspaceContextBuilder(new StubVariantWorkspaceManager(workspacePath), _fileSystem);
-        var result = await builder.BuildSystemPromptAsync(
+        var result = await builder.BuildSystemContextAsync(
             descriptor,
             executionContext: null,
             new EffectiveExecutionSettings("openai", "gpt-5.6", "gpt-5.6", null, null));
@@ -202,7 +202,7 @@ public sealed class WorkspaceContextBuilderModelVariantTests
     {
         var builder = new WorkspaceContextBuilder(new StubVariantWorkspaceManager(workspacePath), _fileSystem);
 
-        return await builder.BuildSystemPromptAsync(
+        return await builder.BuildSystemContextAsync(
             Descriptor(descriptorModel ?? effectiveModel, descriptorProvider ?? effectiveProvider),
             executionContext: null,
             new EffectiveExecutionSettings(effectiveProvider, effectiveModel, descriptorModel ?? effectiveModel, null, null));

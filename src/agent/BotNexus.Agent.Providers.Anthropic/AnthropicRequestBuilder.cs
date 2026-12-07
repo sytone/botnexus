@@ -47,21 +47,21 @@ internal static class AnthropicRequestBuilder
             if (cacheControl is not null)
                 systemBlocks[0]["cache_control"] = cacheControl;
 
-            if (!string.IsNullOrWhiteSpace(context.SystemPrompt))
+            if (!string.IsNullOrWhiteSpace(context.SystemContext))
             {
-                AppendSystemPromptBlocks(systemBlocks, context.SystemPrompt, cacheControl);
+                AppendSystemContextBlocks(systemBlocks, context.SystemContext, cacheControl);
             }
 
             body["system"] = ToNode(systemBlocks);
         }
-        else if (context.SystemPrompt is { } systemPrompt)
+        else if (context.SystemContext is { } systemContext)
         {
             var cacheControl = AnthropicMessageConverter.BuildCacheControl(
                 options?.CacheRetention ?? CacheRetention.Short,
                 model.BaseUrl);
 
             var systemBlocks = new List<Dictionary<string, object?>>();
-            AppendSystemPromptBlocks(systemBlocks, systemPrompt, cacheControl);
+            AppendSystemContextBlocks(systemBlocks, systemContext, cacheControl);
             body["system"] = ToNode(systemBlocks);
         }
 
@@ -166,12 +166,12 @@ internal static class AnthropicRequestBuilder
     /// When the marker is absent, the entire prompt is treated as stable.
     /// Empty segments are omitted.
     /// </summary>
-    private static void AppendSystemPromptBlocks(
+    private static void AppendSystemContextBlocks(
         List<Dictionary<string, object?>> blocks,
-        string systemPrompt,
+        string systemContext,
         Dictionary<string, object?>? cacheControl)
     {
-        var sanitized = systemPrompt.SanitizeSurrogates();
+        var sanitized = systemContext.SanitizeSurrogates();
         var markerIndex = sanitized.IndexOf(CacheBoundaryMarker, StringComparison.Ordinal);
 
         if (markerIndex < 0)

@@ -76,7 +76,7 @@ public class AgentLoopRunnerContextCompactionTests
         var boundaries = new List<ContextRefreshBoundary>();
         using var provider = RegisterProvider(apiId, (_, providerContext, _) =>
         {
-            prompts.Add(providerContext.SystemPrompt);
+            prompts.Add(providerContext.SystemContext);
             return ++calls == 1
                 ? TestStreamFactory.CreateToolCallResponse(("call-refresh", "large_result", new Dictionary<string, object?>()))
                 : TestStreamFactory.CreateTextResponse("done");
@@ -219,7 +219,7 @@ public class AgentLoopRunnerContextCompactionTests
         compactChecks.ShouldBe(2,
             "the loop must re-check after completed tool results and before the provider continuation");
         providerContexts.Count.ShouldBe(2);
-        providerContexts[1].SystemPrompt.ShouldBe("durable compaction summary");
+        providerContexts[1].SystemContext.ShouldBe("durable compaction summary");
         providerContexts[1].Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>()
             .Where(message => !message.IsRequestOnlyContext)
             .Select(message => message.Content.Text)
@@ -277,7 +277,7 @@ public class AgentLoopRunnerContextCompactionTests
             CancellationToken.None);
 
         observed.ShouldNotBeNull();
-        observed.SystemPrompt.ShouldBe("compacted system prompt");
+        observed.SystemContext.ShouldBe("compacted system prompt");
         observed.Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>()
             .Where(message => !message.IsRequestOnlyContext)
             .Select(message => message.Content.Text)

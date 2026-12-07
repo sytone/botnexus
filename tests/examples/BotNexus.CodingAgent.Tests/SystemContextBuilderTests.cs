@@ -2,14 +2,14 @@ using BotNexus.CodingAgent;
 
 namespace BotNexus.CodingAgent.Tests;
 
-public sealed class SystemPromptBuilderTests
+public sealed class SystemContextBuilderTests
 {
     private readonly SystemContextBuilder _builder = new();
 
     [Fact]
     public void Build_IncludesRoleToolsAndEnvironmentSections()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: "C:/repo",
             GitBranch: "main",
             GitStatus: "clean",
@@ -41,7 +41,7 @@ public sealed class SystemPromptBuilderTests
     [Fact]
     public void Build_WithSkillsAndCustomInstructions_IncludesBothSections()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: null,
             GitStatus: null,
@@ -75,7 +75,7 @@ public sealed class SystemPromptBuilderTests
     [Fact]
     public void Build_WithContextFiles_IncludesProjectContextSection()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: "main",
             GitStatus: "clean",
@@ -99,7 +99,7 @@ public sealed class SystemPromptBuilderTests
     [Fact]
     public void Build_WithEmptyOptionalSections_OmitsSectionHeadings()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: "main",
             GitStatus: "clean",
@@ -119,7 +119,7 @@ public sealed class SystemPromptBuilderTests
     [Fact]
     public void Build_WithCustomPrompt_ReplacesBaseAndAppendsConfiguredText()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: null,
             GitStatus: null,
@@ -128,7 +128,7 @@ public sealed class SystemPromptBuilderTests
             Skills: [],
             CustomInstructions: null,
             CustomPrompt: "Custom base prompt",
-            AppendSystemPrompt: "Appended prompt",
+            AppendSystemContext: "Appended prompt",
             CurrentDateTime: new DateTimeOffset(2026, 4, 6, 10, 30, 0, TimeSpan.Zero));
 
         var prompt = _builder.Build(context);
@@ -141,7 +141,7 @@ public sealed class SystemPromptBuilderTests
     [Fact]
     public void Build_WithOnlyBashTool_AddsBashFileOperationsGuideline()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: "main",
             GitStatus: "clean",
@@ -159,7 +159,7 @@ public sealed class SystemPromptBuilderTests
     [Fact]
     public void Build_WithBashAndDiscoveryTools_PrefersDedicatedToolsGuideline()
     {
-        var context = new SystemPromptContext(
+        var context = new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: "main",
             GitStatus: "clean",

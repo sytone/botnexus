@@ -280,4 +280,4 @@ To maximize the value of context file discovery:
 - **[Coding Agent — System Prompt](03-coding-agent.md#system-prompt-construction)** — How discovered files are integrated into the full system prompt
 - **[SystemContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/SystemContextBuilder.cs)** — Source implementation
 - **[WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs)** — Loads the workspace context files and delegates prompt assembly
-- **[AgentsMdPromptHookHandler.cs](../../src/gateway/BotNexus.Gateway/Agents/AgentsMdPromptHookHandler.cs)** — Pull-based `AGENTS.md` discovery via the `get_agent_files` tool
+- **[AgentsMdContextHookHandler.cs](../../src/gateway/BotNexus.Gateway/Agents/AgentsMdContextHookHandler.cs)** — Pull-based `AGENTS.md` discovery via the `get_agent_files` tool

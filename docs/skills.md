@@ -304,7 +304,7 @@ The resolver produces **loaded**, **available** (eligible but not loaded), and *
 
 ### 4. Prompt injection
 
-`SkillPromptBuilder` generates a prompt section wrapped in sentinel markers:
+`SkillContextBuilder` generates a prompt section wrapped in sentinel markers:
 
 ```text
 <!-- SKILLS_CONTEXT -->

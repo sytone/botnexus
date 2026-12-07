@@ -57,15 +57,19 @@ public sealed class UpdateAgentTool(
                 },
                 "modelId": {
                   "type": "string",
-                  "description": "New LLM model identifier. Must be registered for the agent's apiProvider. Persisted as 'model' in config.json."
+                  "description": "New LLM model identifier. Must be registered for the agent's apiProvider. Saved through the platform configuration writer."
                 },
                 "apiProvider": {
                   "type": "string",
-                  "description": "New provider instance key as registered in the model registry (e.g., 'github-copilot', 'anthropic') - NOT an API contract name such as 'github-copilot-messages'. Persisted as 'provider' in config.json."
+                  "description": "New provider instance key as registered in the model registry (e.g., 'github-copilot', 'anthropic') - NOT an API contract name such as 'github-copilot-messages'. Saved through the platform configuration writer."
+                },
+                "systemContext": {
+                  "type": ["string", "null"],
+                  "description": "New inline system context."
                 },
                 "systemPrompt": {
                   "type": "string",
-                  "description": "New system prompt."
+                  "description": "Legacy alias for systemContext; the canonical field takes precedence."
                 },
                 "toolIds": {
                   "type": "string",
@@ -157,8 +161,10 @@ public sealed class UpdateAgentTool(
             updated = updated with { ModelId = mid };
         if (arguments.ContainsKey("apiProvider") && ReadString(arguments, "apiProvider") is { } ap)
             updated = updated with { ApiProvider = ap };
-        if (arguments.ContainsKey("systemPrompt"))
-            updated = updated with { SystemPrompt = ReadString(arguments, "systemPrompt") };
+        if (arguments.ContainsKey("systemContext"))
+            updated = updated with { SystemContext = ReadString(arguments, "systemContext") };
+        else if (arguments.ContainsKey("systemPrompt"))
+            updated = updated with { SystemContext = ReadString(arguments, "systemPrompt") };
         if (arguments.ContainsKey("toolIds"))
             updated = updated with { ToolIds = ParseToolIds(ReadString(arguments, "toolIds")) };
         if (arguments.ContainsKey("thinking"))

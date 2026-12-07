@@ -153,7 +153,7 @@ Spawns a child session and, by default, awaits its terminal result.
 | `model` | string | No | parent's model | LLM model override (e.g., `gpt-4.1`, `claude-sonnet-4.5`) |
 | `apiProvider` | string | No | parent's provider | API provider override for the sub-agent run |
 | `tools` | string[] | No | parent's tools minus sub-agent management tools | Explicit tool allowlist; see Tool Scoping below |
-| `systemPrompt` | string | No | parent's system prompt | Override system prompt instructions |
+| `systemContext` | string | No | parent's system prompt | Override system prompt instructions |
 | `archetype` | string | No | `general` | Behavioural role profile. One of `researcher`, `coder`, `planner`, `reviewer`, `writer`, `general`. Narrows the sub-agent's tool set to the role unless `tools` is supplied. See [Built-in Agent Archetypes](/features/built-in-agents) |
 | `targetAgentId` | string | No | - | Run the sub-agent as an already-registered named agent, using that agent's descriptor verbatim ("mirror" mode) instead of cloning the parent |
 | `maxTurns` | integer | No | `30` | Maximum conversation turns before auto-stop |
@@ -182,7 +182,7 @@ refused mid-run (#2650).
 
 A spawn is either **embody** (a role, optionally customised) or **mirror** (an existing named
 agent, verbatim) - never both. Supplying `targetAgentId` together with any embody-only
-**descriptor** field (`model`, `apiProvider`, `tools`, `systemPrompt`, `archetype`) is rejected
+**descriptor** field (`model`, `apiProvider`, `tools`, `systemContext`, `archetype`) is rejected
 with an error naming only the conflicting fields actually supplied. Mirror mode is strict
 pass-through of the target's descriptor; only `task` differs from that agent's normal operation.
 Reserved archetype ids are never valid `targetAgentId` values.
@@ -237,7 +237,7 @@ executor can unwind the turn.
     "name": "research-compaction",
     "model": "gpt-4.1",
     "tools": ["read", "web_search", "web_fetch", "grep", "glob"],
-    "systemPrompt": "You are a thorough research assistant. Be comprehensive and cite all sources.",
+    "systemContext": "You are a thorough research assistant. Be comprehensive and cite all sources.",
     "maxTurns": 20,
     "timeoutSeconds": 300
   }

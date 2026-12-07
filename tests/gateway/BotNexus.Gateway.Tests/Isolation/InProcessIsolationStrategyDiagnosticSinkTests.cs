@@ -192,17 +192,17 @@ public sealed class InProcessIsolationStrategyDiagnosticSinkTests
             DisplayName = "Agent A",
             ModelId = "test-model",
             ApiProvider = "test-provider",
-            SystemPrompt = "You are a test agent."
+            SystemContext = "You are a test agent."
         };
 
     private sealed class DiagnosticPassthroughContextBuilder : IContextBuilder
     {
-        public Task<string> BuildSystemPromptAsync(
+        public Task<string> BuildSystemContextAsync(
             AgentDescriptor descriptor,
             AgentExecutionContext? executionContext,
             EffectiveExecutionSettings? effectiveSettings = null,
             CancellationToken ct = default)
-            => Task.FromResult(descriptor.SystemPrompt ?? string.Empty);
+            => Task.FromResult(descriptor.SystemContext ?? string.Empty);
     }
 
     private sealed class DiagnosticAgentToolFactory : IAgentToolFactory

@@ -62,7 +62,7 @@ Record containing all configuration for creating an `Agent`: model, `LlmClient`,
 
 ### AgentState
 
-Mutable runtime state held by an `Agent`. Includes `SystemPrompt`, `Model`, `ThinkingLevel`, `Tools`, `Messages`, `IsStreaming`, `StreamingMessage`, `PendingToolCalls`, and `ErrorMessage`.
+Mutable runtime state held by an `Agent`. Includes `SystemContext`, `Model`, `ThinkingLevel`, `Tools`, `Messages`, `IsStreaming`, `StreamingMessage`, `PendingToolCalls`, and `ErrorMessage`.
 
 **Source:** `BotNexus.Agent.Core`
 **Internals:** [Agent Core — State Management](02-agent-core.md)
@@ -152,7 +152,7 @@ Polymorphic base record for message content. Subtypes: `TextContent`, `ThinkingC
 
 ### Context
 
-Record sent to providers containing the full LLM request payload: `SystemPrompt`, `Messages`, and `Tools`.
+Record sent to providers containing the full LLM request payload: `SystemContext`, `Messages`, and `Tools`.
 
 **Source:** `BotNexus.Agent.Providers.Core.Models`
 **Internals:** [Provider System](01-providers.md)

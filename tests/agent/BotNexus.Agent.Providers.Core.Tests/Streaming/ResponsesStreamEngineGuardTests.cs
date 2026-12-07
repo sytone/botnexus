@@ -134,7 +134,7 @@ public class ResponsesStreamEngineGuardTests
 
         var stream = ResponsesStreamEngine.StreamAsync(
             profile, new HttpClient(handler), NullLogger.Instance, Model(),
-            new Context(SystemPrompt: "guard", Messages: [new UserMessage(new UserMessageContent("guard"), 0)]),
+            new Context(SystemContext: "guard", Messages: [new UserMessage(new UserMessageContent("guard"), 0)]),
             options ?? new StreamOptions { ApiKey = "test-key" });
         return await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(30));
     }

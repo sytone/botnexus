@@ -4,12 +4,12 @@ namespace BotNexus.Architecture.Tests;
 
 /// <summary>
 /// Architecture fitness functions enforcing the Phase 3d invariant (#537):
-/// the <c>systemPromptInitialized</c> session-metadata flag has been deleted
+/// the <c>systemContextInitialized</c> session-metadata flag has been deleted
 /// in favour of the natural <c>session.History.Count == 0</c> invariant. No
 /// production code may reintroduce the literal — doing so would mean a future
 /// change went looking for the flag, didn't find it, and silently invented its
 /// own re-implementation of "has this session been initialised?", drifting from
-/// the canonical <c>GatewayHost.ShouldInitializeSystemPrompt</c>.
+/// the canonical <c>GatewayHost.ShouldInitializeSystemContext</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,10 +21,10 @@ namespace BotNexus.Architecture.Tests;
 /// removed it.
 /// </para>
 /// </remarks>
-public sealed class SystemPromptInitMetadataArchitectureTests : ArchitectureTest
+public sealed class SystemContextInitMetadataArchitectureTests : ArchitectureTest
 {
     /// <summary>
-    /// No file under <c>src/</c> may contain the literal <c>"systemPromptInitialized"</c>.
+    /// No file under <c>src/</c> may contain the literal <c>"systemContextInitialized"</c>.
     /// The flag was deleted in Phase 3d (#537); any reappearance is almost certainly an
     /// accidental reintroduction of the deprecated metadata gate.
     /// </summary>
@@ -49,8 +49,8 @@ public sealed class SystemPromptInitMetadataArchitectureTests : ArchitectureTest
         offenders.ShouldBeEmpty(
             "Files under src/ reference the literal \"systemPromptInitialized\" — a session-metadata " +
             "key that was deleted in Phase 3d (#537) in favour of the natural " +
-            "session.History.Count == 0 invariant in GatewayHost.ShouldInitializeSystemPrompt. " +
-            "Remove the reference; if you need to gate behaviour on \"has the system prompt been " +
+            "session.History.Count == 0 invariant in GatewayHost.ShouldInitializeSystemContext. " +
+            "Remove the reference; if you need to gate behaviour on \"has the system context been " +
             "loaded?\", route through GatewayHost or use session.History.Count directly.\n" +
             "Offenders:\n  " + string.Join("\n  ", offenders));
     }

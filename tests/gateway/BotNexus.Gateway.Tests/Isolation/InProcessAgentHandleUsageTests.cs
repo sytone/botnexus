@@ -319,7 +319,7 @@ public sealed class InProcessAgentHandleUsageTests
             session.AgentId, session.SessionId, NullLogger.Instance);
         IAgentTool[] tools = [new ReadTool(toolThrows)];
         var options = new AgentOptions(
-            new AgentInitialState(SystemPrompt: "test", Model: model, Tools: tools), model,
+            new AgentInitialState(SystemContext: "test", Model: model, Tools: tools), model,
             new LlmClient(providers, models), null, null,
             (_, _) => Task.FromResult<ProviderExecutionOptions?>(null), null, null,
             ToolExecutionMode.Parallel, null,

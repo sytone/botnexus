@@ -349,7 +349,7 @@ public sealed class ExtensionLoaderTests : IDisposable
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithEnabledSkillsExtension_AppendsSkillsContext()
+    public async Task BuildSystemContextAsync_WithEnabledSkillsExtension_AppendsSkillsContext()
     {
         var extensionDirectory = Path.Combine(_rootPath, "skills-extension");
         Directory.CreateDirectory(extensionDirectory);
@@ -404,7 +404,7 @@ public sealed class ExtensionLoaderTests : IDisposable
                 new FileSystem(),
                 hookDispatcher);
 
-            var prompt = await builder.BuildSystemPromptAsync(descriptor);
+            var prompt = await builder.BuildSystemContextAsync(descriptor);
 
             prompt.ShouldContain("<!-- SKILLS_CONTEXT -->");
             prompt.ShouldContain("## Skills Available (not loaded)");

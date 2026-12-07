@@ -59,15 +59,19 @@ public sealed class CreateAgentTool(
                 },
                 "modelId": {
                   "type": "string",
-                  "description": "The LLM model identifier (e.g., 'claude-sonnet-4-20250514'). Must be registered for the chosen apiProvider. Persisted as 'model' in config.json."
+                  "description": "The LLM model identifier (e.g., 'claude-sonnet-4-20250514'). Must be registered for the chosen apiProvider. Saved through the platform configuration writer."
                 },
                 "apiProvider": {
                   "type": "string",
-                  "description": "Provider instance key as registered in the model registry (e.g., 'github-copilot', 'anthropic') - NOT an API contract name such as 'github-copilot-messages'. Persisted as 'provider' in config.json and resolved with modelId at spawn time."
+                  "description": "Provider instance key as registered in the model registry (e.g., 'github-copilot', 'anthropic') - NOT an API contract name such as 'github-copilot-messages'. Saved through the platform configuration writer and resolved with modelId at spawn time."
+                },
+                "systemContext": {
+                  "type": ["string", "null"],
+                  "description": "Optional inline system context for the agent."
                 },
                 "systemPrompt": {
                   "type": "string",
-                  "description": "Optional system prompt for the agent."
+                  "description": "Legacy alias for systemContext; the canonical field takes precedence."
                 },
                 "toolIds": {
                   "type": "string",
@@ -157,7 +161,9 @@ public sealed class CreateAgentTool(
             Emoji = ReadString(arguments, "emoji"),
             ModelId = modelId,
             ApiProvider = apiProvider,
-            SystemPrompt = ReadString(arguments, "systemPrompt"),
+            SystemContext = arguments.ContainsKey("systemContext")
+                ? ReadString(arguments, "systemContext")
+                : ReadString(arguments, "systemPrompt"),
             ToolIds = toolIds,
             Thinking = thinking,
             ContextWindow = contextWindow,

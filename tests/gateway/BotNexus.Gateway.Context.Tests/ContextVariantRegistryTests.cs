@@ -12,7 +12,7 @@ namespace BotNexus.Gateway.Context.Tests;
 /// assembly-wide scan would then fail every other test in the file.
 /// </remarks>
 [Collection(ReflectionScanCollection.Name)]
-public sealed class PromptVariantRegistryTests
+public sealed class ContextVariantRegistryTests
 {
     private const string Section = "test-section";
     private const string Ordering = "ordering-section";

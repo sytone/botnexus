@@ -310,7 +310,7 @@ public sealed class InProcessAgentHandleFollowUpTests
         var model = modelRegistry.GetModel("test-provider", "test-model")!;
 
         var options = new AgentOptions(
-            InitialState: new AgentInitialState(SystemPrompt: "test", Model: model),
+            InitialState: new AgentInitialState(SystemContext: "test", Model: model),
             Model: model,
             LlmClient: llmClient,
             ProviderMessageTransformer: null,

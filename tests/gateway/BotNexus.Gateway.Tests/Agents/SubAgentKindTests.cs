@@ -437,12 +437,12 @@ file sealed class StaticOptionsMonitor<T>(T value) : IOptionsMonitor<T>
 
 file sealed class PassthroughContextBuilder : IContextBuilder
 {
-    public Task<string> BuildSystemPromptAsync(
+    public Task<string> BuildSystemContextAsync(
         AgentDescriptor descriptor,
         AgentExecutionContext? executionContext,
         EffectiveExecutionSettings? effectiveSettings = null,
         CancellationToken ct = default)
-        => Task.FromResult(descriptor.SystemPrompt ?? string.Empty);
+        => Task.FromResult(descriptor.SystemContext ?? string.Empty);
 }
 
 file sealed class EmptyToolFactory : IAgentToolFactory
@@ -513,7 +513,7 @@ file sealed class StubAgentMemoryFactory : IAgentMemoryFactory
 
     private sealed class StubAgentMemoryImpl : IAgentMemory
     {
-        public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryPromptRequest request, CancellationToken ct = default)
+        public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryContextRequest request, CancellationToken ct = default)
             => Task.FromResult(AgentMemoryContext.Empty);
         public Task SaveAsync(AgentMemorySaveRequest request, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<AgentMemorySearchResult>> SearchAsync(AgentMemorySearchRequest request, CancellationToken ct = default)

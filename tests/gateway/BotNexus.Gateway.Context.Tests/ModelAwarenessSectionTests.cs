@@ -8,8 +8,8 @@ namespace BotNexus.Gateway.Context.Tests;
 /// rung must actually carry the agnostic-vs-specific classification instruction the epic exists for.
 /// </summary>
 /// <remarks>
-/// New file by construction: <c>ModelGuidanceSectionGptRungTests</c>, <c>PromptVariantConformanceTests</c>
-/// and <c>PromptVariantRegistryTests</c> are reserved by an open PR and are not touched here.
+/// New file by construction: <c>ModelGuidanceSectionGptRungTests</c>, <c>ContextVariantConformanceTests</c>
+/// and <c>ContextVariantRegistryTests</c> are reserved by an open PR and are not touched here.
 /// </remarks>
 public class ModelAwarenessSectionTests
 {

@@ -8,12 +8,12 @@ using Shouldly;
 
 namespace BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests;
 
-public sealed class SessionDebugPanelSystemPromptTests : IDisposable
+public sealed class SessionDebugPanelSystemContextTests : IDisposable
 {
     private readonly BunitContext _ctx = new();
     private readonly IGatewayRestClient _restClient = Substitute.For<IGatewayRestClient>();
 
-    public SessionDebugPanelSystemPromptTests()
+    public SessionDebugPanelSystemContextTests()
     {
         _ctx.Services.AddSingleton(_restClient);
         _ctx.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -22,7 +22,7 @@ public sealed class SessionDebugPanelSystemPromptTests : IDisposable
     public void Dispose() => _ctx.Dispose();
 
     private static SessionDebugSnapshotDto MakeSnapshot(
-        string? systemPrompt = null,
+        string? systemContext = null,
         DateTimeOffset? capturedAt = null) => new()
     {
         SessionId = "sess-1",
@@ -34,15 +34,15 @@ public sealed class SessionDebugPanelSystemPromptTests : IDisposable
         MessageCount = 3,
         ConversationId = "conv-1",
         ChannelType = "signalr",
-        SystemPrompt = systemPrompt,
-        SystemPromptCapturedAt = capturedAt,
+        SystemContext = systemContext,
+        SystemContextCapturedAt = capturedAt,
         Metadata = new Dictionary<string, object?> { ["k"] = "v" }
     };
 
     // ── Tab presence ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void SystemPromptTab_IsPresent_InTabBar()
+    public void SystemContextTab_IsPresent_InTabBar()
     {
         _restClient.GetSessionDebugAsync("sess-1", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<SessionDebugSnapshotDto?>(MakeSnapshot()));
@@ -56,7 +56,7 @@ public sealed class SessionDebugPanelSystemPromptTests : IDisposable
     // ── Content with system prompt ────────────────────────────────────────────
 
     [Fact]
-    public async Task SystemPromptTab_Click_ShowsPromptText()
+    public async Task SystemContextTab_Click_ShowsPromptText()
     {
         const string expectedPrompt = "You are a helpful assistant.";
         var capturedAt = new DateTimeOffset(2026, 6, 5, 12, 0, 0, TimeSpan.Zero);
@@ -78,7 +78,7 @@ public sealed class SessionDebugPanelSystemPromptTests : IDisposable
     }
 
     [Fact]
-    public async Task SystemPromptTab_ShowsCapturedAtTimestamp_WhenSet()
+    public async Task SystemContextTab_ShowsCapturedAtTimestamp_WhenSet()
     {
         var capturedAt = new DateTimeOffset(2026, 6, 5, 14, 30, 0, TimeSpan.Zero);
 
@@ -100,10 +100,10 @@ public sealed class SessionDebugPanelSystemPromptTests : IDisposable
     // ── Empty state ──────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task SystemPromptTab_WhenSystemPromptIsNull_ShowsNotCapturedMessage()
+    public async Task SystemContextTab_WhenSystemContextIsNull_ShowsNotCapturedMessage()
     {
         _restClient.GetSessionDebugAsync("sess-1", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<SessionDebugSnapshotDto?>(MakeSnapshot(systemPrompt: null)));
+            .Returns(Task.FromResult<SessionDebugSnapshotDto?>(MakeSnapshot(systemContext: null)));
 
         var cut = _ctx.Render<SessionDebugPanel>(p => p.Add(x => x.SessionId, "sess-1"));
 

@@ -37,7 +37,7 @@ public string IsolationStrategy { get; init; } = "in-process";
 public int MaxConcurrentSessions { get; init; }
 public IReadOnlyList<string> ToolIds { get; init; } = [];
 public IReadOnlyList<string> SubAgentIds { get; init; } = [];
-public string? SystemPrompt { get; init; }
+public string? SystemContext { get; init; }
 public HeartbeatAgentConfig? Heartbeat { get; init; }
 public SoulAgentConfig? Soul { get; init; }
 public FileAccessPolicy? FileAccess { get; init; }
@@ -396,7 +396,7 @@ Current [`IContextBuilder`](https://github.com/Sytone/botnexus/blob/main/src/gat
 primary member:
 
 ```csharp
-Task<string> BuildSystemPromptAsync(
+Task<string> BuildSystemContextAsync(
     AgentDescriptor descriptor,
     AgentExecutionContext? executionContext,
     EffectiveExecutionSettings? effectiveSettings = null,

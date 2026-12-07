@@ -104,8 +104,8 @@ public sealed class AgentConfigContractTests
     {
         var diag = new ContextDiagnostics
         {
-            SystemPromptTokens = 12345,
-            SystemPromptChars = 50000,
+            SystemContextTokens = 12345,
+            SystemContextChars = 50000,
             ToolDefinitionTokens = 900,
             HistoryTokens = 400,
             TotalEstimatedTokens = 13645,
@@ -118,10 +118,10 @@ public sealed class AgentConfigContractTests
         var dto = JsonSerializer.Deserialize<ContextInfoDto>(json, Wire);
 
         dto.ShouldNotBeNull();
-        // #2795 defect 2: the panel used to declare a FLAT SystemPromptTokens, which never bound.
+        // #2795 defect 2: the panel used to declare a FLAT SystemContextTokens, which never bound.
         dto.Sections.ShouldNotBeNull();
-        dto.Sections.SystemPrompt.ShouldNotBeNull();
-        dto.Sections.SystemPrompt.Tokens.ShouldBe(12345);
+        dto.Sections.SystemContext.ShouldNotBeNull();
+        dto.Sections.SystemContext.Tokens.ShouldBe(12345);
         dto.Sections.ToolDefinitions?.Tokens.ShouldBe(900);
         dto.Sections.ConversationHistory?.Tokens.ShouldBe(400);
         dto.TotalEstimatedTokens.ShouldBe(13645);
@@ -131,10 +131,10 @@ public sealed class AgentConfigContractTests
     public void Context_payload_does_not_expose_a_flat_system_prompt_tokens_field()
     {
         // Pins the exact mistake #2795 made: if someone "fixes" the panel by re-adding a flat
-        // SystemPromptTokens, this documents that no such field exists on the wire.
+        // SystemContextTokens, this documents that no such field exists on the wire.
         var json = JsonSerializer.Serialize(
             BotNexus.Gateway.Api.Controllers.AgentsController.BuildContextResponse(
-                "a", "s", new ContextDiagnostics { SystemPromptTokens = 7 }), Wire);
+                "a", "s", new ContextDiagnostics { SystemContextTokens = 7 }), Wire);
 
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.TryGetProperty("systemPromptTokens", out _).ShouldBeFalse();
@@ -145,11 +145,11 @@ public sealed class AgentConfigContractTests
     public void ContextInfoDto_still_binds_when_the_context_window_is_unresolvable()
     {
         // #3091 changed contextWindowTokens/usagePercent from always-present numbers to nullable
-        // values. The panel binds sections.systemPrompt.tokens and totalEstimatedTokens; a null
+        // values. The panel binds sections.systemContext.tokens and totalEstimatedTokens; a null
         // window must not break that binding, or the whole panel blanks on an unresolvable model.
         var json = JsonSerializer.Serialize(
             BotNexus.Gateway.Api.Controllers.AgentsController.BuildContextResponse(
-                "a", "s", new ContextDiagnostics { SystemPromptTokens = 7, TotalEstimatedTokens = 9 }, null),
+                "a", "s", new ContextDiagnostics { SystemContextTokens = 7, TotalEstimatedTokens = 9 }, null),
             Wire);
 
         using var doc = JsonDocument.Parse(json);
@@ -158,7 +158,7 @@ public sealed class AgentConfigContractTests
 
         var dto = JsonSerializer.Deserialize<ContextInfoDto>(json, Wire);
         dto.ShouldNotBeNull();
-        dto.Sections?.SystemPrompt?.Tokens.ShouldBe(7);
+        dto.Sections?.SystemContext?.Tokens.ShouldBe(7);
         dto.TotalEstimatedTokens.ShouldBe(9);
     }
 }

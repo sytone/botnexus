@@ -1,7 +1,7 @@
 namespace BotNexus.Gateway.Context.Tests;
 
 [Collection(ReflectionScanCollection.Name)]
-public sealed class PromptVariantMajorVersionTests
+public sealed class ContextVariantMajorVersionTests
 {
     private const string Section = "major-probe";
 

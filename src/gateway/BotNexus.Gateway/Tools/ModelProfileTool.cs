@@ -152,7 +152,7 @@ public sealed class ModelProfileTool : IAgentTool
         sb.AppendLine("## Declared provider capabilities (#2432)");
         sb.AppendLine("These are DECLARED by the provider, not probed. A capability that is false means the platform applies no workaround for it.");
         sb.AppendLine($"- recoversLeakedToolCallMarkup: `{_capabilities.RecoversLeakedToolCallMarkup}`");
-        sb.AppendLine($"- systemPromptPlacement: `{_capabilities.SystemPromptPlacement}`");
+        sb.AppendLine($"- systemPromptPlacement: `{_capabilities.SystemContextPlacement}`");
 
         AppendResolvedRungs(sb, family);
         AppendVariantFiles(sb, requestedBaseFile);

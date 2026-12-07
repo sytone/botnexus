@@ -583,7 +583,7 @@ public sealed class InProcessAgentHandleInterruptedRunEvidenceTests
                     new AgentUsage(InputTokens: 900, OutputTokens: 800)),
                 new ToolResultAgentMessage("historical-4101", "read", Result())];
             var options = new AgentOptions(
-                new AgentInitialState(SystemPrompt: "test", Model: model, Tools: tools, Messages: history), model,
+                new AgentInitialState(SystemContext: "test", Model: model, Tools: tools, Messages: history), model,
                 new LlmClient(providers, models), null, null,
                 (_, _) => Task.FromResult<ProviderExecutionOptions?>(null), null, null,
                 ToolExecutionMode.Parallel, null,

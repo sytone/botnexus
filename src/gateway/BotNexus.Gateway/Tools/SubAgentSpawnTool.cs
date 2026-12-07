@@ -37,7 +37,8 @@ public sealed class SubAgentSpawnTool(
                   "items": { "type": "string" },
                   "description": "Optional allowlist of tool names for the sub-agent."
                 },
-                "systemPrompt": { "type": "string", "description": "Optional system prompt override." },
+                "systemContext": { "type": ["string", "null"], "description": "Optional system context override." },
+                "systemPrompt": { "type": "string", "description": "Legacy alias for systemContext; the canonical field takes precedence." },
                 "maxTurns": { "type": "integer", "minimum": 1, "description": "Optional max turn budget." },
                 "timeoutSeconds": { "type": "integer", "minimum": 1, "description": "Optional timeout in seconds. Omission uses the configured default for the spawning parent. Values above the configured ceiling are clamped down." }
                 ,
@@ -46,7 +47,7 @@ public sealed class SubAgentSpawnTool(
                   "enum": ["researcher", "coder", "planner", "reviewer", "writer", "general"],
                   "description": "Optional behavioral archetype for the sub-agent."
                 },
-                "targetAgentId": { "type": "string", "description": "Optional registered agent ID to use as the sub-agent identity. When set, the sub-agent runs as this agent's descriptor instead of cloning the parent. Descriptor overrides (model, apiProvider, tools, systemPrompt, archetype) are refused alongside it; the run-scoped name, maxTurns and timeoutSeconds are accepted." },
+                "targetAgentId": { "type": "string", "description": "Optional registered agent ID to use as the sub-agent identity. When set, the sub-agent runs as this agent's descriptor instead of cloning the parent. Descriptor overrides (model, apiProvider, tools, systemContext, archetype) are refused alongside it; the run-scoped name, maxTurns and timeoutSeconds are accepted." },
                 "shareWorkspace": { "type": "boolean", "description": "When true, grant the sub-agent read/write access to the parent agent's workspace. Default: false (isolated). The archetype must leave the child a write-capable tool (write, edit or exec) or the spawn is rejected." },
                 "grantedPaths": {
                   "type": "array",
@@ -109,7 +110,9 @@ public sealed class SubAgentSpawnTool(
         var modelOverride = ReadString(arguments, "model");
         var apiProviderOverride = ReadString(arguments, "apiProvider");
         var toolIds = ReadStringArray(arguments, "tools");
-        var systemPromptOverride = ReadString(arguments, "systemPrompt");
+        var systemContextOverride = arguments.ContainsKey("systemContext")
+            ? ReadString(arguments, "systemContext")
+            : ReadString(arguments, "systemPrompt");
         var archetypeRaw = ReadString(arguments, "archetype");
         var targetAgentId = ReadString(arguments, "targetAgentId");
         var shareWorkspace = ReadBool(arguments, "shareWorkspace");
@@ -130,7 +133,7 @@ public sealed class SubAgentSpawnTool(
             modelOverride: modelOverride,
             apiProviderOverride: apiProviderOverride,
             toolIds: toolIds,
-            systemPromptOverride: systemPromptOverride,
+            systemContextOverride: systemContextOverride,
             archetypeRaw: archetypeRaw);
 
         var request = new SubAgentSpawnRequest
@@ -238,7 +241,7 @@ public sealed class SubAgentSpawnTool(
         string? modelOverride,
         string? apiProviderOverride,
         IReadOnlyList<string>? toolIds,
-        string? systemPromptOverride,
+        string? systemContextOverride,
         string? archetypeRaw)
     {
         if (!string.IsNullOrWhiteSpace(targetAgentId))
@@ -250,7 +253,7 @@ public sealed class SubAgentSpawnTool(
             if (!string.IsNullOrWhiteSpace(modelOverride)) conflicts.Add("model");
             if (!string.IsNullOrWhiteSpace(apiProviderOverride)) conflicts.Add("apiProvider");
             if (toolIds is { Count: > 0 }) conflicts.Add("tools");
-            if (!string.IsNullOrWhiteSpace(systemPromptOverride)) conflicts.Add("systemPrompt");
+            if (!string.IsNullOrWhiteSpace(systemContextOverride)) conflicts.Add("systemPrompt");
             if (!string.IsNullOrWhiteSpace(archetypeRaw)) conflicts.Add("archetype");
 
             if (conflicts.Count > 0)
@@ -266,14 +269,14 @@ public sealed class SubAgentSpawnTool(
         }
 
         var archetype = ResolveArchetype(archetypeRaw);
-        var customizations = HasAnyEmbodyCustomization(name, modelOverride, apiProviderOverride, toolIds, systemPromptOverride)
+        var customizations = HasAnyEmbodyCustomization(name, modelOverride, apiProviderOverride, toolIds, systemContextOverride)
             ? new EmbodyCustomizations
             {
                 Name = name,
                 ModelOverride = modelOverride,
                 ApiProviderOverride = apiProviderOverride,
                 ToolIds = toolIds,
-                SystemPromptOverride = systemPromptOverride
+                SystemContextOverride = systemContextOverride
             }
             : EmbodyCustomizations.Default;
 
@@ -285,12 +288,12 @@ public sealed class SubAgentSpawnTool(
         string? modelOverride,
         string? apiProviderOverride,
         IReadOnlyList<string>? toolIds,
-        string? systemPromptOverride)
+        string? systemContextOverride)
         => !string.IsNullOrWhiteSpace(name)
         || !string.IsNullOrWhiteSpace(modelOverride)
         || !string.IsNullOrWhiteSpace(apiProviderOverride)
         || toolIds is { Count: > 0 }
-        || !string.IsNullOrWhiteSpace(systemPromptOverride);
+        || !string.IsNullOrWhiteSpace(systemContextOverride);
 
     private static SubAgentArchetype ResolveArchetype(string? archetypeRaw)
         => string.IsNullOrWhiteSpace(archetypeRaw)

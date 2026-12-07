@@ -2,7 +2,7 @@ using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Context.Tests;
 
-public sealed class TodoPromptFormatterTests
+public sealed class TodoContextFormatterTests
 {
     private const string SampleJson = """
         { "items": [ { "text": "do the thing", "status": "pending" } ] }

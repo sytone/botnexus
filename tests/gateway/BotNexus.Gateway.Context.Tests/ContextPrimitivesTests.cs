@@ -2,7 +2,7 @@ using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Context.Tests;
 
-public sealed class PromptPrimitivesTests
+public sealed class ContextPrimitivesTests
 {
     [Fact]
     public void ContextFileOrdering_SortsKnownFilesBeforeOthers()

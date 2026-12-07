@@ -48,7 +48,7 @@ Source: `src/gateway/BotNexus.Gateway.Api/Controllers/AgentsController.cs`.
 Returns `200 OK` with an array of `AgentListItem` - a **lean list projection**, not the full
 `AgentDescriptor` (#2755). The domain model was previously serialised directly, putting 36
 properties per agent on the portal's cold-boot path where consumers read at most seven, and
-broadcasting `systemPrompt` / `fileAccess` / `toolPolicy` / `extensionConfig` on a call that is
+broadcasting `systemContext` / `fileAccess` / `toolPolicy` / `extensionConfig` on a call that is
 unauthenticated by default. Clients needing the full shape use `GET /api/agents/{agentId}`.
 
 | Field | Type | Notes |
@@ -225,16 +225,20 @@ consumer can tell "unknown" apart from a real number (#3091).
   "contextWindowTokens": 200000,
   "usagePercent": 12.2,
   "sections": {
-    "systemPrompt": { "tokens": 4120, "chars": 16480 },
+    "systemContext": { "tokens": 4120, "chars": 16480 },
     "toolDefinitions": { "tokens": 8600, "toolCount": 42 },
     "conversationHistory": { "tokens": 11590, "entryCount": 87 }
   }
 }
 ```
 
-### `GET /api/agents/{agentId}/sessions/{sessionId}/context/system-prompt`
+### `GET /api/agents/{agentId}/sessions/{sessionId}/context/system-context`
 
-`200 OK` with `{ "systemPrompt": "...", "chars": 16480, "estimatedTokens": 4120 }`.
+`200 OK` with `{ "systemContext": "...", "chars": 16480, "estimatedTokens": 4120 }`.
+
+The former `/context/system-prompt` route remains an alias. Responses also include
+`systemPrompt` as a transitional alias of `systemContext`. The context summary likewise
+includes both section names; they describe the same context and must not be summed.
 
 ### `GET /api/agents/{agentId}/sessions/{sessionId}/context/tools`
 

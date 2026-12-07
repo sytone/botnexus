@@ -84,7 +84,7 @@ public sealed class ToolDescriptionFormatterTests
     [Fact]
     public void Grep_WithPattern_ShowsPattern()
     {
-        var result = ToolDescriptionFormatter.FormatDescription("grep", """{"pattern": "SystemPrompt", "glob": "*.cs"}""");
+        var result = ToolDescriptionFormatter.FormatDescription("grep", """{"pattern": "SystemContext", "glob": "*.cs"}""");
         Assert.Equal("🔎 Grep SystemPrompt", result);
     }
 

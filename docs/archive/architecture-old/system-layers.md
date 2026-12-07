@@ -116,7 +116,7 @@ BotNexus.Agent.Providers.Core/
 ├── Models/
 │   ├── Messages.cs                # UserMessage, AssistantMessage, ToolResultMessage
 │   ├── ContentBlock.cs            # TextContent, ThinkingContent, ImageContent, ToolCallContent
-│   ├── Context.cs                 # SystemPrompt + Messages + Tools
+│   ├── Context.cs                 # SystemContext + Messages + Tools
 │   ├── LlmModel.cs               # Model definition (id, api, provider, pricing)
 │   ├── Tool.cs                    # Tool schema for LLM
 │   ├── Usage.cs                   # Token usage and cost tracking

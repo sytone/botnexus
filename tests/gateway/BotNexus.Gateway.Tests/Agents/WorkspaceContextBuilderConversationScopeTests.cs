@@ -61,7 +61,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     // ── AC#2: shared conversation excludes both files from the assembled prompt ──────────
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenScopeIsShared_AssembledPromptContainsNeitherMemoryNorUserContent()
+    public async Task BuildSystemContextAsync_WhenScopeIsShared_AssembledPromptContainsNeitherMemoryNorUserContent()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -72,11 +72,11 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
             // Positive control: the identical workspace and descriptor DO surface both files on the
             // private path, so the negative assertions below cannot pass vacuously (e.g. because the
             // files never loaded at all).
-            var privatePrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Private);
+            var privatePrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Private);
             privatePrompt.ShouldContain(MemorySentinel);
             privatePrompt.ShouldContain(UserSentinel);
 
-            var sharedPrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Shared);
+            var sharedPrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Shared);
 
             sharedPrompt.ShouldNotContain(MemorySentinel);
             sharedPrompt.ShouldNotContain(UserSentinel);
@@ -90,7 +90,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenScopeIsShared_AlsoExcludesDailyMemoryNotes()
+    public async Task BuildSystemContextAsync_WhenScopeIsShared_AlsoExcludesDailyMemoryNotes()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -98,10 +98,10 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
             var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
             var descriptor = CreateDescriptor();
 
-            (await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Private))
+            (await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Private))
                 .ShouldContain(DailySentinel);
 
-            var sharedPrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Shared);
+            var sharedPrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Shared);
 
             // Daily notes are the same trust class as MEMORY.md — excluding the consolidated file
             // while leaking today's raw note would be a fix in name only.
@@ -114,7 +114,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenScopeIsShared_ExcludesStandardPrivateInstructionFiles()
+    public async Task BuildSystemContextAsync_WhenScopeIsShared_ExcludesStandardPrivateInstructionFiles()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -122,10 +122,10 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
             var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
             var descriptor = CreateDescriptor();
 
-            (await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Private))
+            (await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Private))
                 .ShouldContain(MemorySentinel);
 
-            var sharedPrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Shared);
+            var sharedPrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Shared);
 
             // An explicit custom prompt-file selection entry is an operator request, but it cannot authorise
             // disclosure to third parties — the conversation boundary outranks the config list.
@@ -142,7 +142,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     // ── AC#3: private conversation is byte-identical to today ────────────────────────────
 
     [Fact]
-    public async Task BuildSystemPromptAsync_PrivateScope_ProducesPromptByteIdenticalToDefaultOverload()
+    public async Task BuildSystemContextAsync_PrivateScope_ProducesPromptByteIdenticalToDefaultOverload()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -152,8 +152,8 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
 
             // The pre-#2846 entry point (no scope argument) and the explicitly-private one must
             // produce the same bytes: that is the whole parity claim for the default path.
-            var legacyPrompt = await builder.BuildSystemPromptAsync(descriptor, null, null);
-            var privatePrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Private);
+            var legacyPrompt = await builder.BuildSystemContextAsync(descriptor, null, null);
+            var privatePrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Private);
 
             privatePrompt.ShouldBe(legacyPrompt);
             privatePrompt.ShouldContain(MemorySentinel);
@@ -167,14 +167,14 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DescriptorOnlyOverload_DefaultsToPrivateAndKeepsPrivateFiles()
+    public async Task BuildSystemContextAsync_DescriptorOnlyOverload_DefaultsToPrivateAndKeepsPrivateFiles()
     {
         var workspacePath = CreateFullWorkspace();
         try
         {
             var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
 
-            var prompt = await builder.BuildSystemPromptAsync(CreateDescriptor());
+            var prompt = await builder.BuildSystemContextAsync(CreateDescriptor());
 
             prompt.ShouldContain(MemorySentinel);
             prompt.ShouldContain(UserSentinel);
@@ -188,7 +188,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     // ── AC#4: exclusion applies AFTER context hooks run ──────────────────────────────────
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenHookReAddsMemoryFileInSharedConversation_ItIsStillExcluded()
+    public async Task BuildSystemContextAsync_WhenHookReAddsMemoryFileInSharedConversation_ItIsStillExcluded()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -203,7 +203,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
             var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem, dispatcher);
             var descriptor = CreateDescriptor();
 
-            var sharedPrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Shared);
+            var sharedPrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Shared);
 
             // The hook must genuinely have run — otherwise this test proves nothing about ORDERING,
             // only that a hook which never fired could not leak anything.
@@ -220,7 +220,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenHookAddsNonPrivateFileInSharedConversation_ItIsInjected()
+    public async Task BuildSystemContextAsync_WhenHookAddsNonPrivateFileInSharedConversation_ItIsInjected()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -231,7 +231,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
 
             var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem, dispatcher);
 
-            var sharedPrompt = await builder.BuildSystemPromptAsync(CreateDescriptor(), null, null, ConversationScope.Shared);
+            var sharedPrompt = await builder.BuildSystemContextAsync(CreateDescriptor(), null, null, ConversationScope.Shared);
 
             // Sad-path guard for the filter: it must drop owner-private files only, not silently
             // discard every hook contribution and appear to "pass" the exclusion tests above.
@@ -246,7 +246,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     // ── Scope derivation from the persisted participant set ──────────────────────────────
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenConversationHasSecondHumanParticipant_EscalatesToSharedAndExcludesPrivateFiles()
+    public async Task BuildSystemContextAsync_WhenConversationHasSecondHumanParticipant_EscalatesToSharedAndExcludesPrivateFiles()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -259,7 +259,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
             var builder = CreateBuilderWithConversation(workspacePath, conversation, out var executionContext);
 
             // Caller says Private; the persisted participant list says otherwise and wins upward.
-            var prompt = await builder.BuildSystemPromptAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
+            var prompt = await builder.BuildSystemContextAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
 
             prompt.ShouldNotContain(MemorySentinel);
             prompt.ShouldNotContain(UserSentinel);
@@ -271,7 +271,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenConversationHasForeignAgentParticipant_EscalatesToShared()
+    public async Task BuildSystemContextAsync_WhenConversationHasForeignAgentParticipant_EscalatesToShared()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -283,7 +283,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
 
             var builder = CreateBuilderWithConversation(workspacePath, conversation, out var executionContext);
 
-            var prompt = await builder.BuildSystemPromptAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
+            var prompt = await builder.BuildSystemContextAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
 
             prompt.ShouldNotContain(MemorySentinel);
             prompt.ShouldNotContain(UserSentinel);
@@ -295,7 +295,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenConversationIsOwnerAndSingleHuman_StaysPrivate()
+    public async Task BuildSystemContextAsync_WhenConversationIsOwnerAndSingleHuman_StaysPrivate()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -306,7 +306,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
 
             var builder = CreateBuilderWithConversation(workspacePath, conversation, out var executionContext);
 
-            var prompt = await builder.BuildSystemPromptAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
+            var prompt = await builder.BuildSystemContextAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
 
             // The classic one-to-one channel. Escalating this would break every existing agent.
             prompt.ShouldContain(MemorySentinel);
@@ -319,14 +319,14 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenParticipantListIsEmpty_StaysPrivate()
+    public async Task BuildSystemContextAsync_WhenParticipantListIsEmpty_StaysPrivate()
     {
         var workspacePath = CreateFullWorkspace();
         try
         {
             var builder = CreateBuilderWithConversation(workspacePath, CreateConversation(), out var executionContext);
 
-            var prompt = await builder.BuildSystemPromptAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
+            var prompt = await builder.BuildSystemContextAsync(CreateDescriptor(), executionContext, null, ConversationScope.Private);
 
             // Legacy rows written before participants were tracked have an empty list. Treating
             // those as shared would silently strip memory from every pre-existing conversation.
@@ -339,7 +339,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_SharedCallerIsNeverDowngradedByAPrivateLookingParticipantList()
+    public async Task BuildSystemContextAsync_SharedCallerIsNeverDowngradedByAPrivateLookingParticipantList()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -348,7 +348,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
 
             var builder = CreateBuilderWithConversation(workspacePath, conversation, out var executionContext);
 
-            var prompt = await builder.BuildSystemPromptAsync(CreateDescriptor(), executionContext, null, ConversationScope.Shared);
+            var prompt = await builder.BuildSystemContextAsync(CreateDescriptor(), executionContext, null, ConversationScope.Shared);
 
             // Escalation is one-way. A federation entry point that already knows the conversation
             // is shared must not be talked out of it by a participant list that lags behind.
@@ -379,7 +379,7 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenScopeIsShared_AssembledPromptCarriesNoMemoryWriteGuidance()
+    public async Task BuildSystemContextAsync_WhenScopeIsShared_AssembledPromptCarriesNoMemoryWriteGuidance()
     {
         var workspacePath = CreateFullWorkspace();
         try
@@ -387,8 +387,8 @@ public sealed class WorkspaceContextBuilderConversationScopeTests
             var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
             var descriptor = CreateDescriptor();
 
-            var privatePrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Private);
-            var sharedPrompt = await builder.BuildSystemPromptAsync(descriptor, null, null, ConversationScope.Shared);
+            var privatePrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Private);
+            var sharedPrompt = await builder.BuildSystemContextAsync(descriptor, null, null, ConversationScope.Shared);
 
             const string guidance = "Use `MEMORY.md` as long-lived consolidated context";
             privatePrompt.ShouldContain(guidance);

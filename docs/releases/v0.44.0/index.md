@@ -75,7 +75,7 @@ date: "2026-08-12"
 - **#2894:** Reject non-object OAuth response envelopes (#2931)
 - **#2845:** Redact credentials from CLI gateway URL and transport error diagnostics (#2934)
 - **#2844:** Exclude bodyless 400 from context-overflow detection (#2937)
-- **#2870:** Decouple daily-memory injection from systemPromptFiles
+- **#2870:** Decouple daily-memory injection from systemContextFiles
 - **#2882:** Preserve operator environment across service install (#2942)
 - **#2902:** Bound streamed tool-call argument accumulation (#2943)
 - **#2793:** Honour an explicit -LockWaitSeconds in gate mode (#2944)

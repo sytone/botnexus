@@ -40,7 +40,7 @@ User Message (e.g., SignalR)
           ▼
 ┌─────────────────────────┐
 │  5. Context Conversion   │  Converts agent timeline → provider Context
-│     ContextConverter     │  AgentMessage[] → Message[] + Tool[] + SystemPrompt
+│     ContextConverter     │  AgentMessage[] → Message[] + Tool[] + SystemContext
 └─────────┬───────────────┘
           │
           ▼
@@ -242,7 +242,7 @@ A **cache boundary marker** (`<!-- BOTNEXUS_CACHE_BOUNDARY -->`) separates stabl
 
 ### When the system prompt is (re)loaded
 
-`GatewayHost.ShouldInitializeSystemPrompt(session)` returns true exactly when `session.History.Count == 0`. That's the only signal needed — and it's safe because:
+`GatewayHost.ShouldInitializeSystemContext(session)` returns true exactly when `session.History.Count == 0`. That's the only signal needed — and it's safe because:
 
 - **In-session compaction** marks older entries as `IsHistory = true` rather than deleting them, so a compacted session still has `History.Count > 0` and the prompt is *not* re-initialised mid-conversation.
 - **Conversation reset** (see above) creates a brand-new session in the same conversation with empty `History`, so the prompt *is* re-loaded on the next dispatch, picking up any changes to workspace files (AGENTS.md, SOUL.md, etc.).

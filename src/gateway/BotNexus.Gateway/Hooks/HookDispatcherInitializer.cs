@@ -25,12 +25,12 @@ public sealed class HookDispatcherInitializer : IHostedService
 {
     private readonly IHookDispatcher _hookDispatcher;
     private readonly ToolPolicyHookHandler _toolPolicyHandler;
-    private readonly AgentsMdPromptHookHandler _agentsMdHandler;
+    private readonly AgentsMdContextHookHandler _agentsMdHandler;
 
     public HookDispatcherInitializer(
         IHookDispatcher hookDispatcher,
         ToolPolicyHookHandler toolPolicyHandler,
-        AgentsMdPromptHookHandler agentsMdHandler)
+        AgentsMdContextHookHandler agentsMdHandler)
     {
         _hookDispatcher = hookDispatcher;
         _toolPolicyHandler = toolPolicyHandler;

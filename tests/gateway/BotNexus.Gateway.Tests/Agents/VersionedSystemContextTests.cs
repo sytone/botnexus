@@ -3,7 +3,7 @@ using ContextPlacement = BotNexus.Gateway.Context.ContextPlacement;
 
 namespace BotNexus.Gateway.Tests.Agents;
 
-public sealed class VersionedSystemPromptTests
+public sealed class VersionedSystemContextTests
 {
     [Fact]
     public void Compose_ExposesSourceMetadataWithoutAddingItToThePrompt()

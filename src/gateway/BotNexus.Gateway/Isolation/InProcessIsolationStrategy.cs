@@ -362,8 +362,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             cancellationToken).ConfigureAwait(false);
 
         var promptSession = (_contextBuilder as IVersionedContextBuilder)?.CreatePromptSession(descriptor, context, effectiveSettings);
-        var enrichedSystemPrompt = promptSession is null
-            ? await _contextBuilder.BuildSystemPromptAsync(descriptor, context, effectiveSettings, cancellationToken).ConfigureAwait(false)
+        var enrichedSystemContext = promptSession is null
+            ? await _contextBuilder.BuildSystemContextAsync(descriptor, context, effectiveSettings, cancellationToken).ConfigureAwait(false)
             : await promptSession.BuildAsync(tools.Select(static tool => tool.Name).ToList(), newInteraction: true, cancellationToken)
                 .ConfigureAwait(false);
         var retainedSummary = string.Empty;
@@ -524,7 +524,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<AgentMessage>? initialMessages = null;
-        var resumeSystemPrompt = enrichedSystemPrompt;
+        var resumeSystemContext = enrichedSystemContext;
         if (context.History.Count > 0)
         {
             // The cold-start resume projection — what survives a session hydration without
@@ -537,7 +537,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
             // Compaction summaries are System entries. The default message converter
             // (agent-core) deliberately drops System messages from the LLM message list
-            // because system context belongs in Context.SystemPrompt, not the timeline.
+            // because system context belongs in Context.SystemContext, not the timeline.
             // So a summary materialised into the list never reaches the model -- the agent
             // resumes blind (#1693/#1698-adjacent: lost-context-on-resume). Fold summaries
             // into the system prompt so the folded context survives the converter contract.
@@ -549,7 +549,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             if (summaries.Count > 0)
             {
                 retainedSummary = string.Join("\n\n", summaries);
-                resumeSystemPrompt = WithSummary(enrichedSystemPrompt);
+                resumeSystemContext = WithSummary(enrichedSystemContext);
             }
 
             initialMessages = summaries.Count > 0
@@ -736,7 +736,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 }
 
                 retainedSummary = string.Join("\n\n", compactedSummaries);
-                return new AgentContext(WithSummary(enrichedSystemPrompt), compactedMessages, tools);
+                return new AgentContext(WithSummary(enrichedSystemContext), compactedMessages, tools);
             };
         }
 
@@ -775,7 +775,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
         var options = new AgentOptions(
             InitialState: new AgentInitialState(
-                SystemPrompt: resumeSystemPrompt,
+                SystemContext: resumeSystemContext,
                 Model: model,
                 ThinkingLevel: effectiveSettings.Thinking.ToProviderThinking(),
                 Tools: tools,
@@ -844,7 +844,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     newInteraction: boundary == ContextRefreshBoundary.Interaction,
                     refreshCancellationToken).ConfigureAwait(false);
                 tools = refreshedTools;
-                enrichedSystemPrompt = refreshedPrompt;
+                enrichedSystemContext = refreshedPrompt;
                 return new AgentSystemContext(WithSummary(refreshedPrompt), refreshedTools);
             },
             RunCompletionPolicy: evaluateRunCompletion,
@@ -912,7 +912,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             contextBudget: contextBudget,
             agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore)
         {
-            RenderedSystemPrompt = resumeSystemPrompt
+            RenderedSystemContext = resumeSystemContext
         };
         IAgentHandle handle = inProcessHandle;
 
@@ -1535,11 +1535,11 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// <summary>
     /// The system prompt that was rendered and injected into the agent at creation time.
     /// Populated by <see cref="InProcessIsolationStrategy.CreateAsync"/> immediately after
-    /// <see cref="IContextBuilder.BuildSystemPromptAsync"/> returns so that the supervisor
-    /// can stamp <see cref="GatewaySession.LastRenderedSystemPrompt"/> without round-tripping
+    /// <see cref="IContextBuilder.BuildSystemContextAsync"/> returns so that the supervisor
+    /// can stamp <see cref="GatewaySession.LastRenderedSystemContext"/> without round-tripping
     /// through the isolation strategy contract.
     /// </summary>
-    internal string? RenderedSystemPrompt { get; set; }
+    internal string? RenderedSystemContext { get; set; }
 
     /// <inheritdoc />
     public SessionId SessionId { get; }
@@ -1580,7 +1580,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     public ContextDiagnostics? GetContextDiagnostics()
     {
         var state = _agent.State;
-        var systemPromptChars = state.SystemPrompt?.Length ?? 0;
+        var systemContextChars = state.SystemContext?.Length ?? 0;
         var toolDefinitions = new List<ToolDiagInfo>(state.Tools.Count);
         var toolDefinitionChars = 0;
         var toolDefinitionUnits = 0L;
@@ -1630,19 +1630,19 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             _ => 0L
         });
 
-        var systemPromptUnits = TokenEstimator.WeightedCharUnits(state.SystemPrompt);
+        var systemContextUnits = TokenEstimator.WeightedCharUnits(state.SystemContext);
         var historyChars = userAssistantChars + toolResultChars;
         var historyUnits = userAssistantUnits + toolResultUnits;
         // Embedded skills stay in their enclosing prompt/history category: no separate attribution
         // or second charge. Convert summed units once for each subtotal and once for the total;
         // independent truncation means the displayed integer subtotals need not sum exactly.
-        var totalUnits = systemPromptUnits + toolDefinitionUnits + historyUnits;
+        var totalUnits = systemContextUnits + toolDefinitionUnits + historyUnits;
         var estimatedTokens = TokenEstimator.TokensFromUnits(totalUnits);
 
         return new ContextDiagnostics
         {
-            SystemPromptChars = systemPromptChars,
-            SystemPromptTokens = TokenEstimator.TokensFromUnits(systemPromptUnits),
+            SystemContextChars = systemContextChars,
+            SystemContextTokens = TokenEstimator.TokensFromUnits(systemContextUnits),
             ToolCount = state.Tools.Count,
             ToolDefinitionChars = toolDefinitionChars,
             ToolDefinitionTokens = TokenEstimator.TokensFromUnits(toolDefinitionUnits),
@@ -1655,7 +1655,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             ToolResultChars = toolResultChars,
             ToolResultTokens = TokenEstimator.TokensFromUnits(toolResultUnits),
             TotalEstimatedTokens = estimatedTokens,
-            SystemPrompt = state.SystemPrompt
+            SystemContext = state.SystemContext
         };
     }
 

@@ -23,8 +23,8 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
     private const string UserFileName = "USER.md";
     private const string TrailguideAgentId = "nexus-trailguide";
     private const string TrailguideCustomFileName = "TRAILGUIDE.custom.md";
-    private const string MemoryPromptInjectionNone = "none";
-    private const string MemoryPromptInjectionFull = "full";
+    private const string MemoryContextInjectionNone = "none";
+    private const string MemoryContextInjectionFull = "full";
     private static readonly string[] DefaultContextFiles =
         ["AGENTS.md", "SOUL.md", "TOOLS.md", "BOOTSTRAP.md", "IDENTITY.md", UserFileName, MemoryFileName];
 
@@ -193,16 +193,16 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         _hookDispatcher = hookDispatcher;
     }
 
-    public async Task<string> BuildSystemPromptAsync(
+    public async Task<string> BuildSystemContextAsync(
         AgentDescriptor descriptor,
         AgentExecutionContext? executionContext,
         EffectiveExecutionSettings? effectiveSettings = null,
         CancellationToken cancellationToken = default)
-        => await BuildSystemPromptAsync(descriptor, executionContext, effectiveSettings, ConversationScope.Private, cancellationToken)
+        => await BuildSystemContextAsync(descriptor, executionContext, effectiveSettings, ConversationScope.Private, cancellationToken)
             .ConfigureAwait(false);
 
     /// <inheritdoc />
-    public async Task<string> BuildSystemPromptAsync(
+    public async Task<string> BuildSystemContextAsync(
         AgentDescriptor descriptor,
         AgentExecutionContext? executionContext,
         EffectiveExecutionSettings? effectiveSettings,
@@ -346,7 +346,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         var parameters = new SystemContextParams
         {
             WorkspaceDir = workspacePath,
-            ExtraSystemContext = descriptor.SystemPrompt,
+            ExtraSystemContext = descriptor.SystemContext,
             ToolNames = effectiveToolNames,
             SnapshotCache = snapshots,
             ContextFiles = contextFiles,
@@ -408,8 +408,8 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
     /// Builds a descriptor-only prompt for callers that do not have a runtime session context.
     /// Conversation-scoped prompt context requires the overload that accepts an <see cref="AgentExecutionContext"/>.
     /// </summary>
-    public Task<string> BuildSystemPromptAsync(AgentDescriptor descriptor, CancellationToken cancellationToken = default)
-        => BuildSystemPromptAsync(descriptor, null, null, cancellationToken);
+    public Task<string> BuildSystemContextAsync(AgentDescriptor descriptor, CancellationToken cancellationToken = default)
+        => BuildSystemContextAsync(descriptor, null, null, cancellationToken);
 
     /// <summary>
     /// Reads the connecting client kind from the execution-context parameter bag, if present.
@@ -817,13 +817,13 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
     private static string ResolveMemoryPromptInjection(string? promptInjection)
     {
         if (string.IsNullOrWhiteSpace(promptInjection))
-            return MemoryPromptInjectionFull;
+            return MemoryContextInjectionFull;
 
         return promptInjection.Trim();
     }
 
     private static bool IsMemoryPromptInjectionNone(string promptInjection) =>
-        promptInjection.Equals(MemoryPromptInjectionNone, StringComparison.OrdinalIgnoreCase);
+        promptInjection.Equals(MemoryContextInjectionNone, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Approximate token cap on daily-note memory injected into the system prompt (#2871).
@@ -863,7 +863,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
                 // Pass the budget explicitly rather than leaning on the record default, so the
                 // cap that reaches the provider is visible at the call site and a change to the
                 // default cannot silently move it (#2871).
-                var request = new AgentMemoryPromptRequest(
+                var request = new AgentMemoryContextRequest(
                     descriptor.AgentId.Value,
                     MaxTokenBudget: DailyMemoryTokenBudget,
                     MemoryToolsAvailable: memoryToolsAvailable,

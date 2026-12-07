@@ -2,7 +2,7 @@ using BotNexus.Extensions.Skills;
 
 namespace BotNexus.Extensions.Skills.Tests;
 
-public sealed class SkillPromptBuilderTests
+public sealed class SkillContextBuilderTests
 {
     private static SkillDefinition MakeSkill(string name, string content = "Skill content", string? description = null)
         => new()
@@ -19,7 +19,7 @@ public sealed class SkillPromptBuilderTests
     {
         var loaded = new[] { MakeSkill("email-triage", "Classify emails by category.") };
 
-        var prompt = SkillPromptBuilder.Build(loaded, []);
+        var prompt = SkillContextBuilder.Build(loaded, []);
 
         prompt.ShouldContain("## Skill: email-triage");
         prompt.ShouldContain("Classify emails by category.");
@@ -32,7 +32,7 @@ public sealed class SkillPromptBuilderTests
     {
         var available = new[] { MakeSkill("pptx", description: "Create PowerPoint presentations") };
 
-        var prompt = SkillPromptBuilder.Build([], available);
+        var prompt = SkillContextBuilder.Build([], available);
 
         prompt.ShouldContain("Skills Available (not loaded)");
         prompt.ShouldContain("pptx");
@@ -42,7 +42,7 @@ public sealed class SkillPromptBuilderTests
     [Fact]
     public void Build_NoSkills_ReturnsEmpty()
     {
-        SkillPromptBuilder.Build([], []).ShouldBeEmpty();
+        SkillContextBuilder.Build([], []).ShouldBeEmpty();
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class SkillPromptBuilderTests
     {
         var loaded = new[] { MakeSkill("email-triage", "Email content"), MakeSkill("calendar", "Calendar content") };
 
-        var prompt = SkillPromptBuilder.Build(loaded, []);
+        var prompt = SkillContextBuilder.Build(loaded, []);
 
         prompt.ShouldContain("## Skill: email-triage");
         prompt.ShouldContain("Email content");
@@ -63,7 +63,7 @@ public sealed class SkillPromptBuilderTests
     {
         var loaded = new[] { MakeSkill("email-triage", description: "Email triage and classification") };
 
-        var prompt = SkillPromptBuilder.Build(loaded, []);
+        var prompt = SkillContextBuilder.Build(loaded, []);
 
         prompt.ShouldContain("email-triage");
         prompt.ShouldContain("Email triage and classification");
@@ -75,7 +75,7 @@ public sealed class SkillPromptBuilderTests
         var loaded = new[] { MakeSkill("email-triage") };
         var available = new[] { MakeSkill("calendar") };
 
-        var prompt = SkillPromptBuilder.Build(loaded, available);
+        var prompt = SkillContextBuilder.Build(loaded, available);
 
         prompt.ShouldContain("## Skill: email-triage");
         prompt.ShouldContain("Skills Available (not loaded)");

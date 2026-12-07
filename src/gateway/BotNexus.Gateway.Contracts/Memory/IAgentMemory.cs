@@ -11,7 +11,7 @@ public interface IAgentMemory
     /// Retrieves memory context suitable for inclusion in the agent's system prompt.
     /// The provider decides what is relevant based on the request parameters.
     /// </summary>
-    Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryPromptRequest request, CancellationToken ct = default);
+    Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryContextRequest request, CancellationToken ct = default);
 
     /// <summary>
     /// Persists a memory entry from a session interaction, compaction summary,

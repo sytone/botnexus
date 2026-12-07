@@ -1303,7 +1303,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **#2894:** Reject non-object OAuth response envelopes (#2931)
 - **#2845:** Redact credentials from CLI gateway URL and transport error diagnostics (#2934)
 - **#2844:** Exclude bodyless 400 from context-overflow detection (#2937)
-- **#2870:** Decouple daily-memory injection from systemPromptFiles
+- **#2870:** Decouple daily-memory injection from systemContextFiles
 - **#2882:** Preserve operator environment across service install (#2942)
 - **#2902:** Bound streamed tool-call argument accumulation (#2943)
 - **#2793:** Honour an explicit -LockWaitSeconds in gate mode (#2944)
@@ -2940,7 +2940,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **gateway:** Wire InterruptAndSteer hub method on GatewayHub (#895)
 - **sessions:** Expose sub-agent session history via GET /api/sessions/{id}/subagents/history (#898)
 - **gateway:** Expose CacheRetentionMode in AgentDescriptor and wire into InProcessIsolationStrategy (#900)
-- **sessions:** Capture LastRenderedSystemPrompt on GatewaySession at dispatch time (#901)
+- **sessions:** Capture LastRenderedSystemContext on GatewaySession at dispatch time (#901)
 - **portal:** Add Interrupt+Redirect button and InterruptAndSteer hub call (#902)
 - **tools:** Add DataStoreTool domain model and DataStoreToolContributor registration (#903)
 - **platform:** Introduce BotNexus.Yaml targeted frontmatter parser and migrate SkillParser (#904)
@@ -3063,7 +3063,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **gateway:** Typed CitizenId Sender on InboundMessage + channel-boundary resolution (#528)
 - **gateway:** Add Conversation.Initiator + ListForCitizenAsync (Phase 2b) (#530)
 - **gateway:** Convert compaction to mark-not-delete with SessionEntry.IsHistory (#531) (#533)
-- **gateway:** Canonical IConversationResetService + delete systemPromptInitialized flag (#536, #537) (#538)
+- **gateway:** Canonical IConversationResetService + delete systemContextInitialized flag (#536, #537) (#538)
 - **scenarios:** Add VirtualWorld harness + first-wave bug-probing citizen scenarios (#543)
 - **sessions:** Add ISessionStore.ListByConversationAsync + fix FileSessionStore orphan-on-restart bug (Phase 4.3 / F-7) (#546)
 - **subagents:** Require ConversationId + eager pin (Phase 4 / F-6) (#547)
@@ -4036,7 +4036,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **gateway:** Add thread-safe session history access [P0]
 - **gateway:** Handle subscription exceptions in agent streaming [P0]
 - **webui:** Replace per-element listeners with event delegation [P0]
-- **gateway:** Block path traversal in SystemPromptFile resolution [P0]
+- **gateway:** Block path traversal in SystemContextFile resolution [P0]
 - **gateway:** Add recursion guard to cross-agent calls
 - **gateway:** Prevent duplicate supervisor create races
 - **gateway:** Cap websocket reconnection retries

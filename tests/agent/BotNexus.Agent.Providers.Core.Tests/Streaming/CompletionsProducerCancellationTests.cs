@@ -22,7 +22,7 @@ public class CompletionsProducerCancellationTests
         var payloads = 0;
         var stream = CompletionsStreamEngine.StreamAsync(
             Profile(api, () => payloads++), client, NullLogger.Instance, Model(api, provider),
-            new Context(SystemPrompt: null, Messages: []), new StreamOptions { CancellationToken = caller.Token });
+            new Context(SystemContext: null, Messages: []), new StreamOptions { CancellationToken = caller.Token });
 
         await AssertAbortedAsync(stream, api, provider);
         payloads.ShouldBe(0);
@@ -41,7 +41,7 @@ public class CompletionsProducerCancellationTests
         var payloads = 0;
         var stream = CompletionsStreamEngine.StreamAsync(
             Profile(api, () => payloads++), client, NullLogger.Instance, Model(api, provider),
-            new Context(SystemPrompt: null, Messages: []), new StreamOptions { CancellationToken = caller.Token }, dispatch.Schedule);
+            new Context(SystemContext: null, Messages: []), new StreamOptions { CancellationToken = caller.Token }, dispatch.Schedule);
 
         // Schedule has captured the producer, but no worker can execute until Release is signaled.
         dispatch.Captured.ShouldBeTrue();
@@ -63,7 +63,7 @@ public class CompletionsProducerCancellationTests
         using var client = new HttpClient(handler);
         var stream = CompletionsStreamEngine.StreamAsync(
             Profile("openai-completions", () => { }), client, NullLogger.Instance,
-            Model("openai-completions", "openai"), new Context(SystemPrompt: null, Messages: []),
+            Model("openai-completions", "openai"), new Context(SystemContext: null, Messages: []),
             new StreamOptions { ApiKey = "test-key", StreamIdleTimeoutMs = 0, CancellationToken = caller.Token });
 
         await body.ReadStarted.Task.WaitAsync(Deadline);

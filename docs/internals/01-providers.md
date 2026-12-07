@@ -660,13 +660,13 @@ When no custom `ThinkingBudgets` are provided, `SimpleOptionsHelper` applies the
 
 ```csharp
 public record Context(
-    string? SystemPrompt,
+    string? SystemContext,
     IReadOnlyList<Message> Messages,
     IReadOnlyList<Tool>? Tools = null
 );
 ```
 
-- **`SystemPrompt`** — the system-level instruction. Can be `null` for prompt-less calls.
+- **`SystemContext`** — the system-level instruction. Can be `null` for prompt-less calls.
 - **`Messages`** — the conversation history as a list of `Message` objects.
 - **`Tools`** — optional tool definitions. When provided, the model may produce `ToolCallContent` blocks.
 
@@ -677,7 +677,7 @@ var tools = new List<Tool>
 };
 
 var context = new Context(
-    SystemPrompt: "You are a coding assistant.",
+    SystemContext: "You are a coding assistant.",
     Messages: [new UserMessage("Read main.cs for me.", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())],
     Tools: tools
 );

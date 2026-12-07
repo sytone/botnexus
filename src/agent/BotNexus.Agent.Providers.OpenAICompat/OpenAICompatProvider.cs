@@ -42,7 +42,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: false,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
@@ -352,13 +352,13 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
         var supportsImages = ImageModalityGuard.SupportsImages(model);
 
         // System prompt
-        if (!string.IsNullOrEmpty(context.SystemPrompt))
+        if (!string.IsNullOrEmpty(context.SystemContext))
         {
             var role = compat.SupportsDeveloperRole != false ? "developer" : "system";
             messages.Add(new Dictionary<string, object?>
             {
                 ["role"] = role,
-                ["content"] = context.SystemPrompt,
+                ["content"] = context.SystemContext,
             });
         }
 

@@ -94,7 +94,7 @@ public sealed class InProcessAgentHandleFailedCompletionTests
         var providers = new ApiProviderRegistry();
         providers.Register(provider);
         var agent = new BotNexus.Agent.Core.Agent(new AgentOptions(
-            InitialState: new AgentInitialState(SystemPrompt: "test", Model: model),
+            InitialState: new AgentInitialState(SystemContext: "test", Model: model),
             Model: model,
             LlmClient: new LlmClient(providers, models),
             ProviderMessageTransformer: null,

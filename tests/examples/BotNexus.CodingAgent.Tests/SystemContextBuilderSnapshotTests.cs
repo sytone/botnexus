@@ -5,14 +5,14 @@ using BotNexus.CodingAgent;
 
 namespace BotNexus.CodingAgent.Tests;
 
-public sealed class SystemPromptBuilderSnapshotTests
+public sealed class SystemContextBuilderSnapshotTests
 {
     [Fact]
     public void Build_GitAndToolContributions_MatchesSnapshot()
     {
         var builder = new SystemContextBuilder();
         // Use fixed cross-platform directory path instead of Path.GetTempPath() to avoid platform differences
-        var prompt = builder.Build(new SystemPromptContext(
+        var prompt = builder.Build(new SystemContextContext(
             WorkingDirectory: Path.Combine(Path.GetTempPath(), "repo"),
             GitBranch: "feature/unify-prompts",
             GitStatus: "M src/file.cs",
@@ -30,7 +30,7 @@ public sealed class SystemPromptBuilderSnapshotTests
             ],
             CustomInstructions: "Focus on minimal diffs.",
             CustomPrompt: null,
-            AppendSystemPrompt: "Always verify tests.",
+            AppendSystemContext: "Always verify tests.",
             ToolContributions:
             [
                 new ToolPromptContribution("read", "Read files with line numbers.", ["Prefer read before edit."]),

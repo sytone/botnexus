@@ -90,7 +90,7 @@ public sealed class BaseInstructionEditGuardTests
         DisplayName = "Agent A",
         ModelId = "gpt-5",
         ApiProvider = "test-provider",
-        SystemPrompt = "prompt"
+        SystemContext = "prompt"
     };
 
     private static IReadOnlyDictionary<string, object?> Arguments(string path, string? classification = null)

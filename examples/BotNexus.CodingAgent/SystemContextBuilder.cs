@@ -12,7 +12,7 @@ public sealed record PromptContextFile(
     string Path,
     string Content);
 
-public sealed record SystemPromptContext(
+public sealed record SystemContextContext(
     string WorkingDirectory,
     string? GitBranch,
     string? GitStatus,
@@ -21,14 +21,14 @@ public sealed record SystemPromptContext(
     IReadOnlyList<string> Skills,
     string? CustomInstructions,
     string? CustomPrompt = null,
-    string? AppendSystemPrompt = null,
+    string? AppendSystemContext = null,
     IReadOnlyList<ToolPromptContribution>? ToolContributions = null,
     IReadOnlyList<PromptContextFile>? ContextFiles = null,
     DateTimeOffset? CurrentDateTime = null);
 
 public sealed class SystemContextBuilder
 {
-    public string Build(SystemPromptContext context)
+    public string Build(SystemContextContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -54,11 +54,11 @@ public sealed class SystemContextBuilder
             builder.Append(BuildDocument(sections));
         }
 
-        if (!string.IsNullOrWhiteSpace(context.AppendSystemPrompt))
+        if (!string.IsNullOrWhiteSpace(context.AppendSystemContext))
         {
             builder.AppendLine();
             builder.AppendLine();
-            builder.Append(context.AppendSystemPrompt.Trim());
+            builder.Append(context.AppendSystemContext.Trim());
         }
 
         var contextFilesSection = BuildContextFilesSection(context.ContextFiles ?? []);
@@ -130,7 +130,7 @@ public sealed class SystemContextBuilder
         return string.Join(Environment.NewLine, lines);
     }
 
-    private static string BuildToolsSection(SystemPromptContext context)
+    private static string BuildToolsSection(SystemContextContext context)
     {
         var contributions = context.ToolContributions ?? context.ToolNames.Select(name => new ToolPromptContribution(name)).ToList();
         if (contributions.Count == 0)

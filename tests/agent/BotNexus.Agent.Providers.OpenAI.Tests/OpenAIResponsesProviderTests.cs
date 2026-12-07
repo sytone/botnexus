@@ -148,14 +148,14 @@ public class OpenAIResponsesProviderTests
     }
 
     [Fact]
-    public async Task Stream_SystemPromptUsesRoleContentShorthand()
+    public async Task Stream_SystemContextUsesRoleContentShorthand()
     {
         var handler = new RecordingHandler();
         var provider = new OpenAIResponsesProvider(
             new HttpClient(handler), NullLogger<OpenAIResponsesProvider>.Instance);
 
         var model = TestHelpers.MakeModel(id: "gpt-5.4", api: "openai-responses", reasoning: true);
-        var context = TestHelpers.MakeContext(systemPrompt: "sys prompt");
+        var context = TestHelpers.MakeContext(systemContext: "sys prompt");
 
         var stream = provider.Stream(model, context, new OpenAIResponsesOptions { ApiKey = "test-key" });
         _ = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));

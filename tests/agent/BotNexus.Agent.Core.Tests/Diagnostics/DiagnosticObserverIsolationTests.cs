@@ -55,7 +55,7 @@ public sealed class DiagnosticObserverIsolationTests
         string? observedPrompt = null;
         using var provider = TestHelpers.RegisterProvider(new TestApiProvider(api, simpleStreamFactory: (_, context, _) =>
         {
-            observedPrompt = context.SystemPrompt;
+            observedPrompt = context.SystemContext;
             calls++;
             if (calls == 1 && scenario == "terminal-overflow")
                 return TestStreamFactory.CreateErrorResponse("input is too long for requested model");

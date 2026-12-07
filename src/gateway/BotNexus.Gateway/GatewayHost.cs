@@ -455,7 +455,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             // (and CreateAsync'd the row in the conversation store). Adding before save would
             // race the orphan-stamp and silently no-op when the dispatcher hasn't resolved a
             // conversation up front.
-            if (ShouldInitializeSystemPrompt(session))
+            if (ShouldInitializeSystemContext(session))
             {
                 // Force fresh handle creation so isolation strategy rebuilds system prompt from workspace files.
                 var stopTask = _supervisor.StopAsync(typedAgentId, typedSessionId, cancellationToken);
@@ -1587,7 +1587,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
     /// #536), so a non-empty <c>History</c> is a reliable signal that prompt
     /// initialisation has already happened.
     /// </summary>
-    private static bool ShouldInitializeSystemPrompt(GatewaySession session)
+    private static bool ShouldInitializeSystemContext(GatewaySession session)
         => session.History.Count == 0;
 
     private static bool IsHeartbeatAck(string? response)

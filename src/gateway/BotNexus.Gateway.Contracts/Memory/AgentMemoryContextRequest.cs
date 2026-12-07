@@ -10,7 +10,7 @@ namespace BotNexus.Gateway.Contracts.Memory;
 /// Maximum approximate token budget for the returned context, estimated at four characters per
 /// token. Providers <b>must</b> respect this limit when assembling content and <b>must</b>
 /// disclose in the returned content that trimming occurred - see
-/// <c>BotNexus.Memory.MemoryPromptBudget</c> for the trimming order and disclosure format (#2871).
+/// <c>BotNexus.Memory.MemoryContextBudget</c> for the trimming order and disclosure format (#2871).
 /// A value of zero or below means explicitly unbounded, so "no cap" is a deliberate caller choice
 /// that is distinguishable from an ignored parameter.
 /// </param>
@@ -27,7 +27,7 @@ namespace BotNexus.Gateway.Contracts.Memory;
 /// Whether <c>memory_search</c> specifically is callable this turn. Governs only disclosure
 /// wording: an exclusion notice must not direct an agent to a tool it cannot call.
 /// </param>
-public sealed record AgentMemoryPromptRequest(
+public sealed record AgentMemoryContextRequest(
     string AgentId,
     string? SessionId = null,
     string? ConversationId = null,

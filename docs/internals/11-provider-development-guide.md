@@ -129,9 +129,9 @@ private Dictionary<string, object?> BuildRequestBody(
     };
 
     // System prompt
-    if (!string.IsNullOrWhiteSpace(context.SystemPrompt))
+    if (!string.IsNullOrWhiteSpace(context.SystemContext))
     {
-        requestBody["system"] = context.SystemPrompt;
+        requestBody["system"] = context.SystemContext;
     }
 
     // Messages: convert BotNexus Message[] to Anthropic format

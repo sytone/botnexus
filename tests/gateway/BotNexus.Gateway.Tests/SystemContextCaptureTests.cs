@@ -25,38 +25,38 @@ using BotNexus.Gateway.Tests.TestInfrastructure;
 namespace BotNexus.Gateway.Tests;
 
 /// <summary>
-/// Tests for LastRenderedSystemPrompt capture on GatewaySession (Issue #766).
+/// Tests for LastRenderedSystemContext capture on GatewaySession (Issue #766).
 /// </summary>
-public sealed class SystemPromptCaptureTests
+public sealed class SystemContextCaptureTests
 {
     // ── GatewaySession property smoke tests ───────────────────────────────
 
     [Fact]
-    public void GatewaySession_LastRenderedSystemPrompt_DefaultsToNull()
+    public void GatewaySession_LastRenderedSystemContext_DefaultsToNull()
     {
         var session = new GatewaySession { SessionId = SessionId.From("s1") };
-        session.LastRenderedSystemPrompt.ShouldBeNull();
-        session.LastRenderedSystemPromptAt.ShouldBeNull();
+        session.LastRenderedSystemContext.ShouldBeNull();
+        session.LastRenderedSystemContextAt.ShouldBeNull();
     }
 
     [Fact]
-    public void GatewaySession_LastRenderedSystemPrompt_CanBeSet()
+    public void GatewaySession_LastRenderedSystemContext_CanBeSet()
     {
         var session = new GatewaySession { SessionId = SessionId.From("s2") };
         var before = DateTimeOffset.UtcNow;
 
-        session.LastRenderedSystemPrompt = "## My system prompt";
-        session.LastRenderedSystemPromptAt = DateTimeOffset.UtcNow;
+        session.LastRenderedSystemContext = "## My system prompt";
+        session.LastRenderedSystemContextAt = DateTimeOffset.UtcNow;
 
-        session.LastRenderedSystemPrompt.ShouldBe("## My system prompt");
-        session.LastRenderedSystemPromptAt.ShouldNotBeNull();
-        session.LastRenderedSystemPromptAt!.Value.ShouldBeGreaterThanOrEqualTo(before);
+        session.LastRenderedSystemContext.ShouldBe("## My system prompt");
+        session.LastRenderedSystemContextAt.ShouldNotBeNull();
+        session.LastRenderedSystemContextAt!.Value.ShouldBeGreaterThanOrEqualTo(before);
     }
 
-    // ── InProcessAgentHandle.RenderedSystemPrompt tests ───────────────────
+    // ── InProcessAgentHandle.RenderedSystemContext tests ───────────────────
 
     [Fact]
-    public async Task InProcessIsolationStrategy_CreateAsync_SetsRenderedSystemPromptOnHandle()
+    public async Task InProcessIsolationStrategy_CreateAsync_SetsRenderedSystemContextOnHandle()
     {
         // Arrange
         const string expectedPrompt = "## Rendered System Prompt for 766";
@@ -67,11 +67,11 @@ public sealed class SystemPromptCaptureTests
             CreateDescriptor(),
             new AgentExecutionContext { SessionId = SessionId.From("session-766") });
 
-        // Assert – the returned handle is InProcessAgentHandle with RenderedSystemPrompt set
+        // Assert – the returned handle is InProcessAgentHandle with RenderedSystemContext set
         var inProcessHandle = handle as InProcessAgentHandle;
         inProcessHandle.ShouldNotBeNull();
-        inProcessHandle!.RenderedSystemPrompt.ShouldNotBeNullOrWhiteSpace();
-        inProcessHandle.RenderedSystemPrompt!.ShouldContain("Rendered System Prompt for 766");
+        inProcessHandle!.RenderedSystemContext.ShouldNotBeNullOrWhiteSpace();
+        inProcessHandle.RenderedSystemContext!.ShouldContain("Rendered System Prompt for 766");
     }
 
     // ── Supervisor stamping tests ─────────────────────────────────────────
@@ -106,13 +106,13 @@ public sealed class SystemPromptCaptureTests
         await supervisor.GetOrCreateAsync(AgentId.From("agent-a"), SessionId.From("session-plain"));
 
         // Assert – session should NOT be stamped because the handle is not an InProcessAgentHandle
-        gatewaySession.LastRenderedSystemPrompt.ShouldBeNull();
-        gatewaySession.LastRenderedSystemPromptAt.ShouldBeNull();
+        gatewaySession.LastRenderedSystemContext.ShouldBeNull();
+        gatewaySession.LastRenderedSystemContextAt.ShouldBeNull();
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────
 
-    private static InProcessIsolationStrategy CreateStrategy(string systemPromptContent = "test prompt")
+    private static InProcessIsolationStrategy CreateStrategy(string systemContextContent = "test prompt")
     {
         var modelRegistry = new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
@@ -134,7 +134,7 @@ public sealed class SystemPromptCaptureTests
                 new OptionsMonitorStub<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
                 new FileSystem()),
-            new FixedPromptContextBuilder(systemPromptContent),
+            new FixedPromptContextBuilder(systemContextContent),
             new NoOpAgentToolFactory(),
             new NoOpWorkspaceManager(),
             new DefaultToolRegistry(Array.Empty<IAgentTool>()),
@@ -153,14 +153,14 @@ public sealed class SystemPromptCaptureTests
             ModelId = "test-model",
             ApiProvider = "test-provider",
             IsolationStrategy = "in-process",
-            SystemPrompt = "base prompt"
+            SystemContext = "base prompt"
         };
 
     // ─── Fakes ───────────────────────────────────────────────────────────
 
     private sealed class FixedPromptContextBuilder(string prompt) : IContextBuilder
     {
-        public Task<string> BuildSystemPromptAsync(
+        public Task<string> BuildSystemContextAsync(
             AgentDescriptor descriptor,
             AgentExecutionContext? executionContext,
             EffectiveExecutionSettings? effectiveSettings = null,

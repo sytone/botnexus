@@ -26,10 +26,8 @@ public sealed class DocsSection() : ContextSection("docs", "Documentation", 100,
         [
             "## Documentation",
             $"BotNexus docs: {normalizedDocsPath}",
-            "Mirror: https://docs.botnexus.ai",
-            "Source: https://github.com/botnexus/botnexus",
-            "Community: https://discord.com/invite/clawd",
-            "Find new skills: https://clawhub.ai",
+            "Mirror: https://sytone.dev/botnexus/",
+            "Source: https://github.com/sytone/botnexus",
             "For BotNexus behavior, commands, config, or architecture: consult local docs first.",
             "When diagnosing issues, run `botnexus status` yourself when possible; only ask the user if you lack access (e.g., sandboxed).",
             ""

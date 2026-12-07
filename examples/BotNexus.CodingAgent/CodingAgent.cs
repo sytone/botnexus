@@ -53,7 +53,7 @@ public static class CodingAgent
         var contextFiles = await ContextFileDiscovery.DiscoverAsync(fs, root, CancellationToken.None, configDirectoryName).ConfigureAwait(false);
 
         var promptBuilder = new SystemContextBuilder();
-        var systemPrompt = promptBuilder.Build(new SystemPromptContext(
+        var systemContext = promptBuilder.Build(new SystemContextContext(
             WorkingDirectory: root,
             GitBranch: gitBranch,
             GitStatus: gitStatus,
@@ -62,7 +62,7 @@ public static class CodingAgent
             Skills: skills ?? [],
             CustomInstructions: ResolveCustomText(config, "customInstructions"),
             CustomPrompt: ResolveCustomText(config, "customPrompt"),
-            AppendSystemPrompt: ResolveCustomText(config, "appendSystemPrompt"),
+            AppendSystemContext: ResolveCustomText(config, "appendSystemPrompt"),
             ContextFiles: contextFiles));
 
         // Resolve initial API key via AuthManager (auto-refreshes saved creds)
@@ -84,7 +84,7 @@ public static class CodingAgent
 
         var options = new AgentOptions(
             InitialState: new AgentInitialState(
-                SystemPrompt: systemPrompt,
+                SystemContext: systemContext,
                 Model: model,
                 ThinkingLevel: thinkingLevel,
                 Tools: tools),

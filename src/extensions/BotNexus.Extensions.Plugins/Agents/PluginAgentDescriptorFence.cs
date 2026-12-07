@@ -69,7 +69,7 @@ public static class PluginAgentDescriptorFence
         nameof(AgentDescriptor.Order),
         nameof(AgentDescriptor.Soul),
         nameof(AgentDescriptor.Summary),
-        nameof(AgentDescriptor.SystemPrompt),
+        nameof(AgentDescriptor.SystemContext),
         nameof(AgentDescriptor.Thinking),
         nameof(AgentDescriptor.ToolIds),
     ];

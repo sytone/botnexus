@@ -14,7 +14,7 @@ namespace BotNexus.Gateway.Context;
 /// <para>
 /// Removal was rejected because the abstraction was never the broken part. <c>ContextPipeline</c>
 /// already honoured contributors correctly once handed them - ordering, <c>Target</c> filtering,
-/// <c>ShouldInclude</c> and heading emission are all covered by <c>PromptPrimitivesTests</c> - so
+/// <c>ShouldInclude</c> and heading emission are all covered by <c>ContextPrimitivesTests</c> - so
 /// the defect was one missing call at the composer, not a design fault. Deleting it would also
 /// have removed the only prompt extension seam available to a dynamically loaded extension
 /// assembly, which cannot add an <c>IContextSection</c> to a pipeline the gateway composes

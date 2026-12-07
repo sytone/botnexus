@@ -174,7 +174,7 @@ public sealed class SubAgentOwnConversationTests
             DisplayName = "Parent",
             ModelId = "test-model",
             ApiProvider = "test-provider",
-            SystemPrompt = "You are a test agent."
+            SystemContext = "You are a test agent."
         });
         registry.Setup(r => r.Contains(It.IsAny<AgentId>())).Returns(false);
 

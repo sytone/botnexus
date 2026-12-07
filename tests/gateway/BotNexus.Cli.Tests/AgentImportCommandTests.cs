@@ -64,7 +64,7 @@ public sealed class AgentImportCommandTests : IDisposable
                 Emoji = "\ud83e\udd16",
                 ModelId = "gpt-4.1",
                 ApiProvider = "copilot",
-                SystemPrompt = "You are a helpful assistant.",
+                SystemContext = "You are a helpful assistant.",
                 ToolIds = ["read", "write"],
                 ContextWindow = 128000
             }
@@ -126,7 +126,7 @@ public sealed class AgentImportCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_PersistsSystemPromptToStandardIdentityFile()
+    public async Task Import_PersistsSystemContextToStandardIdentityFile()
     {
         var templatePath = WriteTemplate();
 
@@ -142,6 +142,21 @@ public sealed class AgentImportCommandTests : IDisposable
         agent.ShouldNotBeNull();
         typeof(AgentDefinitionConfig).GetProperty("SystemPromptFile").ShouldBeNull();
         typeof(AgentDefinitionConfig).GetProperty("SystemPromptFiles").ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("systemContext")]
+    [InlineData("systemPrompt")]
+    public async Task Import_ContextOverrideAcceptsCanonicalAndLegacyKeys(string key)
+    {
+        var commands = new AgentCommands();
+        var exitCode = await commands.ExecuteImportAsync(
+            WriteTemplate(), _configPath, idOverride: "assistant",
+            sets: [$"{key}=Replacement context."], overwrite: false, verbose: false, CancellationToken.None);
+
+        exitCode.ShouldBe(0);
+        var identityPath = Path.Combine(_rootPath, "agents", "assistant", "IDENTITY.md");
+        (await File.ReadAllTextAsync(identityPath)).ShouldContain("Replacement context.");
     }
 
     [Fact]

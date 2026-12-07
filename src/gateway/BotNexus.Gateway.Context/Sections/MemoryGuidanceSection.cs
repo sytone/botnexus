@@ -16,9 +16,9 @@ public sealed class MemoryGuidanceSection() : ContextSection(
         return Render(data.IsMinimal, data.Parameters.MemoryContextInjection, data.NormalizedTools, data.Parameters.Scope);
     }
 
-    private const string MemoryPromptInjectionFull = "full";
-    private const string MemoryPromptInjectionSummary = "summary";
-    private const string MemoryPromptInjectionNone = "none";
+    private const string MemoryContextInjectionFull = "full";
+    private const string MemoryContextInjectionSummary = "summary";
+    private const string MemoryContextInjectionNone = "none";
 
     /// <summary>Renders the MemoryGuidance block from resolved caller inputs.</summary>
     public static IReadOnlyList<string> Render(bool isMinimal, IReadOnlySet<string> availableTools)
@@ -45,11 +45,11 @@ public sealed class MemoryGuidanceSection() : ContextSection(
         if (scope == ConversationScope.Shared)
             return [];
 
-        var mode = NormalizeMemoryPromptInjection(promptInjectionMode);
-        if (string.Equals(mode, MemoryPromptInjectionNone, StringComparison.Ordinal))
+        var mode = NormalizeMemoryContextInjection(promptInjectionMode);
+        if (string.Equals(mode, MemoryContextInjectionNone, StringComparison.Ordinal))
             return [];
 
-        if (string.Equals(mode, MemoryPromptInjectionSummary, StringComparison.Ordinal))
+        if (string.Equals(mode, MemoryContextInjectionSummary, StringComparison.Ordinal))
         {
             return
             [
@@ -71,15 +71,15 @@ public sealed class MemoryGuidanceSection() : ContextSection(
         ];
     }
 
-    private static string NormalizeMemoryPromptInjection(string? promptInjectionMode)
+    private static string NormalizeMemoryContextInjection(string? promptInjectionMode)
     {
         if (string.IsNullOrWhiteSpace(promptInjectionMode))
-            return MemoryPromptInjectionFull;
+            return MemoryContextInjectionFull;
 
         var normalized = promptInjectionMode.Trim().ToLowerInvariant();
-        return normalized is MemoryPromptInjectionSummary or MemoryPromptInjectionNone
+        return normalized is MemoryContextInjectionSummary or MemoryContextInjectionNone
             ? normalized
-            : MemoryPromptInjectionFull;
+            : MemoryContextInjectionFull;
     }
 
     private static string BuildMemoryWriteGuidance(IReadOnlySet<string> availableTools) =>

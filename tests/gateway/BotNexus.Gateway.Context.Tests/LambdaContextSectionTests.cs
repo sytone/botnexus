@@ -2,7 +2,7 @@ using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Context.Tests;
 
-public sealed class LambdaPromptSectionTests
+public sealed class LambdaContextSectionTests
 {
     private static ContextResolutionContext DefaultContext => new() { WorkspaceDir = "C:/workspace" };
 
@@ -181,7 +181,7 @@ public sealed class ToolEnforcementSectionTests
     }
 }
 
-public sealed class IPromptSectionSectionIdTests
+public sealed class IContextSectionIdentityTests
 {
     [Fact]
     public void DefaultImplementation_ReturnsNull()

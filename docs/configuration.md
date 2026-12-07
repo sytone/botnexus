@@ -763,7 +763,7 @@ for the nested `memory.*`, `soul.*`, `sessionAccess.*`, `toolPolicy.*` and `file
 
 > **No `named` sub-dictionary, and no iteration limits.** Agents are keyed directly under `agents`;
 > there is no `agents.named` wrapper. There is likewise no `maxToolIterations`, `maxRepeatedToolCalls`,
-> `contextWindowTokens`, `enableMemory`, `disallowedTools`, `skills`, `disabledSkills`, `systemPrompt`,
+> `contextWindowTokens`, `enableMemory`, `disallowedTools`, `skills`, `disabledSkills`, `systemContext`, `systemPrompt`,
 > `workspace`, `timezone` or `cronJobs` key on an agent - none of those bind to anything. Use
 > `toolIds` to grant tools (an omitted tool is simply not granted), `toolPolicy.denied` to block one
 > outright, `agents.<id>.extensions.botnexus-skills` for skills, `soul.timezone` for the agent's

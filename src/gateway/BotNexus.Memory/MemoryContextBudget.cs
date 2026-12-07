@@ -4,7 +4,7 @@ using BotNexus.Gateway.Contracts.Memory;
 namespace BotNexus.Memory;
 
 /// <summary>
-/// Applies <see cref="AgentMemoryPromptRequest.MaxTokenBudget"/> to assembled memory content.
+/// Applies <see cref="AgentMemoryContextRequest.MaxTokenBudget"/> to assembled memory content.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -33,7 +33,7 @@ namespace BotNexus.Memory;
 /// characters; a naive slice would persist a lone surrogate into the prompt.
 /// </para>
 /// </remarks>
-public static class MemoryPromptBudget
+public static class MemoryContextBudget
 {
     /// <summary>
     /// Characters per token in the rough estimate used throughout memory assembly. Re-exported from

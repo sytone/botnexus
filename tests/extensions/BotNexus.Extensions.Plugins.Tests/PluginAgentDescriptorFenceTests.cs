@@ -37,7 +37,7 @@ public sealed class PluginAgentDescriptorFenceTests
         {
             Emoji = "🔌",
             Description = "A plugin-shipped agent.",
-            SystemPrompt = "You are helpful.",
+            SystemContext = "You are helpful.",
             ToolIds = ["read", "write"],
             Thinking = "medium",
             ContextWindow = 128_000

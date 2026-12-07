@@ -40,7 +40,7 @@ public sealed class PromptContributorWiringTests
     /// The direct-composer assertion: hand the builder a contributor and its lines must appear.
     /// </summary>
     [Fact]
-    public void RegisteredContributor_ReachesTheAssembledSystemPrompt()
+    public void RegisteredContributor_ReachesTheAssembledSystemContext()
     {
         var prompt = SystemContextBuilder.Build(BuildParams(
             new TestContributor(500, "Extension Block", [ContributionMarker])));
@@ -142,7 +142,7 @@ public sealed class PromptContributorWiringTests
                 NullLogger<DefaultToolPolicyProvider>.Instance),
             provider.GetServices<IContextContributor>());
 
-        var prompt = await builder.BuildSystemPromptAsync(
+        var prompt = await builder.BuildSystemContextAsync(
             new AgentDescriptor
             {
                 AgentId = AgentId.From("contributor-agent"),

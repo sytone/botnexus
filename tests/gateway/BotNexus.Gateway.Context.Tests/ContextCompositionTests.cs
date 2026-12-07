@@ -2,7 +2,7 @@ using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Context.Tests;
 
-public sealed class PromptCompositionTests
+public sealed class ContextCompositionTests
 {
     [Fact]
     public void SourceRevisions_PreserveFieldAndDependencyGroupBoundaries()

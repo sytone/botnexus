@@ -1127,7 +1127,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         var candidates = BuildCandidateModels(options.SummarizationModel, options.SummarizationProvider);
 
         var context = new ProviderContext(
-            SystemPrompt: null,
+            SystemContext: null,
             Messages:
             [
                 new UserMessage(new UserMessageContent(summaryPrompt), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())

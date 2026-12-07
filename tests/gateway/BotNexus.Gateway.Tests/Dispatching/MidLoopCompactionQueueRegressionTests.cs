@@ -102,7 +102,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
             ModelId = CapturingProvider.Model.Id,
             ApiProvider = CapturingProvider.Model.Provider,
             IsolationStrategy = "in-process",
-            SystemPrompt = "base prompt"
+            SystemContext = "base prompt"
         });
 
         var supervisorHolder = new SupervisorHolder();
@@ -128,7 +128,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
 
         var contextBuilder = new Mock<IContextBuilder>();
         contextBuilder
-            .Setup(value => value.BuildSystemPromptAsync(
+            .Setup(value => value.BuildSystemContextAsync(
                 It.IsAny<AgentDescriptor>(),
                 It.IsAny<AgentExecutionContext?>(),
                 It.IsAny<EffectiveExecutionSettings?>(),
@@ -186,7 +186,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
         persisted!.History.Count(entry => entry.IsCompactionSummary).ShouldBe(1);
         persisted.History.Count(entry => entry.Content == "queued during compaction").ShouldBe(1);
         provider.Contexts.ShouldNotBeEmpty();
-        var compactedPrompt = provider.Contexts[0].SystemPrompt;
+        var compactedPrompt = provider.Contexts[0].SystemContext;
         compactedPrompt.ShouldNotBeNull();
         compactedPrompt.ShouldContain("summary visible to the next provider turn");
 

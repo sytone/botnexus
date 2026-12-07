@@ -348,7 +348,7 @@ public record AgentDescriptor
     public ExecutionStrategy ExecutionStrategy { get; init; }
     public List<string> Tools { get; init; }
     public List<string> SubAgentIds { get; init; }
-    public string? SystemPrompt { get; init; }
+    public string? SystemContext { get; init; }
     public FileAccessPolicy FileAccess { get; init; }
     public SoulAgentConfig? Soul { get; init; }
     // ... more properties

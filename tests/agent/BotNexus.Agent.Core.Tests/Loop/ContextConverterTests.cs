@@ -17,7 +17,7 @@ public class ContextConverterTests
     {
         var tools = new IAgentTool[] { new CalculateTool(), new GetCurrentTimeTool() };
         AgentContext context = new(
-            SystemPrompt: "System prompt",
+            SystemContext: "System prompt",
             Messages: [new AgentUserMessage("hello")],
             Tools: tools);
 
@@ -26,7 +26,7 @@ public class ContextConverterTests
             (messages, _) => Task.FromResult<IReadOnlyList<Message>>(MessageConverter.ToProviderMessages(messages)),
             CancellationToken.None);
 
-        providerContext.SystemPrompt.ShouldBe("System prompt");
+        providerContext.SystemContext.ShouldBe("System prompt");
         providerContext.Messages.ShouldHaveSingleItem().ShouldBeOfType<ProviderUserMessage>();
         providerContext.Tools.ShouldNotBeNull();
         providerContext.Tools!.Count().ShouldBe(2);

@@ -44,7 +44,7 @@ public sealed class AgentLoopRunnerToolCapacityTests
         var messages = await AgentLoopRunner.RunAsync([new AgentUserMessage("work")], new AgentContext("stable prefix", [], []),
             TestHelpers.CreateTestConfig(model: TestHelpers.CreateTestModel(api)), _ => Task.CompletedTask, CancellationToken.None);
         var request = requests.ShouldHaveSingleItem();
-        request.SystemPrompt.ShouldBe("stable prefix");
+        request.SystemContext.ShouldBe("stable prefix");
         var section = request.Messages.OfType<ProviderUserMessage>().Where(m => m.Content.Text?.StartsWith("[Live tool capacity]", StringComparison.Ordinal) == true).ShouldHaveSingleItem();
         section.Content.Text.ShouldNotBeNull().ShouldContain("used=0; limit=128; remaining=128");
         messages.OfType<AgentUserMessage>().ShouldNotContain(m => m.Content.StartsWith("[Live tool capacity]", StringComparison.Ordinal));
@@ -139,7 +139,7 @@ public sealed class AgentLoopRunnerToolCapacityTests
         snapshots.Select(s => s.Used).ShouldBe(new long[] { 0, 1, 2, 0, 1, 2 });
         snapshots.Where(s => s.Used == 2).ShouldAllBe(s => s.Phase == ToolCapacityPhase.Finalizing);
         snapshots[0].AgentRunId.ShouldNotBe(snapshots[3].AgentRunId);
-        requests.ShouldAllBe(r => r.SystemPrompt == "stable");
+        requests.ShouldAllBe(r => r.SystemContext == "stable");
         foreach (var request in requests)
             request.Messages.OfType<ProviderUserMessage>().Count(m => m.Content.Text?.StartsWith("custom-capacity:", StringComparison.Ordinal) == true).ShouldBe(1);
         transformerInputs.Concat(providerInputs).OfType<AgentUserMessage>().ShouldNotContain(m => m.Content.StartsWith("custom-capacity:", StringComparison.Ordinal));
@@ -220,7 +220,7 @@ public sealed class AgentLoopRunnerToolCapacityTests
         messages.OfType<ToolResultAgentMessage>().ShouldHaveSingleItem();
         foreach (var request in requests)
         {
-            request.SystemPrompt.ShouldBe("stable");
+            request.SystemContext.ShouldBe("stable");
             request.Messages.OfType<ProviderUserMessage>().Count(m => m.Content.Text?.StartsWith("[Live tool capacity]", StringComparison.Ordinal) == true).ShouldBe(1);
         }
     }

@@ -399,7 +399,7 @@ BotNexus loads standard instruction files from `~/.botnexus/agents/<agentId>/` i
 5. `IDENTITY.md` — Agent role and expertise
 6. `USER.md` — User preferences and context
 
-Put per-agent instructions in these standard files. Use `~/.botnexus/WORLD.md` for installation-wide instructions, inline `systemPrompt` text for short configuration-owned instructions, conversation instructions for one conversation, and model-specific instruction-file variants when instructions depend on the selected model.
+Put per-agent instructions in these standard files. Use `~/.botnexus/WORLD.md` for installation-wide instructions, inline `systemContext` text for short configuration-owned instructions, conversation instructions for one conversation, and model-specific instruction-file variants when instructions depend on the selected model.
 
 ---
 

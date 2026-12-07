@@ -623,7 +623,7 @@ Each agent is independently configured:
     "Agents": {
       "default": {
         "Name": "default",
-        "SystemPrompt": "You are a helpful assistant",
+        "SystemContext": "You are a helpful assistant",
         "Model": "gpt-4o",
         "Provider": "openai",
         "MaxTokens": 2000,
@@ -647,7 +647,7 @@ Each agent is independently configured:
       },
       "planner": {
         "Name": "planner",
-        "SystemPrompt": "You are a project planner",
+        "SystemContext": "You are a project planner",
         "Model": "gpt-4o",
         "Provider": "openai",
         "MaxToolIterations": 50
@@ -1215,12 +1215,12 @@ public async Task<LlmResponse> RunAsync(InboundMessage message)
     while (iteration < _maxToolIterations)
     {
         // 1. Build context and messages
-        var systemPrompt = await _contextBuilder.BuildSystemPromptAsync(agentName);
+        var systemContext = await _contextBuilder.BuildSystemContextAsync(agentName);
         var chatRequest = new ChatRequest(
-            Messages: [new(MessageRole.System, systemPrompt), ...session.History],
+            Messages: [new(MessageRole.System, systemContext), ...session.History],
             Settings: agentConfig.Generation,
             Tools: _toolRegistry.GetAvailableTools(agentName),
-            SystemPrompt: systemPrompt);
+            SystemContext: systemContext);
         
         // 2. Call LLM provider
         var llmResponse = await provider.ChatAsync(chatRequest);
@@ -1423,7 +1423,7 @@ The context builder assembles the full system prompt from workspace files at ses
 Each section is separated by `\n\n---\n\n` and truncated to `MaxContextFileChars` (default: 8000) per section.
 
 **Key Methods**:
-- `BuildSystemPromptAsync(agentName)` — Assembles full system prompt
+- `BuildSystemContextAsync(agentName)` — Assembles full system prompt
 - `BuildMessagesAsync(agentName, history, currentMessage, channel, chatId)` — Builds system prompt + trimmed history + runtime context
 
 ### Memory Store
@@ -1470,7 +1470,7 @@ This balances recent context with system prompt size.
 
 First-run behavior (when workspace doesn't exist):
 
-1. `AgentContextBuilder.BuildSystemPromptAsync()` calls `IAgentWorkspace.InitializeAsync()`
+1. `AgentContextBuilder.BuildSystemContextAsync()` calls `IAgentWorkspace.InitializeAsync()`
 2. Creates directories: `~/.botnexus/agents/{agentName}/`, `memory/`, `memory/daily/`
 3. Creates bootstrap files (if missing):
    - SOUL.md (with placeholder comment)

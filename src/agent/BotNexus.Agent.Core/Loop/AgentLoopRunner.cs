@@ -71,7 +71,7 @@ public static class AgentLoopRunner
         }
 
         await RunLoopAsync(
-                new AgentContext(context.SystemPrompt, timeline, context.Tools),
+                new AgentContext(context.SystemContext, timeline, context.Tools),
                 newMessages,
                 config,
                 emit,
@@ -129,7 +129,7 @@ public static class AgentLoopRunner
             ? messages
             : (await config.AgentContextTransformer(messages, cancellationToken).ConfigureAwait(false)).ToList();
         var providerContext = await ContextConverter.ToProviderContext(
-                new AgentContext(context.SystemPrompt, transformed, []),
+                new AgentContext(context.SystemContext, transformed, []),
                 config.ProviderMessageTransformer,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -344,7 +344,7 @@ public static class AgentLoopRunner
                         ? ContextRefreshBoundary.Interaction
                         : ContextRefreshBoundary.ToolBatch;
                     var promptContext = await refreshPrompt(boundary, cancellationToken).ConfigureAwait(false);
-                    currentContext = new AgentContext(promptContext.SystemPrompt, currentContext.Messages, promptContext.Tools);
+                    currentContext = new AgentContext(promptContext.SystemContext, currentContext.Messages, promptContext.Tools);
                 }
 
                 // Release deferred (defer-while-busy) messages only once the original run is idle:
@@ -379,7 +379,7 @@ public static class AgentLoopRunner
                 var messageCountBeforeAssistant = messages.Count;
                 var assistantMessage = await ExecuteWithRetryAsync(
                         messages,
-                        currentContext.SystemPrompt,
+                        currentContext.SystemContext,
                         currentContext.Tools,
                         config,
                         generationOptions,
@@ -472,7 +472,7 @@ public static class AgentLoopRunner
                 hasMoreToolCalls = assistantMessage.FinishReason == StopReason.ToolUse
                     && assistantMessage.ToolCalls is { Count: > 0 };
                 var executionContext = new AgentContext(
-                    currentContext.SystemPrompt,
+                    currentContext.SystemContext,
                     messages,
                     currentContext.Tools);
 
@@ -750,7 +750,7 @@ public static class AgentLoopRunner
             var transformed = config.AgentContextTransformer is null ? isolatedContext
                 : (await config.AgentContextTransformer(isolatedContext, summaryToken).WaitAsync(summaryToken).ConfigureAwait(false)).ToList();
             var providerContext = await ContextConverter.ToProviderContext(
-                new AgentContext(context.SystemPrompt, transformed, []), config.ProviderMessageTransformer, summaryToken)
+                new AgentContext(context.SystemContext, transformed, []), config.ProviderMessageTransformer, summaryToken)
                 .WaitAsync(summaryToken).ConfigureAwait(false);
             providerContext = await ProjectRequestContextAsync(providerContext, capacity, config, summaryToken)
                 .WaitAsync(summaryToken).ConfigureAwait(false);
@@ -1074,7 +1074,7 @@ public static class AgentLoopRunner
 
     private static async Task<AssistantAgentMessage> ExecuteWithRetryAsync(
         List<AgentMessage> messages,
-        string? systemPrompt,
+        string? systemContext,
         IReadOnlyList<IAgentTool> tools,
         AgentLoopConfig config,
         GenerationOptions generationOptions,
@@ -1138,7 +1138,7 @@ public static class AgentLoopRunner
             var transformedMessages = config.AgentContextTransformer is null
                 ? toolResultProjection.Messages
                 : await config.AgentContextTransformer(toolResultProjection.Messages, cancellationToken).ConfigureAwait(false);
-            var transformedContext = new AgentContext(systemPrompt, transformedMessages, tools);
+            var transformedContext = new AgentContext(systemContext, transformedMessages, tools);
             var providerContext = await ContextConverter.ToProviderContext(
                     transformedContext,
                     config.ProviderMessageTransformer,

@@ -5,7 +5,7 @@ namespace BotNexus.Extensions.Skills;
 /// <summary>
 /// Builds the system prompt section for loaded and available skills.
 /// </summary>
-public static class SkillPromptBuilder
+public static class SkillContextBuilder
 {
     public static string Build(
         IReadOnlyList<SkillDefinition> loaded,

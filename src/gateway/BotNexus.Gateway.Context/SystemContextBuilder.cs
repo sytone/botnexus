@@ -5,7 +5,7 @@ namespace BotNexus.Gateway.Context;
 /// <summary>Assembles discovered context producers from resolved interaction inputs.</summary>
 public static class SystemContextBuilder
 {
-    private const string GatewayPromptDataKey = "gateway";
+    private const string SystemContextDataKey = "gateway";
 
     /// <summary>Serializes the versioned manifest; provider history, schemas and permissions stay separate.</summary>
     public static string Build(SystemContextParams @params) => Compose(@params).Text;
@@ -47,7 +47,7 @@ public static class SystemContextBuilder
             Channel = runtimeChannel,
             Extensions = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                [GatewayPromptDataKey] = new SystemContextData(
+                [SystemContextDataKey] = new SystemContextData(
                     @params,
                     rawToolNames,
                     normalizedTools,

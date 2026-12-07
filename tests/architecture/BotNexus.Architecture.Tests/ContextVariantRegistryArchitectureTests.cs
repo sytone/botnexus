@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace BotNexus.Architecture.Tests;
 
 /// <summary>
-/// Fitness fence for the startup-frozen prompt-variant registry (#2433).
+/// Fitness fence for the startup-frozen context-variant registry (#2433).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,15 +21,18 @@ namespace BotNexus.Architecture.Tests;
 /// prompt section would restore that fail-open one family at a time, so it fails here instead.
 /// </para>
 /// </remarks>
-public class PromptVariantRegistryArchitectureTests : ArchitectureTest
+public class ContextVariantRegistryArchitectureTests : ArchitectureTest
 {
     /// <summary>The one file permitted to reflect over prompt-variant declarations.</summary>
     private const string SanctionedRegistry =
         "src/gateway/BotNexus.Gateway.Context/Variants/ContextVariantRegistry.cs";
 
-    /// <summary>Reflection APIs that must not appear anywhere else in the prompts assembly.</summary>
+    private const string SanctionedSectionRegistry =
+        "src/gateway/BotNexus.Gateway.Context/ContextSectionRegistry.cs";
+
+    /// <summary>Discovery APIs that must not appear outside the startup-frozen registries.</summary>
     private static readonly Regex ReflectionUse = new(
-        @"\b(GetCustomAttributes?|GetTypes|GetMethods|GetProperties|Assembly\s*\.\s*Load)\b",
+        @"\b(GetCustomAttributes?|GetTypes|GetMethods|GetProperties|GetConstructors?|Activator\s*\.\s*CreateInstance|Assembly\s*\.\s*Load)\b",
         RegexOptions.Compiled);
 
     /// <summary>
@@ -42,18 +45,19 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
 
 
     /// <summary>
-    /// AC3: no reflection on the prompt-build path. Only the registry reflects, and it does so from
-    /// <c>Freeze</c>.
+    /// AC3: no reflection on the context-build path. Only the two startup-frozen registries discover
+    /// compiled sections and instruction variants.
     /// </summary>
     [Fact]
-    public void OnlyTheVariantRegistry_ReflectsInsideThePromptsAssembly()
+    public void OnlyFrozenRegistries_ReflectInsideTheContextAssembly()
     {
         var offenders = new List<string>();
 
         foreach (var file in EnumeratePromptSources())
         {
             var relative = ToRepoRelative(file);
-            if (string.Equals(relative, SanctionedRegistry, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(relative, SanctionedRegistry, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(relative, SanctionedSectionRegistry, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             if (ReflectionUse.IsMatch(StripComments(File.ReadAllText(file))))
@@ -61,11 +65,22 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
         }
 
         offenders.ShouldBeEmpty(
-            "#2433 requires prompt-variant discovery to happen ONCE at startup, inside " +
-            $"{SanctionedRegistry}, and never on the prompt-build path -- prompt assembly runs on " +
+            "#2433 requires discovery to happen ONCE at startup, inside " +
+            $"{SanctionedRegistry} or {SanctionedSectionRegistry}, and never on the context-build path -- context assembly runs on " +
             "every turn of every agent, so a type scan there is a per-turn cost paid forever. " +
             "Declare the variant with [ContextVariant] and let the frozen registry resolve it. " +
             "Offenders: " + string.Join("; ", offenders));
+    }
+
+    [Fact]
+    public void FrozenRegistries_DoNotLoadExternalAssemblies()
+    {
+        foreach (var registry in new[] { SanctionedRegistry, SanctionedSectionRegistry })
+        {
+            Regex.IsMatch(StripComments(File.ReadAllText(ResolvePath(registry))),
+                @"\bAssembly\s*\.\s*Load\w*\b").ShouldBeFalse(
+                $"{registry} must inspect supplied compiled types, not load arbitrary external assemblies.");
+        }
     }
 
     /// <summary>
@@ -113,9 +128,13 @@ public class PromptVariantRegistryArchitectureTests : ArchitectureTest
 
         File.Exists(ResolvePath(SanctionedRegistry)).ShouldBeTrue(
             $"{SanctionedRegistry} must exist; if the registry moved, update this fence deliberately.");
+        File.Exists(ResolvePath(SanctionedSectionRegistry)).ShouldBeTrue(
+            $"{SanctionedSectionRegistry} must exist; built-in discovery must remain behind its frozen registry.");
 
         // The detectors must fire on the shapes they claim to detect.
         ReflectionUse.IsMatch("member.GetCustomAttributes<ContextVariantAttribute>()").ShouldBeTrue();
+        ReflectionUse.IsMatch("type.GetConstructor(Type.EmptyTypes)").ShouldBeTrue();
+        ReflectionUse.IsMatch("Activator.CreateInstance(type)").ShouldBeTrue();
         FamilySwitch.IsMatch("ModelFamilyDetector.Claude => ClaudeGuidance,").ShouldBeTrue();
         FamilySwitch.IsMatch("var family = ModelFamilyDetector.Claude;").ShouldBeFalse();
     }

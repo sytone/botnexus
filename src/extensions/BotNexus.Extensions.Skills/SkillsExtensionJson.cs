@@ -10,7 +10,7 @@ namespace BotNexus.Extensions.Skills;
 /// <remarks>
 /// <para>
 /// #3495: three separate call sites - <see cref="SkillsToolContributor"/>,
-/// <see cref="SkillManagerToolContributor"/> and <see cref="SkillPromptHookHandler"/> - each
+/// <see cref="SkillManagerToolContributor"/> and <see cref="SkillContextHookHandler"/> - each
 /// hand-rolled <c>JsonSerializer.Deserialize&lt;T&gt;(element.GetRawText())</c> with no options.
 /// <c>System.Text.Json</c> is case-sensitive by default, so the documented camelCase key
 /// <c>allowSharedSkillManagement</c> never bound to <see cref="SkillsConfig.AllowSharedSkillManagement"/>

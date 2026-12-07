@@ -3,7 +3,7 @@ using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Context.Tests;
 
-public sealed class FilePromptOverrideResolverTests
+public sealed class FileContextOverrideResolverTests
 {
     private const string PromptsDir = "/home/user/.botnexus/prompts";
 

@@ -62,7 +62,7 @@ public class AnthropicDirectRequestSnapshotTests
             """).RootElement.Clone();
 
         var context = new Context(
-            SystemPrompt: "You are a helpful assistant operating inside BotNexus tests. Reply concisely and use tools when asked.",
+            SystemContext: "You are a helpful assistant operating inside BotNexus tests. Reply concisely and use tools when asked.",
             Messages: [new UserMessage(new UserMessageContent("List the first three prime numbers."), FixedTimestamp)],
             Tools: [new Tool("list_primes", "Returns the first N prime numbers.", toolParams)]);
 

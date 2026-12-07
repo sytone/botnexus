@@ -59,7 +59,7 @@ public class ModelProfileToolTests
     {
         var declared = new ProviderCapabilities(
             RecoversLeakedToolCallMarkup: true,
-            SystemPromptPlacement: SystemPromptPlacement.DedicatedField);
+            SystemContextPlacement: SystemContextPlacement.DedicatedField);
 
         var report = Create(capabilities: declared).BuildReport(null);
 

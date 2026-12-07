@@ -13,6 +13,32 @@ BotNexus uses `SystemContextBuilder` and `ContextPipeline` to assemble system co
 - Extension-based context contributions
 - Caching-aware boundaries
 
+## Naming and compatibility boundaries
+
+Owned assembly types and members use `SystemContext`, including agent descriptors,
+customizations, live diagnostics, memory context requests and skill context builders.
+User-entered prompts and third-party protocol names retain their established meaning.
+
+API and extension-manifest readers accept the former `systemPrompt` and
+`systemPromptOverride` fields. Canonical `systemContext` and `systemContextOverride`
+values win regardless of field order, including an explicitly supplied `null`.
+`ContextFieldAliases` supplies this behavior through serialization metadata; domain
+records do not carry duplicate alias members or mutable parsing state.
+
+APIs emit canonical fields and transitional legacy aliases. The
+`/context/system-context` route is canonical; `/context/system-prompt` remains an alias.
+Diagnostic aliases represent the same bytes and tokens, not additional context, and
+must not be added together. Agent tools accept canonical context fields and legacy
+aliases with the same precedence. Plugin manifests emit canonical names.
+
+Configuration consumers remain behind `IAgentConfigurationSource` and
+`IAgentConfigurationWriter`; this migration does not select a backend, read a generated
+JSON projection, or finish the SQLite-default cutover. JSON remains a transport for
+API payloads and extension manifests, and a serialization format for existing SQLite
+proposal rows. The proposal reader accepts legacy context fields in those rows.
+Existing inline-context persistence restrictions are unchanged. CLI template exports
+retain their legacy field spelling so existing template readers remain compatible.
+
 ## Architecture
 
 ```text
@@ -63,7 +89,7 @@ public interface IContextSection
 - Declare placement, then relative ordering within that placement
 - Provide a stable `SectionId` for override resolution (optional, default interface member)
 - Conditional inclusion based on context
-- Generate prompt lines
+- Generate context lines
 - Include every rendering dependency in the source revision. Returning `null` requests fresh
   resolution on every composition; it must not be replaced with a guessed constant.
 
@@ -668,7 +694,7 @@ in force. A real blocker must still be reported.
 
 Parsed GPT major version 6 receives this overlay, including Astra and minor/suffix variants. Other
 major versions, unknown models, and other families retain their existing guidance. The effective
-runtime model selects the overlay through normal system-prompt construction; prompt mode `None`
+runtime model selects the overlay through normal system-context construction; context mode `None`
 retains its existing minimal behavior. Selecting a model does not create tools or provider capabilities.
 
 Regression tests establish selection, precedence, inherited-rule preservation, and prompt inclusion.

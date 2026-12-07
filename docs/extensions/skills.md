@@ -139,7 +139,7 @@ to agent and workspace skills.
 
 ## Prompt Integration
 
-Skills integrate with the prompt pipeline through the `SkillPromptHookHandler`:
+Skills integrate with the prompt pipeline through the `SkillContextHookHandler`:
 
 1. **Auto-loaded skills** — Skills marked in agent config are injected into every prompt
 2. **On-demand skills** — Skills loaded via the `skills` tool are added to the current session context

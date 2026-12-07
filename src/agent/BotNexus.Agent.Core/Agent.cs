@@ -109,7 +109,7 @@ public sealed class Agent
         _state = new AgentState
         {
 
-            SystemPrompt = initial?.SystemPrompt,
+            SystemContext = initial?.SystemContext,
             Model = initial?.Model ?? options.Model,
             ThinkingLevel = initial?.ThinkingLevel,
             Tools = initial?.Tools ?? [],
@@ -816,7 +816,7 @@ public sealed class Agent
         lock (_stateLock)
         {
             return new AgentContext(
-                _state.SystemPrompt,
+                _state.SystemContext,
                 _state.Messages.ToList(),
                 _state.Tools.ToList());
         }
@@ -890,7 +890,7 @@ public sealed class Agent
             var refreshed = await provider(boundary, cancellationToken).ConfigureAwait(false);
             lock (_stateLock)
             {
-                _state.SystemPrompt = refreshed.SystemPrompt;
+                _state.SystemContext = refreshed.SystemContext;
                 _state.Tools = refreshed.Tools;
             }
             return refreshed;
@@ -914,7 +914,7 @@ public sealed class Agent
 
             lock (_stateLock)
             {
-                _state.SystemPrompt = refreshed.SystemPrompt;
+                _state.SystemContext = refreshed.SystemContext;
                 _state.Messages = refreshed.Messages;
                 _state.Tools = refreshed.Tools;
             }

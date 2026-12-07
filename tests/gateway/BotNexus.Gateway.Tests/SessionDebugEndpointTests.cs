@@ -79,7 +79,7 @@ public sealed class SessionDebugEndpointTests
     }
 
     [Fact]
-    public async Task GetDebug_SystemPromptNull_WhenNotCaptured()
+    public async Task GetDebug_SystemContextNull_WhenNotCaptured()
     {
         var store = new InMemorySessionStore();
         await store.GetOrCreateAsync(SessionId.From("s-noprompt"), AgentId.From("agent-c"));
@@ -92,23 +92,23 @@ public sealed class SessionDebugEndpointTests
         var json = System.Text.Json.JsonSerializer.Serialize(ok!.Value);
         var doc = System.Text.Json.JsonDocument.Parse(json);
 
-        // systemPrompt should be present as null (or absent) -- not an error
+        // systemContext should be present as null (or absent) -- not an error
         doc.RootElement.TryGetProperty("systemPrompt", out var sp);
         sp.ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
     }
 
     [Fact]
-    public async Task GetDebug_SystemPrompt_FromLiveHandle_WhenActive()
+    public async Task GetDebug_SystemContext_FromLiveHandle_WhenActive()
     {
         var store = new InMemorySessionStore();
         var session = await store.GetOrCreateAsync(SessionId.From("s-live"), AgentId.From("agent-live"));
         // Stamped field is deliberately different so we can prove the live handle wins.
-        session.LastRenderedSystemPrompt = "STALE stamped prompt";
-        session.LastRenderedSystemPromptAt = DateTimeOffset.UtcNow.AddMinutes(-30);
+        session.LastRenderedSystemContext = "STALE stamped prompt";
+        session.LastRenderedSystemContextAt = DateTimeOffset.UtcNow.AddMinutes(-30);
         await store.SaveAsync(session);
 
         var supervisor = BuildSupervisorWithHandle(
-            "agent-live", "s-live", new ContextDiagnostics { SystemPrompt = "LIVE rendered prompt" });
+            "agent-live", "s-live", new ContextDiagnostics { SystemContext = "LIVE rendered prompt" });
 
         var controller = new SessionsController(store, supervisor: supervisor);
 
@@ -118,16 +118,19 @@ public sealed class SessionDebugEndpointTests
         var root = SerializeRoot(ok!.Value);
         root.GetProperty("systemPrompt").GetString().ShouldBe("LIVE rendered prompt");
         root.GetProperty("systemPromptCapturedAt").ValueKind.ShouldNotBe(System.Text.Json.JsonValueKind.Null);
+        root.GetProperty("systemContext").GetString().ShouldBe("LIVE rendered prompt");
+        root.GetProperty("systemContextCapturedAt").GetString().ShouldBe(
+            root.GetProperty("systemPromptCapturedAt").GetString());
     }
 
     [Fact]
-    public async Task GetDebug_SystemPrompt_FallsBackToStamped_WhenNoLiveHandle()
+    public async Task GetDebug_SystemContext_FallsBackToStamped_WhenNoLiveHandle()
     {
         var store = new InMemorySessionStore();
         var session = await store.GetOrCreateAsync(SessionId.From("s-cold"), AgentId.From("agent-cold"));
         var stampedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
-        session.LastRenderedSystemPrompt = "stamped cold prompt";
-        session.LastRenderedSystemPromptAt = stampedAt;
+        session.LastRenderedSystemContext = "stamped cold prompt";
+        session.LastRenderedSystemContextAt = stampedAt;
         await store.SaveAsync(session);
 
         // Supervisor present but has no live handle for this session (idle-evicted).
@@ -143,20 +146,21 @@ public sealed class SessionDebugEndpointTests
         var ok = result.Result.ShouldBeOfType<OkObjectResult>();
         var root = SerializeRoot(ok!.Value);
         root.GetProperty("systemPrompt").GetString().ShouldBe("stamped cold prompt");
+        root.GetProperty("systemContext").GetString().ShouldBe("stamped cold prompt");
     }
 
     [Fact]
-    public async Task GetDebug_SystemPrompt_FallsBackToStamped_WhenLivePromptEmpty()
+    public async Task GetDebug_SystemContext_FallsBackToStamped_WhenLivePromptEmpty()
     {
         var store = new InMemorySessionStore();
         var session = await store.GetOrCreateAsync(SessionId.From("s-empty"), AgentId.From("agent-empty"));
-        session.LastRenderedSystemPrompt = "stamped fallback prompt";
-        session.LastRenderedSystemPromptAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        session.LastRenderedSystemContext = "stamped fallback prompt";
+        session.LastRenderedSystemContextAt = DateTimeOffset.UtcNow.AddMinutes(-1);
         await store.SaveAsync(session);
 
         // Live handle exists but reports an empty prompt — must not clobber the stamped value.
         var supervisor = BuildSupervisorWithHandle(
-            "agent-empty", "s-empty", new ContextDiagnostics { SystemPrompt = "" });
+            "agent-empty", "s-empty", new ContextDiagnostics { SystemContext = "" });
 
         var controller = new SessionsController(store, supervisor: supervisor);
 

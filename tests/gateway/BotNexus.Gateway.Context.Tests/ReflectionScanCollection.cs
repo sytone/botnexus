@@ -9,7 +9,7 @@ namespace BotNexus.Gateway.Context.Tests;
 /// asserted as a DELTA across a measured window: read the counter, build prompts, assert the delta
 /// is zero. That shape is only sound while nothing else in the process calls
 /// <c>FreezeTypes</c> concurrently -- and roughly two dozen call sites do, spread across this class
-/// and <see cref="PromptVariantConformanceTests"/>.
+/// and <see cref="ContextVariantConformanceTests"/>.
 /// </para>
 /// <para>
 /// xUnit runs distinct test CLASSES in parallel by default, so a conformance probe freezing a

@@ -391,7 +391,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
             services.AddSingleton<IOptionsMonitor<CompactionOptions>>(options);
             var serviceProvider = services.BuildServiceProvider();
             var contextBuilder = new Mock<IContextBuilder>();
-            contextBuilder.Setup(value => value.BuildSystemPromptAsync(
+            contextBuilder.Setup(value => value.BuildSystemContextAsync(
                     It.IsAny<AgentDescriptor>(),
                     It.IsAny<AgentExecutionContext?>(),
                     It.IsAny<EffectiveExecutionSettings?>(),
@@ -427,7 +427,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
                 DisplayName = "Durable turn agent",
                 ModelId = CapturingProvider.Model.Id,
                 ApiProvider = CapturingProvider.Model.Provider,
-                SystemPrompt = "base prompt"
+                SystemContext = "base prompt"
             };
             var handle = await strategy.CreateAsync(descriptor, new AgentExecutionContext
             {

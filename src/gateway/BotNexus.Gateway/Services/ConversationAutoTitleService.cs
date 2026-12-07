@@ -338,7 +338,7 @@ public sealed class ConversationAutoTitleService
         CancellationToken ct)
     {
         var context = new ProviderContext(
-            SystemPrompt: null,
+            SystemContext: null,
             Messages: [new UserMessage(new UserMessageContent(prompt), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         AssistantMessage completion;

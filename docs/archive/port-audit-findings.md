@@ -684,7 +684,7 @@ The following 16 findings have been **FIXED** in commits 92f655c through 405d7d8
 | **Status** | **✅ FIXED in b8b9abc** — `SystemContextBuilder` now includes: tool-aware guidelines that adapt based on enabled tools, current date/time (ISO 8601), `customPrompt` support that replaces the entire base prompt, and `CustomInstructions` appended as final section. |
 | **pi-mono Ref** | `packages/coding-agent/src/core/system-prompt.ts:28-168` |
 | **BotNexus Ref** | `SystemContextBuilder.cs:28-190` |
-| **Details** | pi-mono's system prompt includes: tool-aware guidelines that adapt based on which tools are enabled, current date, cwd with forward-slash normalization, `customPrompt` support that replaces the entire base prompt, `appendSystemPrompt` support. BotNexus has: static guidelines, no date, no documentation references, no tool-conditional guidelines, no custom/append prompt support. |
+| **Details** | pi-mono's system prompt includes: tool-aware guidelines that adapt based on which tools are enabled, current date, cwd with forward-slash normalization, `customPrompt` support that replaces the entire base prompt, `appendSystemContext` support. BotNexus has: static guidelines, no date, no documentation references, no tool-conditional guidelines, no custom/append prompt support. |
 | **Effort** | Medium |
 
 ### CODING-004 — Session fork, continue-recent, in-memory, cross-project search missing

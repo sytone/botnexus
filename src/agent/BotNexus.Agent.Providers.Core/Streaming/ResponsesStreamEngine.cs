@@ -120,7 +120,7 @@ public static class ResponsesStreamEngine
         }
 
         var messages = MessageTransformer.TransformMessages(context.Messages, model);
-        var payload = profile.BuildPayload(model, context.SystemPrompt, messages, context.Tools, options);
+        var payload = profile.BuildPayload(model, context.SystemContext, messages, context.Tools, options);
 
         if (options?.OnPayload is not null)
         {

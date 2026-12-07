@@ -13,23 +13,23 @@ namespace BotNexus.Extensions.Skills;
 /// the formatted skills prompt into the system context via the
 /// <see cref="BeforePromptBuildEvent"/> pipeline.
 /// </summary>
-public sealed class SkillPromptHookHandler
+public sealed class SkillContextHookHandler
     : IHookHandler<BeforePromptBuildEvent, BeforePromptBuildResult>
 {
     private readonly IAgentWorkspaceManager _workspaceManager;
     private readonly IFileSystem _fileSystem;
-    private readonly ILogger<SkillPromptHookHandler> _logger;
+    private readonly ILogger<SkillContextHookHandler> _logger;
 
     /// <summary>Skills load after other hooks.</summary>
     public int Priority => 100;
 
-    public SkillPromptHookHandler(
+    public SkillContextHookHandler(
         IAgentWorkspaceManager workspaceManager,
-        ILogger<SkillPromptHookHandler>? logger = null)
+        ILogger<SkillContextHookHandler>? logger = null)
     {
         _workspaceManager = workspaceManager;
         _fileSystem = new FileSystem();
-        _logger = logger ?? NullLogger<SkillPromptHookHandler>.Instance;
+        _logger = logger ?? NullLogger<SkillContextHookHandler>.Instance;
     }
 
     /// <summary>
@@ -38,10 +38,10 @@ public sealed class SkillPromptHookHandler
     /// obtained directly from <see cref="BeforePromptBuildEvent.Descriptor"/>.
     /// </summary>
     [System.Obsolete("Use the constructor without IAgentRegistry. The descriptor is now provided via BeforePromptBuildEvent.Descriptor.")]
-    public SkillPromptHookHandler(
+    public SkillContextHookHandler(
         IAgentWorkspaceManager workspaceManager,
         IAgentRegistry agentRegistry,
-        ILogger<SkillPromptHookHandler>? logger = null)
+        ILogger<SkillContextHookHandler>? logger = null)
         : this(workspaceManager, logger)
     {
     }
@@ -112,7 +112,7 @@ public sealed class SkillPromptHookHandler
         if (resolution.Loaded.Count == 0 && resolution.Available.Count == 0)
             return Task.FromResult<BeforePromptBuildResult?>(null);
 
-        var prompt = SkillPromptBuilder.Build(resolution.Loaded, resolution.Available);
+        var prompt = SkillContextBuilder.Build(resolution.Loaded, resolution.Available);
         if (string.IsNullOrWhiteSpace(prompt))
             return Task.FromResult<BeforePromptBuildResult?>(null);
 

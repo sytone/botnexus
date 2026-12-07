@@ -198,8 +198,8 @@ public sealed class PlatformConfigValidatorTests
             """
             {
               "agents": {
-                "assistant": { "systemPromptFiles": ["AGENTS.md"] },
-                "reviewer": { "systemPromptFile": "reviewer.md" }
+                "assistant": { "systemContextFiles": ["AGENTS.md"] },
+                "reviewer": { "systemContextFile": "reviewer.md" }
               }
             }
             """);

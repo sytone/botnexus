@@ -10,7 +10,7 @@ public sealed class WorkspaceContextBuilderPathCaseContainmentTests : IDisposabl
     private readonly string _root = Path.Combine(Path.GetTempPath(), "botnexus-path-case-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public async Task BuildSystemPromptAsync_CaseDistinctMemorySibling_FallsBackInsideWorkspace()
+    public async Task BuildSystemContextAsync_CaseDistinctMemorySibling_FallsBackInsideWorkspace()
     {
         if (OperatingSystem.IsWindows())
             return;
@@ -43,7 +43,7 @@ public sealed class WorkspaceContextBuilderPathCaseContainmentTests : IDisposabl
     private static async Task<string> BuildAsync(string workspace, MemoryAgentConfig? memory = null)
     {
         var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspace), new FileSystem());
-        return await builder.BuildSystemPromptAsync(
+        return await builder.BuildSystemContextAsync(
             new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("case-containment"),

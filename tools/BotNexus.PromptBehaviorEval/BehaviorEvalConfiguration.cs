@@ -49,4 +49,4 @@ public sealed record BehaviorEvalResult(
     int InputTokens,
     int OutputTokens,
     string FinalAssistantMessage,
-    string SystemPrompt);
+    string SystemContext);

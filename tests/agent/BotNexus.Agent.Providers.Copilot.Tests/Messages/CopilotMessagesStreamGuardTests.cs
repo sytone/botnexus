@@ -197,7 +197,7 @@ public class CopilotMessagesStreamGuardTests
             MaxTokens: 16384);
 
         var context = new Context(
-            SystemPrompt: "guard",
+            SystemContext: "guard",
             Messages: [new UserMessage(new UserMessageContent("guard"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });

@@ -281,7 +281,7 @@ var tools = new List<IAgentTool>
 };
 
 // ── System prompt ────────────────────────────────────────
-var systemPrompt = """
+var systemContext = """
     You are a helpful weather assistant.
     Use the get_weather tool to answer weather questions.
     Always provide temperature and conditions.
@@ -340,7 +340,7 @@ ToolResultTransformer? afterHook = null;   // See Step 5
 // ── Assemble AgentOptions ───────────────────────────────
 var options = new AgentOptions(
     InitialState: new AgentInitialState(
-        SystemPrompt: systemPrompt,
+        SystemContext: systemContext,
         Model: model,
         Tools: tools
     ),
@@ -546,7 +546,7 @@ var (resumedSession, history) = await sessionManager.ResumeSessionAsync(
 // Restore the agent with prior context
 var agent = new Agent(new AgentOptions(
     InitialState: new AgentInitialState(
-        SystemPrompt: systemPrompt,
+        SystemContext: systemContext,
         Model: model,
         Tools: tools,
         Messages: history   // Inject prior conversation
@@ -590,7 +590,7 @@ The system prompt is the single most important configuration for agent behavior.
 Set the system prompt in `AgentInitialState`:
 
 ```csharp
-var systemPrompt = """
+var systemContext = """
     You are a documentation assistant.
     You help users understand and navigate codebases.
 
@@ -996,12 +996,12 @@ private static Dictionary<string, object?> BuildRequestBody(
     var messages = new List<Dictionary<string, object?>>();
 
     // System prompt
-    if (context.SystemPrompt is not null)
+    if (context.SystemContext is not null)
     {
         messages.Add(new Dictionary<string, object?>
         {
             ["role"] = "system",
-            ["content"] = context.SystemPrompt
+            ["content"] = context.SystemContext
         });
     }
 
@@ -1453,7 +1453,7 @@ apiProviderRegistry.Register(new AnthropicProvider(httpClient));
 var llmClient = new LlmClient(apiProviderRegistry, modelRegistry);
 
 // ── System prompt ────────────────────────────────────────
-var systemPrompt = """
+var systemContext = """
     You are a documentation engineer. Your job is to read C# source files
     and produce clear, accurate markdown documentation.
 
@@ -1472,7 +1472,7 @@ var systemPrompt = """
 // ── Agent options ────────────────────────────────────────
 var options = new AgentOptions(
     InitialState: new AgentInitialState(
-        SystemPrompt: systemPrompt,
+        SystemContext: systemContext,
         Model: model,
         Tools: tools
     ),

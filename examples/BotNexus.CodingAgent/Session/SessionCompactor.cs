@@ -14,7 +14,7 @@ namespace BotNexus.CodingAgent.Session;
 /// </summary>
 public sealed class SessionCompactor
 {
-    private const string SummarizationSystemPrompt =
+    private const string SummarizationSystemContext =
         "You are a context summarization assistant. Read the conversation and output only a structured summary.";
 
     private const string SummarizationPrompt = """
@@ -355,7 +355,7 @@ public sealed class SessionCompactor
         {
             var prompt = BuildSummarizationPrompt(messages, options.CustomInstructions);
             var context = new Context(
-                SystemPrompt: SummarizationSystemPrompt,
+                SystemContext: SummarizationSystemContext,
                 Messages:
                 [
                     new ProviderUserMessage(

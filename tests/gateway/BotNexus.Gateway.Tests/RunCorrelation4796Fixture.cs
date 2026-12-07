@@ -84,7 +84,7 @@ internal static class RunCorrelation4796Fixture
         var providers = new ApiProviderRegistry();
         providers.Register(provider);
         var options = new AgentOptions(
-            InitialState: new AgentInitialState(SystemPrompt: "test", Model: model, Tools: tools ?? []),
+            InitialState: new AgentInitialState(SystemContext: "test", Model: model, Tools: tools ?? []),
             Model: model, LlmClient: new LlmClient(providers, models),
             ProviderMessageTransformer: null, AgentContextTransformer: null,
             ProviderExecutionOptionsProvider: (_, _) => Task.FromResult<ProviderExecutionOptions?>(null),

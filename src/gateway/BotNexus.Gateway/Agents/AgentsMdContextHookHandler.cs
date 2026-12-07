@@ -31,7 +31,7 @@ namespace BotNexus.Gateway.Agents;
 /// covers the broader, potentially large set of project directories the agent is granted access to.
 /// </para>
 /// </remarks>
-public sealed class AgentsMdPromptHookHandler
+public sealed class AgentsMdContextHookHandler
     : IHookHandler<BeforePromptBuildEvent, BeforePromptBuildResult>
 {
     private const string AgentsMdFileName = "AGENTS.md";
@@ -59,9 +59,9 @@ public sealed class AgentsMdPromptHookHandler
     public int Priority => 200;
 
     /// <summary>
-    /// Initializes a new instance of <see cref="AgentsMdPromptHookHandler"/>.
+    /// Initializes a new instance of <see cref="AgentsMdContextHookHandler"/>.
     /// </summary>
-    public AgentsMdPromptHookHandler(
+    public AgentsMdContextHookHandler(
         IAgentWorkspaceManager workspaceManager,
         IFileSystem fileSystem)
     {

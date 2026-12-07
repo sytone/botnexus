@@ -4,7 +4,7 @@ using BotNexus.Gateway.Agents;
 
 namespace BotNexus.Gateway.Tests.Agents;
 
-public sealed class SystemPromptBuilderSnapshotTests
+public sealed class SystemContextBuilderSnapshotTests
 {
     [Fact]
     public void BuildMemorySection_FullPromptInjection_EmitsBehavioralGuidance()

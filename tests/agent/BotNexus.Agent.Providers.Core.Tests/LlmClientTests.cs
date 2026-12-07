@@ -37,7 +37,7 @@ public class LlmClientTests : IDisposable
         MaxTokens: 1024);
 
     private static Context MakeContext() => new(
-        SystemPrompt: "You are helpful",
+        SystemContext: "You are helpful",
         Messages: [new UserMessage(new UserMessageContent("hi"), Ts)]);
 
     [Fact]

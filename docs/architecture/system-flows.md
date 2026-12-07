@@ -344,7 +344,7 @@ Agent A (caller)
 
 ## 8. Prompt Pipeline
 
-**Trigger:** `IContextBuilder.BuildSystemPromptAsync(descriptor, ct)`
+**Trigger:** `IContextBuilder.BuildSystemContextAsync(descriptor, ct)`
 
 **Flow:**
 

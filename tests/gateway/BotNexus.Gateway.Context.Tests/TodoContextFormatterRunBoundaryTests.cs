@@ -11,7 +11,7 @@ namespace BotNexus.Gateway.Context.Tests;
 /// done, which produced four consecutive zero-tool-call runs that reported the previous run's outcomes
 /// as their own (2026-08-11). Open items must still carry forward - that is "what is next".
 /// </remarks>
-public sealed class TodoPromptFormatterRunBoundaryTests
+public sealed class TodoContextFormatterRunBoundaryTests
 {
     private static readonly DateTimeOffset PriorRun = new(2026, 8, 11, 17, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset ThisRun = new(2026, 8, 11, 21, 0, 0, TimeSpan.Zero);

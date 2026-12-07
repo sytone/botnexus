@@ -29,7 +29,7 @@ namespace BotNexus.Gateway.Context.Tests;
 /// </para>
 /// </remarks>
 [Collection(ReflectionScanCollection.Name)]
-public sealed class PromptVariantConformanceTests
+public sealed class ContextVariantConformanceTests
 {
     private static ContextVariantRegistry Production => ContextVariantRegistry.Shared;
 
@@ -152,9 +152,9 @@ public sealed class PromptVariantConformanceTests
     public void MajorAndExactZero_AreDistinctConformanceKeys()
     {
         var declarations = ContextVariantRegistry.FreezeTypes([
-            typeof(PromptVariantMajorVersionTests.BaseProbe),
-            typeof(PromptVariantMajorVersionTests.MajorProbe),
-            typeof(PromptVariantMajorVersionTests.ExactProbe)]).Declarations;
+            typeof(ContextVariantMajorVersionTests.BaseProbe),
+            typeof(ContextVariantMajorVersionTests.MajorProbe),
+            typeof(ContextVariantMajorVersionTests.ExactProbe)]).Declarations;
         FindDuplicateTuples(declarations).ShouldBeEmpty();
         FindDanglingOverlayRules(declarations).ShouldBeEmpty();
     }

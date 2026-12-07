@@ -169,16 +169,18 @@ public sealed class GatewaySession
     public int MessageCount => Session.MessageCount;
 
     /// <summary>
-    /// The last system prompt rendered for this session at dispatch time.
+    /// The last system context rendered for this session at dispatch time.
     /// In-memory only — cleared on gateway restart. Set by the isolation
     /// strategy on handle creation so the debug inspector can retrieve it.
     /// </summary>
-    public string? LastRenderedSystemPrompt { get; set; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("lastRenderedSystemPrompt")]
+    public string? LastRenderedSystemContext { get; set; }
 
     /// <summary>
-    /// The timestamp at which <see cref="LastRenderedSystemPrompt"/> was last captured.
+    /// The timestamp at which <see cref="LastRenderedSystemContext"/> was last captured.
     /// </summary>
-    public DateTimeOffset? LastRenderedSystemPromptAt { get; set; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("lastRenderedSystemPromptAt")]
+    public DateTimeOffset? LastRenderedSystemContextAt { get; set; }
 
     /// <summary>Session-level metadata for extensibility.</summary>
     public Dictionary<string, object?> Metadata
@@ -234,8 +236,8 @@ public sealed class GatewaySession
         {
             AgentId = AgentId,
             CallerId = CallerId,
-            LastRenderedSystemPrompt = LastRenderedSystemPrompt,
-            LastRenderedSystemPromptAt = LastRenderedSystemPromptAt,
+            LastRenderedSystemContext = LastRenderedSystemContext,
+            LastRenderedSystemContextAt = LastRenderedSystemContextAt,
             _runtime = runtime
         };
     }
