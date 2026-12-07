@@ -142,8 +142,13 @@ public sealed class AbandonedTurnDetectionTests
             User("request"), ToolStart(), ToolStart(), ToolEnd(), User("continue")
         };
 
-        Should.Throw<InvalidOperationException>(() => SessionContextProjector.DetectAbandonedTurn(history))
-            .Message.ShouldContain("ambiguous");
+        var detection = SessionContextProjector.DetectAbandonedTurn(history);
+        detection.HasAbandonedTurn.ShouldBeTrue();
+        detection.AbandonedEntryCount.ShouldBe(3);
+        var (recovered, count) = SessionContextProjector.RecoverAbandonedToolCalls(history);
+        count.ShouldBe(3);
+        recovered.Where(entry => entry.Role == MessageRole.Tool).ShouldAllBe(entry => entry.IsHistory);
+        SessionContextProjector.GetToolCallSpans(recovered).ShouldBeEmpty();
         history.Where(entry => entry.IsToolStartRow()).ShouldAllBe(entry => !entry.IsHistory);
     }
 
