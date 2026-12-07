@@ -1262,7 +1262,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         return conversations.FirstOrDefault(conversation => conversation.ActiveSessionId == sessionId)?.ConversationId;
     }
 
-    private static List<AgentMessage> ConvertCompactedHistoryToAgentMessages(
+    private List<AgentMessage> ConvertCompactedHistoryToAgentMessages(
         IReadOnlyList<SessionEntry> history, bool recoverInterruptedTools = false)
     {
         // Legacy rows lack the typed pairing evidence needed for safe provider replay.
@@ -1275,9 +1275,19 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 throw new InvalidOperationException("Retained typed tool evidence is missing its call identity.");
         }
         var spans = SessionContextProjector.GetToolCallSpans(visible);
-        if (spans.Any(span => span.Ambiguous || span.StartIndex is null
-            || (!recoverInterruptedTools && span.ResultIndex is null)))
+        if (spans.Any(span => span.Ambiguous
+            || (!recoverInterruptedTools && (span.StartIndex is null || span.ResultIndex is null))))
             throw new InvalidOperationException("Retained tool evidence contains an unfinished or orphaned call.");
+        var unpairedResults = new HashSet<SessionEntry>(
+            spans.Where(span => span.StartIndex is null && span.ResultIndex is not null)
+                .Select(span => visible[span.ResultIndex.GetValueOrDefault()]),
+            ReferenceEqualityComparer.Instance);
+        if (unpairedResults.Count > 0)
+        {
+            _logger.LogWarning(
+                "Restoring {Count} unpaired retained tool result(s) as host-attributed evidence without fabricating calls or replaying tools.",
+                unpairedResults.Count);
+        }
         var results = new Dictionary<SessionEntry, SessionEntry>(ReferenceEqualityComparer.Instance);
         foreach (var span in spans)
             if (span.StartIndex is { } start && span.ResultIndex is { } end)
@@ -1288,6 +1298,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         {
             if (entry.Role.Equals(MessageRole.Tool))
             {
+                if (unpairedResults.Contains(entry))
+                {
+                    messages.Add(new AssistantAgentMessage(
+                        SessionContextProjector.CreateUnpairedToolResultRecovery(entry).Content));
+                    continue;
+                }
                 if (entry.Kind != MessageKind.ToolStart)
                     continue;
                 if (entry.ToolCallId is not { } id || string.IsNullOrWhiteSpace(entry.ToolName) || entry.ToolArgs is null)
