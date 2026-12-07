@@ -55,6 +55,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args
 });
+builder.Services.AddAuthorization();
 builder.Services.AddSingleton<CopilotHeaderQuotaStore>();
 
 // Enable running as an OS service (no-op when running interactively)
@@ -600,6 +601,7 @@ app.UseCors(GatewayCorsPolicy);
 // double-compressed. Accept-Encoding is honoured and Vary: Accept-Encoding is
 // emitted automatically by the middleware.
 app.UseResponseCompression();
+app.UseAuthorization();
 app.UseSerilogRequestLogging();
 
 // #2387: single central seam for cancellation. Placed inside request logging so a client abort is
