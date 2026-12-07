@@ -291,6 +291,19 @@ public sealed class BlueBubblesChannelAdapterTests
     }
 
     [Fact]
+    public async Task Send_OversizedResponse_IsRejectedWithoutReadingUnboundedContent()
+    {
+        var handler = new RecordingHandler { ResponseBody = new string('x', 65537) };
+        using var adapter = Create(handler: handler);
+        await Should.ThrowAsync<HttpRequestException>(() => adapter.SendAsync(new OutboundMessage
+        {
+            ChannelType = ChannelKey.From("bluebubbles"),
+            ChannelAddress = ChannelAddress.From(Chat),
+            Content = "Reply"
+        }));
+    }
+
+    [Fact]
     public async Task ConversationEvent_PersistedAssistantText_ProjectsToBoundChat()
     {
         var handler = new RecordingHandler();
@@ -482,6 +495,7 @@ public sealed class BlueBubblesChannelAdapterTests
         public JsonElement? Body { get; private set; }
         public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
         public int ApiStatus { get; init; } = 200;
+        public string? ResponseBody { get; init; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Uri = request.RequestUri;
@@ -489,7 +503,7 @@ public sealed class BlueBubblesChannelAdapterTests
             Body = JsonSerializer.Deserialize<JsonElement>(await content.ReadAsStringAsync(cancellationToken));
             return new HttpResponseMessage(Status)
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { status = ApiStatus, data = new { guid = "sent-1" } }), Encoding.UTF8, "application/json")
+                Content = new StringContent(ResponseBody ?? JsonSerializer.Serialize(new { status = ApiStatus, data = new { guid = "sent-1" } }), Encoding.UTF8, "application/json")
             };
         }
     }

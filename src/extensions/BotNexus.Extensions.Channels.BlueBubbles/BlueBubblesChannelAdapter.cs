@@ -48,7 +48,8 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
         }, configuration);
         _client = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false })
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromSeconds(30),
+            MaxResponseContentBufferSize = 65536
         };
     }
 
@@ -197,9 +198,9 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
                     method = "apple-script"
                 })
             };
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            // Buffer within HttpClient's size and timeout bounds, including the response body.
+            using var response = await _client.SendAsync(request, cancellationToken);
             response.EnsureSuccessStatusCode();
-            await response.Content.LoadIntoBufferAsync(65536, cancellationToken);
             var result = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
             if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("status", out var status)
                 || status.ValueKind != JsonValueKind.Number || !status.TryGetInt32(out var code) || code is < 200 or >= 300)
