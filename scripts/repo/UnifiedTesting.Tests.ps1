@@ -4,6 +4,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1')
     . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')
     . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
+    $matrixPath = Join-Path $PSScriptRoot 'CoreCapabilityMatrix.ps1'
+    if (Test-Path -LiteralPath $matrixPath) { . $matrixPath }
     $tokens = $null; $parseErrors = $null
     $runnerPath = Join-Path ($PSScriptRoot | Split-Path -Parent | Split-Path -Parent) 'infra/buildtest/runner/RunnerTimeout.ps1'
     $runnerAst = [Management.Automation.Language.Parser]::ParseFile($runnerPath, [ref]$tokens, [ref]$parseErrors)
@@ -138,6 +140,28 @@ exit 0
         $adapterResult.execution.qualified | Should -BeFalse
     }
 
+    It 'forwards an explicit noncertifying lane without using a legacy receipt' {
+        $capture = Join-Path $TestDrive 'core-lane-selection.json'
+        $delegate = Join-Path $TestDrive 'core-lane-delegate.ps1'
+        Set-Content -LiteralPath $delegate -Value (@'
+param([string]$WorktreePath, [string]$BaseRef, [string]$Scope, [string]$CoreLane, [string]$Target, [string]$SandboxToolchainPath)
+@{ scope = $Scope; lane = $CoreLane; target = $Target } |
+    ConvertTo-Json | Set-Content -LiteralPath '__CAPTURE__'
+exit 0
+'@.Replace('__CAPTURE__', $capture.Replace("'", "''")))
+        $root = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
+        $run = & $boundedFixtureProcess -FilePath pwsh -ArgumentList @(
+            '-NoProfile', '-File', (Join-Path $PSScriptRoot 'Invoke-PreCommitValidation.ps1'),
+            '-WorktreePath', $root, '-ValidationMode', 'local', '-Target', 'sandbox', '-CoreLane', 'windows',
+            '-UnifiedTestingScript', $delegate
+        ) -LogPath (Join-Path $TestDrive 'core-lane-gate.log') -TimeoutSeconds 30
+        $run.ExitCode | Should -Be 0
+        $selection = Get-Content -LiteralPath $capture -Raw | ConvertFrom-Json
+        $selection.lane | Should -Be 'windows'
+        $selection.scope | Should -Be 'core'
+        $selection.target | Should -Be 'sandbox'
+    }
+
     It 'maps only run-owned Sandbox inputs and evidence with escaped paths' {
         $runRoot = Join-Path $TestDrive 'artifacts/testing/run & fixture'
         [xml]$configuration = Get-WindowsSandboxConfiguration -Root $TestDrive -RunRoot $runRoot -TimeoutSeconds 30
@@ -218,6 +242,190 @@ exit 0
     }
 }
 
+Describe 'Required CORE capability coverage' {
+    BeforeEach {
+        $script:coverageLanes = @(
+            [pscustomobject]@{ coreLane = 'windows'; runId = 'windows-run'; executionId = 'sandbox-windows'; cases = @(
+                [pscustomobject]@{ key = 'portable'; className = 'PortableTests'; method = 'Works'; outcome = 'Passed' }
+                [pscustomobject]@{ key = 'windows'; className = 'ExecToolTests'; method = 'WindowsCmdResolution'; outcome = 'Passed' }
+                [pscustomobject]@{ key = 'provider'; className = 'BotNexus.Integration.ProviderTests.GitHubModelsIntegrationTests'; method = 'Completion'; outcome = 'NotExecuted' }
+                [pscustomobject]@{ key = 'title'; className = 'BotNexus.Integration.ProviderTests.AutoTitleRealLlmIntegrationTests'; method = 'Title'; outcome = 'NotExecuted' }
+            ) }
+            [pscustomobject]@{ coreLane = 'linux'; runId = 'linux-run'; executionId = 'container-linux'; cases = @(
+                [pscustomobject]@{ key = 'portable'; className = 'PortableTests'; method = 'Works'; outcome = 'Passed' }
+                [pscustomobject]@{ key = 'windows'; className = 'ExecToolTests'; method = 'WindowsCmdResolution'; outcome = 'NotExecuted' }
+                [pscustomobject]@{ key = 'provider'; className = 'BotNexus.Integration.ProviderTests.GitHubModelsIntegrationTests'; method = 'Completion'; outcome = 'NotExecuted' }
+                [pscustomobject]@{ key = 'title'; className = 'BotNexus.Integration.ProviderTests.AutoTitleRealLlmIntegrationTests'; method = 'Title'; outcome = 'NotExecuted' }
+            ) }
+            [pscustomobject]@{ coreLane = 'provider'; runId = 'provider-run'; executionId = 'azure-provider'; cases = @(
+                [pscustomobject]@{ key = 'portable'; className = 'PortableTests'; method = 'Works'; outcome = 'Passed' }
+                [pscustomobject]@{ key = 'windows'; className = 'ExecToolTests'; method = 'WindowsCmdResolution'; outcome = 'NotExecuted' }
+                [pscustomobject]@{ key = 'provider'; className = 'BotNexus.Integration.ProviderTests.GitHubModelsIntegrationTests'; method = 'Completion'; outcome = 'Passed' }
+                [pscustomobject]@{ key = 'title'; className = 'BotNexus.Integration.ProviderTests.AutoTitleRealLlmIntegrationTests'; method = 'Title'; outcome = 'Passed' }
+            ) }
+        )
+    }
+
+    It 'closes every required case while retaining raw skipped rows' {
+        $coverage = Get-CoreCapabilityCoverage -Lanes $coverageLanes
+        $coverage.requiredCases | Should -Be 4
+        $coverage.coveredCases | Should -Be 4
+        $coverage.rawSkipped | Should -Be 6
+    }
+
+    It 'retains skipped execution counts separately from unique covered obligations' {
+        foreach ($lane in $coverageLanes) {
+            $passed = @($lane.cases | Where-Object outcome -EQ Passed).Count
+            $lane | Add-Member -NotePropertyName result -NotePropertyValue ([pscustomobject]@{
+                tests = [pscustomobject]@{ total = 4; executed = $passed; passed = $passed; failed = 0; skipped = 4 - $passed; fixtureFailures = 0 }
+                rawTests = [pscustomobject]@{ total = 4; passed = $passed; failed = 0; skipped = 4 - $passed; other = 0 }
+                completion = [pscustomobject]@{ expectedProjects = @('One.Tests') }
+            })
+            $lane | Add-Member -NotePropertyName path -NotePropertyValue "$($lane.coreLane).json"
+        }
+        Mock Import-CoreMatrixLane { $coverageLanes | Where-Object { "$($_.coreLane).json" -eq $Path } }
+        $request = [pscustomobject]@{
+            version = 1; runId = 'matrix'; scope = 'core'; target = 'capability-matrix'; project = ''; filter = ''
+            buildOnly = $false; candidate = $null
+        }
+        $result = Get-EmptyUnifiedTestResult $request
+        Invoke-CoreCapabilityMatrix -Paths @('windows.json', 'linux.json', 'provider.json') -Request $request -Result $result -Root $TestDrive -OutputPath $TestDrive
+        $result.tests.total | Should -Be 12
+        $result.tests.passed | Should -Be 6
+        $result.tests.skipped | Should -Be 6
+        $result.execution.coveredCases | Should -Be 4
+        (Get-Content (Join-Path $TestDrive 'case-coverage.json') -Raw | ConvertFrom-Json).rawSkipped | Should -Be 6
+    }
+
+    It 'does not certify a missing provider lane' {
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes[0..1] } | Should -Throw '*required*lane*'
+    }
+
+    It 'does not reuse one execution as independent lanes' {
+        $coverageLanes[2].runId = $coverageLanes[1].runId
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes } | Should -Throw '*execution*'
+    }
+
+    It 'does not relabel one provider execution with different facade run identifiers' {
+        $coverageLanes[2].executionId = $coverageLanes[1].executionId
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes } | Should -Throw '*execution*'
+    }
+
+    It 'rejects required coverage that never passed' {
+        $coverageLanes[2].cases[3].outcome = 'NotExecuted'
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes } | Should -Throw '*uncovered*'
+    }
+
+    It 'cannot launder an actual failure with a passing counterpart' {
+        $coverageLanes[0].cases[0].outcome = 'Failed'
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes } | Should -Throw '*failure*'
+    }
+
+    It 'requires provider cases to pass in the approved provider lane' {
+        $coverageLanes[0].cases[2].outcome = 'Passed'
+        $coverageLanes[2].cases[2].outcome = 'NotExecuted'
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes } | Should -Throw '*uncovered*'
+    }
+
+    It 'rejects duplicate case identities rather than inflating coverage' {
+        $coverageLanes[0].cases += $coverageLanes[0].cases[0]
+        { Get-CoreCapabilityCoverage -Lanes $coverageLanes } | Should -Throw '*duplicate*case*'
+    }
+}
+
+Describe 'CORE lane evidence import' {
+    BeforeAll {
+        $script:laneFixtureXml = [Text.StringBuilder]::new('<TestRun><Results>')
+        $definitions = [Text.StringBuilder]::new('<TestDefinitions>')
+        for ($index = 0; $index -lt 12000; $index++) {
+            [void]$laneFixtureXml.Append("<UnitTestResult testId=`"$index`" testName=`"Case$index`" outcome=`"Passed`"/>")
+            [void]$definitions.Append("<UnitTest id=`"$index`" storage=`"C:\source\tests\One.Tests\bin\Debug\net10.0\One.Tests.dll`"><TestMethod className=`"PortableTests`" name=`"Case$index`"/></UnitTest>")
+        }
+        [void]$laneFixtureXml.Append('</Results>')
+        [void]$laneFixtureXml.Append($definitions.ToString()).Append('</TestDefinitions><ResultSummary><Counters total="12000" executed="12000" passed="12000" failed="0" error="0" timeout="0" aborted="0" notExecuted="0" notRunnable="0" inconclusive="0"/></ResultSummary></TestRun>')
+    }
+
+    BeforeEach {
+        $script:laneDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [IO.Directory]::CreateDirectory($laneDirectory) | Out-Null
+        $script:laneRequest = [pscustomobject]@{
+            version = 1; runId = 'import-run'; coreLane = 'windows'; scope = 'core'; target = 'sandbox'
+            project = ''; filter = ''; buildOnly = $false
+            candidate = [pscustomobject]@{ head = 'head'; baseRef = 'origin/main'; baseCommit = 'base'; tree = 'tree'; fingerprint = 'fingerprint'; sourceSnapshot = [pscustomobject]@{ digest = 'digest' } }
+        }
+        $script:laneEvidence = Get-EmptyUnifiedTestResult $laneRequest
+        $laneEvidence.status = 'completed'; $laneEvidence.exitCode = 0
+        $laneEvidence.build = [pscustomobject]@{ status = 'passed'; exitCode = 0 }
+        $laneEvidence.tests = [pscustomobject]@{ total = 12000; executed = 12000; passed = 12000; failed = 0; skipped = 0; fixtureFailures = 0; isComplete = $true; failureReason = $null }
+        $laneEvidence.rawTests = [pscustomobject]@{ total = 12000; passed = 12000; failed = 0; skipped = 0; other = 0 }
+        $laneEvidence.completion.processExited = $true
+        $laneEvidence.completion.expectedProjects = @('One.Tests')
+        $laneEvidence.completion.completedProjects = @('One.Tests')
+        $laneEvidence.completion.completedCases = 12000
+        $laneEvidence.skipPolicy.accepted = $true
+        $laneEvidence.execution = [pscustomobject]@{ qualified = $true; proofPath = 'sandbox-ready.json' }
+        Set-Content -LiteralPath (Join-Path $laneDirectory 'tests.trx') -Value $laneFixtureXml.ToString()
+        [pscustomobject]@{ version = 1; runId = 'import-run'; head = 'head'; digest = 'digest'; verified = $true; guestUser = 'WDAGUtilityAccount'; networkAdaptersUp = 0 } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $laneDirectory 'sandbox-ready.json')
+        $laneEvidence.evidence = @('tests.trx', 'sandbox-ready.json')
+        $laneEvidence.evidenceHashes = @(foreach ($name in $laneEvidence.evidence) {
+            [pscustomobject]@{ path = $name; sha256 = (Get-FileHash (Join-Path $laneDirectory $name)).Hash }
+        })
+        $script:laneResultPath = Join-Path $laneDirectory 'result.json'
+        $script:laneSourceRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
+        Mock Get-ExpectedTestProjects { @('One.Tests') }
+    }
+
+    It 'recomputes expected projects, counts and case identities from retained evidence' {
+        $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
+        $imported = Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot
+        $imported.cases.Count | Should -Be 12000
+        $imported.cases[0].className | Should -Be 'PortableTests'
+    }
+
+    It 'matches case identity across Windows storage casing and Linux separators' {
+        $windows = Join-Path $laneDirectory 'windows.trx'
+        $linux = Join-Path $laneDirectory 'linux.trx'
+        $xml = '<TestRun><TestDefinitions><UnitTest id="one" storage="__STORAGE__"><TestMethod className="PortableTests" name="Works"/></UnitTest></TestDefinitions><Results><UnitTestResult testId="one" testName="PortableTests.Works" outcome="Passed"/></Results></TestRun>'
+        Set-Content -LiteralPath $windows -Value $xml.Replace('__STORAGE__', 'c:\source\one.tests.dll')
+        Set-Content -LiteralPath $linux -Value $xml.Replace('__STORAGE__', '/source/One.Tests.dll')
+        $windowsCase = @(Get-CoreMatrixCase -Paths @($windows))[0]
+        $linuxCase = @(Get-CoreMatrixCase -Paths @($linux))[0]
+        $windowsCase.key | Should -BeExactly $linuxCase.key
+    }
+
+    It 'rejects changed evidence bytes before interpreting case coverage' {
+        Add-Content -LiteralPath (Join-Path $laneDirectory 'tests.trx') -Value '<changed/>'
+        $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
+        { Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot } | Should -Throw '*hash*'
+    }
+
+    It 'rejects another candidate even if its raw cases pass' {
+        $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
+        $laneRequest.candidate.fingerprint = 'different'
+        { Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot } | Should -Throw '*candidate mismatch*'
+    }
+
+    It 'rejects incomplete process evidence even when raw cases pass' {
+        $laneEvidence.completion.timedOut = $true
+        $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
+        { Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot } | Should -Throw '*completion*'
+    }
+
+    It 'requires actual Sandbox qualification rather than a windows lane label' {
+        $laneEvidence.execution.qualified = $false
+        $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
+        { Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot } | Should -Throw '*qualified*Sandbox*'
+    }
+
+    It 'requires retained operator-qualified proof for a provider lane' {
+        $laneEvidence.coreLane = 'provider'; $laneEvidence.target = 'remote-container'
+        $laneEvidence.execution = [pscustomobject]@{ operatingSystem = 'linux'; receiptPath = 'absent-receipt.json'; providerResultPath = 'absent-provider.json' }
+        $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
+        { Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot } | Should -Throw '*qualified Azure*'
+    }
+}
+
 Describe 'Unified testing safety' {
     It 'binds adapter execution input <Path> to operator qualification' -ForEach @(
         @{ Path = 'scripts/repo/test-adapters/LegacyImpacted.ps1' }
@@ -271,6 +479,10 @@ Describe 'Unified testing safety' {
 
     It 'does not silently narrow CORE with a filter' {
         { Assert-TestRequest -Scope core -Target local-container -Project '' -Filter 'One.Test' } | Should -Throw '*focused*'
+    }
+
+    It 'does not route a provider lane onto an unqualified local target' {
+        { Assert-TestRequest -Scope core -Target local-container -Project '' -Filter '' -CoreLane provider } | Should -Throw '*lane/target*'
     }
 
     It 'rejects unqualified local script content' {
@@ -426,6 +638,15 @@ Describe 'Unified result acceptance' {
         $result.rawTests.skipped = 1
         $result.completion.expectedCases = 12000
         { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*skip*'
+    }
+
+    It 'retains declared missing capabilities only in an explicit noncertifying lane' {
+        $request | Add-Member -NotePropertyName coreLane -NotePropertyValue 'windows'
+        $result | Add-Member -NotePropertyName coreLane -NotePropertyValue 'windows'
+        $request.target = 'sandbox'; $result.target = 'sandbox'
+        $result.tests.executed = 11999; $result.tests.passed = 11999; $result.tests.skipped = 1
+        $result.rawTests.passed = 11999; $result.rawTests.skipped = 1
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Not -Throw
     }
 
     It 'rejects focused discovery mismatch' {

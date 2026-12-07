@@ -5,7 +5,7 @@ Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
 function Assert-TestRequest {
     param(
         [string]$Scope, [string]$Target, [string]$Project, [string]$Filter,
-        [switch]$BuildOnly
+        [switch]$BuildOnly, [string]$CoreLane = ''
     )
     if ($Scope -notin @('focused', 'core', 'full') -or $Target -notin @('local', 'local-container', 'sandbox', 'remote-container')) {
         throw 'Unsupported test scope or target.'
@@ -13,6 +13,13 @@ function Assert-TestRequest {
     if ($Scope -ne 'focused' -and ($Project -or $Filter)) { throw 'Project and filter require focused scope.' }
     if ($Scope -eq 'focused' -and -not $Project) { throw 'Focused scope requires a project.' }
     if ($Project) { Assert-SourceSnapshotPath -Path $Project.Replace('\', '/') }
+    if ($CoreLane) {
+        if ($Scope -cne 'core' -or $BuildOnly -or
+            ($CoreLane -ceq 'windows' -and $Target -cne 'sandbox') -or
+            ($CoreLane -ceq 'linux' -and $Target -cnotin @('local-container', 'remote-container')) -or
+            ($CoreLane -ceq 'provider' -and $Target -cne 'remote-container') -or
+            $CoreLane -cnotin @('windows', 'linux', 'provider')) { throw 'Unsupported required CORE lane/target combination.' }
+    }
     if ($BuildOnly) { return }
     if ($Target -eq 'local') {
         if ($Scope -ne 'focused') { throw 'Platform suites require isolation.' }
@@ -33,7 +40,8 @@ function Assert-LocalTestSafety {
         'scripts/repo/test-adapters/AzureContainer.ps1', 'scripts/repo/test-adapters/WindowsSandbox.ps1',
         'scripts/repo/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
         'scripts/repo/Invoke-PreCommitValidation.ps1', 'scripts/repo/Get-ValidationMode.ps1',
-        'scripts/repo/RunnerReleaseCompatibility.psm1'
+        'scripts/repo/RunnerReleaseCompatibility.psm1', 'scripts/repo/CoreCapabilityMatrix.ps1',
+        'infra/buildtest/runner/RunnerResult.ps1'
     )
     if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
         @($qualification.Files.Path | Sort-Object -Unique).Count -ne $closure.Count) { throw 'Invalid local safety qualification version or closure.' }
@@ -61,6 +69,8 @@ function Get-EmptyUnifiedTestResult {
         version = 1; runId = $Request.runId; candidate = $Request.candidate
         scope = $Request.scope; target = $Request.target; project = $Request.project; filter = $Request.filter
         buildOnly = $Request.buildOnly; status = 'blocked'; exitCode = 1; failureReason = $null
+        coreLane = $(if ($Request.PSObject.Properties['coreLane']) { $Request.coreLane } else { '' })
+        validationComplete = $false; evidenceHashes = @()
         build = [pscustomobject]@{ status = 'not-run'; exitCode = $null }
         tests = [pscustomobject]@{ total = 0; executed = 0; passed = 0; failed = 0; skipped = 0; fixtureFailures = 0; isComplete = $false; failureReason = 'not-run' }
         rawTests = [pscustomobject]@{ total = 0; passed = 0; failed = 0; skipped = 0; other = 0 }
@@ -78,6 +88,11 @@ function Assert-UnifiedTestResult {
     param($Request, $Result)
     foreach ($field in @('version', 'runId', 'scope', 'target', 'project', 'filter', 'buildOnly')) {
         if ($Result.$field -cne $Request.$field) { throw "Result identity mismatch: $field." }
+    }
+    $coreLane = if ($Request.PSObject.Properties['coreLane']) { $Request.coreLane } else { '' }
+    if ($coreLane) {
+        if ($Result.coreLane -cne $coreLane) { throw 'CORE lane identity mismatch.' }
+        Assert-TestRequest -Scope $Request.scope -Target $Request.target -Project $Request.project -Filter $Request.filter -CoreLane $coreLane -BuildOnly:$Request.buildOnly
     }
     foreach ($field in @('head', 'fingerprint')) {
         if ($Result.candidate.$field -cne $Request.candidate.$field) { throw "Result candidate mismatch: $field." }
@@ -107,7 +122,13 @@ function Assert-UnifiedTestResult {
     if ($raw.total -ne $tests.total -or $raw.passed -ne $tests.passed -or $raw.failed -ne $tests.failed -or
         $raw.skipped -ne $tests.skipped -or $raw.other -ne 0) { throw 'Aggregate counts disagree with raw terminal test rows.' }
     if ($Request.scope -in @('core', 'full') -and $tests.total -lt 12000) { throw 'Platform suite is below the existing 12000 test floor.' }
-    if ($tests.skipped -ne 0 -or $Result.skipPolicy.accepted -ne $true) { throw 'Skip policy requires zero skipped cases; this run is not complete validation.' }
+    $matrix = $Request.target -ceq 'capability-matrix'
+    if ($matrix -and ($Result.execution.technology -cne 'core-capability-matrix-v1' -or
+        $Result.execution.requiredCases -le 0 -or $Result.execution.requiredCases -ne $Result.execution.coveredCases -or
+        @($Result.execution.lanes).Count -ne 3)) { throw 'Incomplete required capability matrix.' }
+    if (($tests.skipped -ne 0 -and -not $coreLane -and -not $matrix) -or $Result.skipPolicy.accepted -ne $true) {
+        throw 'Skip policy requires zero skipped cases or a complete required capability matrix.'
+    }
     if ($completion.completedCases -ne $tests.total) { throw 'Completed case count does not match test results.' }
     if ($Request.scope -eq 'focused' -and ($null -eq $completion.expectedCases -or $completion.expectedCases -ne $completion.completedCases)) {
         throw 'Focused expected/completed case mismatch.'

@@ -41,7 +41,7 @@ function Invoke-LocalContainerTestAdapter {
         if (@($inspection.Mounts).Count -ne 0) { throw 'Even build containers must not mount host state.' }
         Invoke-TestEngine @('cp', (Join-Path $payload '.'), "${buildName}:/input") | Out-Null
         Invoke-TestEngine @('start', $buildName) | Out-Null
-        $restore = "git clone /input/repository.bundle /source; if (`$LASTEXITCODE -ne 0) { throw 'Clone failed' }; git -C /source checkout --detach '$($Request.candidate.head)'; if (`$LASTEXITCODE -ne 0) { throw 'Candidate checkout failed' }; Import-Module /input/SourceSnapshot.psm1; `$m = Get-Content /input/source-manifest.json -Raw | ConvertFrom-Json; Restore-SourceSnapshot -Root /source -Archive /input/workspace.zip -Manifest `$m -RunId '$($Request.runId)' | ConvertTo-Json"
+        $restore = "git clone /input/repository.bundle /source; if (`$LASTEXITCODE -ne 0) { throw 'Clone failed' }; git -C /source checkout --detach '$($Request.candidate.head)'; if (`$LASTEXITCODE -ne 0) { throw 'Candidate checkout failed' }; Import-Module /input/SourceSnapshot.psm1; `$m = Get-Content /input/source-manifest.json -Raw | ConvertFrom-Json; `$proof = Restore-SourceSnapshot -Root /source -Archive /input/workspace.zip -Manifest `$m -RunId '$($Request.runId)'; [IO.Directory]::CreateDirectory('/evidence') | Out-Null; `$proof | ConvertTo-Json | Set-Content /evidence/source-proof.json"
         Invoke-TestEngine @('exec', $buildName, 'pwsh', '-NoProfile', '-Command', $restore) | Out-Null
         $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 60
         Invoke-TestEngine @('exec', $buildName, 'pwsh', '-NoProfile', '-File', '/source/scripts/repo/test-adapters/ContainerWorker.ps1',
@@ -55,7 +55,11 @@ function Invoke-LocalContainerTestAdapter {
             $testCreated = $true
             $inspection = @(Invoke-TestEngine @('inspect', $name) | ConvertFrom-Json)[0]
             Assert-TestContainer -Inspection $inspection
-            $Result.execution = [pscustomobject]@{ technology = $Engine; connection = $Connection; container = $inspection.Id; image = $inspection.Image; mounts = @(); network = 'none' }
+            $inspection | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $OutputPath 'container-inspection.json') -Encoding utf8NoBOM
+            $Result.execution = [pscustomobject]@{
+                technology = $Engine; connection = $Connection; container = $inspection.Id; image = $inspection.Image; mounts = @(); network = 'none'
+                operatingSystem = $null; inspectionPath = 'container-inspection.json'; proofPath = 'source-proof.json'
+            }
             Invoke-TestEngine @('start', $name) | Out-Null
             $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 60
             Invoke-TestEngine @('exec', $name, 'pwsh', '-NoProfile', '-File', '/source/scripts/repo/test-adapters/ContainerWorker.ps1',
@@ -64,6 +68,7 @@ function Invoke-LocalContainerTestAdapter {
         }
         $worker = Get-Content -LiteralPath (Join-Path $OutputPath 'worker-result.json') -Raw | ConvertFrom-Json
         Assert-UnifiedTestResult -Request $Request -Result $worker
+        if (-not $Request.buildOnly) { $Result.execution.operatingSystem = $worker.execution.operatingSystem }
         foreach ($field in @('status', 'exitCode', 'failureReason', 'build', 'tests', 'rawTests', 'completion', 'skipPolicy')) { $Result.$field = $worker.$field }
         $Result.evidence += @(Get-ChildItem -LiteralPath $OutputPath -File -Recurse | Where-Object { $_.FullName -notlike "$payload*" } | Select-Object -ExpandProperty FullName)
     }

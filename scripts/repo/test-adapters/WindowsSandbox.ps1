@@ -52,7 +52,10 @@ function Assert-WindowsSandboxReady {
 
 function Invoke-WindowsSandboxTestAdapter {
     param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [string]$ToolchainPath)
-    $Result.execution = [pscustomobject]@{ technology = 'Windows Sandbox'; qualified = $false; processId = $null; providerRunId = $null }
+    $Result.execution = [pscustomobject]@{
+        technology = 'Windows Sandbox'; qualified = $false; processId = $null; providerRunId = $null
+        operatingSystem = 'windows'; proofPath = 'sandbox-evidence/sandbox-ready.json'
+    }
     if (-not $ToolchainPath) { throw 'Windows Sandbox requires an explicitly prepared offline toolchain. No container equivalence or host fallback.' }
     $Result.execution.providerRunId = $Request.runId
     if (-not [OperatingSystem]::IsWindows()) { throw 'Windows Sandbox is available only on a qualified Windows host.' }

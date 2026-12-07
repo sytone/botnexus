@@ -35,6 +35,12 @@ Local validation delegate selected by local or advisory mode.
 Isolated technology for an explicitly selected local validation mode.
 .PARAMETER SandboxToolchainPath
 Prepared offline Windows Sandbox tools and package feed.
+.PARAMETER CoreLane
+Run one explicitly noncertifying windows/linux/provider CORE lane through the public facade.
+.PARAMETER CoreLaneResultPath
+Assemble required exact-candidate lane evidence instead of reusing a legacy single-run receipt.
+.PARAMETER UnifiedTestingScript
+Public facade delegate; tests inject a synthetic script without launching any target.
 .EXAMPLE
 ./Invoke-PreCommitValidation.ps1 -WorktreePath $candidate -ValidationMode remote
 .OUTPUTS
@@ -64,7 +70,10 @@ param(
     [string]$AzureValidationScript = (Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'),
     [string]$LocalValidationScript = (Join-Path $PSScriptRoot 'Invoke-LocalValidation.ps1'),
     [ValidateSet('local-container', 'sandbox')][string]$Target = 'local-container',
-    [string]$SandboxToolchainPath
+    [string]$SandboxToolchainPath,
+    [ValidateSet('', 'windows', 'linux', 'provider')][string]$CoreLane = '',
+    [string[]]$CoreLaneResultPath = @(),
+    [string]$UnifiedTestingScript = (Join-Path $PSScriptRoot 'test.ps1')
 )
 
 Set-StrictMode -Version Latest
@@ -93,6 +102,25 @@ Write-Information -MessageData "Validation mode: $selectedMode ($gateLabel)." -I
 $repoRoot = (& git -C $WorktreePath rev-parse --show-toplevel).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
     throw "WorktreePath is not inside a git repository: $WorktreePath"
+}
+if ($CoreLane -or $CoreLaneResultPath.Count -gt 0) {
+    if ($Hook) { throw 'Advisory hooks cannot certify required capability lanes.' }
+    $matrixOptions = @{ WorktreePath = $repoRoot; BaseRef = $BaseRef; Scope = 'core' }
+    if ($CoreLaneResultPath.Count -gt 0) {
+        if ($CoreLane) { throw 'Choose lane execution or matrix assembly, not both.' }
+        $matrixOptions.CoreLaneResultPath = $CoreLaneResultPath
+    }
+    else {
+        $matrixOptions.CoreLane = $CoreLane
+        $matrixOptions.Target = if ($selectedMode -eq 'remote') { 'remote-container' } else { $Target }
+        if ($SandboxToolchainPath) { $matrixOptions.SandboxToolchainPath = $SandboxToolchainPath }
+        if ($selectedMode -eq 'local' -and $Target -eq 'local-container') {
+            $matrixOptions.ContainerConnection = $env:BOTNEXUS_TEST_CONTAINER_CONNECTION
+            $matrixOptions.ContainerImage = $env:BOTNEXUS_TEST_CONTAINER_IMAGE
+        }
+    }
+    & $UnifiedTestingScript @matrixOptions
+    exit $LASTEXITCODE
 }
 
 # Content-addressed receipt fast path (issue #2143): if the exact staged candidate has

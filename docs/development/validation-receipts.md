@@ -17,6 +17,8 @@ required validation policy (issue #2143).
 The candidate workflow and publishing gate are owned by
 [Running tests](running-tests.md#final-candidate-and-publishing).
 This page describes receipt identity, storage and recovery, not another testing policy.
+The [required capability matrix](running-tests.md#required-capability-matrix) rechecks
+qualified Azure lane receipts, but no single-run receipt certifies that matrix.
 
 A commit ID alone is not the reuse key. The remote receipt also binds actual source content,
 base, mode and current runner qualification. Staged, unstaged or untracked source changes,

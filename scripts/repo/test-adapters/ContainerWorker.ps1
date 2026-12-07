@@ -37,6 +37,7 @@ Set-Location $root
 . (Join-Path $root 'infra/buildtest/runner/RunnerResult.ps1')
 $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
 $result = Get-EmptyUnifiedTestResult $request
+$result.execution = [pscustomobject]@{ operatingSystem = $(if ($IsWindows) { 'windows' } elseif ($IsLinux) { 'linux' } else { 'unsupported' }) }
 [IO.Directory]::CreateDirectory($OutputPath) | Out-Null
 $clock = [Diagnostics.Stopwatch]::StartNew()
 function Invoke-WorkerCommand {

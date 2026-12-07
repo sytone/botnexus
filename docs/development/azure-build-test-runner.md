@@ -38,7 +38,12 @@ $env:BOTNEXUS_VALIDATION_MODE = 'remote'
 
 Set these as user-level environment variables when the runner should survive shell restarts and reboots. On Windows, use `[Environment]::SetEnvironmentVariable('<name>', '<value>', 'User')`, then open a new shell. Explicit script parameters remain available for one-off overrides.
 
-The current canonical gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`. Its remote mode defaults to `core`; the gate's “strict gate” label is not the lower-level `-Mode strict`. When `BOTNEXUS_VALIDATION_MODE=remote`, it accepts a qualifying v2 exact-content receipt or invokes Azure. Current operator approval is required in both paths. Use the lower-level runner for focused diagnostics:
+The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`. Its
+legacy remote mode defaults to `core`; the “strict gate” label is not the lower-level
+`-Mode strict`. That legacy path accepts a qualifying v2 exact-content receipt or
+invokes Azure, with current operator approval required in both paths. A single
+receipt does not replace the [required capability matrix](running-tests.md#required-capability-matrix).
+Use the lower-level runner for provider diagnostics:
 
 Modes:
 

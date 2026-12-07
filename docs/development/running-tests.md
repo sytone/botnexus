@@ -104,12 +104,17 @@ Reuse [`SourceSnapshot.psm1`](../../scripts/repo/SourceSnapshot.psm1),
 [`RunnerResult.ps1`](https://github.com/sytone/botnexus/blob/main/infra/buildtest/runner/RunnerResult.ps1),
 [`Invoke-BoundedCoreTests.ps1`](../../scripts/repo/Invoke-BoundedCoreTests.ps1) and
 [`Assert-TestResultContract.ps1`](../../scripts/repo/Assert-TestResultContract.ps1).
-CORE still requires terminal results from every expected project, valid raw-row
-evidence, **zero skipped cases** and at least 12,000 tests, matching
-`Assert-TestResultContract.ps1` and the Azure entrypoint's `RequireZeroSkipped`.
-An allow-listed deliberate skip explains missing coverage; it does not satisfy
-this gate. Missing/malformed results, partial completion, failed tests and any
-skipped case never pass. Focused/full diagnostics also require zero skips.
+Each CORE lane still requires terminal results from every expected project, valid
+raw-row evidence and at least 12,000 tests. The existing CI/Azure helper recognizes
+declared credential/platform skips: its `RequireZeroSkipped` parameter is unused,
+and its fixtures explicitly preserve that behavior. Do not infer zero skips from
+that parameter or `isComplete=true`. The common facade additionally corroborates
+aggregate counts against raw rows.
+
+Standalone focused/full diagnostics require zero skips. Standalone CORE does not
+certify capability-matrix readiness. Explicit CORE lanes retain approved deliberate
+skips with `validationComplete=false`; missing/malformed results, failed tests,
+fixture failures, unknown skips, timeouts and unfinished projects still fail.
 
 ### Platform and external-provider prerequisites
 
@@ -122,13 +127,54 @@ local-container targets cannot complete the real-provider calls even if a token
 were present. Report their actual raw `NotExecuted` rows and the rejected verdict;
 completed projects and zero failures alone do not qualify CORE.
 
-These are capability blockers, not permission to remove cases, add exclusions,
-relax the zero-skip rule, copy host credentials, enable host access or claim a
-reduced lane is complete CORE. No capability-matrix aggregation is implemented.
-Defining required platform/provider lanes and their combined candidate evidence
-requires an explicit policy decision; until then the current gate remains blocked
-where its selected cases cannot execute. Existing isolated diagnostic execution
-may retain useful evidence but cannot establish readiness.
+These are capability prerequisites, not permission to remove cases, add exclusions,
+copy host credentials, enable host access or claim a reduced lane is complete CORE.
+
+### Required capability matrix
+
+The required matrix has three independently identified, **unchanged full CORE**
+executions on the same HEAD, base, tree, fingerprint and source digest:
+
+| `-CoreLane` | Qualified execution | Required evidence |
+| --- | --- | --- |
+| `windows` | Offline Windows Sandbox | Guest/source/network proof and passing Windows-specific cases |
+| `linux` | Mount-free, network-disabled local container, or existing qualified Azure adapter | Linux/source/isolation proof |
+| `provider` | Existing independently qualified Azure adapter | Real provider/auto-title cases must pass in this lane |
+
+No cases are filtered out for a lane. The provider lane uses only already
+operator-configured remote capabilities; the facade neither supplies credentials,
+provisions infrastructure nor changes egress or approval. Missing prerequisites
+leave required coverage unresolved. A degraded API skip is not passing provider
+coverage. Current Azure qualification must still be valid during matrix assembly.
+
+```powershell
+# Each command creates a noncertifying lane result; capture its reported evidence path.
+pwsh -File scripts/repo/test.ps1 -Scope core -Target sandbox -CoreLane windows `
+  -SandboxToolchainPath '<worktree>/artifacts/test-toolchains/<prepared-toolchain>'
+pwsh -File scripts/repo/test.ps1 -Scope core -Target local-container -CoreLane linux `
+  -ContainerConnection '<dedicated-connection>' -ContainerImage '<toolchain-image>'
+pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container -CoreLane provider
+
+# PowerShell array invocation; assembly launches no tests and writes a new result.
+& ./scripts/repo/test.ps1 -CoreLaneResultPath @(
+  '<windows-evidence>/result.json', '<linux-evidence>/result.json', '<provider-evidence>/result.json'
+)
+```
+
+Assembly rechecks artifact hashes, exact-candidate identity, actual raw case
+definitions/outcomes, independent project completion and target proofs. Every case
+observed by any lane must pass in a capable lane; the Windows-specific case must
+pass in `windows`, and both real-provider classes must pass in `provider`. An actual
+failure cannot be excused by another run's pass. Duplicate runs/case identities,
+missing lanes, stale evidence and uncovered skips fail closed.
+
+The combined numeric counts retain **all execution rows**, including skipped rows
+and repeated passes across lanes. `case-coverage.json` separately records unique
+case obligations and the lanes that passed each one. Only successful matrix assembly
+sets `validationComplete=true`; a successful lane, ordinary CORE run or legacy
+receipt alone does not. This does not invent an independent exact-case discovery
+charter: each unchanged CORE traversal retains its existing project/floor contract.
+Browser exact-case/evidence work and quarantine remain separate.
 
 A unified result is **not** a validation receipt. The Azure adapter alone retains
 the existing independently qualified receipt/recovery mechanism; other adapters do
@@ -143,23 +189,26 @@ commit after final validation without revalidating the resulting candidate.
 
 ### Cloud-session validation
 
-Cloud/remote coding-agent sessions use the current candidate's PR GitHub Actions
-as authoritative validation. A push may start/retry CI when publishing is authorized;
+Cloud/remote coding-agent sessions require the current candidate's PR GitHub Actions
+and complete required capability-matrix evidence. A push may start/retry CI when publishing is authorized;
 it is not readiness evidence. Require `CI: Build & Test` CORE and every applicable
 required check, with numeric results and run links. Missing Azure tooling is not a
 blocker for this route. Do not substitute a local build or host suite.
 
 ### Configured developer workstations
 
-The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`, remote
-by default. It checks current qualification and exact-candidate receipts before
-dispatch. Legacy local selection must not authorize host suites; use an explicit
-isolated target. The sequence remains **stage -> commit -> validate -> push**.
+The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`.
+Use `-CoreLaneResultPath @(<windows-result>, <linux-result>, <provider-result>)`
+for final matrix assembly, or `-CoreLane windows|linux|provider` to execute one
+noncertifying lane. These routes bypass the legacy single-run receipt fast path.
+Legacy mode remains remote by default and preserves its old receipt workflow for
+compatibility, not proof of the new matrix. Legacy local selection must not
+authorize host suites. The sequence remains **stage -> commit -> validate -> push**.
 Do not push or claim readiness until the applicable gate passes. No automatic push,
 merge, deployment or qualification is implied by running tests.
 
 For an explicitly selected local workstation route, the gate accepts
-`-ValidationMode local -Target sandbox -SandboxToolchainPath <prepared-directory>`.
+`-ValidationMode local -Target sandbox -CoreLane windows -SandboxToolchainPath <prepared-directory>`.
 Its default local target remains `local-container`, with an explicit dedicated
 engine connection and image supplied through the existing environment settings.
 Neither route reuses historical host-suite receipts.
