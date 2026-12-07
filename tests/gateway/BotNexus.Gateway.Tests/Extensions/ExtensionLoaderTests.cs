@@ -318,7 +318,7 @@ public sealed class ExtensionLoaderTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadAsync_SkillsExtension_RegistersSkillPromptHookHandler()
+    public async Task LoadAsync_SkillsExtension_RegistersSkillContextHookHandler()
     {
         var extensionDirectory = Path.Combine(_rootPath, "skills-extension");
         Directory.CreateDirectory(extensionDirectory);
@@ -345,7 +345,7 @@ public sealed class ExtensionLoaderTests : IDisposable
         loadResult.Success.ShouldBeTrue(loadResult.Error);
         loadResult.RegisteredServices.ShouldContain(s =>
             s.StartsWith("IHookHandler<BeforePromptBuildEvent,BeforePromptBuildResult>->", StringComparison.Ordinal) &&
-            s.Contains("SkillPromptHookHandler", StringComparison.Ordinal));
+            s.Contains("SkillContextHookHandler", StringComparison.Ordinal));
     }
 
     [Fact]

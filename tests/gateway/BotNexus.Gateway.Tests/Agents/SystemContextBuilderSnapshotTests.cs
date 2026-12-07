@@ -291,7 +291,7 @@ public sealed class SystemContextBuilderSnapshotTests
             ReasoningLevel = "medium"
         });
 
-        AssertMatchesSnapshot("gateway-full.prompt.txt", prompt);
+        AssertMatchesSnapshot("gateway-full.context.txt", prompt);
     }
 
     [Fact]
@@ -331,7 +331,7 @@ public sealed class SystemContextBuilderSnapshotTests
             ReasoningLevel = "off"
         });
 
-        AssertMatchesSnapshot("gateway-minimal.prompt.txt", prompt);
+        AssertMatchesSnapshot("gateway-minimal.context.txt", prompt);
     }
 
     [Fact]
@@ -349,7 +349,7 @@ public sealed class SystemContextBuilderSnapshotTests
             }
         });
 
-        AssertMatchesSnapshot("gateway-no-tools.prompt.txt", prompt);
+        AssertMatchesSnapshot("gateway-no-tools.context.txt", prompt);
     }
 
     [Fact]
@@ -619,44 +619,6 @@ public sealed class SystemContextBuilderSnapshotTests
     private static IReadOnlyList<string> InvokeBuildMemorySection(bool isMinimal, string promptInjection)
     {
         var availableTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "memory_save", "memory_search" };
-        var methods = typeof(SystemContextBuilder)
-            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
-            .Where(method => string.Equals(method.Name, "BuildMemorySection", StringComparison.Ordinal))
-            .ToList();
-        methods.ShouldNotBeEmpty("MemoryGuidanceSection.Render should exist.");
-
-        var threeArgMethod = methods.SingleOrDefault(method =>
-        {
-            var parameters = method.GetParameters();
-            return parameters.Length == 3 &&
-                   parameters[0].ParameterType == typeof(bool) &&
-                   parameters[1].ParameterType == typeof(string) &&
-                   typeof(IReadOnlySet<string>).IsAssignableFrom(parameters[2].ParameterType);
-        });
-        if (threeArgMethod is not null)
-        {
-            var result = threeArgMethod.Invoke(null, [isMinimal, promptInjection, availableTools]);
-            result.ShouldNotBeNull();
-            return (IReadOnlyList<string>)result!;
-        }
-
-        var twoArgMethod = methods.SingleOrDefault(method =>
-        {
-            var parameters = method.GetParameters();
-            return parameters.Length == 2 &&
-                   parameters[0].ParameterType == typeof(bool) &&
-                   typeof(IReadOnlySet<string>).IsAssignableFrom(parameters[1].ParameterType);
-        });
-
-        if (twoArgMethod is not null)
-        {
-            if (!string.Equals(promptInjection, "full", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("MemoryGuidanceSection.Render must support memory.promptInjection (full/summary/none).");
-            var result = twoArgMethod.Invoke(null, [isMinimal, availableTools]);
-            result.ShouldNotBeNull();
-            return (IReadOnlyList<string>)result!;
-        }
-
-        throw new InvalidOperationException("No supported MemoryGuidanceSection.Render overload found.");
+        return MemoryGuidanceSection.Render(isMinimal, promptInjection, availableTools);
     }
 }

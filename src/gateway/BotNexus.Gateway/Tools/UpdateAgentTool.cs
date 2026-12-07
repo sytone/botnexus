@@ -191,7 +191,7 @@ public sealed class UpdateAgentTool(
             return Error(string.Join(" ", capabilityErrors));
 
         // #2065: persist the candidate config BEFORE mutating the runtime registry so a disk
-        // failure cannot leave runtime state inconsistent with config.json.
+        // failure cannot leave runtime state inconsistent with persisted configuration.
         try
         {
             await configurationWriter.SaveAsync(updated, cancellationToken).ConfigureAwait(false);

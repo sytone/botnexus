@@ -179,7 +179,7 @@ public sealed class CreateAgentTool(
             return Error(string.Join(" ", capabilityErrors));
 
         // #2065: persist the candidate config BEFORE mutating the runtime registry so a disk
-        // failure cannot leave runtime state inconsistent with config.json. The descriptor was
+        // failure cannot leave runtime state inconsistent with persisted configuration. The descriptor was
         // fully validated above, so a blank/incomplete descriptor never reaches persistence.
         try
         {

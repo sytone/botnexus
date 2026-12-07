@@ -118,8 +118,8 @@ public sealed class PlatformConfigAgentWriterTests : IDisposable
               "agents": {
                 "test-agent": {
                   "customAgentField": "keep",
-                  "systemContextFile": "legacy.md",
-                  "systemContextFiles": ["legacy.md"]
+                  "systemPromptFile": "legacy.md",
+                  "systemPromptFiles": ["legacy.md"]
                 }
               }
             }
