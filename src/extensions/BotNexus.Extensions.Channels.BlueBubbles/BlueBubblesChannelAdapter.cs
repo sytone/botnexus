@@ -5,6 +5,7 @@ using System.Text.Json;
 using BotNexus.Domain.Primitives;
 using BotNexus.Domain.World;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Abstractions.Events;
 using BotNexus.Gateway.Channels;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -16,7 +17,7 @@ namespace BotNexus.Extensions.Channels.BlueBubbles;
 /// Routes authenticated BlueBubbles text notifications and delivers consolidated agent replies
 /// to existing iMessage/SMS chats using the Mac's Messages account.
 /// </summary>
-public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IDisposable
+public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversationEventSink, IDisposable
 {
     private const int RecentMessageLimit = 2048;
     private readonly LateBoundChannelOptions<BlueBubblesChannelOptions> _options;
@@ -216,6 +217,50 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IDisposable
     {
         Logger.LogWarning("BlueBubbles received an invalid text notification");
         return BlueBubblesWebhookResult.Invalid;
+    }
+
+    /// <summary>
+    /// Projects persisted assistant posts and answerable checkpoints to this channel's bindings.
+    /// Live token events are ignored: consolidated turn replies arrive through <see cref="SendAsync"/>.
+    /// </summary>
+    public async Task OnConversationEventAsync(ConversationEvent conversationEvent, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsRunning)
+            return;
+        var text = conversationEvent switch
+        {
+            ConversationSessionItemPersistedEvent persisted when persisted.Item.Role == MessageRole.Assistant => persisted.Item.Content,
+            ConversationAgentEvent
+            {
+                StreamEvent.Type: AgentStreamEventType.UserInputRequired,
+                StreamEvent.UserInputRequest: { } request
+            } => AskUserPromptTextRenderer.Render(request.ToPrompt()),
+            _ => null
+        };
+        if (string.IsNullOrWhiteSpace(text))
+            return;
+
+        foreach (var target in ConversationEventStreamRouting.GetTargets(conversationEvent, ChannelType, null))
+        {
+            if (conversationEvent is ConversationSessionItemPersistedEvent
+                && target.BindingId == conversationEvent.Origin.BindingId)
+                continue;
+            if (!_options.Current.AllowedChatGuids.Contains(target.ChannelAddress.Value, StringComparer.Ordinal))
+            {
+                Logger.LogWarning("BlueBubbles skipped conversation projection to a chat outside its allow-list");
+                continue;
+            }
+            await SendAsync(new OutboundMessage
+            {
+                ChannelType = ChannelType,
+                ChannelAddress = target.ChannelAddress,
+                Content = text,
+                BindingId = target.BindingId,
+                ConversationId = conversationEvent.ConversationId.Value,
+                ChannelRequestId = target.ChannelRequestId
+            }, cancellationToken);
+        }
     }
 
     private static bool TryText(JsonElement value, string property, out string text)

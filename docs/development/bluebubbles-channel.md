@@ -132,6 +132,13 @@ the shared channel projection helper. The response body is bounded to 65,536
 bytes, and the request timeout is 30 seconds. There is no automatic send retry
 or delivery-receipt tracking.
 
+The adapter also implements `IConversationEventSink`, using the shared binding
+snapshot routing helper. It projects persisted assistant posts from other
+surfaces and `ask_user` checkpoints as answerable plain text. Muted/unrelated
+bindings and persisted-post origin echoes are excluded. User posts are not
+echoed. Live token/message-end events are ignored so consolidated gateway
+delivery is not duplicated.
+
 ## Verification and operational limits
 
 Channel tests use an injected HTTP handler and fake dispatcher. Configuration

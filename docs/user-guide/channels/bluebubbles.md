@@ -27,17 +27,17 @@ approved chats and senders can trigger an agent.
 A chat GUID is BlueBubbles' identifier for an existing conversation; ask your
 installation administrator to obtain it from BlueBubbles.
 
+These commands update live configuration through the canonical writer. Do not
+hand-edit a generated JSON projection. SQLite-first configuration cutover is
+still in progress; installations without the store retain the platform's legacy
+compatibility behavior.
+
 ```shell
 botnexus config set gateway.extensions.botnexus-bluebubbles.serverUrl https://mac.example.net
 botnexus config set gateway.extensions.botnexus-bluebubbles.agentId assistant
 botnexus config set gateway.extensions.botnexus-bluebubbles.allowedChatGuids '["iMessage;-;+15555550100"]'
 botnexus config set gateway.extensions.botnexus-bluebubbles.allowedSenders '["+15555550100"]'
 ```
-
-These commands update live configuration through the canonical writer. Do not
-hand-edit a generated JSON projection. SQLite-first configuration cutover is
-still in progress; installations without the store retain the platform's legacy
-compatibility behavior.
 
 Set `password` to your BlueBubbles server password and `webhookSecret` to a
 **different**, randomly generated secret of at least 32 characters under
@@ -93,6 +93,9 @@ The extension does not grant new tool permissions.
 This version supports text only, not images, attachment-only messages, reactions,
 edits, typing indicators, read receipts, or streaming. Messages sent by the Mac
 account are ignored to prevent reply loops.
+Agent questions appear as plain text with numbered choices when applicable.
+Persisted assistant posts from other bound surfaces can also reach the approved
+texting chat; private user messages from other surfaces are not echoed.
 
 Notifications are best-effort: there is no history catch-up after an outage or
 durable inbound queue. Recent duplicate notifications are suppressed in memory
