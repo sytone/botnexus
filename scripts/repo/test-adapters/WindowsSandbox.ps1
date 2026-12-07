@@ -120,6 +120,7 @@ function Invoke-WindowsSandboxTestAdapter {
         $start.ArgumentList.Add($configPath)
         $process = [Diagnostics.Process]::Start($start)
         if ($null -eq $process) { throw 'Windows Sandbox did not start.' }
+        $Result.status = 'failed'
         $Result.execution.processId = $process.Id
         $donePath = Join-Path $evidence 'sandbox-done.json'
         while (-not (Test-Path -LiteralPath $donePath)) {

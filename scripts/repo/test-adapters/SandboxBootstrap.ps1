@@ -42,8 +42,10 @@ try {
         version = 1; runId = $request.runId; head = $head; digest = $sourceProof.digest
         verified = $sourceProof.verified; guestUser = $env:USERNAME; networkAdaptersUp = $network.Count
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'sandbox-ready.json') -Encoding utf8NoBOM
-    $nugetConfig = 'C:\sandbox-home\offline-nuget.config'
-    [IO.Directory]::CreateDirectory('C:\sandbox-home') | Out-Null
+    # MSBuild SDK resolution happens before RestoreConfigFile is evaluated. The
+    # fresh guest's default NuGet config must also select the offline feed.
+    $nugetConfig = Join-Path $env:APPDATA 'NuGet\NuGet.Config'
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($nugetConfig)) | Out-Null
     Set-Content -LiteralPath $nugetConfig -Encoding utf8NoBOM -Value @'
 <configuration>
 <packageSources><clear/><add key="offline" value="C:\input\toolchain\feed"/></packageSources>

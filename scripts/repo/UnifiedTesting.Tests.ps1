@@ -79,10 +79,25 @@ Describe 'Target adapter boundaries' {
                 ConvertTo-Json | Set-Content -LiteralPath (Join-Path $adapterOutput 'focused-discovery.json')
             [pscustomobject]@{ ExitCode = 0; TimedOut = $false }
         }
-        {
-            Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
-            Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult
-        } | Should -Throw '*case*'
+        Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
+        { Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult } | Should -Throw '*case*'
+    }
+
+    It 'accepts positive integral discovery evidence read from JSON' {
+        $adapterRequest.buildOnly = $false
+        $adapterRequest.scope = 'focused'
+        $adapterRequest.project = 'scripts/repo/UnifiedTesting.Tests.ps1'
+        $adapterResult = Get-EmptyUnifiedTestResult $adapterRequest
+        Mock Assert-LocalTestSafety {}
+        Mock Invoke-BoundedProcess {
+            Set-Content -LiteralPath (Join-Path $adapterOutput 'focused.xml') -Value '<test-results total="1"><test-case result="Success"/></test-results>'
+            [pscustomobject]@{ version = 1; runId = $adapterRequest.runId; candidateFingerprint = $adapterRequest.candidate.fingerprint; expectedCases = 1 } |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $adapterOutput 'focused-discovery.json')
+            [pscustomobject]@{ ExitCode = 0; TimedOut = $false }
+        }
+        Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
+        { Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult } | Should -Not -Throw
+        $adapterResult.completion.expectedCases | Should -Be 1
     }
 
     It 'forwards an explicit Sandbox selection through the compatibility gate' {

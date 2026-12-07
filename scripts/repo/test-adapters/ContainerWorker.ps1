@@ -41,6 +41,7 @@ $result = Get-EmptyUnifiedTestResult $request
 $clock = [Diagnostics.Stopwatch]::StartNew()
 function Invoke-WorkerCommand {
     param([string]$Name, [string]$Executable, [string[]]$Arguments)
+    $result.completion.processExited = $false
     $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds)
     if ($remaining -le 0) { $result.status = 'timed-out'; $result.exitCode = 124; throw 'Worker deadline expired.' }
     $log = Join-Path $OutputPath "$Name.log"
@@ -50,6 +51,7 @@ function Invoke-WorkerCommand {
         $result.status = 'timed-out'; $result.exitCode = 124; $result.completion.timedOut = $true
         throw "Worker phase timed out: $Name."
     }
+    $result.completion.processExited = $true
     if ($run.ExitCode -ne 0) { $result.status = 'failed'; $result.exitCode = $run.ExitCode; throw "Worker phase failed: $Name (exit $($run.ExitCode))." }
 }
 try {
@@ -145,6 +147,7 @@ catch {
     $result.failureReason = $_.Exception.Message
     if ($result.status -eq 'completed') { $result.status = 'failed' }
     if ($result.exitCode -eq 0) { $result.exitCode = 1 }
+    if ($Phase -eq 'build') { $result.build = [pscustomobject]@{ status = 'failed'; exitCode = $result.exitCode } }
     Write-Warning $result.failureReason
 }
 finally {

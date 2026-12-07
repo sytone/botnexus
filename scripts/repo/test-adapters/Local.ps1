@@ -49,7 +49,8 @@ Invoke-Pester -Configuration $configuration
     $discovery = Get-Content -LiteralPath $discoveryPath -Raw | ConvertFrom-Json
     if ($discovery.version -ne 1 -or $discovery.runId -cne $Request.runId -or
         $discovery.candidateFingerprint -cne $Request.candidate.fingerprint -or
-        $discovery.expectedCases -isnot [int] -or $discovery.expectedCases -le 0) { throw 'Invalid focused case discovery evidence.' }
+        ($discovery.expectedCases -isnot [int] -and $discovery.expectedCases -isnot [long]) -or
+        $discovery.expectedCases -le 0) { throw 'Invalid focused case discovery evidence.' }
     [xml]$report = Get-Content -LiteralPath $xmlPath -Raw
     $cases = @($report.SelectNodes('//test-case'))
     $passed = @($cases | Where-Object { $_.result -eq 'Success' }).Count
