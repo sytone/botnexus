@@ -11,6 +11,40 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class GatewayAuthMiddlewareRuntimeTests
 {
+    [Theory]
+    [InlineData("POST", "/bluebubbles/webhook", true)]
+    [InlineData("GET", "/bluebubbles/webhook", false)]
+    [InlineData("POST", "/bluebubbles/webhook/other", false)]
+    public async Task InvokeAsync_BlueBubblesWebhook_DelegatesOnlyExactPostToChannelAuthentication(
+        string method, string path, bool bypass)
+    {
+        var authHandler = new Mock<IGatewayAuthHandler>();
+        authHandler.Setup(h => h.AuthenticateAsync(It.IsAny<GatewayAuthContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GatewayAuthResult.Failure("Missing API key."));
+        var nextCalled = false;
+        var middleware = new GatewayAuthMiddleware(
+            _ =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            },
+            authHandler.Object,
+            CreateWebHostEnvironment(),
+            NullLogger<GatewayAuthMiddleware>.Instance);
+        var context = new DefaultHttpContext();
+        context.Request.Method = method;
+        context.Request.Path = path;
+        context.Response.Body = new MemoryStream();
+
+        await middleware.InvokeAsync(context);
+
+        nextCalled.ShouldBe(bypass);
+        authHandler.Verify(h => h.AuthenticateAsync(It.IsAny<GatewayAuthContext>(), It.IsAny<CancellationToken>()),
+            bypass ? Times.Never() : Times.Once());
+        if (!bypass)
+            context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+    }
+
     [Fact]
     public async Task InvokeAsync_HealthPath_SkipsAuthentication()
     {

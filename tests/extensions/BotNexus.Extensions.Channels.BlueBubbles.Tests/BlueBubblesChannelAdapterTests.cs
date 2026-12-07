@@ -5,12 +5,12 @@ using System.Text.Json.Nodes;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Moq;
 
 namespace BotNexus.Extensions.Channels.BlueBubbles.Tests;
 
@@ -40,14 +40,11 @@ public sealed class BlueBubblesChannelAdapterTests
         HttpMessageHandler? handler = null,
         IConfiguration? configuration = null)
     {
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>()))
-            .Returns(() => new HttpClient(handler ?? new RecordingHandler(), disposeHandler: false));
         return new BlueBubblesChannelAdapter(
             NullLogger<BlueBubblesChannelAdapter>.Instance,
             Microsoft.Extensions.Options.Options.Create(options ?? Options()),
-            factory.Object,
-            configuration);
+            configuration,
+            handler ?? new RecordingHandler());
     }
 
     private static JsonElement Event(Action<JsonObject>? edit = null)
@@ -68,10 +65,10 @@ public sealed class BlueBubblesChannelAdapterTests
         message.ChannelType.ShouldBe(ChannelKey.From("bluebubbles"));
         message.ChannelAddress.ShouldBe(ChannelAddress.From(Chat));
         message.SenderId.ShouldBe(Sender);
-        message.Sender.UserId.ShouldBe(UserId.From(Sender));
+        message.Sender.AsUser.ShouldBe(UserId.From(Sender));
         message.Content.ShouldBe("Hello");
         message.Timestamp.ShouldBe(DateTimeOffset.FromUnixTimeMilliseconds(1700000000000));
-        message.RoutingHints.ShouldNotBeNull().TargetAgentId.ShouldBe(AgentId.From("assistant"));
+        message.RoutingHints.ShouldNotBeNull().RequestedAgentId.ShouldBe(AgentId.From("assistant"));
         message.StreamResponse.ShouldBeFalse();
         await adapter.StopAsync();
     }
@@ -280,6 +277,44 @@ public sealed class BlueBubblesChannelAdapterTests
         await adapter.StopAsync();
     }
 
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("corrupt")]
+    [InlineData("conflicting")]
+    public async Task DynamicExtension_SqliteAuthority_IgnoresProjection(string projection)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "bluebubbles-config-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try
+        {
+            var configPath = Path.Combine(home, "config.json");
+            var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath);
+            var seed = new JsonObject
+            {
+                ["version"] = 1,
+                ["channels"] = new JsonObject { ["bluebubbles"] = JsonSerializer.SerializeToNode(Options(), new JsonSerializerOptions(JsonSerializerDefaults.Web)) }
+            };
+            await ConfigStoreBootstrap.PopulateAsync(storePath, seed);
+            if (projection != "absent")
+                await File.WriteAllTextAsync(configPath, projection == "corrupt" ? "{" : """{"channels":{"bluebubbles":{"webhookSecret":"wrong","agentId":"wrong"}}}""");
+            var configuration = new ConfigurationBuilder().AddPlatformConfiguration(configPath).Build();
+            using var configurationLifetime = (IDisposable)configuration;
+            using var adapter = Create(new BlueBubblesChannelOptions(), configuration: configuration);
+            var dispatcher = new RecordingDispatcher();
+            await adapter.StartAsync(dispatcher);
+            adapter.AuthenticateWebhook(Secret).ShouldBeTrue();
+            await adapter.HandleWebhookAsync(Event(), CancellationToken.None);
+            dispatcher.Messages.ShouldHaveSingleItem().RoutingHints.ShouldNotBeNull()
+                .RequestedAgentId.ShouldBe(AgentId.From("assistant"));
+            await adapter.StopAsync();
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
     private sealed class RecordingDispatcher : IChannelDispatcher
     {
         public List<InboundMessage> Messages { get; } = [];
@@ -309,7 +344,7 @@ public sealed class BlueBubblesChannelAdapterTests
             Body = JsonSerializer.Deserialize<JsonElement>(await content.ReadAsStringAsync(cancellationToken));
             return new HttpResponseMessage(Status)
             {
-                Content = new StringContent($$"""{"status":{{ApiStatus}},"data":{"guid":"sent-1"}}""", Encoding.UTF8, "application/json")
+                Content = new StringContent(JsonSerializer.Serialize(new { status = ApiStatus, data = new { guid = "sent-1" } }), Encoding.UTF8, "application/json")
             };
         }
     }
