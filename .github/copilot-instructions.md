@@ -14,6 +14,7 @@ testing policy in instructions, agents, skills or prompts.
 ## Git Workflow
 
 - **All file modifications and commits must happen in a dedicated worktree, never directly on `main`.** Create a worktree for every task. Keep the local `main` branch clean and always aligned to `origin/main`.
+- **Make small logical commits and push each promptly to the development branch.** Keep unfinished work in a draft PR. Development publication and readiness are separate; follow [Final candidate and publishing](../docs/development/running-tests.md#final-candidate-and-publishing).
 - **If local changes appear on `main`**, stop work immediately, create a worktree for the branch containing those changes, then continue:
   ```bash
   git worktree add ../botnexus-temp -b <type>/<issue>-<slug>

@@ -75,7 +75,7 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
 2. **Use the authoritative validation route for your session** in
    [Running tests](docs/development/running-tests.md#final-candidate-and-publishing).
 
-3. **Zero failures required before readiness or completion.** Development commits may contain unvalidated work or an intentionally failing tests-first case. Mark that evidence honestly. If validation fails, fix the problem in another commit and validate again. Workstation pushes require the pre-push gate; cloud pushes may start or retry PR CI. Neither route may publish the work as ready or mark the task complete until its required checks pass. Never weaken or skip assertions to obtain success.
+3. **Zero failures required before readiness or completion, not development publication.** Commit and push small development changes even when validation is pending or failing. Keep the PR draft and report evidence honestly until the required readiness checks pass. Follow [Final candidate and publishing](docs/development/running-tests.md#final-candidate-and-publishing); never weaken or skip assertions to obtain success.
 
 4. **Do not skip or disable tests** to make the suite pass. If a test is failing, the production code or the test itself must be fixed — not removed.
 
@@ -113,11 +113,12 @@ All test warnings will be treated as test failures once warnings-as-errors is en
 
 **All file modifications and commits must happen in a dedicated worktree, never directly on `main`.** This is mandatory for all agents and developers. Local `main` must remain clean and aligned to `origin/main`.
 
-### Pre-Push Checklist
+### Development publishing
 
-Before every `git push` on a PR branch:
+Make small logical commits and push each promptly to the development branch.
+Testing gates do not block development commits or pushes.
 
-Follow the candidate, validation evidence and publishing checklist in
+Follow the separate development-publication and readiness requirements in
 [Running tests](docs/development/running-tests.md#final-candidate-and-publishing).
 
 ### Worktree Policy
@@ -370,7 +371,8 @@ private void IncrementCounter() { ... }
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) for all commit messages.
 
-ALWAYS commit after a related set of changes, do not wait until the end of the session.
+ALWAYS commit and push after a small related set of changes; do not wait until the
+end of the session or for testing gates. Keep unfinished work in a draft PR.
 
 ### Rules
 

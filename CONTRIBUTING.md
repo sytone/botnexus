@@ -219,6 +219,9 @@ Blazor `.razor` component requires a corresponding bUnit component test.
 
 The session-specific candidate and publishing gate is defined in
 [Running tests](docs/development/running-tests.md#final-candidate-and-publishing).
+Make small logical commits, push each promptly to your development branch, and keep
+unfinished work in a draft PR. Pending or failing tests do not block development
+publication; they still block readiness and merge.
 
 The canonical command was renamed from `scripts/repo/Validate-PreCommit.ps1` to
 `scripts/repo/Invoke-PreCommitValidation.ps1`. This is a breaking path change: the old
@@ -236,11 +239,9 @@ deliberately no pre-commit hook:
 pwsh scripts/repo/install-hooks.ps1
 ```
 
-Do not use `--no-verify` on commits containing code changes. A hand-run
-`dotnet build` is encouraged before validating - it costs seconds and starts no
-test host - but it is not itself the validation gate. Do not run `dotnet test`
-or `test-impacted.ps1` on a host with a live gateway: the test host leaks
-gateway processes that outlive it (#2158). Test execution is remote.
+Do not use `--no-verify` on commits containing code changes. Select build/test
+scope and execution targets through [Running tests](docs/development/running-tests.md);
+development publication does not authorize unsafe host execution.
 
 **Documentation-only changes skip the test gate.** If your change touches nothing
 but `*.md`, `docs/**`, or `mkdocs.yml`, build the docs instead - it takes about

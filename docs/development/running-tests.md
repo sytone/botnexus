@@ -182,15 +182,28 @@ not fabricate receipts or upgrade old evidence.
 
 ## Final candidate and publishing
 
-Write focused failing tests before implementation. Compile changed projects without
-warnings, then stage and commit the intended candidate in its dedicated worktree.
-Confirm source is clean before authoritative validation. Do not amend or add a
-commit after final validation without revalidating the resulting candidate.
+Write focused failing tests before implementation. Work in a dedicated development
+branch/worktree, make small logical commits, and **push each commit promptly** so the
+work can be recovered or picked up from the remote. Development commits and pushes
+are allowed before validation, with failing tests, and while checks are pending.
+Testing gates must not block committing or pushing a development branch.
+
+Open or update a draft PR for unfinished work. Record exact candidate IDs, numeric
+results and missing/failed checks honestly; a remote branch or draft PR is not
+readiness evidence. The development loop is **stage -> commit -> push -> validate**,
+then fix in another small commit and push again. Keep the existing safety hooks;
+do not use `--no-verify`, publish secrets, force-push or merge without authorization.
+
+Required checks still gate marking a PR ready, declaring the task complete, and
+merging. Confirm source is clean before authoritative validation. Any later source
+commit requires validation of the resulting candidate before readiness; retain
+earlier evidence with its original candidate identity rather than relabelling it.
 
 ### Cloud-session validation
 
 Cloud/remote coding-agent sessions require the current candidate's PR GitHub Actions
-and complete required capability-matrix evidence. A push may start/retry CI when publishing is authorized;
+and complete required capability-matrix evidence before readiness. Development
+pushes may start/retry CI without waiting for local or remote validation;
 it is not readiness evidence. Require `CI: Build & Test` CORE and every applicable
 required check, with numeric results and run links. Missing Azure tooling is not a
 blocker for this route. Do not substitute a local build or host suite.
@@ -203,9 +216,9 @@ for final matrix assembly, or `-CoreLane windows|linux|provider` to execute one
 noncertifying lane. These routes bypass the legacy single-run receipt fast path.
 Legacy mode remains remote by default and preserves its old receipt workflow for
 compatibility, not proof of the new matrix. Legacy local selection must not
-authorize host suites. The sequence remains **stage -> commit -> validate -> push**.
-Do not push or claim readiness until the applicable gate passes. No automatic push,
-merge, deployment or qualification is implied by running tests.
+authorize host suites. Push development commits promptly; do not wait for this gate.
+The applicable gate must pass before readiness or merge, not before development
+publication. Running tests does not authorize merge, deployment or qualification.
 
 For an explicitly selected local workstation route, the gate accepts
 `-ValidationMode local -Target sandbox -CoreLane windows -SandboxToolchainPath <prepared-directory>`.
