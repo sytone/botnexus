@@ -34,6 +34,7 @@ Describe 'Target adapter boundaries' {
         { Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult } | Should -Not -Throw
         Should -Invoke Invoke-BoundedProcess -Times 1 -ParameterFilter { $ArgumentList[0] -eq 'build' }
         $adapterResult.tests.isComplete | Should -BeFalse
+        $adapterResult.completion.processExited | Should -BeTrue
     }
 
     It 'preserves a build failure rather than fabricating test success' {
@@ -129,6 +130,16 @@ Describe 'Unified testing safety' {
         { Assert-TestRequest -Scope focused -Target local-container -Project '' -Filter '' } | Should -Throw '*project*'
     }
 
+    It 'rejects a project outside the candidate: <Project>' -ForEach @(
+        @{ Project = '../outside.Tests.csproj' }
+        @{ Project = '..\outside.Tests.csproj' }
+        @{ Project = 'C:\outside.Tests.csproj' }
+        @{ Project = '/outside.Tests.csproj' }
+    ) {
+        { Assert-TestRequest -Scope focused -Target local-container -Project $Project -Filter '' -BuildOnly } |
+            Should -Throw '*source path*'
+    }
+
     It 'does not silently narrow CORE with a filter' {
         { Assert-TestRequest -Scope core -Target local-container -Project '' -Filter 'One.Test' } | Should -Throw '*focused*'
     }
@@ -220,6 +231,31 @@ Describe 'Unified result acceptance' {
     It 'rejects success without process completion' {
         $result.completion.processExited = $false
         { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*completion*'
+    }
+
+    It 'rejects incomplete process evidence for a build-only result' {
+        $request.buildOnly = $true
+        $result.buildOnly = $true
+        $result.completion.processExited = $false
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*completion*'
+    }
+
+    It 'reads terminal rows independently of aggregate TRX counters' {
+        $path = Join-Path $TestDrive 'raw-outcomes.trx'
+        Set-Content -LiteralPath $path -Value @'
+<TestRun xmlns="urn:fixture"><Results>
+<UnitTestResult outcome="Passed"/>
+<UnitTestResult outcome="Failed"/>
+<UnitTestResult outcome="NotExecuted"/>
+<UnitTestResult outcome="Unknown"/>
+</Results></TestRun>
+'@
+        $raw = Get-TrxCaseSummary -Paths @($path)
+        $raw.total | Should -Be 4
+        $raw.passed | Should -Be 1
+        $raw.failed | Should -Be 1
+        $raw.skipped | Should -Be 1
+        $raw.other | Should -Be 1
     }
 
     It 'rejects success without every requested project' {

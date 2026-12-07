@@ -1,5 +1,6 @@
 # Executable acceptance rules for docs/development/running-tests.md. No runtime launch here.
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
 
 function Assert-TestRequest {
     param(
@@ -11,6 +12,7 @@ function Assert-TestRequest {
     }
     if ($Scope -ne 'focused' -and ($Project -or $Filter)) { throw 'Project and filter require focused scope.' }
     if ($Scope -eq 'focused' -and -not $Project) { throw 'Focused scope requires a project.' }
+    if ($Project) { Assert-SourceSnapshotPath -Path $Project.Replace('\', '/') }
     if ($BuildOnly) { return }
     if ($Target -eq 'local') {
         if ($Scope -ne 'focused') { throw 'Platform suites require isolation.' }
@@ -28,7 +30,8 @@ function Assert-LocalTestSafety {
     $closure = @(
         'scripts/repo/TestingPolicy.ps1', 'scripts/repo/UnifiedTesting.Tests.ps1',
         'scripts/repo/test-adapters/Local.ps1', 'scripts/repo/test-adapters/LocalContainer.ps1',
-        'scripts/repo/test-adapters/AzureContainer.ps1', 'scripts/repo/test-adapters/WindowsSandbox.ps1'
+        'scripts/repo/test-adapters/AzureContainer.ps1', 'scripts/repo/test-adapters/WindowsSandbox.ps1',
+        'scripts/repo/SourceSnapshot.psm1'
     )
     if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
         @($qualification.Files.Path | Sort-Object -Unique).Count -ne $closure.Count) { throw 'Invalid local safety qualification version or closure.' }
@@ -82,11 +85,11 @@ function Assert-UnifiedTestResult {
         throw 'Execution/build did not complete successfully.'
     }
     if (@($Result.evidence).Count -eq 0) { throw 'Missing execution evidence.' }
-    if ($Request.buildOnly) { return }
     $completion = $Result.completion
     if ($completion.processExited -ne $true -or $completion.timedOut -ne $false -or $completion.cancelled -ne $false) {
         throw 'Invalid process completion evidence.'
     }
+    if ($Request.buildOnly) { return }
     if (@($completion.expectedProjects).Count -eq 0 -or @($completion.unfinishedProjects).Count -gt 0) { throw 'Incomplete expected project set.' }
     foreach ($project in $completion.expectedProjects) {
         if ($project -notin $completion.completedProjects) { throw "Missing completed project: $project." }
@@ -108,21 +111,22 @@ function Assert-UnifiedTestResult {
         throw 'Focused expected/completed case mismatch.'
     }
 
-    function Get-TrxCaseSummary {
-        param([AllowEmptyCollection()][string[]]$Paths)
-        $counts = [pscustomobject]@{ total = 0; passed = 0; failed = 0; skipped = 0; other = 0 }
-        foreach ($path in $Paths) {
-            [xml]$document = Get-Content -LiteralPath $path -Raw
-            foreach ($row in $document.SelectNodes("//*[local-name()='UnitTestResult']")) {
-                $counts.total++
-                switch ($row.GetAttribute('outcome')) {
-                    'Passed' { $counts.passed++ }
-                    'Failed' { $counts.failed++ }
-                    'NotExecuted' { $counts.skipped++ }
-                    default { $counts.other++ }
-                }
+}
+
+function Get-TrxCaseSummary {
+    param([AllowEmptyCollection()][string[]]$Paths)
+    $counts = [pscustomobject]@{ total = 0; passed = 0; failed = 0; skipped = 0; other = 0 }
+    foreach ($path in $Paths) {
+        [xml]$document = Get-Content -LiteralPath $path -Raw
+        foreach ($row in $document.SelectNodes("//*[local-name()='UnitTestResult']")) {
+            $counts.total++
+            switch ($row.GetAttribute('outcome')) {
+                'Passed' { $counts.passed++ }
+                'Failed' { $counts.failed++ }
+                'NotExecuted' { $counts.skipped++ }
+                default { $counts.other++ }
             }
         }
-        return $counts
     }
+    return $counts
 }

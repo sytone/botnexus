@@ -60,6 +60,7 @@ try {
             Invoke-WorkerCommand -Name release-build -Executable dotnet -Arguments @('build', 'src/dirs.proj', '-c', 'Release', '--nologo', '--tl:off')
         }
         $result.build = [pscustomobject]@{ status = 'passed'; exitCode = 0 }
+        $result.completion.processExited = $true
         $result.status = 'completed'; $result.exitCode = 0
     }
     else {

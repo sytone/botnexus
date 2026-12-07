@@ -1,5 +1,6 @@
 function Invoke-LocalTestAdapter {
     param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds)
+    $Result.execution = [pscustomobject]@{ technology = 'local host'; providerRunId = $Request.runId }
     if ($Request.buildOnly) {
         $project = if ($Request.project) { Join-Path $Root $Request.project } else { Join-Path $Root 'dirs.proj' }
         $log = Join-Path $OutputPath 'build.log'
@@ -7,6 +8,7 @@ function Invoke-LocalTestAdapter {
         $Result.evidence = @($log)
         $Result.build = [pscustomobject]@{ status = $(if ($run.ExitCode -eq 0 -and -not $run.TimedOut) { 'passed' } else { 'failed' }); exitCode = $run.ExitCode }
         $Result.completion.timedOut = $run.TimedOut
+        $Result.completion.processExited = -not $run.TimedOut
         $Result.status = if ($run.TimedOut) { 'timed-out' } elseif ($run.ExitCode -eq 0) { 'completed' } else { 'failed' }
         $Result.exitCode = if ($run.TimedOut) { 124 } else { $run.ExitCode }
         return
@@ -15,7 +17,7 @@ function Invoke-LocalTestAdapter {
     $testPath = Join-Path $Root $Request.project
     $xmlPath = Join-Path $OutputPath 'focused.xml'
     $log = Join-Path $OutputPath 'focused.log'
-    # Only the hash-qualified pure fixture and its pure module execute here, never product code.
+    # Only the hash-qualified synthetic fixture closure executes here, never product code.
     $command = @'
 Import-Module Pester -MinimumVersion 5.4
 $configuration = New-PesterConfiguration
