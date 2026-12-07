@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Channels;
+using BotNexus.Gateway.Abstractions.Events;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Configuration;
 using Microsoft.AspNetCore.Http;
@@ -288,6 +289,90 @@ public sealed class BlueBubblesChannelAdapterTests
         }));
         handler.Uri.ShouldBeNull();
     }
+
+    [Fact]
+    public async Task ConversationEvent_PersistedAssistantText_ProjectsToBoundChat()
+    {
+        var handler = new RecordingHandler();
+        using var adapter = Create(handler: handler);
+        await adapter.StartAsync(new RecordingDispatcher());
+        await adapter.OnConversationEventAsync(PersistedEvent());
+        handler.Body.ShouldNotBeNull().GetProperty("message").GetString().ShouldBe("Persisted reply");
+        await adapter.StopAsync();
+    }
+
+    [Theory]
+    [InlineData("muted")]
+    [InlineData("other-channel")]
+    [InlineData("origin")]
+    [InlineData("user")]
+    [InlineData("unbound")]
+    public async Task ConversationEvent_UnrelatedOrOrigin_DoesNotSend(string kind)
+    {
+        var handler = new RecordingHandler();
+        using var adapter = Create(handler: handler);
+        await adapter.StartAsync(new RecordingDispatcher());
+        var evt = PersistedEvent();
+        evt = kind switch
+        {
+            "muted" => evt with { Bindings = [EventBinding() with { Mode = BindingMode.Muted }] },
+            "other-channel" => evt with { Bindings = [EventBinding() with { ChannelType = ChannelKey.From("telegram") }] },
+            "origin" => evt with { Origin = new ConversationEventOrigin(EventBinding().BindingId, null, null) },
+            "user" => evt with { Item = new SessionEntry { Role = MessageRole.User, Content = "Private user text" } },
+            _ => evt with { Bindings = [] }
+        };
+        await adapter.OnConversationEventAsync(evt);
+        handler.Uri.ShouldBeNull();
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task ConversationEvent_Checkpoint_RendersAnswerableTextPrompt()
+    {
+        var handler = new RecordingHandler();
+        using var adapter = Create(handler: handler);
+        await adapter.StartAsync(new RecordingDispatcher());
+        var request = new AskUserRequest
+        {
+            RequestId = "prompt-1",
+            AgentId = AgentId.From("assistant"),
+            ConversationId = ConversationId.From("conversation-1"),
+            SessionId = SessionId.From("session-1"),
+            Prompt = "Which option?",
+            InputType = AskUserInputType.SingleChoice,
+            Choices = [new AskUserChoice { Value = "yes", Label = "Yes" }, new AskUserChoice { Value = "no", Label = "No" }]
+        };
+        await adapter.OnConversationEventAsync(new ConversationAgentEvent
+        {
+            AgentId = request.AgentId,
+            ConversationId = request.ConversationId,
+            SessionId = request.SessionId,
+            Bindings = [EventBinding()],
+            StreamEvent = new AgentStreamEvent
+            {
+                Type = AgentStreamEventType.UserInputRequired,
+                UserInputRequest = request
+            }
+        });
+        var text = handler.Body.ShouldNotBeNull().GetProperty("message").GetString().ShouldNotBeNull();
+        text.ShouldContain("Which option?");
+        text.ShouldContain("1. Yes");
+        text.ShouldContain("2. No");
+        await adapter.StopAsync();
+    }
+
+    private static ConversationBindingSnapshot EventBinding() => new(
+        BindingId.From("binding-1"), ChannelKey.From("bluebubbles"), null,
+        ChannelAddress.From(Chat), BindingMode.Interactive, ThreadingMode.Single);
+
+    private static ConversationSessionItemPersistedEvent PersistedEvent() => new()
+    {
+        AgentId = AgentId.From("assistant"),
+        ConversationId = ConversationId.From("conversation-1"),
+        SessionId = SessionId.From("session-1"),
+        Bindings = [EventBinding()],
+        Item = new SessionEntry { Role = MessageRole.Assistant, Content = "Persisted reply" }
+    };
 
     [Theory]
     [InlineData("url")]
