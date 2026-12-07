@@ -79,19 +79,27 @@ Describe 'Target adapter boundaries' {
             $node -is [Management.Automation.Language.TryStatementAst] -and $null -ne $node.Finally
         }, $true).Finally
         $cleanupScript = [scriptblock]::Create(($cleanup.Statements | ForEach-Object { $_.Extent.Text }) -join "`n")
-        $testCreated = $true; $buildCreated = $true; $imageCreated = $true
-        $name = 'fixture-test'; $buildName = 'fixture-build'; $builtImage = 'fixture-image'
-        $payload = $TestDrive; $Request = $adapterRequest; $Result = $adapterResult
-        $Result.status = 'completed'
+        $variables = [Collections.Generic.List[Management.Automation.PSVariable]]@(
+            [Management.Automation.PSVariable]::new('testCreated', $true)
+            [Management.Automation.PSVariable]::new('buildCreated', $true)
+            [Management.Automation.PSVariable]::new('imageCreated', $true)
+            [Management.Automation.PSVariable]::new('name', 'fixture-test')
+            [Management.Automation.PSVariable]::new('buildName', 'fixture-build')
+            [Management.Automation.PSVariable]::new('builtImage', 'fixture-image')
+            [Management.Automation.PSVariable]::new('payload', $TestDrive)
+            [Management.Automation.PSVariable]::new('Request', $adapterRequest)
+            [Management.Automation.PSVariable]::new('Result', $adapterResult)
+        )
+        $adapterResult.status = 'completed'
         Mock Invoke-TestEngine {
             if ($Arguments[0] -eq 'rm' -and $Arguments[-1] -eq 'fixture-test') { throw 'mock removal failure' }
         }
         Mock Remove-Item {}
 
-        { & $cleanupScript } | Should -Throw '*mock removal failure*'
+        { $cleanupScript.InvokeWithContext($null, $variables) } | Should -Throw '*mock removal failure*'
         Should -Invoke Invoke-TestEngine -Times 1 -ParameterFilter { $Arguments[0] -eq 'rm' -and $Arguments[-1] -eq 'fixture-build' }
         Should -Invoke Invoke-TestEngine -Times 1 -ParameterFilter { $Arguments[0] -eq 'rmi' -and $Arguments[-1] -eq 'fixture-image' }
-        $Result.status | Should -Be 'failed'
+        $adapterResult.status | Should -Be 'failed'
     }
 }
 

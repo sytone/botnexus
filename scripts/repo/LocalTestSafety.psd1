@@ -8,7 +8,7 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'E8301F052C74B39793F68AA5E73663C415523F974E73E0706C7076D945B9C0C8'
+            Sha256 = '64BD82800CAEBBD2C7D65E790F58440BD650941CCFC9FDE492CFC1436E233D3B'
         }
         @{
             Path = 'scripts/repo/test-adapters/Local.ps1'
