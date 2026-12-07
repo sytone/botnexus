@@ -82,9 +82,10 @@ public sealed class ContextSectionDiscoveryTests
         var after = SystemContextBuilder.Compose(parameters with { UserTimezone = "UTC" });
 
         before.Sections.Single(section => section.Definition.Id == "workspace").Lines
-            .ShouldNotContain(line => line.Contains("session_status", StringComparison.Ordinal));
+            .ShouldNotContain(line => line.Contains("get_datetime", StringComparison.Ordinal));
         after.Sections.Single(section => section.Definition.Id == "workspace").Lines
-            .ShouldContain(line => line.Contains("session_status", StringComparison.Ordinal));
+            .ShouldContain(line => line.Contains("get_datetime", StringComparison.Ordinal));
+        after.Text.ShouldNotContain("session_status");
     }
 
     public sealed class InvalidSection(string dependency) : ContextSection(

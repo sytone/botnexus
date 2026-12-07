@@ -16,7 +16,7 @@ public sealed class WorkspaceSection() : ContextSection(
         var data = GetGatewayData(context);
         var lines = new List<string>();
         if (!string.IsNullOrWhiteSpace(data.Parameters.UserTimezone))
-            lines.Add("If you need the current date, time, or day of week, run session_status (📊 session_status).");
+            lines.Add("If you need the current date, time, or day of week, run get_datetime.");
 
         lines.Add($"Your working directory is: {data.Parameters.WorkspaceDir}");
         lines.Add("Treat this directory as the single global workspace for file operations unless explicitly instructed otherwise.");
