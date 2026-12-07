@@ -48,7 +48,7 @@ public static class ContextFileOrdering
         IsDailyMemoryNote(pathValue);
 
     /// <summary>Source identity used to place a selected instruction variant with its base producer.</summary>
-    public static string GetInstructionBaseName(string pathValue) =>
+    public static string GetInstructionBaseName(this string pathValue) =>
         ContextFileVariants.GetBaseFileName(GetRawBasename(pathValue)).ToLowerInvariant();
 
     /// <summary>
