@@ -1510,18 +1510,21 @@ An unpaired recorded result becomes host-attributed evidence containing its stor
 result and error flag. It is not replayed as a provider tool result, and recovery does not invent
 a matching call or repeat the tool. Original payloads remain in the stored transcript, so the same
 conversation can continue without a reset. This also covers results whose starts were folded
-into historical context. Ambiguous overlapping starts and malformed typed identities still
-block recovery; do not reset history or blindly repeat side effects to bypass those errors.
+into historical context. Earlier overlapping starts and their ambiguous result evidence are
+preserved as historical audit rows plus host-attributed notices: invocation pairing and outcomes
+remain unknown, and recorded payloads are labelled untrusted. Recovery never selects a winning
+start, invents a pairing, or repeats tools. Malformed typed identities still block provider replay;
+do not reset history or blindly repeat side effects to bypass those errors.
 Unfinished evidence still blocks an in-flight provider refresh. Legacy tool rows
 without typed pairing metadata retain the existing cold-resume filtering behavior.
 Before preparing a new user turn, the host stops a stale handle and rechecks for genuine
-completions. Remaining interrupted starts and earlier unpaired results become historical audit
+completions. Remaining interrupted starts, earlier unpaired results, and earlier ambiguous evidence become historical audit
 rows with host-attributed evidence notices in working context. This replacement is fenced and
 saved before compaction or execution, so later compaction does not restore the same orphan again.
 Interrupted starts no longer pin every future compaction tail.
 Calls pending in the current turn remain protected. Call identities reused in later completed
 exchanges are paired chronologically within their execution, never with an earlier result.
-Ambiguous overlapping starts are rejected before recovery changes their visibility, rather
+Ambiguous evidence in the current turn remains protected and blocks provider replay rather
 than guessing which invocation produced the recorded result.
 After successful live-context replacement, an unchanged file read returns its content again;
 repeat reads within unchanged context still use compact notices after checking the on-disk token.
