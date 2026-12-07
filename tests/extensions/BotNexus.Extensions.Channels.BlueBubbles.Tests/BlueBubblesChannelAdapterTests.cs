@@ -90,7 +90,10 @@ public sealed class BlueBubblesChannelAdapterTests
             switch (kind)
             {
                 case "self": data["isFromMe"] = true; break;
-                case "reaction": data["associatedMessageGuid"] = "p:0/other"; break;
+                case "reaction":
+                    data["associatedMessageGuid"] = "p:0/other";
+                    data["associatedMessageType"] = 2000;
+                    break;
                 case "system": data["itemType"] = 1; break;
                 case "attachment": data["text"] = "\uFFFC"; break;
                 case "update": node["type"] = "updated-message"; break;
@@ -98,6 +101,24 @@ public sealed class BlueBubblesChannelAdapterTests
         });
         (await adapter.HandleWebhookAsync(payload, CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Ignored);
         dispatcher.Messages.ShouldBeEmpty();
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task Webhook_ThreadedTextReply_IsNotMistakenForReaction()
+    {
+        using var adapter = Create();
+        var dispatcher = new RecordingDispatcher();
+        await adapter.StartAsync(dispatcher);
+        var payload = Event(node =>
+        {
+            var data = node["data"].ShouldBeOfType<JsonObject>();
+            data["associatedMessageGuid"] = "earlier-message";
+            data["associatedMessageType"] = 0;
+            data["threadOriginatorGuid"] = "earlier-message";
+        });
+        (await adapter.HandleWebhookAsync(payload, CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Accepted);
+        dispatcher.Messages.ShouldHaveSingleItem().Content.ShouldBe("Hello");
         await adapter.StopAsync();
     }
 
@@ -138,6 +159,37 @@ public sealed class BlueBubblesChannelAdapterTests
         await Should.ThrowAsync<InvalidOperationException>(() => adapter.HandleWebhookAsync(Event(), CancellationToken.None));
         (await adapter.HandleWebhookAsync(Event(), CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Accepted);
         dispatcher.Messages.Count.ShouldBe(1);
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task Webhook_ConcurrentDuplicate_DoesNotAcknowledgeBeforeDispatchCompletes()
+    {
+        using var adapter = Create();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new RecordingDispatcher
+        {
+            BeforeDispatch = async () =>
+            {
+                entered.SetResult();
+                await release.Task;
+            }
+        };
+        await adapter.StartAsync(dispatcher);
+        var first = adapter.HandleWebhookAsync(Event(), CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            (await adapter.HandleWebhookAsync(Event(), CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Unavailable);
+            dispatcher.Messages.ShouldBeEmpty();
+        }
+        finally
+        {
+            release.SetResult();
+        }
+        (await first).ShouldBe(BlueBubblesWebhookResult.Accepted);
+        dispatcher.Messages.ShouldHaveSingleItem();
         await adapter.StopAsync();
     }
 
@@ -262,12 +314,12 @@ public sealed class BlueBubblesChannelAdapterTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["channels:bluebubbles:serverUrl"] = "https://mac.example.test",
-            ["channels:bluebubbles:password"] = "test-only",
-            ["channels:bluebubbles:webhookSecret"] = Secret,
-            ["channels:bluebubbles:agentId"] = "assistant",
-            ["channels:bluebubbles:allowedChatGuids:0"] = Chat,
-            ["channels:bluebubbles:allowedSenders:0"] = Sender
+            ["gateway:extensions:botnexus-bluebubbles:serverUrl"] = "https://mac.example.test",
+            ["gateway:extensions:botnexus-bluebubbles:password"] = "test-only",
+            ["gateway:extensions:botnexus-bluebubbles:webhookSecret"] = Secret,
+            ["gateway:extensions:botnexus-bluebubbles:agentId"] = "assistant",
+            ["gateway:extensions:botnexus-bluebubbles:allowedChatGuids:0"] = Chat,
+            ["gateway:extensions:botnexus-bluebubbles:allowedSenders:0"] = Sender
         }).Build();
         var adapter = Create(new BlueBubblesChannelOptions(), configuration: configuration);
         var dispatcher = new RecordingDispatcher();
@@ -284,19 +336,25 @@ public sealed class BlueBubblesChannelAdapterTests
     public async Task DynamicExtension_SqliteAuthority_IgnoresProjection(string projection)
     {
         var home = Path.Combine(Path.GetTempPath(), "bluebubbles-config-" + Guid.NewGuid().ToString("N"));
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
         Directory.CreateDirectory(home);
         try
         {
             var configPath = Path.Combine(home, "config.json");
-            var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath);
             var seed = new JsonObject
             {
                 ["version"] = 1,
-                ["channels"] = new JsonObject { ["bluebubbles"] = JsonSerializer.SerializeToNode(Options(), new JsonSerializerOptions(JsonSerializerDefaults.Web)) }
+                ["gateway"] = new JsonObject
+                {
+                    ["extensions"] = new JsonObject
+                    {
+                        ["botnexus-bluebubbles"] = JsonSerializer.SerializeToNode(Options(), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                    }
+                }
             };
             await ConfigStoreBootstrap.PopulateAsync(storePath, seed);
             if (projection != "absent")
-                await File.WriteAllTextAsync(configPath, projection == "corrupt" ? "{" : """{"channels":{"bluebubbles":{"webhookSecret":"wrong","agentId":"wrong"}}}""");
+                await File.WriteAllTextAsync(configPath, projection == "corrupt" ? "{" : """{"gateway":{"extensions":{"botnexus-bluebubbles":{"webhookSecret":"wrong","agentId":"wrong"}}}}""");
             var configuration = new ConfigurationBuilder().AddPlatformConfiguration(configPath).Build();
             using var configurationLifetime = (IDisposable)configuration;
             using var adapter = Create(new BlueBubblesChannelOptions(), configuration: configuration);
@@ -310,7 +368,7 @@ public sealed class BlueBubblesChannelAdapterTests
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
             Directory.Delete(home, recursive: true);
         }
     }
@@ -319,15 +377,17 @@ public sealed class BlueBubblesChannelAdapterTests
     {
         public List<InboundMessage> Messages { get; } = [];
         public bool FailNext { get; set; }
-        public Task DispatchAsync(InboundMessage message, CancellationToken cancellationToken = default)
+        public Func<Task>? BeforeDispatch { get; init; }
+        public async Task DispatchAsync(InboundMessage message, CancellationToken cancellationToken = default)
         {
+            if (BeforeDispatch is { } before)
+                await before();
             if (FailNext)
             {
                 FailNext = false;
                 throw new InvalidOperationException("test dispatch failure");
             }
             Messages.Add(message);
-            return Task.CompletedTask;
         }
     }
 

@@ -115,6 +115,9 @@ public sealed class GatewayAuthMiddleware
         return path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
                path.StartsWithSegments("/swagger", StringComparison.OrdinalIgnoreCase) ||
                path.StartsWithSegments("/api/federation/cross-world", StringComparison.OrdinalIgnoreCase) ||
+               // This extension authenticates its own webhook URL token before reading the body.
+               (HttpMethods.IsPost(request.Method) &&
+                path.Equals("/bluebubbles/webhook", StringComparison.OrdinalIgnoreCase)) ||
                // Webhook inbound endpoints use HMAC-SHA256 token auth, not the gateway API key.
                // The path pattern is /api/webhooks/{agentId}/{webhookId} (POST only).
                (HttpMethods.IsPost(request.Method) &&
