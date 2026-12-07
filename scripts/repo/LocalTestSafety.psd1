@@ -4,11 +4,11 @@
     Files = @(
         @{
             Path = 'scripts/repo/TestingPolicy.ps1'
-            Sha256 = '4B6169B8FD0D5C822DD65D82B2A3C4E5C134DE26413D5C8312144296CF84C653'
+            Sha256 = '053A68916A1C0C3BD6781110F92614B4815B22EC93038C205482A85FF474890B'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'A97C3A2739E4917E3C9A1CF5D923454583948DE29E74349C11BA7A6F95F2A14F'
+            Sha256 = 'D06BC15E7F8DF624C36DD61F766925215B178A97FE6334EE5C857DF7A53FC35D'
         }
         @{
             Path = 'scripts/repo/test-adapters/Local.ps1'

@@ -412,6 +412,22 @@ Describe 'Unified result acceptance' {
         { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*skip*'
     }
 
+    It 'rejects deliberate skips even when an adapter approves <Scope> evidence' -ForEach @(
+        @{ Scope = 'core' }
+        @{ Scope = 'full' }
+        @{ Scope = 'focused' }
+    ) {
+        $request.scope = $Scope
+        $result.scope = $Scope
+        $result.tests.executed = 11999
+        $result.tests.passed = 11999
+        $result.tests.skipped = 1
+        $result.rawTests.passed = 11999
+        $result.rawTests.skipped = 1
+        $result.completion.expectedCases = 12000
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*skip*'
+    }
+
     It 'rejects focused discovery mismatch' {
         $request.scope = 'focused'
         $result.scope = 'focused'

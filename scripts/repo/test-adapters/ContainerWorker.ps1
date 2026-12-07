@@ -119,7 +119,7 @@ try {
         }
         $trx = @(Get-ChildItem -LiteralPath $results -Recurse -Filter '*.trx' -File | Select-Object -ExpandProperty FullName)
         $minimum = if ($request.scope -in @('core', 'full')) { 12000 } else { 0 }
-        $result.tests = Get-RunnerTestResult -TrxPaths $trx -MinimumTotal $minimum
+        $result.tests = Get-RunnerTestResult -TrxPaths $trx -RequireZeroSkipped -MinimumTotal $minimum
         $completed = @(Get-CompletedTestAssemblies -TrxPaths $trx)
         $result.completion.expectedProjects = $expected
         $result.completion.completedProjects = @($expected | Where-Object { $_ -in $completed })
@@ -128,10 +128,6 @@ try {
         $result.completion.completedCases = $result.rawTests.total
         $result.completion.processExited = $true
         $result.skipPolicy = [pscustomobject]@{ accepted = $result.tests.isComplete; policy = 'RunnerResult-v1'; judgment = $result.tests.failureReason }
-        if ($request.scope -ne 'core' -and $result.tests.skipped -gt 0) {
-            $result.skipPolicy.accepted = $false
-            $result.skipPolicy.judgment = 'Explicit focused/full diagnostics require zero skips.'
-        }
         $result.evidence += $trx
         if (Test-Path -LiteralPath $completionPath) { $result.evidence += $completionPath }
         $result.completion | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputPath 'completion.json')
@@ -159,7 +155,7 @@ finally {
             try {
                 $result.rawTests = Get-TrxCaseSummary -Paths $partialTrx
                 $result.completion.completedCases = $result.rawTests.total
-                $result.tests = Get-RunnerTestResult -TrxPaths $partialTrx -MinimumTotal $(if ($request.scope -in @('core', 'full')) { 12000 } else { 0 })
+                $result.tests = Get-RunnerTestResult -TrxPaths $partialTrx -RequireZeroSkipped -MinimumTotal $(if ($request.scope -in @('core', 'full')) { 12000 } else { 0 })
             }
             catch { $result.status = 'failed'; $result.exitCode = 1; $result.failureReason = "Partial test evidence is malformed: $($_.Exception.Message)" }
         }

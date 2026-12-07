@@ -105,9 +105,30 @@ Reuse [`SourceSnapshot.psm1`](../../scripts/repo/SourceSnapshot.psm1),
 [`Invoke-BoundedCoreTests.ps1`](../../scripts/repo/Invoke-BoundedCoreTests.ps1) and
 [`Assert-TestResultContract.ps1`](../../scripts/repo/Assert-TestResultContract.ps1).
 CORE still requires terminal results from every expected project, valid raw-row
-evidence, approved deliberate skips and at least 12,000 tests. Missing/malformed
-results, partial completion, failed tests and unexplained skips never pass.
-Explicit focused/full diagnostics additionally reject skips.
+evidence, **zero skipped cases** and at least 12,000 tests, matching
+`Assert-TestResultContract.ps1` and the Azure entrypoint's `RequireZeroSkipped`.
+An allow-listed deliberate skip explains missing coverage; it does not satisfy
+this gate. Missing/malformed results, partial completion, failed tests and any
+skipped case never pass. Focused/full diagnostics also require zero skips.
+
+### Platform and external-provider prerequisites
+
+CORE currently excludes only the quarantined E2E namespace families. It still
+selects Windows-only cases and credential-dependent real-provider cases. A Linux
+run cannot execute `ExecToolTests.WindowsCmdResolution`; an uncredentialed run
+cannot execute the six `GitHubModelsIntegrationTests` and two
+`AutoTitleRealLlmIntegrationTests`. The offline Sandbox and network-disabled
+local-container targets cannot complete the real-provider calls even if a token
+were present. Report their actual raw `NotExecuted` rows and the rejected verdict;
+completed projects and zero failures alone do not qualify CORE.
+
+These are capability blockers, not permission to remove cases, add exclusions,
+relax the zero-skip rule, copy host credentials, enable host access or claim a
+reduced lane is complete CORE. No capability-matrix aggregation is implemented.
+Defining required platform/provider lanes and their combined candidate evidence
+requires an explicit policy decision; until then the current gate remains blocked
+where its selected cases cannot execute. Existing isolated diagnostic execution
+may retain useful evidence but cannot establish readiness.
 
 A unified result is **not** a validation receipt. The Azure adapter alone retains
 the existing independently qualified receipt/recovery mechanism; other adapters do

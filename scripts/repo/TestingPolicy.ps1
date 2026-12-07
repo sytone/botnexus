@@ -107,7 +107,7 @@ function Assert-UnifiedTestResult {
     if ($raw.total -ne $tests.total -or $raw.passed -ne $tests.passed -or $raw.failed -ne $tests.failed -or
         $raw.skipped -ne $tests.skipped -or $raw.other -ne 0) { throw 'Aggregate counts disagree with raw terminal test rows.' }
     if ($Request.scope -in @('core', 'full') -and $tests.total -lt 12000) { throw 'Platform suite is below the existing 12000 test floor.' }
-    if ($Result.skipPolicy.accepted -ne $true) { throw 'Skip policy rejected this run.' }
+    if ($tests.skipped -ne 0 -or $Result.skipPolicy.accepted -ne $true) { throw 'Skip policy requires zero skipped cases; this run is not complete validation.' }
     if ($completion.completedCases -ne $tests.total) { throw 'Completed case count does not match test results.' }
     if ($Request.scope -eq 'focused' -and ($null -eq $completion.expectedCases -or $completion.expectedCases -ne $completion.completedCases)) {
         throw 'Focused expected/completed case mismatch.'
