@@ -40,7 +40,8 @@ emitted. A synthetic credential in an unrelated raw response field also must not
 be echoed. Caller-supplied identity/token arguments do not select either value.
 
 Existing `GitHubToolSurfaceTests` schema and result/error credential assertions
-remain unchanged. Tests must run remotely; a local build is compilation only.
+remain unchanged. Select execution scope and a qualified target using
+[Running tests](running-tests.md).
 
 ## Executed mutation evidence
 

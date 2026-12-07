@@ -4,11 +4,11 @@
     Files = @(
         @{
             Path = 'scripts/repo/TestingPolicy.ps1'
-            Sha256 = '1186EF47A4BA71C71880BAD7E09FD5A6E95A23AFB4954ACEE177237B20E97CA8'
+            Sha256 = '4B6169B8FD0D5C822DD65D82B2A3C4E5C134DE26413D5C8312144296CF84C653'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '2EB5C330AC0303734AF1B66B7FABB8358342F8B19DEB07EE535076B2B0E9C4E1'
+            Sha256 = 'A97C3A2739E4917E3C9A1CF5D923454583948DE29E74349C11BA7A6F95F2A14F'
         }
         @{
             Path = 'scripts/repo/test-adapters/Local.ps1'
@@ -40,7 +40,11 @@
         }
         @{
             Path = 'scripts/repo/Get-ValidationMode.ps1'
-            Sha256 = '751C6A26E066B7FD38C2847889492D774CE7B961E55D1E24076BA036F3E5BB96'
+            Sha256 = '89D98343EBEAAE2041A8174582A87E959C8692586069D25146454BB4B0590F23'
+        }
+        @{
+            Path = 'scripts/repo/RunnerReleaseCompatibility.psm1'
+            Sha256 = '3D8BE473A4A0C326604C4F4A34E0657ED05C6FA4596F933AC695C4B02D4FD894'
         }
     )
 }

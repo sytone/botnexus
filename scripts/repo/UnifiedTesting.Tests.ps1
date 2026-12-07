@@ -11,6 +11,15 @@ BeforeAll {
         param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-BoundedProcess'
     }, $true).Body.GetScriptBlock()
+    $qualificationAst = [Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1'), [ref]$tokens, [ref]$parseErrors)
+    foreach ($definition in $qualificationAst.FindAll({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -in @('Assert-RunnerReleasePath', 'Get-RunnerReleaseInputDigest')
+    }, $true)) {
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
     function Invoke-BoundedProcess {
         param([string]$FilePath, [string[]]$ArgumentList, [string]$LogPath, [int]$TimeoutSeconds, [string]$WorkingDirectory)
         throw "Fixture must mock process execution: $FilePath ($($ArgumentList -join ' ')), $LogPath, $TimeoutSeconds, $WorkingDirectory."
@@ -210,6 +219,21 @@ exit 0
 }
 
 Describe 'Unified testing safety' {
+    It 'binds adapter execution input <Path> to operator qualification' -ForEach @(
+        @{ Path = 'scripts/repo/test-adapters/LegacyImpacted.ps1' }
+        @{ Path = 'scripts/repo/test-adapters/ContainerWorker.ps1' }
+        @{ Path = 'scripts/repo/LocalTestSafety.psd1' }
+    ) {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [IO.Directory]::CreateDirectory((Join-Path $root 'scripts/repo/test-adapters')) | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'global.json') -Value '{}'
+        $path = Join-Path $root $Path
+        Set-Content -LiteralPath $path -Value '# initial execution input'
+        $before = Get-RunnerReleaseInputDigest -Root $root
+        Set-Content -LiteralPath $path -Value '# changed execution input'
+        (Get-RunnerReleaseInputDigest -Root $root) | Should -Not -Be $before
+    }
+
     It 'rejects <Scope> platform execution on the host' -ForEach @(
         @{ Scope = 'core' }
         @{ Scope = 'full' }

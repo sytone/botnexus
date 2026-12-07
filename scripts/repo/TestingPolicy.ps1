@@ -32,7 +32,8 @@ function Assert-LocalTestSafety {
         'scripts/repo/test-adapters/Local.ps1', 'scripts/repo/test-adapters/LocalContainer.ps1',
         'scripts/repo/test-adapters/AzureContainer.ps1', 'scripts/repo/test-adapters/WindowsSandbox.ps1',
         'scripts/repo/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
-        'scripts/repo/Invoke-PreCommitValidation.ps1', 'scripts/repo/Get-ValidationMode.ps1'
+        'scripts/repo/Invoke-PreCommitValidation.ps1', 'scripts/repo/Get-ValidationMode.ps1',
+        'scripts/repo/RunnerReleaseCompatibility.psm1'
     )
     if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
         @($qualification.Files.Path | Sort-Object -Unique).Count -ne $closure.Count) { throw 'Invalid local safety qualification version or closure.' }

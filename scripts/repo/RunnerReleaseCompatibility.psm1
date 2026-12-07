@@ -107,7 +107,8 @@ function Get-RunnerReleaseInputDigest {
             $productionEntrypoint = $relative -ieq 'scripts/repo/test-impacted.ps1'
             $fixture = -not $productionEntrypoint -and $relative -match '(^|/)(Test-[^/]+\.ps1|[^/]+\.(Tests|Mutation)\.ps1)$'
             $selected = $relative -match '^infra/buildtest/' -or
-            ($relative -match '^scripts/repo/[^/]+\.ps(m1|1)$' -and -not $fixture) -or
+            ($relative -match '^scripts/repo/(test-adapters/)?[^/]+\.ps(m1|1)$' -and -not $fixture) -or
+            $relative -ieq 'scripts/repo/LocalTestSafety.psd1' -or
             $relative -match '\.(props|targets|proj|csproj|runsettings)$' -or
             $relative -match '(^|/)(global\.json|nuget\.config)$' -or
             $relative -in @('dotnet-tools.json', '.config/dotnet-tools.json') -or
