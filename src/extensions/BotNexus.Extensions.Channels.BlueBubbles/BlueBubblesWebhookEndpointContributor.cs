@@ -16,7 +16,7 @@ public sealed class BlueBubblesWebhookEndpointContributor : IEndpointContributor
 {
     /// <inheritdoc />
     public void MapEndpoints(WebApplication app) =>
-        app.MapPost("/bluebubbles/webhook", HandleAsync).WithName("BlueBubblesWebhook").ExcludeFromDescription();
+        app.MapPost("/bluebubbles/webhook", HandleAsync).WithName("BlueBubblesWebhook").AllowAnonymous().ExcludeFromDescription();
 
     internal static async Task<IResult> HandleAsync(HttpRequest request, IServiceProvider services, CancellationToken cancellationToken)
     {

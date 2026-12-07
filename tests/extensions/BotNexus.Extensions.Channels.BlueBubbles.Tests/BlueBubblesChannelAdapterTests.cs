@@ -7,7 +7,10 @@ using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Events;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Configuration;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,6 +28,20 @@ public sealed class BlueBubblesChannelAdapterTests
         "isFromMe":false,"dateCreated":1700000000000,"handle":{"address":"+15555550100"},
         "chats":[{"guid":"iMessage;-;+15555550100"}],"associatedMessageGuid":null,"itemType":0}}
         """;
+
+    [Fact]
+    public async Task WebhookRegistration_DelegatesAuthenticationOnlyOnItsPostEndpoint()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        await using var app = builder.Build();
+        new BlueBubblesWebhookEndpointContributor().MapEndpoints(app);
+
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).ToList();
+        var endpoint = endpoints.ShouldHaveSingleItem();
+        endpoint.Metadata.GetMetadata<IAllowAnonymous>().ShouldNotBeNull();
+        endpoint.Metadata.GetMetadata<IHttpMethodMetadata>().ShouldNotBeNull()
+            .HttpMethods.ShouldBe([HttpMethods.Post]);
+    }
 
     private static BlueBubblesChannelOptions Options() => new()
     {

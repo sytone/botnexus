@@ -589,6 +589,7 @@ if (!string.IsNullOrWhiteSpace(listenUrl))
 
 // Extension post-build: endpoint + API contributors
 // Extensions serve their own static content (e.g., Blazor WASM at /).
+app.UseRouting();
 AssemblyLoadContextExtensionLoader.MapExtensionEndpoints(app);
 
 app.UseCors(GatewayCorsPolicy);
@@ -877,4 +878,3 @@ static bool IsValidJsonFile(string path)
 /// Entry point marker for integration testing.
 /// </summary>
 public partial class Program;
-

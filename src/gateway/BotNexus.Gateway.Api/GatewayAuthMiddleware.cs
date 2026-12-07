@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BotNexus.Gateway.Abstractions.Security;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
@@ -49,7 +50,8 @@ public sealed class GatewayAuthMiddleware
     /// <returns>A task that represents the asynchronous middleware operation.</returns>
     public async Task InvokeAsync(HttpContext context)
     {
-        if (ShouldSkipAuth(context.Request, _webRootFileProvider))
+        if (context.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null ||
+            ShouldSkipAuth(context.Request, _webRootFileProvider))
         {
             await _next(context);
             return;
@@ -115,9 +117,6 @@ public sealed class GatewayAuthMiddleware
         return path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
                path.StartsWithSegments("/swagger", StringComparison.OrdinalIgnoreCase) ||
                path.StartsWithSegments("/api/federation/cross-world", StringComparison.OrdinalIgnoreCase) ||
-               // This extension authenticates its own webhook URL token before reading the body.
-               (HttpMethods.IsPost(request.Method) &&
-                path.Equals("/bluebubbles/webhook", StringComparison.OrdinalIgnoreCase)) ||
                // Webhook inbound endpoints use HMAC-SHA256 token auth, not the gateway API key.
                // The path pattern is /api/webhooks/{agentId}/{webhookId} (POST only).
                (HttpMethods.IsPost(request.Method) &&

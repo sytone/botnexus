@@ -52,9 +52,9 @@ https://gateway.example.net/bluebubbles/webhook?token=<URL-encoded webhookSecret
 ```
 
 BlueBubbles POSTs `{ "type": "new-message", "data": { ... } }`. It supports a
-webhook URL, but not a custom authentication header. The gateway exempts only
-the exact `POST /bluebubbles/webhook` route from its API-key middleware; the
-extension authenticates the independent URL token in constant time **before
+webhook URL, but not a custom authentication header. The extension marks its
+`POST /bluebubbles/webhook` endpoint to use its own authentication instead of
+the gateway API key. It checks the independent URL token in constant time **before
 reading the body**. Other methods and child routes retain gateway authentication.
 No gateway API key belongs in this URL.
 
