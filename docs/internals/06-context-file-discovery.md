@@ -1,5 +1,9 @@
 # Context File Discovery
 
+> **Legacy:** this historical discovery walkthrough is not the current gateway assembly path.
+> For the source-verified file selection, static/volatile content and interaction/tool-batch refresh
+> rules, use [System Context Assembly and Refresh](../development/context-pipeline.md).
+
 Project context files — copilot-instructions, AGENTS.md, and project-specific guidance — help the LLM understand the codebase before writing code. BotNexus discovers and injects these automatically into the system prompt. This document explains the discovery process, ancestor walk, and token budget management.
 
 ## Overview
