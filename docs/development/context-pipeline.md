@@ -1,7 +1,168 @@
 # System Context Assembly and Refresh
 
-This document describes how BotNexus resolves instruction producers into versioned snapshots,
-orders them, and refreshes active context without replacing chronological history.
+For contributors tracing or extending context generation. This page explains how BotNexus resolves
+instruction producers into versioned snapshots, orders them, and refreshes active context without
+replacing chronological history. Read [Agent execution](agent-execution.md) for handle and session
+ownership, and [LLM request lifecycle](llm-request-lifecycle.md) for provider transport.
+
+**Main branch:** source-verified at `667623f` on `main`, including the December 6, 2026 context
+migration. This describes that source, not a released version or an upgraded running platform.
+
+## What is context, and what is a turn?
+
+The model request has three separate inputs: **system context** (the text assembled here),
+**chronological messages** (user input, assistant output and tool results), and **structured tool
+schemas**. A refresh changes the current system text and effective schemas together. It does not
+append another copy of the instructions to conversation history.
+
+| Term | Boundary in this implementation |
+| --- | --- |
+| Handle | A live agent instance with its own file and section-snapshot caches. It can serve multiple interactions. |
+| Interaction | An admitted user request, steering message or follow-up. It can require many provider requests and tool batches. |
+| Provider turn | One model-generation cycle inside the agent loop. It can return final text or tool calls. |
+| Tool batch | The calls produced by one assistant response, followed by their results and required persistence. Context refresh waits until the batch completes, not until each individual tool finishes. |
+| Provider retry | Another transport/generation attempt inside the same provider turn. It does not admit a fresh interaction or re-read all context sources. |
+
+The loop's `TurnStartEvent` therefore does not mean "a new user request." Use the explicit
+`Interaction` and `ToolBatch` refresh boundaries when reasoning about freshness.
+
+## Generation lifecycle
+
+```text
+Gateway startup: discover compiled sections and freeze instruction-variant registry
+  |
+Create handle: resolve descriptor, workspace and effective execution settings
+  -> assemble authorized tools from all sources -> apply conversation narrowing
+  -> create handle-local context session -> initial system-context composition
+  |
+Admit user request / steering / follow-up
+  |
+Before next model generation:
+  -> compaction opportunity (after preceding tool-result persistence)
+  -> reapply narrowing to original eligible tool set
+  -> refresh sources and compose coherent system context + effective schemas
+  -> add admitted messages -> build provider request
+  |
+  +-> provider retries: reuse this boundary's system context and schemas
+  |
+  +-> assistant tool calls -> execute batch -> persist results
+  |     -> next generation boundary above (ToolBatch unless new input admitted)
+  |
+  +-> final response -> completion policy / follow-up or end interaction
+```
+
+`InProcessIsolationStrategy` owns tool assembly and the versioned session.
+`AgentLoopRunner.RunLoopAsync` invokes `PromptContextProvider` before generation, after the
+compaction opportunity. The provider returns `AgentSystemContext`, pairing system text and tools;
+the core replaces those two inputs without discarding history or resetting tool-result consumption
+leases. A completion-policy continuation also returns through this boundary; it is not necessarily
+a new interaction.
+
+### When sources are checked
+
+| Event | Sources checked | Reuse / publication |
+| --- | --- | --- |
+| Process startup / new deployment | Compiled section and instruction-variant declarations | Registries freeze once. Editing source code requires a new build and process; reflection does not run per turn. |
+| Handle construction | Selected workspace/world files, conversation/scope, memory, contributors and hooks, after effective tools resolve | Creates isolated caches and an initial composition. The first generation also passes through the interaction boundary. |
+| First generation of a request; admitted steering or follow-up | Re-read selected files, including variant selection; re-fetch conversation state and scope, selected memory and hook contributions | Force file reads even if last-write time and length did not change. Identical section revisions still reuse rendered snapshots. |
+| Next generation after a completed tool batch, or internal continuation without new input | Re-fetch conversation/scope, memory and hooks; check selected files and narrowing overlay | Reuse file text if its last-write time and length match. Re-render only sections with changed dependencies, or no revision contract. |
+| An individual tool finishes while its batch is still running | No independent system-context publication | Wait for the complete batch and required result persistence. Parallel calls do not each trigger a refresh. |
+| Provider retry in the same generation | No new source-refresh pass | Reuse the coherent boundary context. Retry-specific message/result projection is separate from system-context composition. |
+| File edited while model streams or tools execute | No immediate publication and no filesystem watcher | Observed at the next safe boundary. An edit preserving both timestamp and byte length can remain invisible between tool batches until the next interaction forces a read. |
+| Explicit `ContextSnapshotCache.Invalidate(id)` | Evicts that rendered snapshot only | Does not read files or rebuild on the notifying path; next composition resolves it. It is not a file-cache invalidation API. |
+| Compaction / cold resume | Restore retained summary and typed exchanges; active composition then uses the normal boundary | Refresh does not erase the summary or turn tool results into new instructions. A new handle gets new caches. |
+
+**Static does not mean sent only once.** Each provider request uses the current system context.
+Application caching avoids source reads or rendering; it is not an instruction-delivery schedule.
+Neither the marker nor deterministic text proves a provider cache hit.
+
+### Static, source-dependent and volatile content
+
+"Stable" below means placed before the application cache marker. Such content can still change
+when its actual inputs change. Dynamic placement does not require the bytes to change every turn.
+
+| Content / producer | Placement and expected volatility | What can change its emitted content? |
+| --- | --- | --- |
+| Platform operating contract and safety (`core`, `safety`) | Stable; compiled | New deployed producer code. Tool/mode dependencies can invalidate the snapshot even when rendering stays identical. |
+| Operator `WORLD.md`, including the selected model variant | Stable; source-dependent | File creation, deletion, variant availability or content edit observed under the file-read rules above. |
+| `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `TOOLS.md`, `USER.md`, other ordinary selected files | Stable agent context; source-dependent | Selected file/variant changes. `USER.md` is withheld in shared scope. `TOOLS.md` is guidance, not a tool allowlist. |
+| `BOOTSTRAP.md` / selected variant | Stable agent context; one-shot lifecycle | Initial handle composition retains it; a later composition consumes it when write policy allows deletion. It remains in the originating tool chain and disappears at the next interaction if consumed. A read-only bootstrap cannot be consumed. |
+| Descriptor `SystemContext` (`extra-instructions`) | Stable; captured handle input | A different descriptor supplied to a new handle/build. Re-reading workspace files is not descriptor hot reload. |
+| Time-zone / voice preferences (`time-zone`, `voice`) | Stable; caller inputs | Different `SystemContextParams`. The production workspace path does not populate every optional preference parameter. Time-zone text is not a live clock. |
+| Tool/model/transport guidance | Stable; depends on capabilities | Changed effective tool names, mode, channel/capabilities or model/provider inputs. Narrowing is reapplied at boundaries; tools outside the handle's original eligible set are not discovered by refresh. |
+| Runtime (`runtime`), authorized senders, model aliases | Dynamic; often unchanged during a handle | Changed supplied runtime/owner/alias inputs. Model/provider/thinking settings are resolved at handle creation, not re-resolved by every context refresh. |
+| Consolidated `MEMORY.md` and selected daily notes (`memory-context`) | Dynamic; owner-private evidence | File changes or new provider-selected memory at boundaries, subject to memory configuration and scope. No revision contract is assumed for memory providers. |
+| Skill catalog / preloaded skill text and other before-build hook text | Dynamic Skills blocks | Hooks run at each boundary; their output can change. Refresh reruns hooks, not a guarantee that every extension's own internal cache is invalidated. |
+| Conversation identity/title/purpose (`conversation-context`) | Dynamic; live store state | Persisted conversation changes, resolved again at boundaries. |
+| Conversation instructions (`conversation-instructions`) | Dynamic; live store state | Persisted instruction edits, including edits made by tools in the preceding batch. |
+| Conversation todo / recurring-run working state (`conversation-todo`) | Dynamic; live store state | Persisted todo edits and supplied run boundary. The recurring-run timestamp comes from the session's creation time. |
+| Explicit Conversation files / `HEARTBEAT.md` if selected (`dynamic-project-context`) | Dynamic; source-dependent | File selection and content changes. `HEARTBEAT.md` is not in the default selected-file list. |
+| Heartbeat instructions (`heartbeat`) | Dynamic placement; descriptor-derived | Captured heartbeat configuration. It is not a timer that rebuilds context between provider calls. |
+| Extension contributors | Defined placement, otherwise dynamic Conversation in the gateway | `ShouldInclude` and `GetContribution` run on composition; only standalone contributors render. Revision-less contributions resolve fresh. |
+| User/assistant messages, tool results and compacted summary | Separate from section-snapshot composition | Message admission, tool execution, persistence, compaction and resume. Tool-result budgeting/projection is a separate loop concern. |
+
+The `ContextRefresh` flags are **producer metadata**, not an independent scheduler. Today the
+gateway calls composition at the boundaries above, and `ContextPipeline` checks every eligible
+producer. Snapshot reuse is governed by cache identity, definition, source revision and wrapper,
+not by skipping a section merely because its flags omit a boundary.
+
+### Revisions, privacy and limitations
+
+There are two caches: `ContextFileCache` reuses file **text**, while `ContextSnapshotCache` reuses
+rendered **sections**. Built-in source revisions frame mode, channel, effective tool names,
+runtime capabilities and each producer's declared dependencies. A custom producer must include
+all rendering inputs; returning `null` opts out of revision-based rendering reuse. A checksum
+describes emitted text, while a source revision describes inputs; neither appears in instructions.
+
+Workspace and scope are part of snapshot cache identity. Conversation state is reloaded before
+file selection, and a newly shared conversation withholds `USER.md`, `MEMORY.md` and daily notes.
+Context-file hooks run before the final private-file filter. This controls newly assembled system
+text, not retroactive removal of private material from already-sent messages or retained history.
+
+Refresh fails rather than publishing a new stale-context success when a source cannot be read,
+changes repeatedly during a read, declares an invalid budget, or exceeds its section byte ceiling.
+The file reader checks each file before and after reading, retrying once; this is **not** a
+transactional snapshot of all files and stores together. No new global token ceiling is introduced.
+
+The active-refresh contract applies to `IVersionedContextBuilder`. A legacy `IContextBuilder`
+retains creation-time behavior. Likewise, descriptor/configuration reload, rebuilding the original
+tool inventory and provider-specific caching are outside the file/section refresh mechanism.
+
+## December 2026 change review
+
+The documentation and secondary source audit cover the following changes already on `main`.
+The audit was performed against `667623f`, not against an installed platform.
+
+| Commit | Context-related change |
+| --- | --- |
+| `6870167` | Versioned producer definitions, stable/dynamic composition, per-handle snapshots and active refresh after effective-tool resolution. |
+| `da630c9` | Instruction-file identity exposed as an extension method. |
+| `c4608fa` | Empty snapshots omitted; fresh line-oriented formatting preserved. |
+| `8ccec04` | Self-contained section classes and startup discovery, with context terminology changes. |
+| `c76d09c` | Current-time guidance references the existing `get_datetime` tool. |
+| `bd6a3e4` | Owned context fields renamed, with legacy aliases at transport boundaries. |
+| `c4f8ce9` | Instruction content preserved and regression fixtures migrated. |
+| `5286cb2`, `f23cfbf`, `667623f` | Adjacent compaction/durable-result and cold-resume evidence fixes, inspected where they interact with context refresh and retained summaries. |
+| `92e4c7a` | Merge bringing the context work together with the other main-branch changes; not a separate feature. |
+
+### Findings at the audited revision
+
+The independent read-only review found three actionable correctness gaps. They are tracked
+separately rather than silently changing runtime behavior in this documentation update. Each
+finding is source-confirmed, **not an executed reproduction**. Follow the issues for fix status;
+this table records the audited revision, not the state of later releases.
+
+| Finding | Impact and boundary | Required regression coverage |
+| --- | --- | --- |
+| [Legacy compaction flush key no longer binds](https://github.com/sytone/botnexus/issues/5213) | `MemoryFlushOptions.PromptText` became `ContextText`, but production `ConfigurationBinder` does not apply the JSON alias resolver. Existing custom `gateway:compaction:memoryFlush:promptText` settings fall back to default instructions; the stored value is not deleted. Default-only installations are unaffected. | Bind an existing key through the canonical configuration provider and assert the exact text reaches `PreCompactionMemoryFlusher`; pin precedence when both spellings exist. |
+| [Session command tool lookup stays at creation-time state](https://github.com/sytone/botnexus/issues/5211) | Refresh updates provider schemas, while the handle's `_toolsByName` remains frozen. A restored `skills` tool can remain unavailable to `/skills`. Commands can also retain removed tools, but whether user commands should obey model-facing narrowing needs an explicit contract; this is not an authorization-bypass claim. | Change restrictions in both directions, then compare provider tools, diagnostics and `ResolveTool`, including the command path. |
+| [Null and empty tool lists share an incomplete source revision](https://github.com/sytone/botnexus/issues/5212) | `ToolNames = null` enables the legacy cron guidance fallback while `[]` does not. Reusing the same snapshot cache across those inputs can retain the wrong branch. Normal gateway sessions supply nonnull lists; exposure is the composable API. | Compare cached and uncached compositions for both null-to-empty and empty-to-null transitions. |
+
+The source audit covered dependency revisions, privacy/cache partitioning, refresh admission,
+tool narrowing, field aliases/null precedence, diagnostics, provider context mapping and retained
+compaction summaries. It did not establish runtime performance, provider cache savings or deployed
+behavior, and did not execute tests or start a gateway. Existing tests provide useful coverage but
+do not pin the three scenarios above. Successful builds alone do not rule out these defects.
 
 ## Overview
 
@@ -276,196 +437,63 @@ public record SystemContextParams
 The examples below illustrate possible section content, not current literal renderer output or
 authoritative sort keys. Refer to the section definitions for current placement and eligibility.
 
-### Identity Section (Order: 100)
+### Built-in producer inventory
 
-```markdown
-# Identity
+The discovered classes in [Sections](../../src/gateway/BotNexus.Gateway.Context/Sections) own the
+authoritative definitions. Placement sorts before numeric `Order`; a low Conversation order can
+never move ahead of Core. This inventory includes conditional producers, not a promise that every
+request contains every section.
 
-You are a helpful AI coding assistant running inside BotNexus.
-Your current workspace is: /home/user/projects/my-project
+| Placement | Section IDs (within-placement order) | Content |
+| --- | --- | --- |
+| Core | `core` (0), `safety` (40) | Platform identity, operating contract and safety. |
+| World | `world-context` (180) | Selected operator/world files. |
+| Agent | `time-zone` (120), `voice` (160), `agent-context` (180), `extra-instructions` (220) | Supplied preferences, selected agent files and descriptor context. |
+| Capability | `tooling` (10), `tool-enforcement` (30), `shell-efficiency` (35), `cli` (42), `skills-guidance` (55), `subagent-scoping` (57), `memory-guidance` (60), `self-update` (70), `workspace` (90), `docs` (100), `model-guidance` (135), `model-awareness` (136), `reply-tags` (140), `conversations` (145), `messaging` (150), `canvas` (155), `reasoning` (170), `silent-replies` (190) | Effective tool/model protocols and workspace guidance. `reply-tags` is currently ineligible. |
+| Runtime | `model-aliases` (80), `user-identity` (110), `runtime` (240) | Supplied effective execution facts; owner identity is private. |
+| Memory | `memory-context` (0) | Selected consolidated/daily memory; owner-private. |
+| Skills | Host hook contributions (`hook-prepend-*`, `hook-append-*`) | Hook-produced skill/extension text; no compiled built-in section in this placement. |
+| Conversation | `conversation-context` (125), `conversation-instructions` (127), `conversation-todo` (128), `dynamic-project-context` (210), `heartbeat` (230) | Live working state and selected dynamic files. |
 
-## Runtime Environment
+### Selected instruction files
 
-- Operating System: Linux
-- Architecture: x64
-- Shell: bash
-- Channel: signalr
-- Model: claude-sonnet-4
-```
-
-### Workspace Section (Order: 200)
-
-```markdown
-# Workspace
-
-Your workspace directory is `/home/user/projects/my-project`.
-
-## Directory Structure
-
-```
-/home/user/projects/my-project/
-├── src/
-│   ├── main.ts
-│   └── utils.ts
-├── tests/
-│   └── main.test.ts
-├── package.json
-└── README.md
-```text
-```
-
-### Tools Section (Order: 300)
-
-```markdown
-# Available Tools
-
-You have access to the following tools:
-
-## File Operations
-
-- `read`: Read files or list directory contents with line numbers
-- `write`: Write a complete file from scratch or overwrite existing
-- `edit`: Make surgical edits using string replacement
-
-## Execution
-
-- `exec`: Execute shell commands in the workspace
-
-## Search
-
-- `grep`: Search for patterns across files using regex
-- `glob`: Find files matching glob patterns
-
-## Gateway
-
-- `sessions`: Manage session history and metadata
-- `agent_converse`: Talk to other registered agents
-
-Use tools when needed. Always validate paths and commands.
-```
-
-### Context Files Section (Order: 400)
-
-Injects project-specific documentation:
-
-```markdown
-# Project Context
-
-## architecture.md
-
-[Full content of architecture.md]
-
-## README.md
-
-[Full content of README.md]
-```
-
-**Context File Discovery:**
-
-Prompt-file selection normally loads the canonical workspace instruction files in this order: `AGENTS.md`, `SOUL.md`, `TOOLS.md`, `BOOTSTRAP.md`, `IDENTITY.md`, `USER.md`, and `MEMORY.md`.
+The default selected-file list is `AGENTS.md`, `SOUL.md`, `TOOLS.md`, `BOOTSTRAP.md`,
+`IDENTITY.md`, `USER.md`, and `MEMORY.md`. Selection/read order is not serialization order:
+`ContextFileOrdering` sorts these as `AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `BOOTSTRAP`,
+then `MEMORY`; placement separates memory from agent files. `WORLD.md` is loaded independently
+from the BotNexus home. An explicit selected-file list can replace the workspace defaults.
 
 When `memory.promptInjection` is `none`, `WorkspaceContextBuilder` filters memory prompt files from the selected set, including an explicitly selected `MEMORY.md` or model-specific memory variant. Daily-memory injection follows the same memory setting. Conversation scope independently withholds owner-private files (`USER.md`, `MEMORY.md`, and daily memory notes) from shared conversations.
 
-See [WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs)
+The effective model/provider selects one adjacent instruction-file variant, not a combination
+of all matching files. See [Model-specific instruction files](../features/model-specific-instruction-files.md).
+Selected files are rendered with their paths as provenance labels; structured tool definitions
+remain separate. The gateway does not infer a directory tree, ingest arbitrary README/docs files,
+or create synthetic user/tool exchanges as part of this default file pass.
 
-### Guidelines Section (Order: 500)
+See [WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs).
 
-```markdown
-# Guidelines
-
-## File Operations
-
-- Use `read` before making changes to understand current state
-- Use `edit` for surgical changes to existing files
-- Use `write` only when creating new files or complete rewrites
-- Always validate file paths before operations
-
-## Command Execution
-
-- Prefer safe, idempotent commands
-- Avoid destructive operations without confirmation
-- Use appropriate shell for the platform (bash on Linux, PowerShell on Windows)
-
-## Code Quality
-
-- Follow existing code style and conventions
-- Write clear, self-documenting code
-- Add comments only when necessary for clarification
-- Test your changes before declaring done
-```
-
-### Examples Section (Order: 600)
-
-```markdown
-# Examples
-
-## Reading a file
-
-Use the `read` tool to view file contents:
-
-<example>
-User: "Show me the main.ts file"
-Assistant: I'll read that file for you.
-
-<tool_call>
-{
-  "name": "read",
-  "arguments": { "path": "src/main.ts" }
-}
-</tool_call>
-</example>
-
-## Making an edit
-
-Use the `edit` tool for targeted changes:
-
-<example>
-User: "Change the port from 3000 to 8080"
-Assistant: I'll update the port configuration.
-
-<tool_call>
-{
-  "name": "edit",
-  "arguments": {
-    "path": "src/main.ts",
-    "old_str": "const PORT = 3000;",
-    "new_str": "const PORT = 8080;"
-  }
-}
-</tool_call>
-</example>
-```
-
-## Prompt Modes
+## Context Modes
 
 **SystemContextMode Enum:**
 
 ```csharp
 public enum SystemContextMode
 {
-    Full,      // Complete prompt with all sections
-    Minimal,   // Condensed prompt (skip examples, verbose guidelines)
-    None       // Bare minimum identity only
+    Full,      // All eligible sections
+    Minimal,   // Producer-specific reduced guidance
+    None       // Bare identity only, no cache marker
 }
 ```
 
 **Usage:**
 
 - `Full`: Default for interactive agents (coding assistants, etc.)
-- `Minimal`: For sub-agents with specific tasks (reduce token usage)
+- `Minimal`: Available to callers needing producer-specific reduced guidance
 - `None`: For highly constrained agents (e.g., function-calling only)
 
-**Conditional Sections:**
-
-```csharp
-public bool ShouldInclude(ContextResolutionContext context)
-{
-    if (context.IsMinimal && this is ExamplesSection)
-        return false;  // Skip examples in minimal mode
-    
-    return true;
-}
-```
+Eligibility belongs to each producer; Minimal is not a global instruction-size ceiling.
+The production `WorkspaceContextBuilder` currently supplies `Full`.
 
 ## Cache Boundaries
 
@@ -489,20 +517,20 @@ ContextComposition.CacheBoundary // "<!-- BOTNEXUS_CACHE_BOUNDARY -->"
 **Example:**
 
 ```markdown
-# Identity
+# Core and safety
 ...
-# Workspace
+# World and agent files (including SOUL.md)
 ...
-# Tools
+# Selected capability guidance
 ...
 
 <!-- BOTNEXUS_CACHE_BOUNDARY -->
 
-# Context Files
-[Dynamically injected project docs - changes per session]
+# Runtime and selected memory
+...
 
-# Current Task
-[User-specific instructions - changes per prompt]
+# Skills and conversation working state
+...
 ```
 
 **Caching boundaries:**
@@ -514,6 +542,7 @@ ContextComposition.CacheBoundary // "<!-- BOTNEXUS_CACHE_BOUNDARY -->"
 
 ## Active-handle refresh
 
+See [Generation lifecycle](#generation-lifecycle) for cadence, the volatility matrix and limitations.
 `WorkspaceContextBuilder` implements `IVersionedContextBuilder`. The isolation strategy creates a
 handle-local `IContextPromptSession` **after** workspace, registry, memory, provider and contributor
 tools have been assembled and the conversation narrowing overlay applied. This same effective
@@ -703,8 +732,9 @@ reasoning settings before drawing behavioral conclusions; measure task completio
 clarification, tool failures/retries, evidence quality, and approval compliance.
 
 Built-in declarations are frozen at process startup and changes take effect when the operator
-deploys a new build. Existing filesystem prompt-section overrides retain their separate replacement
-semantics; no version-specific filenames are added under `prompts/system/model/` by this change.
+deploys a new build. The standalone filesystem override resolver retains replacement semantics,
+but is not wired into production composition; no version-specific filenames are added under
+`prompts/system/model/` by this change.
 Workspace instruction-file variants still select a single file rather than overlaying stable rule IDs.
 
 The gateway's `SystemContextBuilder` registers further named section definitions, including the
@@ -807,9 +837,22 @@ observations as capacity commitments.
 
 **Best Practices:**
 
-1. Use low `Order` values for stable content (cache-friendly)
-2. Use high `Order` values for dynamic content (session-specific)
+1. Declare stable or dynamic `Placement` explicitly; `Order` only sorts within a placement
+2. Include every rendering dependency in the source revision, or return `null` for fresh resolution
 3. Keep sections focused and single-purpose
 4. Use `IContextContributor` for extension-based additions
 5. Leverage `IsMinimal` to reduce token usage for sub-agents
 6. Place cache boundary between stable and dynamic content
+
+## Source and regression-test map
+
+These are source references, not a claim that tests or a live deployment were executed for this
+documentation update.
+
+| Contract | Implementation / existing regression coverage |
+| --- | --- |
+| Refresh boundaries, history and failure propagation | [AgentLoopRunner](../../src/agent/BotNexus.Agent.Core/Loop/AgentLoopRunner.cs), `RunLoopAsync`; [AgentLoopRunnerContextCompactionTests](../../tests/agent/BotNexus.Agent.Core.Tests/Loop/AgentLoopRunnerContextCompactionTests.cs), including `RunAsync_RefreshesPromptAfterCompletedToolsWithoutReplacingHistory` and `RunAsync_WhenPromptRefreshFails_DoesNotUseStaleInstructions`. |
+| Effective tools and atomic context publication | [InProcessIsolationStrategy](../../src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs), `CreateAsync` and its `PromptContextProvider`; [versioned builder contract](../../src/gateway/BotNexus.Gateway.Contracts/Agents/IVersionedContextBuilder.cs). |
+| File reads, consumed bootstrap and memory | [WorkspaceContextBuilder](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs), `PromptSession`, `BuildPromptAsync`, `LoadContextFilesAsync`, `LoadDailyMemoryAsync`; [ContextFileCache](../../src/gateway/BotNexus.Gateway/Agents/ContextFileCache.cs); [WorkspaceContextBuilderTests](../../tests/gateway/BotNexus.Gateway.Tests/WorkspaceContextBuilderTests.cs), `PromptSession_UsesEffectiveToolsAndRefreshesChangedFiles` and `PromptSession_RetainsConsumedBootstrapUntilTheNextInteraction`. |
+| Ordering, privacy, revisions and byte ceilings | [ContextPipeline](../../src/gateway/BotNexus.Gateway.Context/ContextPipeline.cs), [ContextComposition and caches](../../src/gateway/BotNexus.Gateway.Context/ContextComposition.cs), [ContextSection](../../src/gateway/BotNexus.Gateway.Context/ContextSection.cs), [ContextFileOrdering](../../src/gateway/BotNexus.Gateway.Context/ContextFileOrdering.cs); [VersionedSystemContextTests](../../tests/gateway/BotNexus.Gateway.Tests/Agents/VersionedSystemContextTests.cs) and [ContextCompositionTests](../../tests/gateway/BotNexus.Gateway.Context.Tests/ContextCompositionTests.cs). |
+| Startup-only producer discovery | [ContextSectionRegistry](../../src/gateway/BotNexus.Gateway.Context/ContextSectionRegistry.cs) and [ContextSectionDiscoveryTests](../../tests/gateway/BotNexus.Gateway.Context.Tests/ContextSectionDiscoveryTests.cs). |
