@@ -455,170 +455,23 @@ request contains every section.
 | Skills | Host hook contributions (`hook-prepend-*`, `hook-append-*`) | Hook-produced skill/extension text; no compiled built-in section in this placement. |
 | Conversation | `conversation-context` (125), `conversation-instructions` (127), `conversation-todo` (128), `dynamic-project-context` (210), `heartbeat` (230) | Live working state and selected dynamic files. |
 
-### Illustrative section content
+### Selected instruction files
 
-The historical sketches below are not literal output, current section IDs or sort orders.
-Use the inventory and lifecycle tables above when tracing the production request.
-
-### Identity Section (illustrative)
-
-```markdown
-# Identity
-
-You are a helpful AI coding assistant running inside BotNexus.
-Your current workspace is: /home/user/projects/my-project
-
-## Runtime Environment
-
-- Operating System: Linux
-- Architecture: x64
-- Shell: bash
-- Channel: signalr
-- Model: claude-sonnet-4
-```
-
-### Workspace Section (illustrative)
-
-```markdown
-# Workspace
-
-Your workspace directory is `/home/user/projects/my-project`.
-
-## Directory Structure
-
-```
-/home/user/projects/my-project/
-├── src/
-│   ├── main.ts
-│   └── utils.ts
-├── tests/
-│   └── main.test.ts
-├── package.json
-└── README.md
-```text
-```
-
-### Tools Section (illustrative)
-
-```markdown
-# Available Tools
-
-You have access to the following tools:
-
-## File Operations
-
-- `read`: Read files or list directory contents with line numbers
-- `write`: Write a complete file from scratch or overwrite existing
-- `edit`: Make surgical edits using string replacement
-
-## Execution
-
-- `exec`: Execute shell commands in the workspace
-
-## Search
-
-- `grep`: Search for patterns across files using regex
-- `glob`: Find files matching glob patterns
-
-## Gateway
-
-- `sessions`: Manage session history and metadata
-- `agent_converse`: Talk to other registered agents
-
-Use tools when needed. Always validate paths and commands.
-```
-
-### Context Files Section (illustrative)
-
-Injects project-specific documentation:
-
-```markdown
-# Project Context
-
-## architecture.md
-
-[Full content of architecture.md]
-
-## README.md
-
-[Full content of README.md]
-```
-
-**Context File Discovery:**
-
-Prompt-file selection normally loads the canonical workspace instruction files in this order: `AGENTS.md`, `SOUL.md`, `TOOLS.md`, `BOOTSTRAP.md`, `IDENTITY.md`, `USER.md`, and `MEMORY.md`.
+The default selected-file list is `AGENTS.md`, `SOUL.md`, `TOOLS.md`, `BOOTSTRAP.md`,
+`IDENTITY.md`, `USER.md`, and `MEMORY.md`. Selection/read order is not serialization order:
+`ContextFileOrdering` sorts these as `AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `BOOTSTRAP`,
+then `MEMORY`; placement separates memory from agent files. `WORLD.md` is loaded independently
+from the BotNexus home. An explicit selected-file list can replace the workspace defaults.
 
 When `memory.promptInjection` is `none`, `WorkspaceContextBuilder` filters memory prompt files from the selected set, including an explicitly selected `MEMORY.md` or model-specific memory variant. Daily-memory injection follows the same memory setting. Conversation scope independently withholds owner-private files (`USER.md`, `MEMORY.md`, and daily memory notes) from shared conversations.
 
-See [WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs)
+The effective model/provider selects one adjacent instruction-file variant, not a combination
+of all matching files. See [Model-specific instruction files](../features/model-specific-instruction-files.md).
+Selected files are rendered with their paths as provenance labels; structured tool definitions
+remain separate. The gateway does not infer a directory tree, ingest arbitrary README/docs files,
+or create synthetic user/tool exchanges as part of this default file pass.
 
-### Guidelines Section (illustrative)
-
-```markdown
-# Guidelines
-
-## File Operations
-
-- Use `read` before making changes to understand current state
-- Use `edit` for surgical changes to existing files
-- Use `write` only when creating new files or complete rewrites
-- Always validate file paths before operations
-
-## Command Execution
-
-- Prefer safe, idempotent commands
-- Avoid destructive operations without confirmation
-- Use appropriate shell for the platform (bash on Linux, PowerShell on Windows)
-
-## Code Quality
-
-- Follow existing code style and conventions
-- Write clear, self-documenting code
-- Add comments only when necessary for clarification
-- Test your changes before declaring done
-```
-
-### Examples Section (illustrative)
-
-```markdown
-# Examples
-
-## Reading a file
-
-Use the `read` tool to view file contents:
-
-<example>
-User: "Show me the main.ts file"
-Assistant: I'll read that file for you.
-
-<tool_call>
-{
-  "name": "read",
-  "arguments": { "path": "src/main.ts" }
-}
-</tool_call>
-</example>
-
-## Making an edit
-
-Use the `edit` tool for targeted changes:
-
-<example>
-User: "Change the port from 3000 to 8080"
-Assistant: I'll update the port configuration.
-
-<tool_call>
-{
-  "name": "edit",
-  "arguments": {
-    "path": "src/main.ts",
-    "old_str": "const PORT = 3000;",
-    "new_str": "const PORT = 8080;"
-  }
-}
-</tool_call>
-</example>
-```
+See [WorkspaceContextBuilder.cs](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs).
 
 ## Context Modes
 
