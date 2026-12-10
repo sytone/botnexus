@@ -168,7 +168,6 @@ public sealed class CreateAgentTool(
             ContextWindow = contextWindow,
             Memory = memory,
             Soul = soul,
-            Skills = JsonSerializer.SerializeToElement(new { allowSkillCreation = false, allowSkillDeletion = false }),
             DefaultSkills = platformConfig?.AgentDefaults?.Skills?.Clone()
         };
 

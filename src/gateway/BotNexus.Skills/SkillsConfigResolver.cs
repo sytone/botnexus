@@ -28,8 +28,8 @@ public static class SkillsConfigResolver
             MaxLoadedSkills = source.MaxLoadedSkills,
             MaxSkillContentChars = source.MaxSkillContentChars,
             TrustMode = source.TrustMode,
-            AllowSkillCreation = source.AllowSkillCreation,
-            AllowSkillDeletion = source.AllowSkillDeletion,
+            AllowSkillCreation = ResolvePermission(descriptor, "allowSkillCreation", defaults?.AllowSkillCreation ?? true),
+            AllowSkillDeletion = ResolvePermission(descriptor, "allowSkillDeletion", defaults?.AllowSkillDeletion ?? true),
             AllowSharedSkillManagement = ResolvePermission(descriptor, "allowSharedSkillManagement",
                 defaults?.AllowSharedSkillManagement ?? new SkillsConfig().AllowSharedSkillManagement),
             SecurityAcknowledgements = Combine(defaults?.SecurityAcknowledgements, source.SecurityAcknowledgements)

@@ -23,7 +23,6 @@ public sealed class SkillManagerToolContributor(ISkillUsageTelemetry? telemetry 
 
         var config = SkillsConfigResolver.Resolve(context.Descriptor) ?? new SkillsConfig();
 
-        // Only contribute the write tool when creation is explicitly enabled
         if (!config.Enabled || !config.AllowSkillCreation)
             return Task.FromResult(new AgentToolContribution(Array.Empty<IAgentTool>()));
 
