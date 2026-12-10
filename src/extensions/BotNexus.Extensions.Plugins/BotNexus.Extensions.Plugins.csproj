@@ -12,6 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="BotNexus.Domain.Plugins" />
+    <ProjectReference Include="..\..\gateway\BotNexus.Skills\BotNexus.Skills.csproj" />
     <!--
       The schema files are the single source of truth for field names and requiredness.
       They are embedded so the parser can never load a stale or divergent copy, and they

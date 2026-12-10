@@ -9,9 +9,11 @@ using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Contracts.Agents;
+using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
 using BotNexus.Gateway.Webhooks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Api.Services;
 
@@ -66,7 +68,8 @@ public sealed class AgentLifecycleService(
     IAgentWebhookProvisioner? webhookProvisioner,
     ILogger<AgentLifecycleService> logger,
     ModelRegistry? modelRegistry = null,
-    IExtensionLoader? extensionLoader = null)
+    IExtensionLoader? extensionLoader = null,
+    IOptionsMonitor<PlatformConfig>? platformConfig = null)
 {
     private readonly IReadOnlyList<IAgentChangeNotifier> _changeNotifiers = changeNotifiers.ToArray();
 
@@ -86,6 +89,7 @@ public sealed class AgentLifecycleService(
         var descriptor = submitted with
         {
             Enabled = submitted.Enabled ?? previous?.Enabled ?? true,
+            DefaultSkills = previous?.DefaultSkills ?? platformConfig?.CurrentValue.AgentDefaults?.Skills?.Clone(),
             DefaultExtensionConfig = previous?.DefaultExtensionConfig
                 ?? new Dictionary<string, System.Text.Json.JsonElement>()
         };

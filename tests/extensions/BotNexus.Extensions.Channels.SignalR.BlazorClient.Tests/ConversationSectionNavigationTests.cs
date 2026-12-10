@@ -53,7 +53,6 @@ public sealed class ConversationSectionNavigationTests : IDisposable
         _ctx.Services.AddSingleton(restClient);
         _ctx.Services.AddSingleton(Substitute.For<IChannelErrorReporter>());
         _ctx.Services.AddSingleton(http);
-        _ctx.Services.AddSingleton(new ExtensionFeatureService(restClient));
         _ctx.Services.AddSingleton(new CronApiClient(http));
         _ctx.Services.AddSingleton(sectionsApi);
         _ctx.Services.AddSingleton(_state);

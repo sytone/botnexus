@@ -10,11 +10,10 @@ namespace BotNexus.Gateway.Abstractions.Agents;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <strong>Why no built-in implements this contract (decision recorded for #3539).</strong> The
-/// standing platform direction is that built-in capabilities should use the same contracts as
-/// extensions, so the extension path cannot rot. This interface is a deliberate, reviewed
-/// exception, and the reason is recorded here so a future scan reads it instead of re-deriving
-/// whether the asymmetry was intentional.
+/// <strong>Shared core and extension contract.</strong> The
+/// #3539 platform direction is that built-in capabilities should use the same contracts as
+/// extensions, so the extension path cannot rot. Core skills use this contract for tools
+/// that depend on per-agent settings and filesystem state.
 /// </para>
 /// <para>
 /// The audit's original premise was that built-in tools are global and static and therefore cannot
@@ -44,9 +43,9 @@ namespace BotNexus.Gateway.Abstractions.Agents;
 /// </list>
 /// <para>
 /// A built-in has, by definition, a compile-time Gateway reference, so the third capability is
-/// worth nothing to it, and a built-in needing per-agent context already has it via
-/// <c>IAgentToolFactory</c>. Routing built-ins through this contract would add an async per-session
-/// allocation for no reachable benefit. <strong>If a built-in ever needs asynchronous construction
+/// not required by it, and a built-in needing per-agent context may also use
+/// <c>IAgentToolFactory</c>. Core skills retain their contribution and disposal lifecycle through this
+/// shared seam. <strong>If a built-in needs asynchronous construction
 /// or handle-scoped disposal, this is the contract it should move to</strong> - that migration is
 /// in scope and needs no new decision; it is the recorded intent.
 /// </para>

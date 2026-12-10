@@ -10,6 +10,9 @@ using BotNexus.Gateway.Webhooks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using System.Text.Json;
+using BotNexus.Gateway.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Tests;
 
@@ -21,6 +24,34 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class AgentLifecycleAtomicityTests
 {
+    [Fact]
+    public async Task Register_WithSubmittedSkillDefaults_InheritsTheServerOptOutInstead()
+    {
+        var registry = new DefaultAgentRegistry(NullLogger<DefaultAgentRegistry>.Instance);
+        var writer = new Mock<IAgentConfigurationWriter>();
+        writer.Setup(w => w.SaveAsync(It.IsAny<AgentDescriptor>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        var config = new Mock<IOptionsMonitor<PlatformConfig>>();
+        config.SetupGet(value => value.CurrentValue).Returns(new PlatformConfig
+        {
+            AgentDefaults = new AgentDefaultsConfig { Skills = JsonSerializer.SerializeToElement(new { enabled = false }) }
+        });
+        var controller = new AgentsController(registry, Mock.Of<IAgentSupervisor>(), writer.Object,
+            platformConfig: config.Object);
+
+        await controller.Register(Descriptor("agent-a") with
+        {
+            Skills = JsonSerializer.SerializeToElement(new { maxLoadedSkills = 4 }),
+            DefaultSkills = JsonSerializer.SerializeToElement(new { enabled = true })
+        }, CancellationToken.None);
+
+        var registered = registry.Get(AgentId.From("agent-a")).ShouldNotBeNull();
+        registered.DefaultSkills?.GetProperty("enabled").GetBoolean().ShouldBeFalse();
+        BotNexus.Skills.SkillsConfigResolver.Resolve(registered)?.Enabled.ShouldBeFalse();
+        writer.Verify(w => w.SaveAsync(It.Is<AgentDescriptor>(value =>
+            value.DefaultSkills.HasValue && !value.DefaultSkills.Value.GetProperty("enabled").GetBoolean()),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static AgentDescriptor Descriptor(string id, string display = "Display")
         => new()
         {

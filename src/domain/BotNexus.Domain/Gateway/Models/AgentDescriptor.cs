@@ -255,7 +255,6 @@ public sealed record AgentDescriptor : ICitizen
     /// <summary>
     /// Extension-specific configuration keyed by extension ID.
     /// Extensions read their own config from this bag using their ID as the key.
-    /// Example: <c>ExtensionConfig["botnexus-skills"]</c> for skills config.
     /// </summary>
     public IReadOnlyDictionary<string, System.Text.Json.JsonElement> ExtensionConfig { get; init; } =
         new Dictionary<string, System.Text.Json.JsonElement>();
@@ -263,7 +262,13 @@ public sealed record AgentDescriptor : ICitizen
     /// <summary>Raw <c>agents.defaults.extensions</c> values, kept separate from named-agent values.</summary>
     public IReadOnlyDictionary<string, System.Text.Json.JsonElement> DefaultExtensionConfig { get; init; } =
         new Dictionary<string, System.Text.Json.JsonElement>();
-/// <summary>Conversation retention policy override for this agent. Null means world default applies.</summary>
+
+    /// <summary>Authored core skill settings; null inherits the agent defaults.</summary>
+    public System.Text.Json.JsonElement? Skills { get; init; }
+
+    /// <summary>Server-owned core skill defaults, kept separate to preserve permission inheritance.</summary>
+    public System.Text.Json.JsonElement? DefaultSkills { get; init; }
+    /// <summary>Conversation retention policy override for this agent. Null means world default applies.</summary>
     public AgentConversationRetentionConfig? ConversationRetention { get; init; }
 
     /// <summary>

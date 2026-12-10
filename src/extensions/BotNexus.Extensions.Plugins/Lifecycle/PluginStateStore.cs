@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 using System.IO.Abstractions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -17,7 +18,7 @@ namespace BotNexus.Extensions.Plugins.Lifecycle;
 public sealed class PluginStateStore
 {
     /// <summary>File name of the state document inside the plugin root.</summary>
-    public const string StateFileName = "installed-plugins.json";
+    public const string StateFileName = BotNexus.Skills.PluginSkillRootResolver.InstalledPluginsFileName;
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
@@ -54,20 +55,7 @@ public sealed class PluginStateStore
     /// the correct reading of "nothing has been installed here yet".
     /// </summary>
     public IReadOnlyList<InstalledPlugin> Read()
-    {
-        if (!_fileSystem.File.Exists(_statePath))
-        {
-            return [];
-        }
-
-        var json = _fileSystem.File.ReadAllText(_statePath);
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return [];
-        }
-
-        return JsonSerializer.Deserialize<List<InstalledPlugin>>(json, SerializerOptions) ?? [];
-    }
+        => BotNexus.Skills.PluginSkillRootResolver.ReadInstalledPlugins(PluginRoot, _fileSystem);
 
     /// <summary>
     /// Resolves execution policy from this configured store, binding exact identity to a canonical

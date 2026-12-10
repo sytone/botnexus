@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 namespace BotNexus.Extensions.Plugins.Lifecycle;
 
 /// <summary>What an install or update actually did.</summary>

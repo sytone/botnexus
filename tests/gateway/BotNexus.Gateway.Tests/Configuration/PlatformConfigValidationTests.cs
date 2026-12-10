@@ -84,8 +84,8 @@ public sealed class PlatformConfigValidationTests
                 gateway.SessionStore.Type.ShouldBe("InMemory");
                 gateway.ExtensionLoader.ShouldNotBeNull();
                 var defaults = config.AgentDefaults?.Extensions ?? throw new InvalidOperationException("Expected agent extension defaults.");
-                defaults.ShouldContainKey("botnexus-skills");
-                defaults["botnexus-skills"].GetProperty("enabled").GetBoolean().ShouldBeTrue();
+                defaults.ShouldNotContainKey("botnexus-skills");
+                config.AgentDefaults?.Skills?.GetProperty("enabled").GetBoolean().ShouldBeTrue();
                 SerializeShouldNotThrow(config);
             });
 
@@ -1025,7 +1025,8 @@ public sealed class PlatformConfigValidationTests
 
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 var defaults = config.AgentDefaults?.Extensions ?? throw new InvalidOperationException("Expected agent extension defaults.");
-                defaults.ShouldContainKey("botnexus-skills");
+                defaults.ShouldNotContainKey("botnexus-skills");
+                config.AgentDefaults?.Skills?.GetProperty("paths")[0].GetString().ShouldBe("skills");
                 defaults.ShouldContainKey("botnexus-exec");
                 defaults["botnexus-exec"].GetProperty("timeout").GetInt32().ShouldBe(30);
                 SerializeShouldNotThrow(config);
@@ -1795,7 +1796,7 @@ public sealed class PlatformConfigValidationTests
                 var agent = config.Agents!["assistant"];
 
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
-                config.AgentDefaults!.Extensions!["botnexus-skills"].GetProperty("paths")[0].GetString().ShouldBe("skills");
+                config.AgentDefaults?.Skills?.GetProperty("paths")[0].GetString().ShouldBe("skills");
                 agent.Metadata!.Value.GetProperty("owner").GetString().ShouldBe("test-user");
                 agent.IsolationOptions!.Value.GetProperty("timeout").GetInt32().ShouldBe(30);
                 agent.Extensions!["botnexus-exec"].GetProperty("shell").GetString().ShouldBe("bash");

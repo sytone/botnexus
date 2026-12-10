@@ -87,7 +87,7 @@ public sealed class AgentConfigWriterDiskTests
         var after = home.ReadFromDisk();
         after["agents"]!.AsObject().KeyNames()
             .ShouldBe(["assistant", "defaults"]);
-        after["agents"]!["assistant"]!["extensions"]!["botnexus-skills"]!["allow"]!
+        after["agents"]!["assistant"]!["extensions"]!["fixture-extension"]!["allow"]!
             .AsArray().Count.ShouldBe(2);
     }
 

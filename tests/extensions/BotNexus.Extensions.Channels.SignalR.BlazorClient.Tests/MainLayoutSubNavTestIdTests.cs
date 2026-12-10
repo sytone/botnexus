@@ -29,7 +29,6 @@ namespace BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests;
 public sealed class MainLayoutSubNavTestIdTests : IDisposable
 {
     private readonly BunitContext _ctx = new();
-    private readonly ExtensionFeatureService _features;
 
     public MainLayoutSubNavTestIdTests()
     {
@@ -43,14 +42,6 @@ public sealed class MainLayoutSubNavTestIdTests : IDisposable
         var hub = new GatewayHubConnection();
         var restClient = Substitute.For<IGatewayRestClient>();
         restClient.ApiBaseUrl.Returns("");
-        // The Skills nav entry - and therefore its sub-nav - is gated on the skills extension being
-        // loaded. Without it the Explorer row never renders and its assertion would pass vacuously.
-        restClient.GetExtensionDetailsAsync(Arg.Any<CancellationToken>())
-            .Returns(new List<ExtensionDetailDto>
-            {
-                new("botnexus-skills", "Skills", "1.0.0", true, null, null, null)
-            });
-
         // The layout loads its sidebar agent rows from GET /api/agents through the ambient
         // HttpClient. Two agents are returned so the uniqueness assertion has repeated agent rows to
         // discriminate - one agent could not distinguish a unique id from a shared one.
@@ -63,7 +54,6 @@ public sealed class MainLayoutSubNavTestIdTests : IDisposable
         { BaseAddress = new Uri("http://localhost/") };
 
         var gatewayInfo = new GatewayInfoService(http, restClient);
-        _features = new ExtensionFeatureService(restClient);
 
         _ctx.Services.AddSingleton<IClientStateStore>(store);
         _ctx.Services.AddSingleton(interaction);
@@ -78,7 +68,6 @@ public sealed class MainLayoutSubNavTestIdTests : IDisposable
         _ctx.Services.AddSingleton(restClient);
         _ctx.Services.AddSingleton(Substitute.For<IChannelErrorReporter>());
         _ctx.Services.AddSingleton(http);
-        _ctx.Services.AddSingleton(_features);
         _ctx.Services.AddSingleton(new CronApiClient(http));
         _ctx.Services.AddSingleton(new SectionsApiClient(http));
         _ctx.Services.AddSingleton(sp => new ConversationSectionsState(sp.GetRequiredService<SectionsApiClient>()));
@@ -106,7 +95,6 @@ public sealed class MainLayoutSubNavTestIdTests : IDisposable
     /// </summary>
     private IRenderedComponent<MainLayout> RenderAt(string relativeUrl)
     {
-        _features.LoadAsync().GetAwaiter().GetResult();
         _ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("http://localhost/" + relativeUrl);
 
         var cut = _ctx.Render<MainLayout>(p => p

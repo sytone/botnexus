@@ -39,6 +39,120 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class InProcessIsolationStrategyTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task CreateAsync_ExistingAgent_FileToolsCanReadWriteOwnAndSharedSkills(
+        bool shared, bool configuredFilePolicy)
+    {
+        var directory = Directory.CreateTempSubdirectory("botnexus-skill-file-access-");
+        try
+        {
+            var home = new BotNexusHome(new FileSystem(),
+                Path.Combine(directory.FullName, "platform-home"),
+                Path.Combine(directory.FullName, "platform-data"));
+            using var provider = new ServiceCollection().AddSingleton(home).BuildServiceProvider();
+            var descriptor = CreateDescriptor() with
+            {
+                FileAccess = configuredFilePolicy ? new FileAccessPolicy
+                {
+                    AllowedReadPaths = [Path.Combine(directory.FullName, "operator-allowed")],
+                    AllowedWritePaths = [Path.Combine(directory.FullName, "operator-allowed")]
+                } : null
+            };
+            var strategy = CreateStrategyWithRegisteredModel(
+                serviceProvider: provider, toolFactory: new DefaultAgentToolFactory());
+            await using var handle = await strategy.CreateAsync(
+                descriptor, new AgentExecutionContext { SessionId = SessionId.Create() });
+            var tools = GetTools(handle);
+            var write = tools.Single(tool => tool.Name == "write");
+            var read = tools.Single(tool => tool.Name == "read");
+            var root = shared ? Path.Combine(home.RootPath, "skills")
+                : Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+            var path = Path.Combine(root, "existing-agent-skill", "SKILL.md");
+            const string content = "A reusable procedure available without a file allowlist entry.";
+
+            var written = await write.ExecuteAsync("skill-write", new Dictionary<string, object?>
+            {
+                ["path"] = path, ["content"] = content
+            });
+
+            string.Join("", written.Content.Select(value => value.Value)).ShouldNotContain("Access denied");
+            File.ReadAllText(path).ShouldBe(content);
+            var loaded = await read.ExecuteAsync("skill-read", new Dictionary<string, object?> { ["path"] = path });
+            string.Join("", loaded.Content.Select(value => value.Value)).ShouldContain(content);
+
+            foreach (var protectedPath in new[]
+            {
+                Path.Combine(home.AgentsPath, "another-agent", "skills", "private.md"),
+                Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "private.md"),
+                Path.Combine(home.RootPath, "config.sqlite"),
+                Path.Combine(home.RootPath, "skills-unrelated", "private.md")
+            })
+            {
+                var denied = await write.ExecuteAsync("protected-write", new Dictionary<string, object?>
+                {
+                    ["path"] = protectedPath, ["content"] = "must not be written"
+                });
+                string.Join("", denied.Content.Select(value => value.Value)).ShouldContain("Access denied");
+                File.Exists(protectedPath).ShouldBeFalse();
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("allowSkillCreation", false)]
+    [InlineData("allowSkillCreation", true)]
+    [InlineData("allowSharedSkillManagement", false)]
+    [InlineData("allowSharedSkillManagement", true)]
+    [InlineData("enabled", false)]
+    [InlineData("enabled", true)]
+    public async Task CreateAsync_SkillFileAccess_PreservesReadOnlyPolicyAndExplicitDenies(
+        string permission, bool explicitDeny)
+    {
+        var directory = Directory.CreateTempSubdirectory("botnexus-skill-file-denies-");
+        try
+        {
+            var home = new BotNexusHome(new FileSystem(), directory.FullName);
+            var path = Path.Combine(home.RootPath, "skills", "operator-skill", "SKILL.md");
+            Directory.CreateDirectory(Path.GetDirectoryName(path).ShouldNotBeNull());
+            await File.WriteAllTextAsync(path, "Operator-owned skill.");
+            using var provider = new ServiceCollection().AddSingleton(home).BuildServiceProvider();
+            var descriptor = CreateDescriptor() with
+            {
+                DefaultSkills = JsonSerializer.SerializeToElement(new Dictionary<string, bool> { [permission] = false }),
+                Skills = JsonSerializer.SerializeToElement(new { maxLoadedSkills = 7 }),
+                FileAccess = explicitDeny ? new FileAccessPolicy { DeniedPaths = [path] } : null
+            };
+            var strategy = CreateStrategyWithRegisteredModel(
+                serviceProvider: provider, toolFactory: new DefaultAgentToolFactory());
+            await using var handle = await strategy.CreateAsync(
+                descriptor, new AgentExecutionContext { SessionId = SessionId.Create() });
+            var tools = GetTools(handle);
+            var read = await tools.Single(tool => tool.Name == "read")
+                .ExecuteAsync("read", new Dictionary<string, object?> { ["path"] = path });
+            var text = string.Join("", read.Content.Select(value => value.Value));
+            if (explicitDeny || permission == "enabled")
+                text.ShouldContain("Access denied");
+            else
+                text.ShouldContain("Operator-owned skill.");
+            var write = await tools.Single(tool => tool.Name == "write")
+                .ExecuteAsync("write", new Dictionary<string, object?> { ["path"] = path, ["content"] = "changed" });
+            string.Join("", write.Content.Select(value => value.Value)).ShouldContain("Access denied");
+            (await File.ReadAllTextAsync(path)).ShouldBe("Operator-owned skill.");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task CreateAsync_WithValidDescriptor_ReturnsAgentHandle()
     {
@@ -1284,7 +1398,8 @@ public sealed class InProcessIsolationStrategyTests
     private static InProcessIsolationStrategy CreateStrategyWithRegisteredModel(
         IReadOnlyList<IAgentToolContributor>? contributors = null,
         IServiceProvider? serviceProvider = null,
-        IContextBuilder? contextBuilder = null)
+        IContextBuilder? contextBuilder = null,
+        IAgentToolFactory? toolFactory = null)
     {
         var modelRegistry = new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
@@ -1304,7 +1419,7 @@ public sealed class InProcessIsolationStrategyTests
             llmClient,
             new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
             contextBuilder ?? new PassthroughContextBuilder(),
-            new StaticAgentToolFactory(),
+            toolFactory ?? new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
             new DefaultToolRegistry(Array.Empty<IAgentTool>()),
             contributors ?? Array.Empty<IAgentToolContributor>(),

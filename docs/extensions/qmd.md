@@ -168,5 +168,5 @@ and [KnowledgeSearchTool](https://github.com/Sytone/botnexus/blob/main/src/exten
 
 ## Related
 
-- [Skills Extension](/extensions/skills) — Script-based agent capabilities
+- [Core skills](/extensions/skills) — Skill loading and management
 - [Web Tools](/extensions/web-tools) — Web search and URL fetching

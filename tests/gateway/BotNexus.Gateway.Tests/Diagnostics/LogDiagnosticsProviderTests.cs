@@ -14,7 +14,7 @@ public sealed class LogDiagnosticsProviderTests
         using var provider = new LogDiagnosticsProvider(buffer);
         using var factory = LoggerFactory.Create(builder => builder.AddProvider(provider));
         var scopeLogger = factory.CreateLogger("BotNexus.Gateway.Execution");
-        var eventLogger = factory.CreateLogger("BotNexus.Extensions.Skills.Scanner");
+        var eventLogger = factory.CreateLogger("BotNexus.Skills.Scanner");
 
         using (scopeLogger.BeginScope(new Dictionary<string, object?>
         {
@@ -56,7 +56,7 @@ public sealed class LogDiagnosticsProviderTests
         pattern.DistinctFindingCount.ShouldBe(1);
         var occurrences = pattern.RecentOccurrences;
         occurrences.Count.ShouldBe(2);
-        occurrences.ShouldAllBe(occurrence => occurrence.Category == "BotNexus.Extensions.Skills.Scanner");
+        occurrences.ShouldAllBe(occurrence => occurrence.Category == "BotNexus.Skills.Scanner");
         occurrences.ShouldAllBe(occurrence => occurrence.EventId == 4108);
         occurrences.ShouldAllBe(occurrence => occurrence.EventName == "SkillScanFailed");
         var first = occurrences[1];

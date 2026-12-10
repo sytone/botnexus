@@ -755,7 +755,8 @@ apply where the property description says so.
 | `conversationAccess` | object | `null` | `ReplaceAsUnit` | Conversation access configuration for this agent's conversation tool |
 | `fileAccess` | object | `null` | `ReplaceAsUnit` | File access policy for this agent's file tools |
 | `shellCommand` | array | `null` | `ReplaceAsUnit` | Custom shell command array overriding the gateway-level shell. Element `[0]` is the executable; the agent's command string is appended last |
-| `extensions` | object | `null` | `KeyedMerge` | Extension-specific configuration keyed by extension id (for example `botnexus-skills`) |
+| `skills` | object | enabled | See skills guide | Core skills settings; also supported under `agents.defaults.skills`. See [Core skills](./extensions/skills.md) for gates and automatic legacy migration |
+| `extensions` | object | `null` | `KeyedMerge` | Configuration for optional extensions, keyed by extension id |
 | `toolPolicy` | object | `null` | `ReplaceAsUnit` | Tool policy overrides for this agent |
 
 See [Agent Settings Reference](./user-guide/configuration.md#agent-settings-reference) in the user guide
@@ -763,10 +764,10 @@ for the nested `memory.*`, `soul.*`, `sessionAccess.*`, `toolPolicy.*` and `file
 
 > **No `named` sub-dictionary, and no iteration limits.** Agents are keyed directly under `agents`;
 > there is no `agents.named` wrapper. There is likewise no `maxToolIterations`, `maxRepeatedToolCalls`,
-> `contextWindowTokens`, `enableMemory`, `disallowedTools`, `skills`, `disabledSkills`, `systemContext`, `systemPrompt`,
+> `contextWindowTokens`, `enableMemory`, `disallowedTools`, `disabledSkills`, `systemContext`, `systemPrompt`,
 > `workspace`, `timezone` or `cronJobs` key on an agent - none of those bind to anything. Use
 > `toolIds` to grant tools (an omitted tool is simply not granted), `toolPolicy.denied` to block one
-> outright, `agents.<id>.extensions.botnexus-skills` for skills, `soul.timezone` for the agent's
+> outright, `agents.<id>.skills` for skills, `soul.timezone` for the agent's
 > timezone, `memory.enabled` for memory, `contextWindow` for the window size, and the top-level `cron`
 > section for scheduled jobs.
 

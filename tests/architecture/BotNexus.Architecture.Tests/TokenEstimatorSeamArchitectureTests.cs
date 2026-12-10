@@ -34,7 +34,7 @@ public sealed class TokenEstimatorSeamArchitectureTests : ArchitectureTest
         new[] { "src", "gateway", "BotNexus.Gateway.Sessions", "SessionContextProjector.cs" },
         new[] { "src", "gateway", "BotNexus.Gateway", "Isolation", "InProcessIsolationStrategy.cs" },
         new[] { "src", "gateway", "BotNexus.Memory", "MemoryContextBudget.cs" },
-        new[] { "src", "extensions", "BotNexus.Extensions.Skills", "SkillsCommandContributor.cs" }
+        new[] { "src", "gateway", "BotNexus.Skills", "SkillsCommandContributor.cs" }
     };
 
     [Theory]

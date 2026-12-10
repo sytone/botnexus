@@ -138,6 +138,7 @@ public static class PlatformConfigLoader
         var migration = LegacyGatewayExtensionsMigration.Apply(document);
         if (!migration.Succeeded)
             throw new JsonException(string.Join(" ", migration.Errors));
+        CoreSkillsMigration.Apply(document);
         var migratedJson = document.ToJsonString();
         var config = JsonSerializer.Deserialize<PlatformConfig>(migratedJson, JsonOptions)
             ?? new PlatformConfig();

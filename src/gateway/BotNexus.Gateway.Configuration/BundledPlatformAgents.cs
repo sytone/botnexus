@@ -39,7 +39,7 @@ public static class BundledPlatformAgents
     /// Current shipped shape of the Trailguide descriptor. Bump when the template gains fields
     /// that a later stage needs to distinguish from a user-authored entry.
     /// </summary>
-    public const int TrailguideDefinitionVersion = 2;
+    public const int TrailguideDefinitionVersion = 3;
 
     /// <summary>
     /// Metadata key under which <see cref="BundledAgentDefinition.DefinitionVersion"/> is stamped
@@ -60,15 +60,12 @@ public static class BundledPlatformAgents
             ["displayName"] = "Nexus Trailguide",
             ["emoji"] = "🧭",
             ["description"] = DefaultDescription,
-            ["extensions"] = new JsonObject
+            ["skills"] = new JsonObject
             {
-                ["botnexus-skills"] = new JsonObject
-                {
-                    ["enabled"] = true,
-                    ["autoLoad"] = new JsonArray(
-                        "trailguide-documentation",
-                        "trailguide-troubleshooting")
-                }
+                ["enabled"] = true,
+                ["autoLoad"] = new JsonArray(
+                    "trailguide-documentation",
+                    "trailguide-troubleshooting")
             }
         });
 

@@ -106,7 +106,7 @@ public sealed class ConfigReloadConsumerDiskTests
 
         var assistant = consumer.Monitor.CurrentValue.Agents!["assistant"];
         assistant.Extensions.ShouldNotBeNull();
-        assistant.Extensions!.ShouldContainKey("botnexus-skills");
+        assistant.Extensions!.ShouldContainKey("fixture-extension");
     }
 
     /// <summary>

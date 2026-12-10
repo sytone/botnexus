@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Api.Controllers;
 
@@ -57,7 +58,8 @@ public sealed class AgentsController : ControllerBase
         IExtensionLoader? extensionLoader = null,
         ISessionStore? sessions = null,
         IConversationStore? conversations = null,
-        ISessionCompactionDiagnostics? compactionDiagnostics = null)
+        ISessionCompactionDiagnostics? compactionDiagnostics = null,
+        IOptionsMonitor<PlatformConfig>? platformConfig = null)
     {
         _modelRegistry = modelRegistry;
         _compactionDiagnostics = compactionDiagnostics;
@@ -71,7 +73,7 @@ public sealed class AgentsController : ControllerBase
         _skillReviewProvisioner = skillReviewProvisioner;
         _webhookProvisioner = webhookProvisioner;
         _logger = logger ?? NullLogger<AgentsController>.Instance;
-        _lifecycle = new AgentLifecycleService(registry, configurationWriter, _agentChangeNotifiers, heartbeatProvisioner, skillReviewProvisioner, webhookProvisioner, NullLogger<AgentLifecycleService>.Instance, modelRegistry, extensionLoader);
+        _lifecycle = new AgentLifecycleService(registry, configurationWriter, _agentChangeNotifiers, heartbeatProvisioner, skillReviewProvisioner, webhookProvisioner, NullLogger<AgentLifecycleService>.Instance, modelRegistry, extensionLoader, platformConfig);
     }
 
     /// <summary>
