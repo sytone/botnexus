@@ -95,14 +95,13 @@ public sealed class ActivityDashboardComponentTests : IDisposable
             .Where(c => c.GetMethodInfo().Name == nameof(IGatewayRestClient.GetAllConversationsAsync))
             .Select(c => c.GetArguments()).Where(a => a.Length == 2).ToList();
         calls.Count.ShouldBe(2);
-        ((DateTimeOffset?)calls[0][0]).ShouldNotBeNull();
-        var initial = (DateTimeOffset?)calls[0][0];
-        initial.GetValueOrDefault().ShouldBeInRange(before.AddHours(-24), after.AddHours(-24));
+        ((DateTimeOffset?)calls[0][0]).GetValueOrDefault()
+            .ShouldBeInRange(before.AddHours(-24), after.AddHours(-24));
         var cutoff = (DateTimeOffset?)calls[1][0];
         if (days == 0)
             cutoff.ShouldBeNull();
         else if (days == -1)
-            cutoff.ShouldBe(new DateTimeOffset(DateTime.Today));
+            cutoff.GetValueOrDefault().ShouldBeInRange(before.AddHours(-24), after.AddHours(-24));
         else
         {
             cutoff.ShouldNotBeNull();
@@ -112,6 +111,7 @@ public sealed class ActivityDashboardComponentTests : IDisposable
     [Fact]
     public async Task Poll_refresh_reuses_selected_bounded_query_and_reset_restores_day()
     {
+        var initialBefore = DateTimeOffset.UtcNow;
         var cut = _ctx.Render<ActivityDashboard>();
         cut.Find("[data-testid='activity-filter-recency']").Change("Week");
         // Invoke the same load target used by the polling callback without a wall-clock delay.
@@ -128,10 +128,17 @@ public sealed class ActivityDashboardComponentTests : IDisposable
         calls.Count.ShouldBe(3);
         ((DateTimeOffset?)calls[^1][0]).GetValueOrDefault()
             .ShouldBeInRange(before.AddDays(-7), after.AddDays(-7));
+        var resetBefore = DateTimeOffset.UtcNow;
         cut.Find("[data-testid='activity-summary-conversations']").Click();
-        await _rest.Received(2).GetAllConversationsAsync(
-            Arg.Is<DateTimeOffset?>(at => at.HasValue && at.Value > before.AddHours(-25)),
-            Arg.Any<CancellationToken>());
+        var resetAfter = DateTimeOffset.UtcNow;
+        calls = _rest.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(IGatewayRestClient.GetAllConversationsAsync))
+            .Select(c => c.GetArguments()).Where(a => a.Length == 2).ToList();
+        calls.Count.ShouldBe(4);
+        ((DateTimeOffset?)calls[0][0]).GetValueOrDefault()
+            .ShouldBeInRange(initialBefore.AddHours(-24), resetAfter.AddHours(-24));
+        ((DateTimeOffset?)calls[^1][0]).GetValueOrDefault()
+            .ShouldBeInRange(resetBefore.AddHours(-24), resetAfter.AddHours(-24));
     }
     [Fact]
     public void Expanding_window_fetches_older_rows_and_reset_excludes_them_again()
@@ -253,18 +260,18 @@ public sealed class ActivityDashboardComponentTests : IDisposable
     // ── Structure ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void Initial_load_selects_rolling_last_24_hours()
+    public void Initial_load_selects_today()
     {
         var cut = _ctx.Render<ActivityDashboard>();
 
         cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value")
-            .ShouldBe("Last24Hours");
-        cut.Find("[data-testid='activity-filter-recency'] option[value='Last24Hours']")
-            .TextContent.ShouldBe("Last 24 hours");
+            .ShouldBe("Today");
+        cut.Find("[data-testid='activity-filter-recency'] option[value='Today']")
+            .TextContent.ShouldBe("Today (last 24 hours)");
     }
 
     [Fact]
-    public void Recency_can_expand_to_any_time_and_reset_returns_to_last_24_hours()
+    public void Recency_can_expand_to_any_time_and_reset_returns_to_today()
     {
         var cut = _ctx.Render<ActivityDashboard>();
         cut.Find("[data-testid='activity-filter-recency']").Change("Any");
@@ -273,11 +280,11 @@ public sealed class ActivityDashboardComponentTests : IDisposable
         cut.Find("[data-testid='activity-summary-conversations']").Click();
 
         cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value")
-            .ShouldBe("Last24Hours");
+            .ShouldBe("Today");
     }
 
     [Fact]
-    public void Initial_load_excludes_activity_older_than_rolling_day()
+    public void Initial_load_excludes_activity_older_than_24_hours()
     {
         SetupConversations(Conv("recent"), Conv("old") with
         {
@@ -583,7 +590,7 @@ public sealed class ActivityDashboardComponentTests : IDisposable
         Assert.DoesNotContain("Archived scheduled", cut.Markup);
         Assert.Equal("", cut.Find("[data-testid='activity-filter-agent']").GetAttribute("value"));
         Assert.Equal(ActivityStatusFilter.Active.ToString(), cut.Find("[data-testid='activity-filter-status']").GetAttribute("value"));
-        Assert.Equal(ActivityRecencyWindow.Last24Hours.ToString(), cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value"));
+        Assert.Equal(ActivityRecencyWindow.Today.ToString(), cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value"));
         Assert.False(cut.Find("[data-testid='activity-filter-cron']").HasAttribute("aria-pressed"));
     }
 
