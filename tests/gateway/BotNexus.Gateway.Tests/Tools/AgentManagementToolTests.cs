@@ -501,8 +501,8 @@ public sealed class AgentManagementToolTests
 
         result.Content[0].Value.ShouldNotContain("error");
         savedDescriptor.ShouldNotBeNull();
-        savedDescriptor.Skills.ShouldNotBeNull();
-        savedDescriptor.Skills?.GetProperty("allowSkillCreation").GetBoolean().ShouldBeFalse();
+        savedDescriptor.Skills.ShouldBeNull();
+        SkillsConfigResolver.Resolve(savedDescriptor).ShouldNotBeNull().AllowSkillCreation.ShouldBeTrue();
         savedDescriptor.DefaultSkills?.GetRawText().ShouldBe(skillsElement.GetRawText());
     }
 
