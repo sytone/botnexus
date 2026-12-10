@@ -30,18 +30,18 @@ public sealed class ExtensionConfigPathCommandTests
         {
             await ConfigStoreBootstrap.PopulateAsync(storePath, JsonNode.Parse("""
                 {"agents":{"alpha":{"provider":"copilot","model":"gpt-4.1"},
-                 "defaults":{"extensions":{"botnexus-skills":{"maxLoadedSkills":7}}}}}
+                 "defaults":{"skills":{"maxLoadedSkills":7}}}}
                 """).ShouldBeOfType<JsonObject>());
             if (projection != "absent")
                 await File.WriteAllTextAsync(configPath, projection == "corrupt" ? "not json" :
-                    """{"agents":{"defaults":{"extensions":{"botnexus-skills":{"maxLoadedSkills":99}}}}}""");
+                    """{"agents":{"defaults":{"skills":{"maxLoadedSkills":99}}}}""");
             AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
             {
                 Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No
             });
             AnsiConsole.Console.Profile.Width = 300;
             var commands = new ConfigCommands(new ConfigPathResolver());
-            var key = $"agents.{scope}.extensions.botnexus-skills.allowSymlinkedSkills";
+            var key = $"agents.{scope}.skills.allowSymlinkedSkills";
 
             foreach (var value in new[] { "true", "false" })
             {
@@ -54,7 +54,7 @@ public sealed class ExtensionConfigPathCommandTests
             }
 
             output.GetStringBuilder().Clear();
-            (await commands.ExecuteGetAsync("agents.defaults.extensions.botnexus-skills.maxLoadedSkills",
+            (await commands.ExecuteGetAsync("agents.defaults.skills.maxLoadedSkills",
                 configPath, false, CancellationToken.None)).ShouldBe(0);
             output.ToString().Trim().ShouldBe("7");
         }

@@ -120,7 +120,7 @@ public sealed class PlatformAgentReconciliationServiceTests : IDisposable
         await CreateService().StartAsync(CancellationToken.None);
 
         var entry = (await ReadConfigAsync())["agents"]![TrailguideId]!.AsObject();
-        var skills = entry["extensions"]!["botnexus-skills"]!.AsObject();
+        var skills = entry["skills"]!.AsObject();
         skills["enabled"]!.GetValue<bool>().ShouldBeTrue();
         skills["autoLoad"]!.AsArray().Select(node => node!.GetValue<string>()).ShouldBe(
             new[] { "trailguide-documentation", "trailguide-troubleshooting" });

@@ -1719,6 +1719,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "skills": {
+          "title": "Skills",
+          "description": "Core skill loading and management policy.",
+          "oneOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ]
+        },
         "provider": {
           "title": "Provider",
           "type": [

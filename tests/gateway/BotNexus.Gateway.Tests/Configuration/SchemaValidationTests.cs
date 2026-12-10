@@ -230,7 +230,8 @@ public sealed class SchemaValidationTests
 
             errors.ShouldBeEmpty();
             config.AgentDefaults?.Extensions.ShouldNotBeNull();
-            config.AgentDefaults!.Extensions!.ShouldContainKey("botnexus-skills");
+            config.AgentDefaults?.Skills?.GetProperty("enabled").GetBoolean().ShouldBeTrue();
+            config.AgentDefaults!.Extensions!.ShouldContainKey("botnexus-exec");
             config.Agents!["agent-b"].Extensions.ShouldNotBeNull();
             config.Agents["agent-b"].Extensions!.ShouldContainKey("botnexus-mcp");
         }

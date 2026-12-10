@@ -25,7 +25,6 @@ namespace BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests;
 public sealed class MainLayoutNavTestIdTests : IDisposable
 {
     private readonly BunitContext _ctx = new();
-    private readonly ExtensionFeatureService _features;
 
     public MainLayoutNavTestIdTests()
     {
@@ -39,18 +38,9 @@ public sealed class MainLayoutNavTestIdTests : IDisposable
         var hub = new GatewayHubConnection();
         var restClient = Substitute.For<IGatewayRestClient>();
         restClient.ApiBaseUrl.Returns("");
-        // The Skills nav entry is gated on the botnexus-skills extension being loaded. Without it
-        // the sidebar renders seven anchors and the coverage assertion would silently skip the very
-        // entry the issue reports as missing, so the fixture enables it.
-        restClient.GetExtensionDetailsAsync(Arg.Any<CancellationToken>())
-            .Returns(new List<ExtensionDetailDto>
-            {
-                new("botnexus-skills", "Skills", "1.0.0", true, null, null, null)
-            });
 
         var http = new HttpClient { BaseAddress = new Uri("http://localhost/") };
         var gatewayInfo = new GatewayInfoService(http, restClient);
-        _features = new ExtensionFeatureService(restClient);
 
         _ctx.Services.AddSingleton<IClientStateStore>(store);
         _ctx.Services.AddSingleton(interaction);
@@ -65,7 +55,6 @@ public sealed class MainLayoutNavTestIdTests : IDisposable
         _ctx.Services.AddSingleton(restClient);
         _ctx.Services.AddSingleton(Substitute.For<IChannelErrorReporter>());
         _ctx.Services.AddSingleton(http);
-        _ctx.Services.AddSingleton(_features);
         _ctx.Services.AddSingleton(new CronApiClient(http));
         _ctx.Services.AddSingleton(new SectionsApiClient(http));
         _ctx.Services.AddSingleton(sp => new ConversationSectionsState(sp.GetRequiredService<SectionsApiClient>()));
@@ -76,12 +65,17 @@ public sealed class MainLayoutNavTestIdTests : IDisposable
 
     public void Dispose() => _ctx.Dispose();
 
+    [Fact]
+    public void SkillsNavigation_IsAvailableWithoutLoadingExtensions()
+    {
+        var cut = _ctx.Render<MainLayout>(parameters => parameters
+            .Add(component => component.Body, (Microsoft.AspNetCore.Components.RenderFragment)(_ => { })));
+
+        cut.Find("[data-testid='nav-skills']").GetAttribute("href").ShouldBe("skills");
+    }
+
     private IRenderedComponent<MainLayout> RenderLayout()
     {
-        // Load the feature flags directly. In production this happens once the portal reports ready;
-        // driving it here keeps the test independent of the readiness sequence while still exercising
-        // the real flag, so the Skills anchor renders through its real @if gate.
-        _features.LoadAsync().GetAwaiter().GetResult();
         return _ctx.Render<MainLayout>(p => p
             .Add(c => c.Body, (Microsoft.AspNetCore.Components.RenderFragment)(_ => { })));
     }

@@ -47,7 +47,7 @@ public static class ExtensionConfigBinder
     /// </summary>
     /// <typeparam name="T">The extension's configuration type.</typeparam>
     /// <param name="descriptor">The agent whose configuration is being read. May be null.</param>
-    /// <param name="extensionId">The extension ID key, for example <c>botnexus-skills</c>.</param>
+    /// <param name="extensionId">The extension ID key, for example <c>botnexus-mcp</c>.</param>
     /// <returns>
     /// The bound configuration, or <see langword="null"/> when the key is absent, the value is JSON
     /// null, or the entry is malformed. Callers substitute their own defaults, which keeps the

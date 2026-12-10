@@ -2,6 +2,11 @@
 
 Skills are modular knowledge packages that enhance agent capabilities without code changes. They follow the open [Agent Skills specification](https://agentskills.io/specification) and contain domain-specific instructions, conventions, and reference material that agents load on demand.
 
+Skills are built into core and enabled by default. Settings live under `agents.defaults.skills`
+and `agents.<id>.skills`. Deployments using the retired Skills extension are
+[upgraded automatically](extensions/skills.md#upgrading-from-the-skills-extension), preserving
+explicit opt-outs, restrictions, and security acknowledgements.
+
 ## Table of contents
 
 1. [What are skills?](#what-are-skills)

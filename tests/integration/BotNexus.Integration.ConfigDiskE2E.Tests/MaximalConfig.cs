@@ -84,7 +84,7 @@ internal static class MaximalConfig
               "toolIds": ["read", "write"],
               "memory": { "enabled": true, "promptInjection": "summary" },
               "heartbeat": { "enabled": false, "intervalMinutes": 30 },
-              "extensions": { "botnexus-skills": { "enabled": true, "root": "skills" } }
+              "extensions": { "fixture-extension": { "enabled": true, "root": "skills" } }
             },
             "assistant": {
               "provider": "github-copilot",
@@ -94,7 +94,7 @@ internal static class MaximalConfig
               "toolIds": ["read", "write", "exec"],
               "metadata": { "role": "general", "builtin": false },
               "extensions": {
-                "botnexus-skills": { "allow": ["github", "worktree"] }
+                "fixture-extension": { "allow": ["github", "worktree"] }
               }
             },
             "builder": {

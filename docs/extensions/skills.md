@@ -1,6 +1,6 @@
-# Skills Extension
+# Core skills
 
-The Skills extension provides the runtime infrastructure for loading, managing, and injecting skill knowledge into agent prompts. It powers the `skills` tool that agents use to discover and activate domain-specific knowledge packages.
+Skills are a core platform capability for loading, managing, and injecting skill knowledge into agent prompts. The `skills` tool lets agents discover and activate domain-specific knowledge packages.
 
 ## What It Does
 
@@ -13,7 +13,49 @@ The Skills extension provides the runtime infrastructure for loading, managing, 
 
 ## Enabling
 
-The Skills extension is built-in and enabled by default. No explicit configuration is required.
+Skills are enabled by default, independently of extension loading. No extension installation or manifest is required. Existing explicit opt-outs are preserved during upgrades.
+
+The Portal's Skills navigation is also part of core and no longer depends on the loaded-extension
+list. Disabling skills for an agent removes its skill tools and prompt context, not the operator's
+Skills administration page.
+
+To disable skills for inheriting agents:
+
+```shell
+botnexus config set agents.defaults.skills.enabled false
+```
+
+For one agent, use `agents.my-agent.skills.enabled`. An explicit agent value overrides the
+default; an omitted `enabled` inherits it even when the agent has other skills settings.
+
+### Upgrading from the Skills extension
+
+On the first gateway startup after deploying this version, BotNexus automatically moves
+`agents.defaults.extensions.botnexus-skills` to `agents.defaults.skills` and
+`agents.<id>.extensions.botnexus-skills` to `agents.<id>.skills`. Older
+`gateway.extensions.defaults` settings are normalized first.
+
+- All authored properties move, including unknown settings, allow/deny lists, limits, trust
+  posture, write restrictions, and scoped security acknowledgements.
+- Existing native properties win on conflicts, including explicit nulls. Missing native
+  properties are filled from the old block.
+- Explicitly disabled Skills manifests and disabled extension-loader settings preserve an
+  opt-out. Native explicit values still win.
+- Consumed extension settings are removed. Stale `botnexus-skills` manifests are ignored,
+  preventing duplicate tools, hooks, and endpoints.
+- The upgrade uses the canonical configuration writer and its normal lock, transaction, and
+  backup policies. SQLite remains authoritative when populated; an absent JSON projection
+  stays absent. Repeated startup does not repeat the migration.
+
+Malformed or ambiguous legacy settings stop the upgrade without changing configuration.
+Correct the reported settings and restart. Inspect migrated settings with
+`botnexus config get agents.defaults.skills`, then start a new agent session and ask it to
+list its skills.
+
+Before deploying, retain an operator backup of the authoritative configuration for rollback.
+An older platform does not understand native `skills` settings: restoring the older binaries
+alone is insufficient. Restore the matching pre-upgrade configuration through the supported
+configuration restore workflow as well; do not hand-edit a generated JSON projection.
 
 Skills are discovered from, in increasing order of precedence:
 
@@ -162,20 +204,20 @@ permissions still apply.
 that inherit the default:
 
 ```shell
-botnexus config set agents.defaults.extensions.botnexus-skills.allowSymlinkedSkills true
+botnexus config set agents.defaults.skills.allowSymlinkedSkills true
 ```
 
 Disable them again:
 
 ```shell
-botnexus config set agents.defaults.extensions.botnexus-skills.allowSymlinkedSkills false
+botnexus config set agents.defaults.skills.allowSymlinkedSkills false
 ```
 
 For one existing agent, replace `my-agent` with its ID:
 
 ```shell
-botnexus config set agents.my-agent.extensions.botnexus-skills.allowSymlinkedSkills true
-botnexus config get agents.my-agent.extensions.botnexus-skills.allowSymlinkedSkills
+botnexus config set agents.my-agent.skills.allowSymlinkedSkills true
+botnexus config get agents.my-agent.skills.allowSymlinkedSkills
 ```
 
 Use the same agent-specific `config set` command with `false` to disable linked skills for
@@ -202,7 +244,7 @@ Agents can auto-load specific skills via their configuration:
 {
   "agents": {
     "my-agent": {
-      "skills": ["github", "teams", "calendar"]
+      "skills": { "autoLoad": ["github", "teams", "calendar"] }
     }
   }
 }
@@ -212,7 +254,7 @@ Auto-loaded skills are always available without the agent needing to call `skill
 
 ### skill_manage gates
 
-These flags live in the agent extension config under `botnexus-skills`:
+These flags live under `agents.defaults.skills` or `agents.<id>.skills`:
 
 | Setting | Default | Effect |
 |---------|---------|--------|
@@ -249,11 +291,11 @@ the log line alone is actionable:
 ### Acknowledging a reviewed finding
 
 An operator who has read the flagged code and accepts it records an acknowledgement in the agent's
-`botnexus-skills` extension config. Each entry clears **exactly one** finding:
+`skills.securityAcknowledgements` settings at default or named-agent scope. Each entry clears **exactly one** finding:
 
 ```json
 {
-  "botnexus-skills": {
+  "skills": {
     "securityAcknowledgements": [
       {
         "skill": "teamnexus",
@@ -303,7 +345,7 @@ skills/
 
 ## Usage Telemetry
 
-The Skills extension records per-skill usage counters (view, use, and patch counts, plus `last_used_at`, `created_by`, and a `pinned` flag) in a SQLite store as skills are loaded, viewed, and edited at runtime. This telemetry is exposed read-only via the skills API:
+Core skills record per-skill usage counters (view, use, and patch counts, plus `last_used_at`, `created_by`, and a `pinned` flag) in a SQLite store as skills are loaded, viewed, and edited at runtime. This telemetry is exposed read-only via the skills API:
 
 | Endpoint | Returns |
 |----------|---------|

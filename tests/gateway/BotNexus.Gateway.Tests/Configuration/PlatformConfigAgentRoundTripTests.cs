@@ -384,6 +384,13 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
             {
                 ["botnexus-exec"] = JsonSerializer.Deserialize<JsonElement>("""{"shell":"pwsh"}""")
             },
+            Skills = JsonSerializer.SerializeToElement(new
+            {
+                enabled = false,
+                allowed = new[] { "reviewed" },
+                allowSkillCreation = false,
+                futureSetting = new { preserve = true }
+            }),
             ShellCommand = ["pwsh", "-NoProfile", "-Command"]
         };
 
@@ -408,6 +415,9 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
         effective.IsolationOptions["timeoutMs"].ShouldBe(1000L);
         effective.Kind.ShouldBe(AgentKind.Named);
         effective.ShellCommand.ShouldBe(submitted.ShellCommand);
+        JsonNode.DeepEquals(
+            JsonNode.Parse(effective.Skills?.GetRawText() ?? "null"),
+            JsonNode.Parse(submitted.Skills?.GetRawText() ?? "null")).ShouldBeTrue();
 
         effective.Memory.ShouldNotBeNull();
         effective.Memory!.Enabled.ShouldBe(submitted.Memory!.Enabled);

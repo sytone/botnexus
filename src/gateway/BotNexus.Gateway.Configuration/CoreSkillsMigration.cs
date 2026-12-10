@@ -91,7 +91,8 @@ public static class CoreSkillsMigration
 
     /// <summary>
     /// Persists an idempotent upgrade under the canonical writer's locks and backup policy.
-    /// A failed migration leaves both configuration backends untouched and stops startup.
+    /// Invalid input leaves both backends untouched; persistence failures stop startup and follow
+    /// the canonical writer's recovery policy.
     /// </summary>
     public static Task UpgradeAsync(PlatformConfigWriter writer, bool legacyExtensionDisabled = false,
         CancellationToken cancellationToken = default)

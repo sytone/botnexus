@@ -2325,11 +2325,11 @@ public sealed class AgentDefinitionConfig
 
     /// <summary>
     /// Extension-specific configuration keyed by extension ID.
-    /// Each extension reads its own section (e.g., "botnexus-skills", "botnexus-exec").
+    /// Each extension reads its own section (e.g., "botnexus-mcp", "botnexus-exec").
     /// </summary>
     [Display(
         Name = "Extensions",
-        Description = "Extension-specific configuration keyed by extension ID. Each extension reads its own section (e.g., \"botnexus-skills\", \"botnexus-exec\").",
+        Description = "Extension-specific configuration keyed by extension ID. Each extension reads its own section (e.g., \"botnexus-mcp\", \"botnexus-exec\").",
         GroupName = "Agent",
         Order = 29)]
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "agent", Order = 29)]

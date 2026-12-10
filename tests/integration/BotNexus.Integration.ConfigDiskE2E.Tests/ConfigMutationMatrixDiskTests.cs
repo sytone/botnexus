@@ -184,9 +184,9 @@ public sealed class ConfigMutationMatrixDiskTests
         after["customVendorBlock"]!["unknownArray"]!.AsArray().Count.ShouldBe(3);
         after["customVendorBlock"]!["nested"]!["deep"]!["value"]!.GetValue<string>()
             .ShouldBe("preserve-me");
-        after["agents"]!["assistant"]!["extensions"]!["botnexus-skills"]!["allow"]!
+        after["agents"]!["assistant"]!["extensions"]!["fixture-extension"]!["allow"]!
             .AsArray().Count.ShouldBe(2);
-        after["agents"]!["defaults"]!["extensions"]!["botnexus-skills"]!["root"]!
+        after["agents"]!["defaults"]!["extensions"]!["fixture-extension"]!["root"]!
             .GetValue<string>().ShouldBe("skills");
     }
 

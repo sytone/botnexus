@@ -1,5 +1,6 @@
 using System.IO.Abstractions;
 using System.Text.Json;
+using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Writers;
 
@@ -28,13 +29,13 @@ public static class CoreSkillsUpgrade
                     continue;
                 try
                 {
-                    using var manifest = JsonDocument.Parse(fileSystem.File.ReadAllText(manifestPath));
-                    if (manifest.RootElement.ValueKind == JsonValueKind.Object
-                        && manifest.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
-                        && string.Equals(id.GetString(), CoreSkillsMigration.LegacyExtensionId, StringComparison.OrdinalIgnoreCase))
+                    var manifest = JsonSerializer.Deserialize<ExtensionManifest>(
+                        fileSystem.File.ReadAllText(manifestPath), AssemblyLoadContextExtensionLoader.ManifestJsonOptions)
+                        ?? throw new JsonException("An extension manifest must be an object.");
+                    if (string.Equals(manifest.Id, CoreSkillsMigration.LegacyExtensionId, StringComparison.OrdinalIgnoreCase))
                     {
                         legacyDisabled |= config.Gateway?.ExtensionLoader?.Enabled is false
-                            || manifest.RootElement.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.False;
+                            || !manifest.Enabled;
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)

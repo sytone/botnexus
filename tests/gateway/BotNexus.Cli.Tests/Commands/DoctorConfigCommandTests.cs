@@ -69,7 +69,7 @@ public sealed class DoctorConfigCommandTests : IDisposable
               "agents": {
                 "defaults": {
                   "memory": { "enabled": true, "indexing": "auto" },
-                  "extensions": { "botnexus-skills": { "enabled": true } }
+                  "skills": { "enabled": true }
                 }
               }
             }

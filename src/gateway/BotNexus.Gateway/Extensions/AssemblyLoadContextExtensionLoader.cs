@@ -27,7 +27,7 @@ namespace BotNexus.Gateway.Extensions;
 
 public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
 {
-    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
+    internal static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };

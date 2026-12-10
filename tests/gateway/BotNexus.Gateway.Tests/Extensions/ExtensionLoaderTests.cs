@@ -317,8 +317,10 @@ public sealed class ExtensionLoaderTests : IDisposable
             "SignalR extension load should register the 'SignalRHubAuth' authorization policy required by GatewayHub");
     }
 
-    [Fact]
-    public async Task CoreSkillsUpgrade_DisabledManifestPreservesOptOutAndLogsMalformedUnrelatedManifest()
+    [Theory]
+    [InlineData("""{"id":"botnexus-skills","enabled":false}""")]
+    [InlineData("""{"Id":"BOTNEXUS-SKILLS","Enabled":false}""")]
+    public async Task CoreSkillsUpgrade_DisabledManifestPreservesOptOutAndLogsMalformedUnrelatedManifest(string manifest)
     {
         var extensionRoot = Path.Combine(_rootPath, "extensions");
         var legacyDirectory = Path.Combine(extensionRoot, "skills");
@@ -326,7 +328,7 @@ public sealed class ExtensionLoaderTests : IDisposable
         Directory.CreateDirectory(legacyDirectory);
         Directory.CreateDirectory(brokenDirectory);
         await File.WriteAllTextAsync(Path.Combine(legacyDirectory, "botnexus-extension.json"),
-            """{"id":"botnexus-skills","enabled":false}""");
+            manifest);
         await File.WriteAllTextAsync(Path.Combine(brokenDirectory, "botnexus-extension.json"), "{invalid");
         var path = Path.Combine(_rootPath, "config.json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
@@ -337,7 +339,7 @@ public sealed class ExtensionLoaderTests : IDisposable
         }));
         var warnings = new List<string>();
 
-        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), (_, manifest) => warnings.Add(manifest));
+        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), (_, manifestPath) => warnings.Add(manifestPath));
 
         warnings.ShouldBe([Path.Combine(brokenDirectory, "botnexus-extension.json")]);
         using var migrated = JsonDocument.Parse(await File.ReadAllTextAsync(path));

@@ -55,6 +55,7 @@ public static class PluginSkillRootResolver
         if (string.IsNullOrWhiteSpace(pluginRoot))
             return [];
         var fs = fileSystem ?? new FileSystem();
+        pluginRoot = fs.Path.GetFullPath(pluginRoot);
         var roots = new List<string>();
         foreach (var plugin in ReadInstalledPlugins(pluginRoot, fs).OrderBy(static p => p.Name, StringComparer.Ordinal))
         {
