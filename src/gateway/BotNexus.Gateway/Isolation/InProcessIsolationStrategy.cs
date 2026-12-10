@@ -207,8 +207,6 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             Thinking: effectiveModel.Thinking.ToGatewayThinking(),
             ContextWindow: effectiveModel.ContextWindow);
 
-        var enrichedSystemPrompt = await _contextBuilder.BuildSystemPromptAsync(descriptor, context, effectiveSettings, cancellationToken);
-
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
         var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
         var workspaceTools = _toolFactory.CreateTools(WorkingDir.From(workspacePath), pathValidator, descriptor.ShellCommand);
@@ -356,11 +354,25 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // Narrowing-only by construction: SessionToolOverrideResolver filters THIS list and never
         // appends, so a conversation override cannot introduce a tool the agent was not already
         // going to receive. Pinned by SessionToolOverrideResolverTests on the resolved list.
+        var eligibleTools = tools.ToList();
         tools = await ApplySessionToolOverrideAsync(
             tools,
             conversationStore => GetConversationIdAsync(conversationStore, _serviceProvider.GetService<ISessionStore>()),
             descriptor.AgentId,
             cancellationToken).ConfigureAwait(false);
+
+        var promptSession = (_contextBuilder as IVersionedContextBuilder)?.CreatePromptSession(descriptor, context, effectiveSettings);
+        var enrichedSystemContext = promptSession is null
+            ? await _contextBuilder.BuildSystemContextAsync(descriptor, context, effectiveSettings, cancellationToken).ConfigureAwait(false)
+            : await promptSession.BuildAsync(tools.Select(static tool => tool.Name).ToList(), newInteraction: true, cancellationToken)
+                .ConfigureAwait(false);
+        var retainedSummary = string.Empty;
+
+        string WithSummary(string prompt) => string.IsNullOrWhiteSpace(retainedSummary)
+            ? prompt
+            : string.IsNullOrWhiteSpace(prompt)
+                ? retainedSummary
+                : $"{prompt}\n\n## Prior conversation (compacted summary)\n{retainedSummary}";
 
         var hookDispatcher = _serviceProvider.GetService<IHookDispatcher>();
         ToolAuditGate? beforeToolAudit = null;
@@ -512,7 +524,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<AgentMessage>? initialMessages = null;
-        var resumeSystemPrompt = enrichedSystemPrompt;
+        var resumeSystemContext = enrichedSystemContext;
         if (context.History.Count > 0)
         {
             // The cold-start resume projection — what survives a session hydration without
@@ -525,7 +537,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
             // Compaction summaries are System entries. The default message converter
             // (agent-core) deliberately drops System messages from the LLM message list
-            // because system context belongs in Context.SystemPrompt, not the timeline.
+            // because system context belongs in Context.SystemContext, not the timeline.
             // So a summary materialised into the list never reaches the model -- the agent
             // resumes blind (#1693/#1698-adjacent: lost-context-on-resume). Fold summaries
             // into the system prompt so the folded context survives the converter contract.
@@ -536,10 +548,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 .ToList();
             if (summaries.Count > 0)
             {
-                var summaryBlock = string.Join("\n\n", summaries);
-                resumeSystemPrompt = string.IsNullOrWhiteSpace(enrichedSystemPrompt)
-                    ? summaryBlock
-                    : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{summaryBlock}";
+                retainedSummary = string.Join("\n\n", summaries);
+                resumeSystemContext = WithSummary(enrichedSystemContext);
             }
 
             initialMessages = summaries.Count > 0
@@ -714,11 +724,6 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     .Select(entry => entry.Content)
                     .Where(content => !string.IsNullOrWhiteSpace(content))
                     .ToList();
-                var compactedSystemPrompt = compactedSummaries.Count == 0
-                    ? enrichedSystemPrompt
-                    : string.IsNullOrWhiteSpace(enrichedSystemPrompt)
-                        ? string.Join("\n\n", compactedSummaries)
-                        : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{string.Join("\n\n", compactedSummaries)}";
                 List<AgentMessage> compactedMessages;
                 try
                 {
@@ -730,7 +735,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                         "Required proactive compaction could not restore retained tool evidence.", retryable: false, ex);
                 }
 
-                return new AgentContext(compactedSystemPrompt, compactedMessages, tools);
+                retainedSummary = string.Join("\n\n", compactedSummaries);
+                return new AgentContext(WithSummary(enrichedSystemContext), compactedMessages, tools);
             };
         }
 
@@ -769,7 +775,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
         var options = new AgentOptions(
             InitialState: new AgentInitialState(
-                SystemPrompt: resumeSystemPrompt,
+                SystemContext: resumeSystemContext,
                 Model: model,
                 ThinkingLevel: effectiveSettings.Thinking.ToProviderThinking(),
                 Tools: tools,
@@ -824,6 +830,23 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolTimeout: ResolveToolTimeout(descriptor),
             ClaimAudit: ResolveClaimAuditOptions(platformConfig?.Value.Gateway?.ClaimAudit),
             ContextCompactionService: maybeCompactAsync,
+            PromptContextProvider: promptSession is null ? null : async (boundary, refreshCancellationToken) =>
+            {
+                // Reapply only the narrowing overlay to the original eligible set. A prompt refresh
+                // cannot invent a new capability or bypass descriptor/provider authorization.
+                var refreshedTools = await ApplySessionToolOverrideAsync(
+                    eligibleTools,
+                    conversationStore => GetConversationIdAsync(conversationStore, sessionStore),
+                    descriptor.AgentId,
+                    refreshCancellationToken).ConfigureAwait(false);
+                var refreshedPrompt = await promptSession.BuildAsync(
+                    refreshedTools.Select(static tool => tool.Name).ToList(),
+                    newInteraction: boundary == ContextRefreshBoundary.Interaction,
+                    refreshCancellationToken).ConfigureAwait(false);
+                tools = refreshedTools;
+                enrichedSystemContext = refreshedPrompt;
+                return new AgentSystemContext(WithSummary(refreshedPrompt), refreshedTools);
+            },
             RunCompletionPolicy: evaluateRunCompletion,
             // #3015: the exhaustion lane's memory. The registry is a gateway singleton so a
             // suspension recorded on one turn is still visible on the next -- pre-#3015 all retry
@@ -889,7 +912,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             contextBudget: contextBudget,
             agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore)
         {
-            RenderedSystemPrompt = resumeSystemPrompt
+            RenderedSystemContext = resumeSystemContext
         };
         IAgentHandle handle = inProcessHandle;
 
@@ -1528,11 +1551,11 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// <summary>
     /// The system prompt that was rendered and injected into the agent at creation time.
     /// Populated by <see cref="InProcessIsolationStrategy.CreateAsync"/> immediately after
-    /// <see cref="IContextBuilder.BuildSystemPromptAsync"/> returns so that the supervisor
-    /// can stamp <see cref="GatewaySession.LastRenderedSystemPrompt"/> without round-tripping
+    /// <see cref="IContextBuilder.BuildSystemContextAsync"/> returns so that the supervisor
+    /// can stamp <see cref="GatewaySession.LastRenderedSystemContext"/> without round-tripping
     /// through the isolation strategy contract.
     /// </summary>
-    internal string? RenderedSystemPrompt { get; set; }
+    internal string? RenderedSystemContext { get; set; }
 
     /// <inheritdoc />
     public SessionId SessionId { get; }
@@ -1573,7 +1596,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     public ContextDiagnostics? GetContextDiagnostics()
     {
         var state = _agent.State;
-        var systemPromptChars = state.SystemPrompt?.Length ?? 0;
+        var systemContextChars = state.SystemContext?.Length ?? 0;
         var toolDefinitions = new List<ToolDiagInfo>(state.Tools.Count);
         var toolDefinitionChars = 0;
         var toolDefinitionUnits = 0L;
@@ -1623,19 +1646,19 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             _ => 0L
         });
 
-        var systemPromptUnits = TokenEstimator.WeightedCharUnits(state.SystemPrompt);
+        var systemContextUnits = TokenEstimator.WeightedCharUnits(state.SystemContext);
         var historyChars = userAssistantChars + toolResultChars;
         var historyUnits = userAssistantUnits + toolResultUnits;
         // Embedded skills stay in their enclosing prompt/history category: no separate attribution
         // or second charge. Convert summed units once for each subtotal and once for the total;
         // independent truncation means the displayed integer subtotals need not sum exactly.
-        var totalUnits = systemPromptUnits + toolDefinitionUnits + historyUnits;
+        var totalUnits = systemContextUnits + toolDefinitionUnits + historyUnits;
         var estimatedTokens = TokenEstimator.TokensFromUnits(totalUnits);
 
         return new ContextDiagnostics
         {
-            SystemPromptChars = systemPromptChars,
-            SystemPromptTokens = TokenEstimator.TokensFromUnits(systemPromptUnits),
+            SystemContextChars = systemContextChars,
+            SystemContextTokens = TokenEstimator.TokensFromUnits(systemContextUnits),
             ToolCount = state.Tools.Count,
             ToolDefinitionChars = toolDefinitionChars,
             ToolDefinitionTokens = TokenEstimator.TokensFromUnits(toolDefinitionUnits),
@@ -1648,7 +1671,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             ToolResultChars = toolResultChars,
             ToolResultTokens = TokenEstimator.TokensFromUnits(toolResultUnits),
             TotalEstimatedTokens = estimatedTokens,
-            SystemPrompt = state.SystemPrompt
+            SystemContext = state.SystemContext
         };
     }
 
@@ -2815,5 +2838,3 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         _deliberateStop.Dispose();
     }
 }
-
-

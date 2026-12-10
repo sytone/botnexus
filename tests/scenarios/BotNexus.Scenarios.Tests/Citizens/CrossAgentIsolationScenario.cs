@@ -37,7 +37,7 @@ public sealed class CrossAgentIsolationScenario
         var capturedByAgent = new System.Collections.Concurrent.ConcurrentDictionary<
             string,
             List<List<string>>>();
-        var observedSystemPrompts = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var observedSystemContexts = new System.Collections.Concurrent.ConcurrentBag<string>();
 
         await using var world = await VirtualWorld.StartAsync(new VirtualWorldOptions
         {
@@ -46,10 +46,10 @@ public sealed class CrossAgentIsolationScenario
                 // Capture the user-visible content of every UserMessage in the LLM context,
                 // keyed by which agent's prompt triggered this turn. The system prompt
                 // tells us which agent — see GivenAgentAsync below.
-                var systemPrompt = ctx.SystemPrompt ?? string.Empty;
-                observedSystemPrompts.Add(systemPrompt);
-                var agentKey = systemPrompt.Contains("agent:alpha", StringComparison.Ordinal) ? "alpha"
-                    : systemPrompt.Contains("agent:bravo", StringComparison.Ordinal) ? "bravo"
+                var systemContext = ctx.SystemContext ?? string.Empty;
+                observedSystemContexts.Add(systemContext);
+                var agentKey = systemContext.Contains("agent:alpha", StringComparison.Ordinal) ? "alpha"
+                    : systemContext.Contains("agent:bravo", StringComparison.Ordinal) ? "bravo"
                     : "unknown";
 
                 var userTexts = ctx.Messages
@@ -68,8 +68,8 @@ public sealed class CrossAgentIsolationScenario
             },
         });
 
-        _ = await world.GivenAgentAsync("alpha", systemPrompt: "agent:alpha");
-        _ = await world.GivenAgentAsync("bravo", systemPrompt: "agent:bravo");
+        _ = await world.GivenAgentAsync("alpha", systemContext: "agent:alpha");
+        _ = await world.GivenAgentAsync("bravo", systemContext: "agent:bravo");
 
         // Three sends, alternating agents — same user, same channel address (so the
         // only discriminator is TargetAgentId on the inbound).
@@ -97,10 +97,10 @@ public sealed class CrossAgentIsolationScenario
         // Each agent saw exactly the user turns addressed to it.
         capturedByAgent.ShouldContainKey(
             "alpha",
-            $"alpha never received a turn — supervisor routing regression. Observed system prompts: [{string.Join("] [", observedSystemPrompts)}]");
+            $"alpha never received a turn — supervisor routing regression. Observed system contexts: [{string.Join("] [", observedSystemContexts)}]");
         capturedByAgent.ShouldContainKey(
             "bravo",
-            $"bravo never received a turn — supervisor routing regression. Observed system prompts: [{string.Join("] [", observedSystemPrompts)}]");
+            $"bravo never received a turn — supervisor routing regression. Observed system contexts: [{string.Join("] [", observedSystemContexts)}]");
 
         var alphaInvocations = capturedByAgent["alpha"];
         var bravoInvocations = capturedByAgent["bravo"];

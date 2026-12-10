@@ -31,7 +31,7 @@ internal static class ContextConverter
             ? null
             : agentContext.Tools.Select(ToProviderTool).ToList();
 
-        return new Context(agentContext.SystemPrompt, providerMessages, tools);
+        return new Context(agentContext.SystemContext, providerMessages, tools);
     }
 
     /// <summary>

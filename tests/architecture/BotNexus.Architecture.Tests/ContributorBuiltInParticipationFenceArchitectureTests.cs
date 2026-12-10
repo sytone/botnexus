@@ -65,13 +65,13 @@ public sealed class ContributorBuiltInParticipationFenceArchitectureTests : Arch
                 "TODO about deriving the extension id. Retained pending the keep-or-remove " +
                 "decision; an unimplemented contract cannot be known to work.",
 
-            ["IPromptContributor"] =
+            ["IContextContributor"] =
                 "Zero built-in implementations, but the contract is genuinely wired as of #3667: " +
-                "WorkspaceContextBuilder resolves IEnumerable<IPromptContributor> from DI and " +
-                "threads it through SystemPromptParams.PromptContributors into " +
-                "PromptPipeline.AddContributors, so a registered implementation now reaches the " +
+                "WorkspaceContextBuilder resolves IEnumerable<IContextContributor> from DI and " +
+                "threads it through SystemContextParams.ContextContributors into " +
+                "ContextPipeline.AddContributors, so a registered implementation now reaches the " +
                 "assembled prompt. No built-in uses it because every gateway-owned block is an " +
-                "IPromptSection composed directly by the builder, which is the same mechanism " +
+                "IContextSection composed directly by the builder, which is the same mechanism " +
                 "reached by a shorter route rather than a privileged bypass; this contract exists " +
                 "for assemblies that cannot reach that pipeline at compile time. The wiring is " +
                 "held by a through-the-builder test, so it cannot rot back to silence.",
@@ -190,7 +190,7 @@ public sealed class ContributorBuiltInParticipationFenceArchitectureTests : Arch
             ("src/gateway/BotNexus.Gateway.Abstractions/Agents/IAgentToolContributor.cs", "#3539"),
             ("src/gateway/BotNexus.Gateway/Agents/IToolRegistry.cs", "#3539"),
             ("src/gateway/BotNexus.Gateway.Abstractions/Extensions/IApiContributor.cs", "#3539"),
-            ("src/gateway/BotNexus.Gateway.Prompts/IPromptContributor.cs", "#3539"),
+            ("src/gateway/BotNexus.Gateway.Context/IContextContributor.cs", "#3539"),
         };
 
         foreach (var (file, marker) in seams)
@@ -221,7 +221,7 @@ public sealed class ContributorBuiltInParticipationFenceArchitectureTests : Arch
             + string.Join(", ", interfaces.Order()));
 
         interfaces.ShouldContain("IAgentToolContributor");
-        interfaces.ShouldContain("IPromptContributor");
+        interfaces.ShouldContain("IContextContributor");
 
         // Detector must match the plain declaration shape.
         ImplementsProbe("IEndpointContributor")
@@ -245,14 +245,14 @@ public sealed class ContributorBuiltInParticipationFenceArchitectureTests : Arch
         ImplementsProbe("IApiContributor")
             .IsMatch("foreach (var c in app.Services.GetServices<IApiContributor>())")
             .ShouldBeFalse("Detector must not treat a resolution site as an implementation.");
-        ImplementsProbe("IPromptContributor")
-            .IsMatch("private readonly List<IPromptContributor> _contributors = [];")
+        ImplementsProbe("IContextContributor")
+            .IsMatch("private readonly List<IContextContributor> _contributors = [];")
             .ShouldBeFalse("Detector must not treat a field declaration as an implementation.");
 
         // The two zero-implementation contracts must genuinely have none, or the exemption
         // reasons recorded above are fiction.
         HasBuiltInImplementation("IApiContributor").ShouldBeFalse();
-        HasBuiltInImplementation("IPromptContributor").ShouldBeFalse();
+        HasBuiltInImplementation("IContextContributor").ShouldBeFalse();
 
         // And the flagship built-in must genuinely be found by the real filesystem scan, not just
         // by the string probes above.

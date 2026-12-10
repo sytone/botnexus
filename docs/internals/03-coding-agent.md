@@ -31,7 +31,7 @@ Here's what `CreateAsync` does, step by step:
 4. **Git metadata** — calls `GitUtils.GetBranchAsync` and `GitUtils.GetStatusAsync` for the system prompt
 5. **Package manager detection** — runs `PackageManagerDetector.Detect` to identify npm, pip, dotnet, etc.
 6. **Context file discovery** — calls `ContextFileDiscovery.DiscoverAsync` to auto-detect README and documentation files
-7. **System prompt construction** — `SystemPromptBuilder.Build` with a `SystemPromptContext` record (see [System prompt construction](#system-prompt-construction))
+7. **System prompt construction** — `SystemContextBuilder.Build` with a `SystemContextContext` record (see [System prompt construction](#system-prompt-construction))
 8. **ResolveModel** — resolves the model from config + `ModelRegistry` (see [Model resolution](#model-resolution))
 9. **Create AuditHooks and SafetyHooks** — wires up safety validation and audit logging
 10. **Build AgentOptions** — assembles the client and callbacks: `LlmClient` (instance-based), `GetApiKey`, `ToolExecutionPolicy`, `ToolResultTransformer`, `ProviderMessageTransformer`, `AgentContextTransformer`
@@ -58,7 +58,7 @@ graph TB
         CreateTools[CreateTools<br/>Read, Write, Edit,<br/>Shell, Glob, Grep,<br/>ListDirectory<br/>+ extensions]
         GitMeta[GitUtils<br/>branch + status]
         PkgMgr[PackageManagerDetector]
-        BuildPrompt[SystemPromptBuilder<br/>sections, tool contributions]
+        BuildPrompt[SystemContextBuilder<br/>sections, tool contributions]
         ResolveModel[ResolveModel<br/>ModelRegistry lookup<br/>or Copilot fallback]
         CreateHooks[SafetyHooks +<br/>AuditHooks +<br/>ExtensionRunner hooks]
         AssembleOpts[Build AgentOptions<br/>with LlmClient instance]
@@ -345,12 +345,12 @@ This enables workflows like `cat file.txt | botnexus-coding-agent "explain this"
 
 ## System prompt construction
 
-`SystemPromptBuilder` uses a **section-based** architecture. Tools contribute their own prompt snippets and guidelines.
+`SystemContextBuilder` uses a **section-based** architecture. Tools contribute their own prompt snippets and guidelines.
 
-### SystemPromptContext
+### SystemContextContext
 
 ```csharp
-public sealed record SystemPromptContext(
+public sealed record SystemContextContext(
     string WorkingDirectory,
     string? GitBranch,
     string? GitStatus,
@@ -366,7 +366,7 @@ public sealed record SystemPromptContext(
 
 ### Custom prompt override
 
-If `CustomPrompt` is non-null, `SystemPromptBuilder.Build()` uses it as the **entire** system prompt, skipping all default sections. This replaces the base prompt entirely.
+If `CustomPrompt` is non-null, `SystemContextBuilder.Build()` uses it as the **entire** system prompt, skipping all default sections. This replaces the base prompt entirely.
 
 ### Prompt sections (in order)
 

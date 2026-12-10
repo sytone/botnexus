@@ -90,7 +90,7 @@ AgentCore and Providers are **independent libraries** — they have no knowledge
 - Add tools via `IAgentTool` interface (no AgentCore changes)
 - Add channels via `IChannelAdapter` interface (no Gateway changes)
 - Add hooks via `IHookHandler` interface (no execution changes)
-- Add prompt sections via `IPromptSection` interface (no builder changes)
+- Add prompt sections via `IContextSection` interface (no builder changes)
 - Add isolation strategies via `IIsolationStrategy` interface (no supervisor changes)
 
 **Benefits:**
@@ -128,7 +128,7 @@ AgentCore and Providers are **independent libraries** — they have no knowledge
 
 - `IAgentTool` has only `Name`, `Label`, `Definition`, `PrepareArgumentsAsync`, `ExecuteAsync` (no lifecycle methods)
 - `IHookHandler<TEvent, TResult>` has only `Priority` and `HandleAsync` (no state management)
-- `IPromptSection` has only `Order`, `ShouldInclude`, `Build` (no pipeline logic)
+- `IContextSection` has only `Order`, `ShouldInclude`, `Build` (no pipeline logic)
 - `IChannelAdapter` has focused methods for send/receive (no business logic)
 
 **Benefits:**

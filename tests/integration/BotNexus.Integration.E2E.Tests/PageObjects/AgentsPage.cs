@@ -25,7 +25,7 @@ public sealed class AgentsPage
     public ILocator DescriptionInput => Page.Locator("#description-input").First;
     public ILocator ProviderSelect  => Page.Locator("#provider-input").First;
     public ILocator ModelSelect     => Page.Locator("#model-id-input").First;
-    public ILocator SystemPromptInput => Page.Locator("#system-prompt-input").First;
+    public ILocator SystemContextInput => Page.Locator("#system-prompt-input").First;
     public ILocator SaveBtn         => Page.Locator(".agents-form-card button.primary").First;
     public ILocator CancelFormBtn   => Page.Locator(".agents-form-actions button:not(.primary)").First;
     public ILocator FormError       => Page.Locator(".agents-form-error").First;

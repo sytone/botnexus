@@ -14,8 +14,8 @@ public sealed class SessionDebugSnapshotDto
     public int MessageCount { get; init; }
     public string? ConversationId { get; init; }
     public string? ChannelType { get; init; }
-    public string? SystemPrompt { get; init; }
-    public DateTimeOffset? SystemPromptCapturedAt { get; init; }
+    public string? SystemContext { get; init; }
+    public DateTimeOffset? SystemContextCapturedAt { get; init; }
     public SessionDebugHistoryDto? History { get; init; }
     public Dictionary<string, object?>? Metadata { get; init; }
 }

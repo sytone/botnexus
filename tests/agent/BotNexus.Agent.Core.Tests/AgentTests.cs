@@ -17,7 +17,7 @@ public class AgentTests
     {
         var model = TestHelpers.CreateTestModel();
         var initialState = new AgentInitialState(
-            SystemPrompt: "Be concise",
+            SystemContext: "Be concise",
             Model: model,
             Tools: [new CalculateTool()],
             Messages: [new UserMessage("existing")]);
@@ -34,13 +34,13 @@ public class AgentTests
     {
         var model = TestHelpers.CreateTestModel();
         var initialState = new AgentInitialState(
-            SystemPrompt: "System prompt",
+            SystemContext: "System prompt",
             Model: model,
             Tools: [new CalculateTool()],
             Messages: [new UserMessage("history")]);
         var agent = new BotNexus.Agent.Core.Agent(TestHelpers.CreateTestOptions(initialState, model));
 
-        agent.State.SystemPrompt.ShouldBe("System prompt");
+        agent.State.SystemContext.ShouldBe("System prompt");
         agent.State.Model.ShouldBe(model);
         agent.State.Tools.ShouldHaveSingleItem().Name.ShouldBe("calculate");
         agent.State.Messages.OfType<UserMessage>().ShouldHaveSingleItem().Content.ShouldBe("history");
@@ -108,7 +108,7 @@ public class AgentTests
                         ("call-1", "calculate", new Dictionary<string, object?> { ["expression"] = "1+1" }));
                 }));
         var initial = new AgentInitialState(
-            SystemPrompt: "Be concise",
+            SystemContext: "Be concise",
             Model: TestHelpers.CreateTestModel("single-turn-api"),
             Tools: [new CalculateTool()],
             Messages: []);

@@ -547,7 +547,7 @@ var agent = new Agent(new AgentOptions
     GetApiKey = async (provider, ct) => apiKey,
     InitialState = new AgentInitialState
     {
-        SystemPrompt = "You are a coding assistant.",
+        SystemContext = "You are a coding assistant.",
         Tools = [new ReadTool(workingDir), new WriteTool(workingDir), new ShellTool(workingDir)]
     },
     GenerationSettings = new SimpleStreamOptions { MaxTokens = 8192 },

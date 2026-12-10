@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Agent.Core;
 using BotNexus.Agent.Core.Configuration;
@@ -300,7 +301,7 @@ public sealed class InProcessAgentHandleTests
         var llmClient = new LlmClient(providers, modelRegistry);
         var model = modelRegistry.GetModel("test-provider", "test-model")!;
         var options = new AgentOptions(
-            InitialState: new AgentInitialState(SystemPrompt: "test", Model: model),
+            InitialState: new AgentInitialState(SystemContext: "test", Model: model),
             Model: model,
             LlmClient: llmClient,
             ProviderMessageTransformer: null,
@@ -332,10 +333,10 @@ public sealed class InProcessAgentHandleTests
     {
         public string Api => "test-api";
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var stream = new LlmStream();
             var partial = new AssistantMessage(
@@ -364,12 +365,12 @@ public sealed class InProcessAgentHandleTests
     {
         public string Api => "test-api";
 
-        public Context? LastContext { get; private set; }
+        public ProviderContext? LastContext { get; private set; }
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             LastContext = context;
 

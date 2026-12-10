@@ -109,7 +109,7 @@ public sealed class Agent
         _state = new AgentState
         {
 
-            SystemPrompt = initial?.SystemPrompt,
+            SystemContext = initial?.SystemContext,
             Model = initial?.Model ?? options.Model,
             ThinkingLevel = initial?.ThinkingLevel,
             Tools = initial?.Tools ?? [],
@@ -816,7 +816,7 @@ public sealed class Agent
         lock (_stateLock)
         {
             return new AgentContext(
-                _state.SystemPrompt,
+                _state.SystemContext,
                 _state.Messages.ToList(),
                 _state.Tools.ToList());
         }
@@ -876,7 +876,25 @@ public sealed class Agent
             ToolProgressPolicy: _options.ToolProgressPolicy,
             MaxToolResults: _options.MaxToolResults,
             ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
-            ToolCapacityObserver: _options.ToolCapacityObserver);
+            ToolCapacityObserver: _options.ToolCapacityObserver,
+            PromptContextProvider: BuildPromptContextProvider());
+    }
+
+    private Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? BuildPromptContextProvider()
+    {
+        var provider = _options.PromptContextProvider;
+        if (provider is null)
+            return null;
+        return async (boundary, cancellationToken) =>
+        {
+            var refreshed = await provider(boundary, cancellationToken).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _state.SystemContext = refreshed.SystemContext;
+                _state.Tools = refreshed.Tools;
+            }
+            return refreshed;
+        };
     }
 
     private Func<CancellationToken, Task<AgentContext?>>? BuildContextCompactionService()
@@ -896,7 +914,7 @@ public sealed class Agent
 
             lock (_stateLock)
             {
-                _state.SystemPrompt = refreshed.SystemPrompt;
+                _state.SystemContext = refreshed.SystemContext;
                 _state.Messages = refreshed.Messages;
                 _state.Tools = refreshed.Tools;
             }

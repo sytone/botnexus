@@ -53,13 +53,13 @@ public sealed class LlmClientCapabilitiesTests
     {
         var declared = new ProviderCapabilities(
             RecoversLeakedToolCallMarkup: true,
-            SystemPromptPlacement: SystemPromptPlacement.DedicatedField);
+            SystemContextPlacement: SystemContextPlacement.DedicatedField);
         var client = ClientWith(new DeclaringProvider("declaring-api", declared));
 
         var capabilities = client.GetCapabilities(ModelFor("declaring-api"));
 
         capabilities.RecoversLeakedToolCallMarkup.ShouldBeTrue();
-        capabilities.SystemPromptPlacement.ShouldBe(SystemPromptPlacement.DedicatedField);
+        capabilities.SystemContextPlacement.ShouldBe(SystemContextPlacement.DedicatedField);
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ public sealed class LlmClientCapabilitiesTests
         var capabilities = client.GetCapabilities(ModelFor("silent-api"));
 
         capabilities.RecoversLeakedToolCallMarkup.ShouldBeFalse();
-        capabilities.SystemPromptPlacement.ShouldBe(SystemPromptPlacement.FirstMessage);
+        capabilities.SystemContextPlacement.ShouldBe(SystemContextPlacement.FirstMessage);
     }
 
     /// <summary>
@@ -128,6 +128,6 @@ public sealed class LlmClientCapabilitiesTests
     public void Default_HasEveryQuirkWorkaroundOff()
     {
         ProviderCapabilities.Default.RecoversLeakedToolCallMarkup.ShouldBeFalse();
-        ProviderCapabilities.Default.SystemPromptPlacement.ShouldBe(SystemPromptPlacement.FirstMessage);
+        ProviderCapabilities.Default.SystemContextPlacement.ShouldBe(SystemContextPlacement.FirstMessage);
     }
 }

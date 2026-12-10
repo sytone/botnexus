@@ -13,7 +13,7 @@ public sealed class ToolExtensionPointExceptionSafetyTests
     {
         using var provider = RegisterToolCallThenStopProvider();
         var initialState = new AgentInitialState(
-            SystemPrompt: null,
+            SystemContext: null,
             Model: TestHelpers.CreateTestModel(HookApi),
             Tools: [new CalculateTool()],
             Messages: []);
@@ -35,7 +35,7 @@ public sealed class ToolExtensionPointExceptionSafetyTests
     {
         using var provider = RegisterToolCallThenStopProvider();
         var initialState = new AgentInitialState(
-            SystemPrompt: null,
+            SystemContext: null,
             Model: TestHelpers.CreateTestModel(HookApi),
             Tools: [new CalculateTool()],
             Messages: []);

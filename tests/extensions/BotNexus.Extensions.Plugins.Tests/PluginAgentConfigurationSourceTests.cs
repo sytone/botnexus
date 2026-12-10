@@ -12,6 +12,22 @@ public sealed class PluginAgentConfigurationSourceTests
 {
     private const string PluginRoot = "/plugins";
 
+    [Theory]
+    [InlineData("\"systemPrompt\":\"legacy\"", "legacy")]
+    [InlineData("\"systemContext\":\"canonical\"", "canonical")]
+    [InlineData("\"systemPrompt\":\"legacy\",\"systemContext\":\"canonical\"", "canonical")]
+    [InlineData("\"systemContext\":\"canonical\",\"systemPrompt\":\"legacy\"", "canonical")]
+    [InlineData("\"systemContext\":null,\"systemPrompt\":\"legacy\"", null)]
+    public async Task LoadAsync_AcceptsLegacyContextWithCanonicalPrecedence(string fields, string? expected)
+    {
+        var fs = Installed("context", ("agent.json",
+            "{\"id\":\"context-agent\",\"model\":\"gpt-5\",\"provider\":\"github-copilot\"," + fields + "}"));
+        var descriptor = (await new PluginAgentConfigurationSource(PluginRoot, fileSystem: fs).LoadAsync())
+            .ShouldHaveSingleItem();
+
+        descriptor.SystemContext.ShouldBe(expected);
+    }
+
     [Fact]
     public void Source_Implements_TheExistingConfigurationSourceInterface()
     {
@@ -48,7 +64,7 @@ public sealed class PluginAgentConfigurationSourceTests
               "displayName": "Greeter",
               "model": "gpt-5",
               "provider": "github-copilot",
-              "systemPrompt": "Say hello.",
+              "systemContext": "Say hello.",
               "toolIds": ["read"]
             }
             """));
@@ -76,7 +92,7 @@ public sealed class PluginAgentConfigurationSourceTests
               "description": "Exercises the serialized contract.",
               "model": "gpt-5",
               "provider": "github-copilot",
-              "systemPrompt": "Use the supplied prompt.",
+              "systemContext": "Use the supplied prompt.",
               "toolIds": ["read", "grep"],
               "allowedModels": ["gpt-5", "gpt-5-mini"],
               "thinking": "high",
@@ -90,7 +106,7 @@ public sealed class PluginAgentConfigurationSourceTests
 
         descriptor.Emoji.ShouldBe("robot");
         descriptor.Description.ShouldBe("Exercises the serialized contract.");
-        descriptor.SystemPrompt.ShouldBe("Use the supplied prompt.");
+        descriptor.SystemContext.ShouldBe("Use the supplied prompt.");
         descriptor.ToolIds.ShouldBe(["read", "grep"]);
         descriptor.AllowedModelIds.ShouldBe(["gpt-5", "gpt-5-mini"]);
         descriptor.Thinking.ShouldBe("high");

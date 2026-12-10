@@ -44,7 +44,7 @@ public sealed class NonStreamingChannelScenario
             ChannelOptions = new VirtualChannelAdapterOptions { SupportsStreaming = false },
             ResponseFactory = (_, _) => "non-streaming reply payload",
         });
-        _ = await world.GivenAgentAsync("ns-agent", systemPrompt: "You reply once, completely, with no streaming.");
+        _ = await world.GivenAgentAsync("ns-agent", systemContext: "You reply once, completely, with no streaming.");
 
         // Act — drive a single inbound through the channel.
         await world.WhenSendsAsync(fromUser: "alice", toAgent: "ns-agent", content: "hello");

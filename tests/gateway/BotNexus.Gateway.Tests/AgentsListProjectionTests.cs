@@ -27,12 +27,13 @@ public sealed class AgentsListProjectionTests
     /// <summary>
     /// Properties that must never appear in the list response. Each is either configuration detail
     /// broadcast on a call that is unauthenticated by default (#506) or a top byte-cost contributor
-    /// measured on the live gateway: fileAccess 6,290 B, systemPrompt 5,833 B,
+    /// measured on the live gateway: fileAccess 6,290 B, systemContext 5,833 B,
     /// extensionConfig 5,700 B, memory 2,671 B across 18 agents.
     /// </summary>
     private static readonly string[] ForbiddenProperties =
     [
         "systemPrompt",
+        "systemContext",
         "systemPromptFile",
         "systemPromptFiles",
         "fileAccess",
@@ -84,7 +85,7 @@ public sealed class AgentsListProjectionTests
 
         // Sad path corollary: the secret value itself must be absent from the raw payload, not merely
         // absent under its own property name.
-        json.ShouldNotContain(SecretSystemPrompt);
+        json.ShouldNotContain(SecretSystemContext);
         json.ShouldNotContain("/etc/secrets");
     }
 
@@ -134,15 +135,17 @@ public sealed class AgentsListProjectionTests
         var ok = controller.Get("agent-a").Result.ShouldBeOfType<OkObjectResult>();
         var descriptor = ok.Value.ShouldBeOfType<AgentDescriptor>();
 
-        // SystemPrompt is a full-descriptor-ONLY property: it is explicitly excluded from the list
+        // SystemContext is a full-descriptor-ONLY property: it is explicitly excluded from the list
         // projection, so its presence here proves the detail endpoint was not narrowed alongside it.
-        descriptor.SystemPrompt.ShouldNotBeNull();
-        descriptor.SystemPrompt.ShouldStartWith(SecretSystemPrompt);
+        descriptor.SystemContext.ShouldNotBeNull();
+        descriptor.SystemContext.ShouldStartWith(SecretSystemContext);
 
         var json = JsonSerializer.Serialize(descriptor, SerializerOptions);
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.TryGetProperty("systemPrompt", out _).ShouldBeTrue(
             "GET /api/agents/{agentId} must keep serialising the full descriptor (#2755 AC2).");
+        doc.RootElement.GetProperty("systemContext").GetString().ShouldBe(
+            doc.RootElement.GetProperty("systemPrompt").GetString());
     }
 
     // ── AC3: documented size bound ──────────────────────────────────────────────
@@ -163,7 +166,7 @@ public sealed class AgentsListProjectionTests
     /// an unprojected response would be far above 37 KB while the projected one is dominated by the
     /// seven short list fields. The bound is set at 6,000 B — comfortably above the ~4.2 KB measured
     /// projection so ordinary field-length growth does not cause flakes, and an order of magnitude
-    /// below any response that carries systemPrompt/fileAccess/extensionConfig. Exceeding it means a
+    /// below any response that carries systemContext/fileAccess/extensionConfig. Exceeding it means a
     /// field was added to <see cref="AgentListItem"/> that does not belong on a list payload.
     /// </para>
     /// </summary>
@@ -227,6 +230,7 @@ public sealed class AgentsListProjectionTests
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        TypeInfoResolver = BotNexus.Domain.Serialization.ContextFieldAliases.CreateResolver(includeLegacyOutput: true),
     };
 
     private static string SerialiseList(ActionResult<IReadOnlyList<AgentListItem>> result)
@@ -246,7 +250,7 @@ public sealed class AgentsListProjectionTests
     /// Sentinel prefix of the fixture system prompt. Asserted absent from the list payload and
     /// present on the per-agent payload, so the two AC1/AC2 clauses key off one value.
     /// </summary>
-    private const string SecretSystemPrompt = "SUPER-SECRET-SYSTEM-PROMPT";
+    private const string SecretSystemContext = "SUPER-SECRET-SYSTEM-PROMPT";
 
     /// <summary>
     /// A descriptor populated with the properties issue #2755 identifies as the payload cost and the
@@ -260,7 +264,7 @@ public sealed class AgentsListProjectionTests
         Description = "a description",
         ModelId = "test-model",
         ApiProvider = "test-provider",
-        SystemPrompt = SecretSystemPrompt + new string('p', 4_000),
+        SystemContext = SecretSystemContext + new string('p', 4_000),
         ToolIds = ["read", "write", "shell", "exec", "grep", "glob"],
         FileAccess = new FileAccessPolicy
         {

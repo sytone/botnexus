@@ -13,7 +13,7 @@
     <ProjectReference Include="..\..\src\agent\BotNexus.Agent.Providers.Anthropic\BotNexus.Agent.Providers.Anthropic.csproj" />
     <ProjectReference Include="..\..\src\agent\BotNexus.Agent.Providers.OpenAI\BotNexus.Agent.Providers.OpenAI.csproj" />
     <ProjectReference Include="..\..\src\agent\BotNexus.Agent.Providers.OpenAICompat\BotNexus.Agent.Providers.OpenAICompat.csproj" />
-    <ProjectReference Include="..\..\src\gateway\BotNexus.Gateway.Prompts\BotNexus.Gateway.Prompts.csproj" />
+    <ProjectReference Include="..\..\src\gateway\BotNexus.Gateway.Context\BotNexus.Gateway.Context.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="TestableIO.System.IO.Abstractions.Wrappers" />

@@ -37,7 +37,7 @@ namespace BotNexus.Extensions.Channels.SignalR.BlazorClient.Services;
 /// </para>
 /// <para>
 /// <b>Do not "simplify" these to flat properties.</b> The original defect was a hand-written flat
-/// DTO (<c>Model</c>, <c>Provider</c>, <c>int ToolCount</c>, <c>int? SystemPromptTokens</c>) whose
+/// DTO (<c>Model</c>, <c>Provider</c>, <c>int ToolCount</c>, <c>int? SystemContextTokens</c>) whose
 /// names existed nowhere in either payload. System.Text.Json does not error on an unmatched name;
 /// it leaves the default. The nesting below mirrors the wire shape deliberately.
 /// </para>
@@ -109,8 +109,8 @@ public sealed record AgentFileAccessDto
 
 /// <summary>
 /// Response of <c>GET /api/agents/{agentId}/sessions/{sessionId}/context</c>. The token counts are
-/// <b>nested</b> under <c>sections.systemPrompt.tokens</c>; #2795 defect 2 was a flat
-/// <c>SystemPromptTokens</c> that therefore never bound.
+/// <b>nested</b> under <c>sections.systemContext.tokens</c>; #2795 defect 2 was a flat
+/// <c>SystemContextTokens</c> that therefore never bound.
 /// </summary>
 public sealed record ContextInfoDto
 {
@@ -124,8 +124,8 @@ public sealed record ContextInfoDto
 /// <summary>The nested <c>sections</c> object of the context response.</summary>
 public sealed record ContextSectionsDto
 {
-    /// <summary>Maps <c>sections.systemPrompt</c>.</summary>
-    public ContextSectionDto? SystemPrompt { get; init; }
+    /// <summary>Maps <c>sections.systemContext</c>.</summary>
+    public ContextSectionDto? SystemContext { get; init; }
 
     /// <summary>Maps <c>sections.toolDefinitions</c>.</summary>
     public ContextSectionDto? ToolDefinitions { get; init; }
@@ -356,7 +356,7 @@ public static class AgentConfigSnapshotBuilder
             });
         }
 
-        var tokens = context?.Sections?.SystemPrompt?.Tokens;
+        var tokens = context?.Sections?.SystemContext?.Tokens;
         fields.Add(new AgentConfigField
         {
             Key = "systemPromptSize",

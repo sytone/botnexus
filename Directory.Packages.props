@@ -62,6 +62,7 @@
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.0-preview.3.25171.5" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0-preview.3.25171.5" />
     <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.0-preview.3.25171.5" />
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <!-- Feature flags. Gates staged rollout of security defaults (e.g. #1931 dev-mode
          origin enforcement) so a new guard can ship OFF, be surfaced by doctor, and be
          flipped on in a later release. Binds onto the same IConfiguration that config.json

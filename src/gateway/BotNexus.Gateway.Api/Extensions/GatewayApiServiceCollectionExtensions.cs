@@ -85,7 +85,9 @@ public static class GatewayApiServiceCollectionExtensions
         // honours ?fields=a,b,c without per-controller wiring (issue #1782). It is a no-op unless the
         // query parameter is present, keeping the default full-object response non-breaking.
         services.AddControllers(options => options.Filters.Add<SparseFieldsetResultFilter>())
-            .AddApplicationPart(typeof(GatewayApiServiceCollectionExtensions).Assembly);
+            .AddApplicationPart(typeof(GatewayApiServiceCollectionExtensions).Assembly)
+            .AddJsonOptions(options => options.JsonSerializerOptions.TypeInfoResolver =
+                BotNexus.Domain.Serialization.ContextFieldAliases.CreateResolver(includeLegacyOutput: true));
 
         return services;
     }

@@ -86,7 +86,7 @@ public class OpenAICompatProviderTests
             BaseUrl: "https://compat.example/v1", Reasoning: false, Input: ["text"],
             Cost: new ModelCost(0, 0, 0, 0), ContextWindow: 16384, MaxTokens: 4096);
         var context = new Context(
-            SystemPrompt: "You are helpful",
+            SystemContext: "You are helpful",
             Messages: [new UserMessage(new UserMessageContent("hello"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
@@ -204,7 +204,7 @@ public class OpenAICompatProviderTests
             MaxTokens: 32768);
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var context = new Context(
-            SystemPrompt: null,
+            SystemContext: null,
             Messages:
             [
                 new AssistantMessage(

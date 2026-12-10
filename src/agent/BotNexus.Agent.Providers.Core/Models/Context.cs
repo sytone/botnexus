@@ -4,7 +4,7 @@ namespace BotNexus.Agent.Providers.Core.Models;
 /// LLM request context containing system prompt, messages, and optional tools.
 /// </summary>
 public record Context(
-    string? SystemPrompt,
+    string? SystemContext,
     IReadOnlyList<Message> Messages,
     IReadOnlyList<Tool>? Tools = null
 );

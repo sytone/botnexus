@@ -144,7 +144,7 @@ public sealed class LegacyConversationResolverTests
         // Security (#615 critique): a caller pre-creates a conversation via REST with
         // the reserved "legacy:{agentId}" title and (because POST /api/conversations
         // leaves Initiator = null) no resolver-owned signature. The resolver MUST NOT
-        // adopt that row — otherwise SystemPromptBuilder would inject the attacker's
+        // adopt that row — otherwise SystemContextBuilder would inject the attacker's
         // Instructions into the agent system prompt (XPIA).
         var store = new InMemoryConversationStore();
         var resolver = new LegacyConversationResolver(store);

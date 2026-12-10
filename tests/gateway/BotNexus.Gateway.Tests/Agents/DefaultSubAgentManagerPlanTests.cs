@@ -48,7 +48,7 @@ public sealed class DefaultSubAgentManagerPlanTests
                 ModelOverride = "gpt-5-mini",
                 ApiProviderOverride = "openai",
                 ToolIds = ["read", "grep"],
-                SystemPromptOverride = "Review only."
+                SystemContextOverride = "Review only."
             }));
 
         var plan = manager.ResolveSpawnPlan(request, parent, Uid);
@@ -57,7 +57,7 @@ public sealed class DefaultSubAgentManagerPlanTests
         plan.ModelOverride.ShouldBe("gpt-5-mini");
         plan.ApiProviderOverride.ShouldBe("openai");
         plan.ToolIds.ShouldBe(["read", "grep"]);
-        plan.SystemPromptOverride.ShouldBe("Review only.");
+        plan.SystemContextOverride.ShouldBe("Review only.");
     }
 
     [Fact]
@@ -148,11 +148,11 @@ public sealed class DefaultSubAgentManagerPlanTests
         // Descriptor pass-through is unchanged: the label must not leak into any override slot.
         plan.BaseDescriptor.AgentId.ShouldBe(AgentId.From("farnsworth"));
         plan.BaseDescriptor.ModelId.ShouldBe("claude-sonnet-4");
-        plan.BaseDescriptor.SystemPrompt.ShouldBe("You are Farnsworth.");
+        plan.BaseDescriptor.SystemContext.ShouldBe("You are Farnsworth.");
         plan.ModelOverride.ShouldBeNull();
         plan.ApiProviderOverride.ShouldBeNull();
         plan.ToolIds.ShouldBeNull();
-        plan.SystemPromptOverride.ShouldBeNull();
+        plan.SystemContextOverride.ShouldBeNull();
     }
 
     /// <summary>
@@ -254,7 +254,7 @@ public sealed class DefaultSubAgentManagerPlanTests
             DisplayName = id,
             ModelId = model,
             ApiProvider = provider,
-            SystemPrompt = prompt ?? string.Empty
+            SystemContext = prompt ?? string.Empty
         };
 
     private static SubAgentSpawnRequest Request(string parentId, SubAgentSpawnMode mode)

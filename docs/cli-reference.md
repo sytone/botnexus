@@ -669,7 +669,7 @@ botnexus agent wizard
 
 ## agent export
 
-Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs.
+Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs. The v1 template retains `systemPrompt` as a legacy wire name; the owned descriptor member is `SystemContext`.
 
 Instead of secrets, the template carries a `requiredSecrets` manifest enumerating the provider credential keys the importing environment must supply (for example the provider's `apiKey`).
 
@@ -739,7 +739,7 @@ botnexus agent import <FILE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--id <ID>` | Target agent id. Defaults to the `--set id=` override, then the template file name (`<id>.agent.json` -> `<id>`). |
-| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemPrompt`, `thinking`, `contextWindow`. |
+| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemContext`, `thinking`, `contextWindow`. `systemPrompt` remains a legacy alias. |
 | `--overwrite` | Replace an existing agent with the resolved id. Without this flag an id collision is refused (no silent overwrite). |
 | `--target <DIR>` | BotNexus home directory. Defaults to `~/.botnexus`. |
 | `--verbose` | Show the schema and applied-override count after import. |
@@ -1930,7 +1930,7 @@ botnexus provider copilot test --model gpt-5-mini --prompt "Respond with the sin
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--model <ID>` | `gpt-5-mini` | Copilot model id to round-trip |
+| `--model <ID>` | first invokable discovered model | Copilot model id to round-trip |
 | `--prompt <TEXT>` | `Respond with the single word: ok.` | Prompt to send |
 
 See [GitHub Copilot Provider](providers/github-copilot.md) for full setup and configuration details.

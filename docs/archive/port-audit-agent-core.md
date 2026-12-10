@@ -69,7 +69,7 @@ both runtimes must produce identical results.
 | 16 | **DIVERGENT** | Mi | TS `AgentToolResult<T>` has generic type parameter for `details`. C# uses `object?`. | `types.ts:281-286` | `AgentToolResult.cs` | Keep — C# generics on records are unwieldy. Document. |
 | 17 | **ENHANCED** | Mi | C# `IAgentTool` has `GetPromptSnippet()` and `GetPromptGuidelines()` methods. TS tool interface doesn't have these. | — | `IAgentTool.cs:99-106` | Keep. |
 | 18 | **ENHANCED** | Mi | All C# `AgentEvent` records include `DateTimeOffset Timestamp`. TS events don't carry timestamps. | — | `AgentEvent.cs:14` | Keep. |
-| 19 | **DIVERGENT** | Mi | C# `AgentContext.SystemPrompt` is `string?` (nullable). TS `AgentContext.systemPrompt` is `string` (required). | `types.ts:311` | `AgentContext.cs:15` | Minor — C# is more permissive. Keep. |
+| 19 | **DIVERGENT** | Mi | C# `AgentContext.SystemContext` is `string?` (nullable). TS `AgentContext.systemContext` is `string` (required). | `types.ts:311` | `AgentContext.cs:15` | Minor — C# is more permissive. Keep. |
 
 ### 2.4 Proxy
 

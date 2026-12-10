@@ -126,7 +126,7 @@ public sealed class GatewayToolContractTests
         result.Content[0].Value.ShouldBe("run-1");
         probe.Context.ShouldBeSameAs(context);
         context.AgentContext.Tools[0].ShouldBeSameAs(tool);
-        context.AgentContext.SystemPrompt.ShouldBe("system");
+        context.AgentContext.SystemContext.ShouldBe("system");
         context.ValidatedArgs["runtimeHint"].GetBoolean().ShouldBeTrue();
         context.ToolCallRequest.Arguments.ContainsKey("runtimeHint").ShouldBeFalse();
         context.ToolCallRequest.Arguments["value"].GetInt32().ShouldBe(42);

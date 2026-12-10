@@ -125,7 +125,7 @@ public class AnthropicProviderAlignmentTests
         var model = TestHelpers.MakeModel();
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages:
             [
                 new UserMessage(new UserMessageContent("   "), timestamp),
@@ -175,7 +175,7 @@ public class AnthropicProviderAlignmentTests
             ResponseId: "resp_1",
             Timestamp: timestamp);
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages: [new UserMessage(new UserMessageContent("hello"), timestamp), assistant]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
@@ -221,7 +221,7 @@ public class AnthropicProviderAlignmentTests
             ResponseId: "resp_1",
             Timestamp: timestamp);
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages: [new UserMessage(new UserMessageContent("hello"), timestamp), assistant]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
@@ -260,7 +260,7 @@ public class AnthropicProviderAlignmentTests
             ResponseId: "resp_1",
             Timestamp: timestamp);
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages: [new UserMessage(new UserMessageContent("hello"), timestamp), assistant]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
@@ -410,7 +410,7 @@ public class AnthropicProviderAlignmentTests
         var model = TestHelpers.MakeModel(provider: "github-copilot");
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages:
             [
                 new UserMessage(new UserMessageContent("hello"), timestamp),
@@ -501,7 +501,7 @@ public class AnthropicProviderAlignmentTests
         var model = TestHelpers.MakeModel();
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages: [new UserMessage(new UserMessageContent("hello \uD800 world"), timestamp)]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
@@ -542,7 +542,7 @@ public class AnthropicProviderAlignmentTests
             ResponseId: "resp_1",
             Timestamp: timestamp);
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages: [new UserMessage(new UserMessageContent("hello"), timestamp), assistant]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
@@ -580,7 +580,7 @@ public class AnthropicProviderAlignmentTests
             ResponseId: "resp_1",
             Timestamp: timestamp);
         var context = new Context(
-            SystemPrompt: "system",
+            SystemContext: "system",
             Messages: [new UserMessage(new UserMessageContent("hello"), timestamp), assistant]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });

@@ -243,7 +243,7 @@ public sealed class VirtualWorld : IAsyncDisposable
     /// </summary>
     public Task<RegisteredAgent> GivenAgentAsync(
         string agentId,
-        string? systemPrompt = null,
+        string? systemContext = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
@@ -253,7 +253,7 @@ public sealed class VirtualWorld : IAsyncDisposable
             DisplayName = agentId,
             ModelId = ScenarioFakeApiProvider.ModelId,
             ApiProvider = ScenarioFakeApiProvider.ProviderName,
-            SystemPrompt = systemPrompt,
+            SystemContext = systemContext,
             IsolationStrategy = "in-process",
         };
         _agentRegistry.Register(descriptor);

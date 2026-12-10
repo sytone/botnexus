@@ -95,7 +95,7 @@ public sealed class CopilotResponsesPromptCacheKeyTests
 
         return CopilotResponsesRequestBuilder.Build(
             CopilotModel,
-            systemPrompt: null,
+            systemContext: null,
             messages,
             tools: null,
             options,

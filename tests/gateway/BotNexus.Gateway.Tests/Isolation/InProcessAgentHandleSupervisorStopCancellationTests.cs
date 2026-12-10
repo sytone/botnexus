@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Threading.Channels;
 using BotNexus.Agent.Core;
 using BotNexus.Agent.Core.Configuration;
@@ -228,7 +229,7 @@ public sealed class InProcessAgentHandleSupervisorStopCancellationTests
         var llmClient = new LlmClient(providers, modelRegistry);
         var model = modelRegistry.GetModel("test-provider", "test-model")!;
         var options = new AgentOptions(
-            InitialState: new AgentInitialState(SystemPrompt: "test", Model: model),
+            InitialState: new AgentInitialState(SystemContext: "test", Model: model),
             Model: model,
             LlmClient: llmClient,
             ProviderMessageTransformer: null,
@@ -252,10 +253,10 @@ public sealed class InProcessAgentHandleSupervisorStopCancellationTests
     {
         public string Api => "test-api";
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var stream = new LlmStream();
             var partial = new AssistantMessage(

@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -105,7 +106,7 @@ public sealed class ScopedCompactionCoordinatorTests
             false, ["text"], new ModelCost(0, 0, 0, 0), 128_000, 1024);
         var provider = new Mock<IApiProvider>();
         provider.SetupGet(value => value.Api).Returns(model.Api);
-        provider.Setup(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<Context>(), It.IsAny<SimpleStreamOptions?>()))
+        provider.Setup(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<ProviderContext>(), It.IsAny<SimpleStreamOptions?>()))
             .Returns(() =>
             {
                 var stream = new LlmStream();
@@ -138,7 +139,7 @@ public sealed class ScopedCompactionCoordinatorTests
         // Above, ShouldCompact still pins the different automatic scheduling decisions.
         baseline.Succeeded.ShouldBeTrue();
         baseline.TokensBefore.ShouldBeInRange(84_000, 86_000);
-        provider.Verify(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<Context>(), It.IsAny<SimpleStreamOptions?>()), Times.Once);
+        provider.Verify(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<ProviderContext>(), It.IsAny<SimpleStreamOptions?>()), Times.Once);
         var monitor = new Mock<IOptionsMonitor<CompactionOptions>>();
         monitor.SetupGet(value => value.CurrentValue).Returns(global);
         var coordinator = CreateCoordinator(compactor, monitor.Object);
@@ -153,7 +154,7 @@ public sealed class ScopedCompactionCoordinatorTests
         session.GetHistorySnapshot().ShouldContain(entry => entry.Content == "investigate" && !entry.IsHistory);
         outcome.TokensAfter.ShouldBeLessThan(outcome.TokensBefore);
         session.GetHistorySnapshot().Count(entry => entry.IsCompactionSummary && !entry.IsHistory).ShouldBe(1);
-        provider.Verify(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<Context>(), It.IsAny<SimpleStreamOptions?>()), Times.Exactly(2));
+        provider.Verify(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<ProviderContext>(), It.IsAny<SimpleStreamOptions?>()), Times.Exactly(2));
     }
 
     private static GatewaySession NewSession() => new()

@@ -351,7 +351,7 @@ Recommended sections (not enforced):
 **Technical Details**:
 - File: `{workspace}/MEMORY.md`
 - Encoding: UTF-8 (no BOM)
-- Loaded at session start by `WorkspaceContextBuilder.BuildSystemPromptAsync()`
+- Loaded at session start by `WorkspaceContextBuilder.BuildSystemContextAsync()`
 - Injected in full; the prompt builder applies no per-file character cap
 - Manually edited by agent (via `memory_save` tool) or by human
 - Not auto-generated (preserved across sessions)
@@ -378,7 +378,7 @@ BotNexus implements a two-layer memory model:
 
 ### Auto-Loading Strategy
 
-At system prompt assembly time (`WorkspaceContextBuilder.BuildSystemPromptAsync()`):
+At system prompt assembly time (`WorkspaceContextBuilder.BuildSystemContextAsync()`):
 - **Always included**: `MEMORY.md` (long-term memory)
 - **Conditionally included**: 
   - Today's daily notes (`memory/{today}.md`)
@@ -506,7 +506,7 @@ guaranteed-failing call and a `Tool 'memory_search' is not registered` error tha
 diagnosis.
 
 The capability signal is **resolved in the gateway layer and passed to the memory provider as a
-plain boolean** on `AgentMemoryPromptRequest`. The memory assembly deliberately takes no dependency
+plain boolean** on `AgentMemoryContextRequest`. The memory assembly deliberately takes no dependency
 on the tool-policy provider; the layer entitled to know about security resolves the question and
 hands over the answer, so the injection gate stays a pure function.
 
@@ -866,7 +866,7 @@ compaction, not prompt-time truncation, is what bounds a long-running conversati
 ### Implementation
 
 - File: `WorkspaceContextBuilder.cs`
-- Method: `BuildSystemPromptAsync(descriptor, executionContext, effectiveSettings, scope, cancellationToken)`
+- Method: `BuildSystemContextAsync(descriptor, executionContext, effectiveSettings, scope, cancellationToken)`
 - The `scope` parameter states whether the target conversation is owner-private or shared; see
   [Owner-private files in shared conversations](#owner-private-files-in-shared-conversations)
 - Also provides: `BuildMessagesAsync(agentName, history, currentMessage, channel, chatId, cancellationToken)`
@@ -1093,7 +1093,7 @@ When an agent workspace doesn't exist yet, the system initializes it automatical
 ### Initialization Flow
 
 1. **Workspace Detection**
-   - `WorkspaceContextBuilder.BuildSystemPromptAsync()` is called
+   - `WorkspaceContextBuilder.BuildSystemContextAsync()` is called
    - Calls `IAgentWorkspace.InitializeAsync()` first
 
 2. **Initialization Steps** (in `AgentWorkspace.InitializeAsync()`)

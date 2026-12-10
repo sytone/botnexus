@@ -1,7 +1,7 @@
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Isolation;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 using BotNexus.Tools;
 
 namespace BotNexus.Gateway.Tests;
@@ -90,7 +90,7 @@ public sealed class BaseInstructionEditGuardTests
         DisplayName = "Agent A",
         ModelId = "gpt-5",
         ApiProvider = "test-provider",
-        SystemPrompt = "prompt"
+        SystemContext = "prompt"
     };
 
     private static IReadOnlyDictionary<string, object?> Arguments(string path, string? classification = null)

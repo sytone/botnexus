@@ -55,6 +55,51 @@ public sealed class AgentManagementToolTests
 
     // --- CreateAgentTool Tests ---
 
+    [Theory]
+    [InlineData(false, "systemContext")]
+    [InlineData(false, "systemPrompt")]
+    [InlineData(true, "systemContext")]
+    [InlineData(true, "systemPrompt")]
+    public async Task AgentTools_AcceptCanonicalAndLegacyContextFields(bool update, string field)
+    {
+        var (registry, writer, home, notifier) = MakeDeps(update, "context-agent");
+        var arguments = Args(("id", "context-agent"), ("displayName", "Context Agent"),
+            ("modelId", "test-model"), ("apiProvider", "test"), (field, "Use these instructions."));
+
+        if (update)
+            _ = await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object])
+                .ExecuteAsync("context", arguments);
+        else
+            _ = await new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home)
+                .ExecuteAsync("context", arguments);
+
+        writer.Verify(w => w.SaveAsync(It.Is<AgentDescriptor>(d =>
+            d.SystemContext == "Use these instructions."), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false, "canonical")]
+    [InlineData(true, "canonical")]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    public async Task AgentTools_CanonicalContextTakesPrecedenceIncludingExplicitNull(bool update, string? context)
+    {
+        var (registry, writer, home, notifier) = MakeDeps(update, "context-agent");
+        var arguments = Args(("id", "context-agent"), ("displayName", "Context Agent"),
+            ("modelId", "test-model"), ("apiProvider", "test"),
+            ("systemContext", context), ("systemPrompt", "legacy"));
+
+        if (update)
+            _ = await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object])
+                .ExecuteAsync("context", arguments);
+        else
+            _ = await new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home)
+                .ExecuteAsync("context", arguments);
+
+        writer.Verify(w => w.SaveAsync(It.Is<AgentDescriptor>(d =>
+            d.SystemContext == context), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public void CreateAgent_HasExpectedNameAndLabel()
     {
@@ -187,7 +232,7 @@ public sealed class AgentManagementToolTests
         registry.Verify(r => r.Register(It.Is<AgentDescriptor>(d =>
             d.Description == "Does everything" &&
             d.Emoji == "robot" &&
-            d.SystemPrompt == "You are helpful." &&
+            d.SystemContext == "You are helpful." &&
             d.ToolIds.Contains("read") &&
             d.ToolIds.Contains("write"))), Times.Once);
     }
@@ -299,7 +344,7 @@ public sealed class AgentManagementToolTests
             Emoji = "test-emoji",
             ModelId = "original-model",
             ApiProvider = "original-provider",
-            SystemPrompt = "Original prompt",
+            SystemContext = "Original prompt",
             ToolIds = ["read", "write"]
         };
         var (registry, writer, _, notifier) = MakeDeps(agentExists: true, existingId: "preserve-agent", existingDescriptor: existing);
@@ -320,7 +365,7 @@ public sealed class AgentManagementToolTests
             d.Emoji == "test-emoji" &&
             d.ModelId == "new-model" &&
             d.ApiProvider == "original-provider" &&
-            d.SystemPrompt == "Original prompt" &&
+            d.SystemContext == "Original prompt" &&
             d.ToolIds.Contains("read"))), Times.Once);
     }
 

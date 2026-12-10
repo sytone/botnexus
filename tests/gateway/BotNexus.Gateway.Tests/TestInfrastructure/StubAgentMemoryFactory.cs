@@ -13,7 +13,7 @@ internal sealed class StubAgentMemoryFactory : IAgentMemoryFactory
 
     private sealed class StubAgentMemory : IAgentMemory
     {
-        public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryPromptRequest request, CancellationToken ct = default)
+        public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryContextRequest request, CancellationToken ct = default)
             => Task.FromResult(AgentMemoryContext.Empty);
         public Task SaveAsync(AgentMemorySaveRequest request, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<AgentMemorySearchResult>> SearchAsync(AgentMemorySearchRequest request, CancellationToken ct = default)

@@ -37,7 +37,7 @@ public string IsolationStrategy { get; init; } = "in-process";
 public int MaxConcurrentSessions { get; init; }
 public IReadOnlyList<string> ToolIds { get; init; } = [];
 public IReadOnlyList<string> SubAgentIds { get; init; } = [];
-public string? SystemPrompt { get; init; }
+public string? SystemContext { get; init; }
 public HeartbeatAgentConfig? Heartbeat { get; init; }
 public SoulAgentConfig? Soul { get; init; }
 public FileAccessPolicy? FileAccess { get; init; }
@@ -396,7 +396,7 @@ Current [`IContextBuilder`](https://github.com/Sytone/botnexus/blob/main/src/gat
 primary member:
 
 ```csharp
-Task<string> BuildSystemPromptAsync(
+Task<string> BuildSystemContextAsync(
     AgentDescriptor descriptor,
     AgentExecutionContext? executionContext,
     EffectiveExecutionSettings? effectiveSettings = null,
@@ -412,7 +412,7 @@ resolves workspace and conversation context, chooses prompt-file variants using
 the effective model/provider, loads configured instruction files and world
 instructions, and incorporates eligible memory/context-hook contributions.
 It filters owner-private context files for shared conversations before calling
-`SystemPromptBuilder.Build(SystemPromptParams)`, then merges prompt-hook results.
+`SystemContextBuilder.Build(SystemContextParams)`, then merges prompt-hook results.
 The resulting prompt includes workspace context, runtime and conversation data,
 heartbeat configuration, and configured prompt contributors. This is prompt
 composition, not a filesystem sandbox or a substitute for tool policy.

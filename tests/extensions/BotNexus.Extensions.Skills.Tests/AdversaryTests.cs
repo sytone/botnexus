@@ -61,7 +61,7 @@ public sealed class AdversaryTests : IDisposable
         };
 
         // ACT
-        var prompt = SkillPromptBuilder.Build([skill], []);
+        var prompt = SkillContextBuilder.Build([skill], []);
 
         // ASSERT: The END_SKILLS_CONTEXT marker should appear ONLY ONCE at the end
         var endMarkerCount = CountOccurrences(prompt, "<!-- END_SKILLS_CONTEXT -->");
@@ -87,7 +87,7 @@ public sealed class AdversaryTests : IDisposable
 
         var skill = MakeSkill("marker-test", content: maliciousContent);
 
-        var prompt = SkillPromptBuilder.Build([skill], []);
+        var prompt = SkillContextBuilder.Build([skill], []);
 
         var startMarkerCount = CountOccurrences(prompt, "<!-- SKILLS_CONTEXT -->");
         startMarkerCount.ShouldBe(1, "skill content should not be able to inject additional start markers");
@@ -499,7 +499,7 @@ public sealed class AdversaryTests : IDisposable
     [Fact]
     public void PromptBuilder_BothListsEmpty_ReturnsEmptyString()
     {
-        var prompt = SkillPromptBuilder.Build([], []);
+        var prompt = SkillContextBuilder.Build([], []);
 
         prompt.ShouldBeEmpty("no skills means no prompt section");
     }

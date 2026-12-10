@@ -266,7 +266,7 @@ public sealed class ContextCompactionDiagnosticsCommandTests
             HandleInspector.GetContextWindowTokens().Returns(900_000);
             HandleInspector.GetContextDiagnostics().Returns(new ContextDiagnostics
             {
-                TotalEstimatedTokens = 1_234, SystemPrompt = "SECRET PROMPT",
+                TotalEstimatedTokens = 1_234, SystemContext = "SECRET PROMPT",
                 Tools = [new ToolDiagInfo("SECRET TOOL", "secret description", 100)]
             });
         }

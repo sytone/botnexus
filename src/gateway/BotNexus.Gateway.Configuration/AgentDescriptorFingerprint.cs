@@ -85,7 +85,7 @@ internal static class AgentDescriptorFingerprint
         builder.Append(d.Order).Append('\u001f');
         builder.Append(d.ModelId).Append('\u001f');
         builder.Append(d.ApiProvider).Append('\u001f');
-        builder.Append(d.SystemPrompt).Append('\u001f');
+        builder.Append(d.SystemContext).Append('\u001f');
         builder.Append(d.IsolationStrategy).Append('\u001f');
         builder.Append(d.CacheRetentionMode).Append('\u001f');
         builder.Append(d.Thinking).Append('\u001f');

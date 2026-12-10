@@ -84,7 +84,5 @@ config-json|src/gateway/BotNexus.Gateway/Extensions/ServiceCollectionExtensions.
 config-json|src/gateway/BotNexus.Gateway/Extensions/ToolServiceCollectionExtensions.cs|1
 config-json|src/gateway/BotNexus.Gateway/Security/ApiKeyGatewayAuthHandler.cs|1
 config-json|src/gateway/BotNexus.Gateway/Security/FileSecretProvider.cs|1
-config-json|src/gateway/BotNexus.Gateway/Tools/CreateAgentTool.cs|3
-config-json|src/gateway/BotNexus.Gateway/Tools/UpdateAgentTool.cs|3
 config-json|src/gateway/BotNexus.Memory/SharedMemoryStoreConfig.cs|1
 direct-writer|src/gateway/BotNexus.Gateway.Configuration/Writers/ConfigWriterFactory.cs|4

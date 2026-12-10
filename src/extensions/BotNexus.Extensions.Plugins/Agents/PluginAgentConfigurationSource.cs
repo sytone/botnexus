@@ -59,15 +59,17 @@ public sealed class PluginAgentConfigurationSource : IAgentConfigurationSource
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        TypeInfoResolver = BotNexus.Domain.Serialization.ContextFieldAliases.CreateResolver(),
     };
 
     private static readonly IReadOnlySet<string> SerializedFields =
         typeof(PluginAgentDefinition)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(static property => property.SetMethod is not null)
-            .Select(static property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name
+            .SelectMany(static property => new[] { property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name
                 ?? SerializerOptions.PropertyNamingPolicy?.ConvertName(property.Name)
-                ?? property.Name)
+                ?? property.Name }.Concat(property.GetCustomAttributes<BotNexus.Domain.Serialization.ContextFieldAliasAttribute>()
+                    .Select(static alias => alias.Name)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly IReadOnlySet<string> ForbiddenSerializedFields =

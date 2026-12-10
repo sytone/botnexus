@@ -185,7 +185,7 @@ For short configuration-owned instructions, use an inline system prompt:
 
 ```json
 {
-  "systemPrompt": "You are a helpful assistant. Be concise and accurate."
+  "systemContext": "You are a helpful assistant. Be concise and accurate."
 }
 ```
 
@@ -802,7 +802,7 @@ changed; everything omitted is preserved.
 | `emoji` | string | New emoji. |
 | `modelId` | string | Persisted as `model`. Must be registered for the agent's provider. |
 | `apiProvider` | string | Provider **instance key** (`github-copilot`, `anthropic`), not an API contract name. Persisted as `provider`. |
-| `systemPrompt` | string | New system prompt. |
+| `systemContext` | string | New system prompt. |
 | `toolIds` | string | A JSON array string; **replaces** the existing list rather than merging into it. |
 | `thinking` | string | `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or an empty string to clear. |
 | `contextWindow` | int | New default window in tokens, or `0` to clear. |

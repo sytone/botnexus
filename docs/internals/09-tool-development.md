@@ -510,7 +510,7 @@ public string? GetPromptGuidelines() => """
 """;
 ```
 
-The `SystemPromptBuilder` collects these and includes them in the system prompt.
+The `SystemContextBuilder` collects these and includes them in the system prompt.
 
 ---
 

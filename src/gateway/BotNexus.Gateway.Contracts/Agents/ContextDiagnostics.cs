@@ -11,8 +11,12 @@ namespace BotNexus.Gateway.Abstractions.Agents;
 /// </remarks>
 public sealed record ContextDiagnostics
 {
-    public int SystemPromptChars { get; init; }
-    public int SystemPromptTokens { get; init; }
+    /// <summary>Characters in the complete active system context, excluding chronological history.</summary>
+    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPromptChars")]
+    public int SystemContextChars { get; init; }
+    /// <summary>Heuristic token estimate for the same active system context.</summary>
+    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPromptTokens")]
+    public int SystemContextTokens { get; init; }
     public int ToolCount { get; init; }
     /// <summary>Raw characters across tool names, descriptions and parameter schema JSON text.</summary>
     public int ToolDefinitionChars { get; init; }
@@ -37,7 +41,9 @@ public sealed record ContextDiagnostics
     public int ToolResultTokens { get; init; }
 
     public int TotalEstimatedTokens { get; init; }
-    public string? SystemPrompt { get; init; }
+    /// <summary>Current assembled system context; null means the inspector cannot provide it.</summary>
+    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPrompt")]
+    public string? SystemContext { get; init; }
 }
 
 public sealed record ToolDiagInfo(string Name, string? Description, int SchemaChars);

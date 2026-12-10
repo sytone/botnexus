@@ -132,7 +132,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
             descriptor.AgentId, descriptor, "prompt", [],
             DiagnosticExecutionOrigin.ForPromptConstruction(descriptor.AgentId, SessionId.From("symlink-session"), null, null));
 
-        var result = await new SkillPromptHookHandler(workspace).HandleAsync(hookEvent);
+        var result = await new SkillContextHookHandler(workspace).HandleAsync(hookEvent);
         var prompt = result?.AppendSystemContext ?? string.Empty;
 
         if (allow)

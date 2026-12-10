@@ -187,6 +187,7 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, AgentSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, ConversationSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, SessionSearchContributor>());
+         services.AddSingleton(BotNexus.Gateway.Context.ContextSectionRegistry.Shared);
          services.AddSingleton<IContextBuilder, WorkspaceContextBuilder>();
          services.AddSingleton<IAgentRegistry, DefaultAgentRegistry>();
          // #3569: the backstop workspace sweep must consult a lifecycle authority before deleting.
@@ -364,7 +365,7 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetRequiredService<DefaultToolPolicyProvider>(),
                 sp.GetRequiredService<ILogger<ToolPolicyHookHandler>>(),
                 sp.GetService<ISecurityEventSink>()));
-        services.AddSingleton<AgentsMdPromptHookHandler>();
+        services.AddSingleton<AgentsMdContextHookHandler>();
         // #2727: operator-supplied redaction patterns are compiled here, at startup. Compile()
         // throws on a malformed/all-matching pattern, which surfaces as a startup failure naming the
         // offending entry rather than an exception on the transcript-writing path later. The

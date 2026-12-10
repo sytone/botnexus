@@ -134,7 +134,7 @@ public sealed class ConversationResetScenario
             "the new active session must NOT be the resurrected sealed session — reset created a new one");
 
         // And the system prompt is still loaded on the FIRST turn of the new session.
-        newContext.SystemPrompt.ShouldNotBeNull(
+        newContext.SystemContext.ShouldNotBeNull(
             "system prompt must be loaded on the first turn of the new session — " +
             "F-3d invariant: empty history implies first-call, instruction loading is unconditional");
     }

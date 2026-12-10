@@ -24,7 +24,7 @@ internal static class TestHelpers
         MaxTokens: 16384,
         Compat: compat);
 
-    public static Context MakeContext(string? systemPrompt = "You are helpful") => new(
-        SystemPrompt: systemPrompt,
+    public static Context MakeContext(string? systemContext = "You are helpful") => new(
+        SystemContext: systemContext,
         Messages: [new UserMessage(new UserMessageContent("hello"), Ts)]);
 }

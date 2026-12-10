@@ -318,7 +318,7 @@ public sealed class ExtensionLoaderTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadAsync_SkillsExtension_RegistersSkillPromptHookHandler()
+    public async Task LoadAsync_SkillsExtension_RegistersSkillContextHookHandler()
     {
         var extensionDirectory = Path.Combine(_rootPath, "skills-extension");
         Directory.CreateDirectory(extensionDirectory);
@@ -345,11 +345,11 @@ public sealed class ExtensionLoaderTests : IDisposable
         loadResult.Success.ShouldBeTrue(loadResult.Error);
         loadResult.RegisteredServices.ShouldContain(s =>
             s.StartsWith("IHookHandler<BeforePromptBuildEvent,BeforePromptBuildResult>->", StringComparison.Ordinal) &&
-            s.Contains("SkillPromptHookHandler", StringComparison.Ordinal));
+            s.Contains("SkillContextHookHandler", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithEnabledSkillsExtension_AppendsSkillsContext()
+    public async Task BuildSystemContextAsync_WithEnabledSkillsExtension_AppendsSkillsContext()
     {
         var extensionDirectory = Path.Combine(_rootPath, "skills-extension");
         Directory.CreateDirectory(extensionDirectory);
@@ -404,7 +404,7 @@ public sealed class ExtensionLoaderTests : IDisposable
                 new FileSystem(),
                 hookDispatcher);
 
-            var prompt = await builder.BuildSystemPromptAsync(descriptor);
+            var prompt = await builder.BuildSystemContextAsync(descriptor);
 
             prompt.ShouldContain("<!-- SKILLS_CONTEXT -->");
             prompt.ShouldContain("## Skills Available (not loaded)");

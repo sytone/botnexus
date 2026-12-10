@@ -11,7 +11,7 @@ namespace BotNexus.Gateway.Channels;
 /// <para>
 /// The gateway injects a runtime-context block into the system prompt bracketed by the
 /// <c>INTERNAL_RUNTIME_CONTEXT_BEGIN</c> / <c>INTERNAL_RUNTIME_CONTEXT_END</c> delimiters
-/// (emitted by <c>BotNexus.Gateway.Prompts.RuntimeLineFormatter</c>, added in #1369). A model that
+/// (emitted by <c>BotNexus.Gateway.Context.RuntimeLineFormatter</c>, added in #1369). A model that
 /// echoes that block back would otherwise leak host, session and provider details to the end user.
 /// </para>
 /// <para>

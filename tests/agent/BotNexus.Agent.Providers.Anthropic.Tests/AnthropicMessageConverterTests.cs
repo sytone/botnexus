@@ -89,11 +89,11 @@ public class AnthropicMessageConverterTests
     }
 
     [Fact]
-    public void SystemPrompt_CanBePlacedInContextField()
+    public void SystemContext_CanBePlacedInContextField()
     {
         var context = TestHelpers.MakeContext("You are a coding assistant");
 
-        context.SystemPrompt.ShouldBe("You are a coding assistant");
+        context.SystemContext.ShouldBe("You are a coding assistant");
     }
 
     [Fact]

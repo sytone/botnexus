@@ -18,7 +18,7 @@ internal static class OpenAICompletionsRequestBuilder
 {
     internal static JsonObject Build(
         LlmModel model,
-        string? systemPrompt,
+        string? systemContext,
         IReadOnlyList<Message> messages,
         IReadOnlyList<Tool>? tools,
         StreamOptions? options,
@@ -86,7 +86,7 @@ internal static class OpenAICompletionsRequestBuilder
         if (options is OpenAICompletionsOptions { ToolChoice: not null } tcOptions)
             payload["tool_choice"] = tcOptions.ToolChoice;
 
-        payload["messages"] = convertMessages(systemPrompt, model, messages, compat);
+        payload["messages"] = convertMessages(systemContext, model, messages, compat);
 
         if (tools is { Count: > 0 } && compat.SupportsTools != false)
         {

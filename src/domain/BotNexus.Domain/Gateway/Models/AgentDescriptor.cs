@@ -120,7 +120,8 @@ public sealed record AgentDescriptor : ICitizen
     public required string ApiProvider { get; init; }
 
     /// <summary>System prompt template for the agent.</summary>
-    public string? SystemPrompt { get; init; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPrompt")]
+    public string? SystemContext { get; init; }
 
     /// <summary>
     /// Tool identifiers this agent has access to.

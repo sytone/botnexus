@@ -33,7 +33,7 @@ public sealed class TokenEstimatorSeamArchitectureTests : ArchitectureTest
         new[] { "src", "gateway", "BotNexus.Gateway", "Sessions", "LlmSessionCompactor.cs" },
         new[] { "src", "gateway", "BotNexus.Gateway.Sessions", "SessionContextProjector.cs" },
         new[] { "src", "gateway", "BotNexus.Gateway", "Isolation", "InProcessIsolationStrategy.cs" },
-        new[] { "src", "gateway", "BotNexus.Memory", "MemoryPromptBudget.cs" },
+        new[] { "src", "gateway", "BotNexus.Memory", "MemoryContextBudget.cs" },
         new[] { "src", "extensions", "BotNexus.Extensions.Skills", "SkillsCommandContributor.cs" }
     };
 
@@ -51,7 +51,7 @@ public sealed class TokenEstimatorSeamArchitectureTests : ArchitectureTest
     }
 
     /// <summary>
-    /// The ratio itself is declared once. <c>MemoryPromptBudget.CharsPerToken</c> is retained as a
+    /// The ratio itself is declared once. <c>MemoryContextBudget.CharsPerToken</c> is retained as a
     /// public re-export for its existing callers and tests, but it must FORWARD rather than redeclare
     /// - two constants that merely happen to be equal today are two constants tomorrow.
     /// </summary>
@@ -59,10 +59,10 @@ public sealed class TokenEstimatorSeamArchitectureTests : ArchitectureTest
     public void TheRatioIsDeclaredOnce_AndMemoryForwardsToIt()
     {
         var source = File.ReadAllText(
-            Repository.Path("src", "gateway", "BotNexus.Memory", "MemoryPromptBudget.cs"));
+            Repository.Path("src", "gateway", "BotNexus.Memory", "MemoryContextBudget.cs"));
 
         source.Contains($"CharsPerToken = {nameof(TokenEstimator)}.{nameof(TokenEstimator.CharsPerToken)}", StringComparison.Ordinal).ShouldBeTrue(
-            "MemoryPromptBudget.CharsPerToken must forward to the shared constant, not redeclare 4.");
+            "MemoryContextBudget.CharsPerToken must forward to the shared constant, not redeclare 4.");
     }
 
     /// <summary>

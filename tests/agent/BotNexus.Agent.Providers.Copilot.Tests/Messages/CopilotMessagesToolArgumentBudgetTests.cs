@@ -96,7 +96,7 @@ public class CopilotMessagesToolArgumentBudgetTests
             ContextWindow: 200000,
             MaxTokens: 16384);
         var context = new Context(
-            SystemPrompt: "budget",
+            SystemContext: "budget",
             Messages: [new UserMessage(new UserMessageContent("budget"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
         return await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(30));

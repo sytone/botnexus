@@ -170,7 +170,7 @@ public sealed class CompactionPolicyDiagnosticsTests
         var fixture = new Fixture();
         var snapshot = await fixture.Service.ResolveAsync(Agent, Session);
         var response = AgentsController.BuildContextResponse(Agent.Value, Session.Value,
-            new ContextDiagnostics { TotalEstimatedTokens = 123, SystemPromptTokens = 100, SystemPrompt = "SECRET PROMPT" },
+            new ContextDiagnostics { TotalEstimatedTokens = 123, SystemContextTokens = 100, SystemContext = "SECRET PROMPT" },
             compactionPolicy: snapshot);
         var json = JsonSerializer.Serialize(response, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         json.ShouldNotContain("SECRET PROMPT");
@@ -208,7 +208,7 @@ public sealed class CompactionPolicyDiagnosticsTests
         registry.Get(Agent).Returns(descriptor);
         var handle = Substitute.For<IAgentHandle, IAgentHandleInspector>();
         var inspector = (IAgentHandleInspector)handle;
-        inspector.GetContextDiagnostics().Returns(new ContextDiagnostics { TotalEstimatedTokens = 100, SystemPrompt = "SECRET PROMPT" });
+        inspector.GetContextDiagnostics().Returns(new ContextDiagnostics { TotalEstimatedTokens = 100, SystemContext = "SECRET PROMPT" });
         inspector.GetContextWindowTokens().Returns(900_000);
         var strategy = Substitute.For<IIsolationStrategy>();
         strategy.Name.Returns(descriptor.IsolationStrategy);

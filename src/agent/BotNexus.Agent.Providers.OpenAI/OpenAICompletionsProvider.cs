@@ -44,7 +44,7 @@ public sealed class OpenAICompletionsProvider(
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: false,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
         => CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor), _httpClient, logger, model, context, options);
@@ -79,9 +79,9 @@ public sealed class OpenAICompletionsProvider(
     private static CompletionsTransportProfile BuildProfile(ISecretRedactor? secretRedactor) => new(
         Api: "openai-completions",
         ActivityName: "provider.openai-completions.stream",
-        BuildPayload: static (model, systemPrompt, messages, tools, options, compat) =>
+        BuildPayload: static (model, systemContext, messages, tools, options, compat) =>
             OpenAICompletionsRequestBuilder.Build(
-                model, systemPrompt, messages, tools, options, compat,
+                model, systemContext, messages, tools, options, compat,
                 CompletionsMessageConverter.Convert, CompletionsStreamEngine.ConvertTools),
         DecorateHeaders: static (request, model, messages, _) =>
         {

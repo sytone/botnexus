@@ -55,7 +55,7 @@ public sealed class UserTests
             DisplayName = "Agent Alpha",
             ModelId = "model",
             ApiProvider = "provider",
-            SystemPrompt = "p",
+            SystemContext = "p",
             MaxConcurrentSessions = 1,
         };
 

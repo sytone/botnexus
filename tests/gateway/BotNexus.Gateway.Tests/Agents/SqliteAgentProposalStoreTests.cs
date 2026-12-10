@@ -110,6 +110,29 @@ public sealed class SqliteAgentProposalStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task GetAsync_ReadsLegacyContextFromPersistedSqliteProposal()
+    {
+        var proposal = PendingUpdate();
+        await using var store = new SqliteAgentProposalStore(DatabasePath);
+        await store.CreateAsync(proposal);
+        var descriptor = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(
+            proposal.ProposedDescriptor, new JsonSerializerOptions(JsonSerializerDefaults.Web)))
+            .ShouldNotBeNull().AsObject();
+        descriptor.Remove("systemContext");
+        descriptor["systemPrompt"] = "Legacy persisted instructions.";
+
+        await using var connection = new SqliteConnection($"Data Source={DatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE agent_proposal SET proposed_descriptor_json = $descriptor";
+        command.Parameters.AddWithValue("$descriptor", descriptor.ToJsonString());
+        (await command.ExecuteNonQueryAsync()).ShouldBe(1);
+
+        var loaded = (await store.GetAsync(proposal.ProposalId)).ShouldNotBeNull();
+        loaded.ProposedDescriptor.SystemContext.ShouldBe("Legacy persisted instructions.");
+    }
+
+    [Fact]
     public async Task ReviewAsync_ConcurrentOpposingDecisions_FirstDecisionWins()
     {
         var proposal = PendingUpdate();

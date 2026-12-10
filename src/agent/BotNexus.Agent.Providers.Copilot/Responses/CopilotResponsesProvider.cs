@@ -77,7 +77,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: true,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     /// <inheritdoc />
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
@@ -149,7 +149,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
 
             var messages = MessageTransformer.TransformMessages(context.Messages, model);
             var payload = CopilotResponsesRequestBuilder.Build(
-                model, context.SystemPrompt, messages, context.Tools, options,
+                model, context.SystemContext, messages, context.Tools, options,
                 ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools);
             if (options?.OnPayload is not null && await options.OnPayload(payload, model).ConfigureAwait(false) is JsonObject modified)
                 payload = modified;
@@ -381,8 +381,8 @@ public sealed class CopilotResponsesProvider : IApiProvider
     private static ResponsesTransportProfile BuildProfile(ILogger logger, ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
         Api: "github-copilot-responses",
         ActivityName: "provider.copilot-responses.stream",
-        BuildPayload: static (model, systemPrompt, messages, tools, options) =>
-            CopilotResponsesRequestBuilder.Build(model, systemPrompt, messages, tools, options,
+        BuildPayload: static (model, systemContext, messages, tools, options) =>
+            CopilotResponsesRequestBuilder.Build(model, systemContext, messages, tools, options,
                 ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools),
         Parse: (stream, reader, model, options, api, emitError, ct) =>
             ResponsesStreamParser.ParseAsync(stream, reader, model, options, api, logger, emitError,

@@ -56,7 +56,7 @@ public class OpenAICompatProviderConstructorTests
         MaxTokens: 4096);
 
     private static Context MakeContext() => new(
-        SystemPrompt: "You are helpful",
+        SystemContext: "You are helpful",
         Messages: [new UserMessage(new UserMessageContent("hello"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responseFactory) : HttpMessageHandler

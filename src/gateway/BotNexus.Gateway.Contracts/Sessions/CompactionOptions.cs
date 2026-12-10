@@ -275,7 +275,7 @@ public sealed record MemoryFlushOptions
         GroupName = "Memory flush",
         Order = 1)]
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "memory-flush", Order = 1)]
-    public string PromptText { get; init; } =
+    public string ContextText { get; init; } =
         "Session compaction is about to run. " +
         "Write any important context, decisions, or open items from this conversation to your daily memory file " +
         "(memory/YYYY-MM-DD.md) now. Keep it brief and focused on what must survive compaction.";

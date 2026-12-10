@@ -681,10 +681,10 @@ The following 16 findings have been **FIXED** in commits 92f655c through 405d7d8
 |-------|-------|
 | **Severity** | Major |
 | **Area** | CodingAgent |
-| **Status** | **✅ FIXED in b8b9abc** — `SystemPromptBuilder` now includes: tool-aware guidelines that adapt based on enabled tools, current date/time (ISO 8601), `customPrompt` support that replaces the entire base prompt, and `CustomInstructions` appended as final section. |
+| **Status** | **✅ FIXED in b8b9abc** — `SystemContextBuilder` now includes: tool-aware guidelines that adapt based on enabled tools, current date/time (ISO 8601), `customPrompt` support that replaces the entire base prompt, and `CustomInstructions` appended as final section. |
 | **pi-mono Ref** | `packages/coding-agent/src/core/system-prompt.ts:28-168` |
-| **BotNexus Ref** | `SystemPromptBuilder.cs:28-190` |
-| **Details** | pi-mono's system prompt includes: tool-aware guidelines that adapt based on which tools are enabled, current date, cwd with forward-slash normalization, `customPrompt` support that replaces the entire base prompt, `appendSystemPrompt` support. BotNexus has: static guidelines, no date, no documentation references, no tool-conditional guidelines, no custom/append prompt support. |
+| **BotNexus Ref** | `SystemContextBuilder.cs:28-190` |
+| **Details** | pi-mono's system prompt includes: tool-aware guidelines that adapt based on which tools are enabled, current date, cwd with forward-slash normalization, `customPrompt` support that replaces the entire base prompt, `appendSystemContext` support. BotNexus has: static guidelines, no date, no documentation references, no tool-conditional guidelines, no custom/append prompt support. |
 | **Effort** | Medium |
 
 ### CODING-004 — Session fork, continue-recent, in-memory, cross-project search missing
@@ -1838,7 +1838,7 @@ The following 16 findings have been **FIXED** in commits 92f655c through 405d7d8
 | **Severity** | Enhancement |
 | **Area** | CodingAgent |
 | **pi-mono Ref** | `packages/coding-agent/src/core/tools/render-utils.ts` |
-| **BotNexus Ref** | `SystemPromptBuilder.cs:102-114` |
+| **BotNexus Ref** | `SystemContextBuilder.cs:102-114` |
 | **Details** | pi-mono tools contribute one-line prompt snippets. BotNexus built-in tools don't contribute snippets. |
 | **Effort** | Small |
 

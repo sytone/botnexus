@@ -20,7 +20,7 @@ public sealed class SubAgentSpawnModeTests
         var d = EmbodyCustomizations.Default;
 
         d.Name.ShouldBeNull();
-        d.SystemPromptOverride.ShouldBeNull();
+        d.SystemContextOverride.ShouldBeNull();
         d.ModelOverride.ShouldBeNull();
         d.ApiProviderOverride.ShouldBeNull();
         d.ToolIds.ShouldBeNull();

@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Channels;
@@ -336,7 +337,7 @@ public sealed class CompactionAbortReasonTests
         provider.SetupGet(item => item.Api).Returns(TestModel.Api);
         provider.Setup(item => item.StreamSimple(
                 It.IsAny<LlmModel>(),
-                It.IsAny<Context>(),
+                It.IsAny<ProviderContext>(),
                 It.IsAny<SimpleStreamOptions?>()))
             .Returns(() => CreateStream(summary));
 

@@ -18,7 +18,7 @@ internal static class OpenAIResponsesRequestBuilder
 {
     internal static JsonObject Build(
         LlmModel model,
-        string? systemPrompt,
+        string? systemContext,
         IReadOnlyList<Message> messages,
         IReadOnlyList<Tool>? tools,
         StreamOptions? options,
@@ -26,12 +26,12 @@ internal static class OpenAIResponsesRequestBuilder
         Func<IReadOnlyList<Tool>, JsonArray> convertTools)
     {
         var input = convertMessages(messages, model);
-        if (!string.IsNullOrWhiteSpace(systemPrompt))
+        if (!string.IsNullOrWhiteSpace(systemContext))
         {
             input.Insert(0, new JsonObject
             {
                 ["role"] = model.Reasoning ? "developer" : "system",
-                ["content"] = systemPrompt.SanitizeSurrogates()
+                ["content"] = systemContext.SanitizeSurrogates()
             });
         }
 

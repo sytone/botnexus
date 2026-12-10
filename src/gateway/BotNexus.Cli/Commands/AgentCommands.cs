@@ -674,12 +674,12 @@ internal sealed class AgentCommands
         // Preserve imported instructions through the standard workspace contract rather than
         // recreating a retired custom prompt-file reference (#2941). IDENTITY.md is loaded for
         // every agent and remains eligible for model variants and normal file-policy checks.
-        if (!string.IsNullOrWhiteSpace(descriptor.SystemPrompt))
+        if (!string.IsNullOrWhiteSpace(descriptor.SystemContext))
         {
             var agentDirectory = new BotNexusHome(homeDir).GetAgentDirectory(targetId);
             await File.WriteAllTextAsync(
                 Path.Combine(agentDirectory, "IDENTITY.md"),
-                descriptor.SystemPrompt,
+                descriptor.SystemContext,
                 cancellationToken);
         }
 
@@ -787,7 +787,8 @@ internal sealed class AgentCommands
                     descriptor.ApiProvider = value;
                     break;
                 case "systemprompt":
-                    descriptor.SystemPrompt = value;
+                case "systemcontext":
+                    descriptor.SystemContext = value;
                     break;
                 case "contextwindow":
                     if (!int.TryParse(value, out var ctx))
@@ -810,7 +811,7 @@ internal sealed class AgentCommands
                     };
                     break;
                 default:
-                    error = $"Unknown --set key '{key}'. Supported: id, displayName, description, emoji, model, provider, systemPrompt, thinking, contextWindow.";
+                    error = $"Unknown --set key '{key}'. Supported: id, displayName, description, emoji, model, provider, systemContext, thinking, contextWindow.";
                     return false;
             }
         }

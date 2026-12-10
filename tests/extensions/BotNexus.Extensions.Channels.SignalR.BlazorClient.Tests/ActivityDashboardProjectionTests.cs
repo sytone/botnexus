@@ -320,21 +320,19 @@ public sealed class ActivityDashboardProjectionTests
     }
 
     [Fact]
-    public void Rolling_day_is_inclusive_and_today_keeps_local_calendar_meaning()
+    public void Today_includes_activity_before_midnight_and_its_24_hour_boundary()
     {
-        var localNow = new DateTimeOffset(2026, 10, 28, 12, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 10, 28)));
+        var localNow = new DateTimeOffset(new DateTime(2026, 1, 2, 0, 4, 0, DateTimeKind.Local));
         var conversations = new[]
         {
             Conv("boundary", updatedAt: localNow.AddHours(-24)),
             Conv("old", updatedAt: localNow.AddHours(-24).AddTicks(-1)),
-            Conv("today", updatedAt: localNow.AddHours(-1))
+            Conv("before-midnight", updatedAt: localNow.AddMinutes(-5)),
+            Conv("today", updatedAt: localNow.AddMinutes(-1))
         };
         ActivityDashboardProjection.Project(conversations,
-            new ActivityDashboardFilter(Recency: ActivityRecencyWindow.Last24Hours), localNow)
-            .Select(r => r.ConversationId).ShouldBe(new[] { "today", "boundary" });
-        ActivityDashboardProjection.Project(conversations,
             new ActivityDashboardFilter(Recency: ActivityRecencyWindow.Today), localNow)
-            .Select(r => r.ConversationId).ShouldBe(new[] { "today" });
+            .Select(r => r.ConversationId).ShouldBe(new[] { "today", "before-midnight", "boundary" });
         new ActivityDashboardFilter().Recency.ShouldBe(ActivityRecencyWindow.Any);
     }
     // ── Recency filter ─────────────────────────────────────────────────────

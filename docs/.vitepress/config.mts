@@ -311,7 +311,7 @@ export default defineConfig({
               { text: "Message Flow", link: "/development/message-flow" },
               { text: "Inbound Delivery Modes", link: "/development/inbound-delivery-modes" },
               { text: "LLM Request Lifecycle", link: "/development/llm-request-lifecycle" },
-              { text: "Prompt Pipeline", link: "/development/prompt-pipeline" },
+              { text: "Context generation and refresh", link: "/development/context-pipeline" },
               { text: "Connection Registry and Secrets", link: "/development/connection-registry-and-secrets" },
               { text: "Session Stores", link: "/development/session-stores" },
               { text: "Workspace and Memory", link: "/development/workspace-and-memory" },

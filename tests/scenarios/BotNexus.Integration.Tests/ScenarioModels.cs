@@ -56,7 +56,7 @@ public class AgentDefinition
     public string Model { get; set; } = "gpt-4.1";
     public string Provider { get; set; } = "github-copilot";
     [JsonPropertyName("system_prompt")]
-    public string? SystemPrompt { get; set; }
+    public string? SystemContext { get; set; }
     /// <summary>Extension config for the agent (e.g., MCP server references).</summary>
     public JsonElement? Extensions { get; set; }
 }

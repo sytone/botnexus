@@ -170,17 +170,17 @@ public sealed class ToolHookWiringTests
             DisplayName = "Hook Test Agent",
             ModelId = "test-model",
             ApiProvider = "test-provider",
-            SystemPrompt = "You are a hook test agent."
+            SystemContext = "You are a hook test agent."
         };
 
     private sealed class PassthroughContextBuilder : IContextBuilder
     {
-        public Task<string> BuildSystemPromptAsync(
+        public Task<string> BuildSystemContextAsync(
             AgentDescriptor descriptor,
             AgentExecutionContext? executionContext,
             EffectiveExecutionSettings? effectiveSettings = null,
             CancellationToken ct = default)
-            => Task.FromResult(descriptor.SystemPrompt ?? string.Empty);
+            => Task.FromResult(descriptor.SystemContext ?? string.Empty);
     }
 
     private sealed class StaticToolFactory : IAgentToolFactory

@@ -36,7 +36,7 @@ namespace BotNexus.Scenarios.Tests.Citizens;
 public sealed class MultiTurnHistoryAccumulationScenario
 {
     [Fact]
-    public async Task MultiTurn_HistoryAccumulates_AndProviderSeesGrowingContext_WithSystemPromptOnEveryTurn()
+    public async Task MultiTurn_HistoryAccumulates_AndProviderSeesGrowingContext_WithSystemContextOnEveryTurn()
     {
         // Arrange — a response factory that records the LLM-visible context for every turn.
         // This is the single most valuable instrumentation in the harness: it lets a
@@ -51,7 +51,7 @@ public sealed class MultiTurnHistoryAccumulationScenario
                 return $"assistant-reply-{turn}";
             },
         });
-        _ = await world.GivenAgentAsync("multi-turn-agent", systemPrompt: "I am a multi-turn test agent.");
+        _ = await world.GivenAgentAsync("multi-turn-agent", systemContext: "I am a multi-turn test agent.");
 
         // Act — three sequential turns from the same user (await each so the LLM round-trips
         // serialize correctly and we get a deterministic context sequence).
@@ -69,12 +69,12 @@ public sealed class MultiTurnHistoryAccumulationScenario
         capturedContexts.Count.ShouldBe(3, "expected one Context capture per LLM round-trip");
 
         // INVARIANT 1: every context carries the agent's system prompt. If the prompt was
-        // only loaded on the first turn (which is what F-3d "systemPromptInitialized" used
+        // only loaded on the first turn (which is what F-3d "systemContextInitialized" used
         // to gate before PR #538), the agent would forget its identity mid-conversation.
         for (var i = 0; i < capturedContexts.Count; i++)
         {
-            capturedContexts[i].SystemPrompt.ShouldNotBeNull($"turn {i + 1} lost the system prompt");
-            capturedContexts[i].SystemPrompt!.ShouldContain(
+            capturedContexts[i].SystemContext.ShouldNotBeNull($"turn {i + 1} lost the system prompt");
+            capturedContexts[i].SystemContext!.ShouldContain(
                 "multi-turn test agent",
                 customMessage: $"turn {i + 1} system prompt was rewritten or truncated; agent identity drifted");
         }

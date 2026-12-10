@@ -19,7 +19,7 @@ date: "2026-06-01"
 - **gateway:** Typed CitizenId Sender on InboundMessage + channel-boundary resolution (#528)
 - **gateway:** Add Conversation.Initiator + ListForCitizenAsync (Phase 2b) (#530)
 - **gateway:** Convert compaction to mark-not-delete with SessionEntry.IsHistory (#531) (#533)
-- **gateway:** Canonical IConversationResetService + delete systemPromptInitialized flag (#536, #537) (#538)
+- **gateway:** Canonical IConversationResetService + delete systemContextInitialized flag (#536, #537) (#538)
 - **scenarios:** Add VirtualWorld harness + first-wave bug-probing citizen scenarios (#543)
 - **sessions:** Add ISessionStore.ListByConversationAsync + fix FileSessionStore orphan-on-restart bug (Phase 4.3 / F-7) (#546)
 - **subagents:** Require ConversationId + eager pin (Phase 4 / F-6) (#547)

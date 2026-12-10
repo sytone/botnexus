@@ -172,7 +172,7 @@ public class CopilotMessagesStreamAssemblyDiagnosticTests : IDisposable
             ContextWindow: 200000,
             MaxTokens: 16384);
         var context = new Context(
-            SystemPrompt: "diagnostic",
+            SystemContext: "diagnostic",
             Messages: [new UserMessage(new UserMessageContent("diagnostic"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
         return await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(30));

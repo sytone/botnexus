@@ -7,7 +7,7 @@ public sealed class AgentMemoryDtoTests
     [Fact]
     public void AgentMemoryPromptRequest_DefaultValues()
     {
-        var request = new AgentMemoryPromptRequest("agent-1");
+        var request = new AgentMemoryContextRequest("agent-1");
 
         Assert.Equal("agent-1", request.AgentId);
         Assert.Null(request.SessionId);
@@ -18,7 +18,7 @@ public sealed class AgentMemoryDtoTests
     [Fact]
     public void AgentMemoryPromptRequest_WithAllParameters()
     {
-        var request = new AgentMemoryPromptRequest(
+        var request = new AgentMemoryContextRequest(
             "agent-1",
             SessionId: "session-1",
             ConversationId: "conv-1",

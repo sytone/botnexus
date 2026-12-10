@@ -9,10 +9,10 @@ namespace BotNexus.Memory.Tests;
 
 /// <summary>
 /// Pins issue #2871 at the seam rather than at the helper: <see cref="MarkdownAgentMemory"/> must
-/// actually READ <see cref="AgentMemoryPromptRequest.MaxTokenBudget"/>.
+/// actually READ <see cref="AgentMemoryContextRequest.MaxTokenBudget"/>.
 /// </summary>
 /// <remarks>
-/// <see cref="MemoryPromptBudgetTests"/> proves the trimming policy is correct in isolation. That
+/// <see cref="MemoryContextBudgetTests"/> proves the trimming policy is correct in isolation. That
 /// is not sufficient: the original defect was not a wrong policy, it was a policy that no caller
 /// invoked. A green helper suite would have stayed green throughout the entire lifetime of the bug.
 /// These tests therefore go through the real provider against real files, so unwiring the call
@@ -28,12 +28,12 @@ public sealed class MarkdownAgentMemoryBudgetTests
         await ctx.WriteTodayNoteAsync(new string('a', 20_000));
 
         var context = await ctx.Memory.GetPromptContextAsync(
-            new AgentMemoryPromptRequest(BudgetTestContext.AgentId, MaxTokenBudget: 50));
+            new AgentMemoryContextRequest(BudgetTestContext.AgentId, MaxTokenBudget: 50));
 
         var rendered = string.Concat(context.DailyNotes.Select(note => note.Content));
-        rendered.Contains(MemoryPromptBudget.DisclosureMarker, StringComparison.Ordinal)
+        rendered.Contains(MemoryContextBudget.DisclosureMarker, StringComparison.Ordinal)
             .ShouldBeTrue("the provider must disclose that it trimmed");
-        rendered.Length.ShouldBeLessThanOrEqualTo(50 * MemoryPromptBudget.CharsPerToken);
+        rendered.Length.ShouldBeLessThanOrEqualTo(50 * MemoryContextBudget.CharsPerToken);
         context.ApproximateTokenCount.ShouldBeLessThanOrEqualTo(50);
     }
 
@@ -45,10 +45,10 @@ public sealed class MarkdownAgentMemoryBudgetTests
         await ctx.WriteTodayNoteAsync("a small daily note");
 
         var context = await ctx.Memory.GetPromptContextAsync(
-            new AgentMemoryPromptRequest(BudgetTestContext.AgentId, MaxTokenBudget: 4000));
+            new AgentMemoryContextRequest(BudgetTestContext.AgentId, MaxTokenBudget: 4000));
 
         context.DailyNotes.Single().Content.ShouldBe("a small daily note");
-        context.DailyNotes.Single().Content.ShouldNotContain(MemoryPromptBudget.DisclosureMarker);
+        context.DailyNotes.Single().Content.ShouldNotContain(MemoryContextBudget.DisclosureMarker);
     }
 
     /// <summary>
@@ -63,11 +63,11 @@ public sealed class MarkdownAgentMemoryBudgetTests
         await ctx.WriteTodayNoteAsync(new string('b', 200_000));
 
         var context = await ctx.Memory.GetPromptContextAsync(
-            new AgentMemoryPromptRequest(BudgetTestContext.AgentId));
+            new AgentMemoryContextRequest(BudgetTestContext.AgentId));
 
         var rendered = string.Concat(context.DailyNotes.Select(note => note.Content));
-        rendered.Length.ShouldBeLessThanOrEqualTo(4000 * MemoryPromptBudget.CharsPerToken);
-        rendered.ShouldContain(MemoryPromptBudget.DisclosureMarker);
+        rendered.Length.ShouldBeLessThanOrEqualTo(4000 * MemoryContextBudget.CharsPerToken);
+        rendered.ShouldContain(MemoryContextBudget.DisclosureMarker);
     }
 
     private sealed class BudgetTestContext : IAsyncDisposable

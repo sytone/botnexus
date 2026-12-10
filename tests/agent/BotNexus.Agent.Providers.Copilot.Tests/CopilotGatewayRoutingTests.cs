@@ -129,7 +129,7 @@ public class CopilotGatewayRoutingTests
     private static async Task DriveStreamAsync(LlmClient client, LlmModel model)
     {
         var context = new Context(
-            SystemPrompt: "tests",
+            SystemContext: "tests",
             Messages: [new UserMessage(new UserMessageContent("ping"), 1_700_000_000_000L)]);
 
         var stream = client.Stream(model, context, new StreamOptions { ApiKey = "test-key" });

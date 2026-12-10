@@ -55,7 +55,7 @@ public sealed partial class AnthropicProvider(HttpClient httpClient, ISecretReda
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: false,
-        SystemPromptPlacement: SystemPromptPlacement.DedicatedField);
+        SystemContextPlacement: SystemContextPlacement.DedicatedField);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {

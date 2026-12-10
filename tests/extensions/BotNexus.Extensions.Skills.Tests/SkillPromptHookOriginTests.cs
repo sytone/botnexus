@@ -11,8 +11,8 @@ public sealed class SkillPromptHookOriginTests
     [Fact]
     public async Task HandleAsync_ScopesDiscoveryAsPromptConstructionWithoutInvocationAttribution()
     {
-        var logger = new ScopeCaptureLogger<SkillPromptHookHandler>();
-        var handler = new SkillPromptHookHandler(new StubWorkspaceManager(), logger);
+        var logger = new ScopeCaptureLogger<SkillContextHookHandler>();
+        var handler = new SkillContextHookHandler(new StubWorkspaceManager(), logger);
         var agentId = AgentId.From("skills-origin-agent");
         var origin = DiagnosticExecutionOrigin.ForPromptConstruction(
             agentId,

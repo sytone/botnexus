@@ -56,7 +56,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var agents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemContext = "" }
         });
         _httpHandler.SetupResponse("/api/agents", agents);
         _httpHandler.SetupResponse("/api/providers", "[]");
@@ -107,7 +107,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var agents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemContext = "" }
         });
         _httpHandler.SetupResponse("/api/agents", agents);
         _httpHandler.SetupResponse("/api/providers", "[]");
@@ -127,7 +127,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var agents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemContext = "" }
         });
         _httpHandler.SetupResponse("/api/agents", agents);
         _httpHandler.SetupResponse("/api/providers", "[]");
@@ -162,7 +162,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var agents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "A test bot", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "You are helpful" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "A test bot", apiProvider = "openai", modelId = "gpt-4", systemContext = "You are helpful" }
         });
         _httpHandler.SetupResponse("/api/agents/bot-1", "{\"agentId\":\"bot-1\",\"displayName\":\"Bot One\",\"apiProvider\":\"openai\",\"modelId\":\"gpt-4\"}");
         _httpHandler.SetupResponse("/api/agents", agents);
@@ -184,7 +184,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var agents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "A test bot", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "You are helpful" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "A test bot", apiProvider = "openai", modelId = "gpt-4", systemContext = "You are helpful" }
         });
         // Register the specific agent path first so the substring matcher does not resolve
         // /api/agents/bot-1 against the /api/agents list response.
@@ -215,7 +215,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var initialAgents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemContext = "" }
         });
         _httpHandler.SetupResponse("/api/agents", initialAgents);
         _httpHandler.SetupResponse("/api/providers", "[]");
@@ -225,8 +225,8 @@ public sealed class AgentsPageTests : IDisposable
 
         var refreshedAgents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "" },
-            new { agentId = "bot-2", displayName = "Bot Two", description = "", apiProvider = "openai", modelId = "gpt-4.1", systemPrompt = "" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemContext = "" },
+            new { agentId = "bot-2", displayName = "Bot Two", description = "", apiProvider = "openai", modelId = "gpt-4.1", systemContext = "" }
         });
         _httpHandler.SetupResponse("/api/agents", refreshedAgents);
 
@@ -244,7 +244,7 @@ public sealed class AgentsPageTests : IDisposable
     {
         var agents = JsonSerializer.Serialize(new[]
         {
-            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemPrompt = "" }
+            new { agentId = "bot-1", displayName = "Bot One", description = "", apiProvider = "openai", modelId = "gpt-4", systemContext = "" }
         });
         _httpHandler.SetupResponse("/api/agents", agents);
         _httpHandler.SetupResponse("/api/providers", "[]");

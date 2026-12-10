@@ -35,7 +35,7 @@ internal static class CopilotMessagesRequestBuilder
             ["stream"] = true
         };
 
-        if (context.SystemPrompt is { } systemPrompt)
+        if (context.SystemContext is { } systemContext)
         {
             var cacheControl = CopilotMessagesMessageConverter.BuildCacheControl(
                 options?.CacheRetention ?? CacheRetention.Short,
@@ -46,7 +46,7 @@ internal static class CopilotMessagesRequestBuilder
                 new Dictionary<string, object?>
                 {
                     ["type"] = "text",
-                    ["text"] = systemPrompt.SanitizeSurrogates(),
+                    ["text"] = systemContext.SanitizeSurrogates(),
                     ["cache_control"] = cacheControl
                 }
             });
