@@ -97,7 +97,7 @@ judgment; and evidence locations. Unsupported targets return `blocked`, not succ
 Focused .NET execution discovers the filtered case count before execution. CORE/full
 retain the independently required traversal and minimum: their `expectedCases` is
 explicitly `null` (no exact-case charter), not fabricated from completed results.
-Exact browser case/screenshot charters remain separate open work in #5111.
+This contract does not certify exact browser case or screenshot coverage.
 Keep TRX raw rows as evidence; aggregate counters alone cannot prove execution.
 
 Reuse [`SourceSnapshot.psm1`](../../scripts/repo/SourceSnapshot.psm1),
@@ -231,18 +231,6 @@ not passing browser evidence. Preserve all required CI checks and coverage/resul
 thresholds. Documentation-only changes require `npm run docs:build`, not CORE;
 mixed documentation/code changes require CORE. Install dependencies only if missing.
 
-## Existing work and ownership
-
-Shipped: #5157 candidate ordering, #5110 interrupted receipt recovery, #4178 browser
-quarantine. #5151 was closed as a duplicate of open #5150, not delivered orchestration.
-#1958 owns test taxonomy; #5159 owns the unverified registered-agent pilot; #5111
-owns independent exact-browser evidence. #5207 owns this facade/consolidation.
-Provider provisioning remains adapter-owned; standalone infrastructure extraction
-is separate #5162. Qualification/approval and operator maintenance controls are
-unchanged. See [Azure operator reference](azure-build-test-runner.md),
-[release qualification](runner-release-contract.md) and
-[receipt/recovery implementation](validation-receipts.md).
-
 ## Impacted-selection implementation reference
 
 `test-impacted.ps1` selects projects through `dotnet-affected`, plus architecture and
@@ -255,17 +243,14 @@ Any execution must follow the isolation policy above. Its comment-based help lis
 
 ## Freshness guards (#2785)
 
-The gate consumes two **cached** inputs. Both used to be trusted without ever being
-checked, so the gate could report a confident verdict about work it had not done.
+The gate checks two **cached** inputs: compiled test assemblies and the base ref
+used to select impacted projects.
 
 ### Stale test assemblies
 
 `dotnet test --no-build` does **not** fail when the assembly on disk predates the source.
-It silently runs whatever `.dll` is already there. Observed on 2026-08-03: a gate run
-reported 564 tests / 3 failed from an assembly compiled 15 minutes before the commit under
-validation, while a forced-clean run of the same commit reported 591 / 0 - 27 tests did not
-exist in the executed assembly. The false-red cost two hours of triage; the same mechanism
-produces a **false green** just as easily, which is the severe direction for a pre-push gate.
+It runs whatever `.dll` is already there. A stale assembly can omit new tests or
+report failures that no longer exist in source.
 
 When `-NoBuild` is passed, `test-impacted.ps1` now compares every selected project's
 compiled assembly against the HEAD commit timestamp and **refuses to run** if any is older,
@@ -274,12 +259,8 @@ naming the offending project and its timestamp. A project with no assembly at al
 
 ### Stale base ref
 
-`-From` defaulted to `origin/main` and nothing fetched it, so the impacted set was derived
-from whatever that remote-tracking ref last pointed at in that checkout (observed: 7 commits
-stale). `--from <tip>` is also a **two-dot** diff, so every commit that landed on the base
-after the branch forked entered the change set - a true 10-file diff was reported as 26
-files across projects the branch never touched. The dangerous direction is the opposite one:
-a stale base can **omit** projects a change genuinely impacts, and those tests never run.
+A stale base ref can omit impacted projects. A two-dot diff against the base tip
+can also include unrelated changes that landed after the branch forked.
 
 The base ref is now fetched before use and the impacted set is computed from
 `git merge-base <base> HEAD`, which is by construction unaffected by later base commits. A
@@ -356,9 +337,8 @@ outside the repository are discarded.
 
 When someone answers an interactive firewall prompt, Windows creates rules named
 `TCP Query User{<GUID>}<program path>` with **no group at all**. A prune that iterates
-`Get-NetFirewallRule -Group 'BotNexus-Testhost'` is therefore a structural no-op against
-exactly the rule class the prompts generate — which is why 68 such rules accumulated on
-one machine, most pointing at long-deleted worktrees, four of them `Block`.
+`Get-NetFirewallRule -Group 'BotNexus-Testhost'` does not find these rules, so rules
+for deleted worktrees can accumulate.
 
 [`Invoke-FirewallRuleReclaim.ps1`](../../scripts/repo/Invoke-FirewallRuleReclaim.ps1)
 is the one-shot reclaim. It reports by default and changes nothing without `-Apply`:
@@ -413,6 +393,8 @@ scripts/repo/Ensure-TesthostFirewallRules.ps1 -ProjectPath (Get-ChildItem -Recur
 
 ## Related Documentation
 
+- **[Azure operator reference](azure-build-test-runner.md)** - remote runner operation
+- **[Release qualification](runner-release-contract.md)** - runner compatibility and approval
 - **[validation-receipts.md](validation-receipts.md)** - content-addressed receipt reuse in pre-commit
 - **[git-worktree-config-hardening.md](git-worktree-config-hardening.md)** - worktree config hygiene
 - **[../getting-started-dev.md](../getting-started-dev.md)** — building and debugging BotNexus

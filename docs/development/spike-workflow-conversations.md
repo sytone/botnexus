@@ -2,7 +2,7 @@
 
 > **Status: spike deliverable — a recommendation, not a decision, and not a shipped feature.**
 > Everything below is an engineering recommendation grounded in source read on `main` at
-> `f5e0182e`. Adoption is Jon's call; nothing here records it as taken.
+> `f5e0182e`. No adoption decision is recorded here.
 > Tracking issue: [#2832](https://github.com/sytone/botnexus/issues/2832).
 
 ## 0. Reading guide
@@ -175,11 +175,6 @@ resolved:
    detection) were elicited by asking two agents what they would need. Elicited requirements are
    not the same as observed ones. They belong in the design record; they should not size the first
    slice.
-
-### 1.8 No production behaviour changes in this spike
-
-`git diff --stat` against `main` for this branch shows documentation only. No runtime code path,
-enum value, projection, mapper or test is modified by this spike.
 
 ---
 
