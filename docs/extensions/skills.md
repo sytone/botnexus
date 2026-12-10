@@ -23,6 +23,27 @@ Core skills use the platform's configured home: shared skills and prompts live u
 `BOTNEXUS_HOME`, agent skills follow the platform agent directory, and usage telemetry follows
 `BOTNEXUS_DATA_DIR` when configured. Without overrides, existing home-relative paths are unchanged.
 
+Every agent, including agents created through `create_agent`, can read, create, and edit skills
+in both of these locations by default:
+
+- **Shared skills:** the `skills` directory under the configured platform home, visible to all
+  agents. Use `scope: shared` when creating a shared skill.
+- **Agent-local skills:** the `skills` directory under that agent's platform directory, visible
+  to that agent. Use `scope: agent` when creating a private skill.
+
+`allowSkillCreation`, `allowSkillDeletion`, and `allowSharedSkillManagement` default to `true`.
+An omitted permission inherits the agent-default value; an explicit named-agent value overrides
+it. Existing explicit opt-outs and write restrictions remain honored. These settings do not
+override operating-system filesystem permissions or skill security checks.
+
+Existing and newly created agents also receive access to these two roots through their normal
+file tools. You do not need to add the skills directories to `allowedReadPaths` or
+`allowedWritePaths`, even when you already use custom file allowlists. The runtime adds only the
+shared skills root and that agent's own skills root, not the whole platform home or another
+agent's private directories. Explicit file `deniedPaths` still take precedence, and disabling
+skill creation prevents implicit write access. These defaults take effect when the deployed
+gateway creates the agent's next session; existing agent configurations need no manual edits.
+
 To disable skills for inheriting agents:
 
 ```shell
