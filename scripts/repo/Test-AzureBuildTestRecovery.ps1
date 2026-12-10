@@ -80,7 +80,7 @@ try {
         approved = $true
         revoked = $false
         runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
-        modes = @('core', 'strict')
+        modes = @('core', 'playwright')
         payloadVersion = 1
         evidenceVersion = 1
         capabilities = @('exact-source-v1')

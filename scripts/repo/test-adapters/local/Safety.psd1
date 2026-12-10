@@ -12,27 +12,27 @@
         }
         @{
             Path = 'scripts/repo/test-library/Policy.ps1'
-            Sha256 = 'C784DCA6F2B0AA7774233614CFD733D06DE7AA0282B0F452B69EFB7F0702C50C'
+            Sha256 = 'E0AE38CB330D0915C24B2E19C998C2099090526CA26B5F73F0187151C9357CE0'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'C676B07B756A7AF153FD8798DB3ED1822DCF53FA65764F3A844520574E5A01F7'
+            Sha256 = '8D038B7BF7F0A8B3A292AA1F35968F14C5FC416988B11A0DBEBB47F36399745A'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
-            Sha256 = '399983F38C49D0AD5CECDA5A63CCE684947C6366A79AE315D5DABD9A03608AD5'
+            Sha256 = 'C8820920A358C10F8AD71DD238DB8D13B3E68E19E63DFA1C5E9E45A7304F29DC'
         }
         @{
             Path = 'scripts/repo/test-adapters/local-container/Adapter.ps1'
-            Sha256 = '62524E09BAD9644830D3EB097BCED69BC6FEC17A07145648893B5F8343A0B80C'
+            Sha256 = '6E2519411F347E2811B8CC4B3DDADE66D3DF70EB205B7E7BD064344490827F40'
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/Adapter.ps1'
-            Sha256 = 'EEE50BC318E7AC6737489A6B955D1D5B77179DCB915AAB9C47336D6FFD6657D1'
+            Sha256 = '86DF25A0B735D5DE52A2A618156E2ED9021A859EB6F6C892574D404EF9735709'
         }
         @{
             Path = 'scripts/repo/test-adapters/sandbox/Adapter.ps1'
-            Sha256 = '4B59D1FC1F2EEFBE0F434A164D3DD7FFBF395195EDE4ECC3E12727F4530214AF'
+            Sha256 = '56FD70D77D669767A3C509E6461BC15E75262846AF3E85AF1BA03D39F92BC419'
         }
         @{
             Path = 'scripts/repo/test-library/SourceSnapshot.psm1'
@@ -44,7 +44,7 @@
         }
         @{
             Path = 'scripts/repo/Invoke-PreCommitValidation.ps1'
-            Sha256 = 'D44C7F8101840B1A2B6143CFE509AF6C939B837D55C61FB5581862678649D1F3'
+            Sha256 = '746D3CD7DF479FC69D86C8F8473BA3F908B124AEC60EF73D9465904013D4AA06'
         }
         @{
             Path = 'scripts/repo/Get-ValidationMode.ps1'
@@ -52,7 +52,7 @@
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
-            Sha256 = 'A9C5E37714C8B11B0969D4FF3675DDA5FF3A69AFFA696BDAF339BF93ABAD50DC'
+            Sha256 = 'C1C9DE69FAC1B9FEB6D24C4B88DB960C86EC4A5ABFFEB610CA34853C321F3848'
         }
         @{
             Path = 'infra/buildtest/runner/RunnerResult.ps1'
@@ -60,7 +60,7 @@
         }
         @{
             Path = 'scripts/repo/test-library/CoreCapabilityMatrix.ps1'
-            Sha256 = 'E99E7AB14D4E1A563A6EA020BB7DA35AF3831F1C4CA8373ACB91CBB1FF6DB849'
+            Sha256 = '1B16BB8FEA3E157596A9DF1072D1D923E6689F28E3C96519CBBE30274CE2107C'
         }
     )
 }

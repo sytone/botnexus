@@ -61,6 +61,10 @@ The folder name is the exact `-Target` value; the facade loads that script and c
 `Invoke-TestAdapter -Request -Result -Root -OutputPath -TimeoutSeconds -Options`.
 There is no separate target-to-script switch to maintain.
 
+Each adapter also implements `Get-TestAdapterExecutionId -Request -Files -Root -Tests`.
+Matrix assembly calls this contract to verify target-specific execution proof;
+the shared matrix code does not import provider implementations.
+
 Keep transport-specific scripts and helpers in their adapter folder. All adapters
 import `scripts/repo/test-library/Testing.psm1` for shared source, process and
 evidence functions. The shared worker owns application build/test commands;
@@ -93,7 +97,8 @@ uses an explicit guest-only offline feed. Missing packages/browsers fail, not fa
 back to host networking or host tests. A custom Sandbox `OutputPath` must also be
 under `artifacts/testing/`.
 
-`LocalTestSafety.psd1` records the reviewed synthetic fixture closure hashes. Changed
+[`local/Safety.psd1`](../../scripts/repo/test-adapters/local/Safety.psd1) records
+the reviewed synthetic fixture closure hashes. Changed
 bytes invalidate local eligibility. Renew that review only after inspecting the
 entire execution closure, not merely updating hashes to make a failing run pass.
 
@@ -244,109 +249,10 @@ not passing browser evidence. Preserve all required CI checks and coverage/resul
 thresholds. Documentation-only changes require `npm run docs:build`, not CORE;
 mixed documentation/code changes require CORE. Install dependencies only if missing.
 
-## Impacted-selection implementation reference
+## Reclaiming orphaned host firewall rules
 
-`test-impacted.ps1` selects projects through `dotnet-affected`, plus architecture and
-scenario safety nets. It is diagnostic implementation material, **not** an additional
-before-every-push requirement. `-DryRun` previews selection without execution.
-Any execution must follow the isolation policy above. Its comment-based help lists
-`-From`, `-Configuration`, `-All`, `-NoBuild` and `-DryRun`.
-
----
-
-## Freshness guards (#2785)
-
-The gate checks two **cached** inputs: compiled test assemblies and the base ref
-used to select impacted projects.
-
-### Stale test assemblies
-
-`dotnet test --no-build` does **not** fail when the assembly on disk predates the source.
-It runs whatever `.dll` is already there. A stale assembly can omit new tests or
-report failures that no longer exist in source.
-
-When `-NoBuild` is passed, `test-impacted.ps1` now compares every selected project's
-compiled assembly against the HEAD commit timestamp and **refuses to run** if any is older,
-naming the offending project and its timestamp. A project with no assembly at all is
-`missing`, never `fresh` - absence fails closed.
-
-### Stale base ref
-
-A stale base ref can omit impacted projects. A two-dot diff against the base tip
-can also include unrelated changes that landed after the branch forked.
-
-The base ref is now fetched before use and the impacted set is computed from
-`git merge-base <base> HEAD`, which is by construction unaffected by later base commits. A
-fetch failure (offline, no auth) is **not** fatal - the gate still runs - but it is reported
-rather than silent.
-
-### Configuration unification
-
-`Invoke-LocalValidation.ps1` takes a single `-Configuration` (default `Debug`) and passes it
-to the build step *and* every test step. Previously the build passed no `-c` while
-`test-impacted.ps1` defaulted independently, so `Debug` and `Release` artifact sets could
-diverge with only one of them refreshed.
-
-The guards live in [`ValidationFreshness.psm1`](../../scripts/repo/ValidationFreshness.psm1),
-covered by `ValidationFreshness.Tests.ps1` and mutation-checked by
-`ValidationFreshness.Mutation.ps1` (each guard must redden its test **by name** when reverted).
-
----
-
-## Windows testhost firewall pre-authorization
-
-### The problem
-
-The .NET test host (`testhost.exe`) opens a loopback socket to communicate with the
-`dotnet test` runner. On Windows, the first time a given `testhost.exe` **path** runs,
-Windows Defender Firewall shows an interactive *"Allow app through the firewall"* popup.
-
-Because every git worktree lives at a different absolute path, e.g.
-
-```
-Q:\repos\botnexus-wt\<branch>\tests\gateway\BotNexus.Cli.Tests\bin\Debug\net10.0\testhost.exe
-```
-
-a **new popup appears for every worktree**. During unattended or agent-driven runs
-this blocks the test run entirely. Worse, the popup is not self-limiting: answering it
-creates a permanent ungrouped rule, so the rule set grows monotonically with every
-worktree ever created. See [Reclaiming orphaned rules](#reclaiming-orphaned-rules-issue-2774).
-
-### The fix
-
-`test-impacted.ps1` calls
-[`Ensure-TesthostFirewallRules.ps1`](../../scripts/repo/Ensure-TesthostFirewallRules.ps1)
-just before running tests. That helper:
-
-1. Derives the leased program set from each project's **build output** — every
-   executable actually present in `<projectDir>/bin/<Configuration>/<tfw>/`, not just
-   `testhost.exe`. This matters because fixtures such as `CliTestFixture` and
-   `CrossProcessConfigWriteTests` spawn a child process, and the binary they launch
-   (`BotNexus.Cli.exe`) sits in that same directory. Leasing only `testhost.exe` left
-   the CLI unleased, so it prompted anyway (issue #2774). If the output directory does
-   not exist yet — a fresh worktree before any build — the composed `testhost.exe` path
-   is used as a floor so a lease still happens.
-2. Checks which of those paths do **not** already have a firewall rule.
-3. If any are missing, batches them into a **single self-elevated child process** and
-   creates inbound + outbound allow-rules (grouped under `BotNexus-Testhost`).
-
-The derivation lives in
-[`FirewallLeaseProgram.ps1`](../../scripts/repo/FirewallLeaseProgram.ps1) and is
-narrow by construction: only binaries directly inside the project's *own* output
-directory are ever leased. Nested `runtimes/` probes, sibling projects, and anything
-outside the repository are discarded.
-
-### Behavior notes
-
-- **At most one UAC prompt per run.** All missing rules are created in one elevated
-  pass. When rules already exist (the common case after the first run in a worktree),
-  there is **no** prompt at all.
-- **Best-effort and non-fatal.** The helper is Windows-only and swallows all failures
-  with a warning. A declined UAC prompt, group-policy block, or non-Windows host never
-  fails the test run — at worst the original testhost popup reappears once.
-- **Idempotent.** Re-running is a clean no-op once rules are present.
-
-### Reclaiming orphaned rules (issue #2774)
+The isolated adapters do not create host testhost firewall rules. Rules left by
+previous host executions can still require cleanup.
 
 When someone answers an interactive firewall prompt, Windows creates rules named
 `TCP Query User{<GUID>}<program path>` with **no group at all**. A prune that iterates
@@ -371,38 +277,6 @@ process is still alive. Nothing outside those roots is ever touched — an over-
 firewall prune on a developer machine is worse than the bug it fixes. The guarantee is
 pinned by [`FirewallRulePrune.Tests.ps1`](../../scripts/repo/FirewallRulePrune.Tests.ps1),
 whose negative assertions fail if the selection ever widens.
-
-### Managing the rules manually
-
-List the rules created by the helper:
-
-```powershell
-Get-NetFirewallRule -Group 'BotNexus-Testhost'
-```
-
-List the ungrouped rules that interactive prompts created:
-
-```powershell
-Get-NetFirewallRule -DisplayName 'testhost' | Where-Object { -not $_.Group }
-```
-
-Remove the grouped lease rules (e.g. after deleting old worktrees):
-
-```powershell
-Get-NetFirewallRule -Group 'BotNexus-Testhost' | Remove-NetFirewallRule
-```
-
-> Prefer `Invoke-FirewallRuleReclaim.ps1` over a hand-rolled `Remove-NetFirewallRule`
-> pipeline: it will not remove a rule whose binary still exists or whose lease is held
-> by a running test process.
-
-You can also pre-create rules for a specific set of projects without running tests:
-
-```powershell
-scripts/repo/Ensure-TesthostFirewallRules.ps1 -ProjectPath (Get-ChildItem -Recurse -Filter *.Tests.csproj).FullName
-```
-
----
 
 ## Related Documentation
 

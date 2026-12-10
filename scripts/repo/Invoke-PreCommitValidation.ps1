@@ -20,7 +20,7 @@ Legacy local-container or remote selection through the existing mode resolver.
 .PARAMETER LocalFallback
 Legacy alias selecting isolated local-container validation, never host suites.
 .PARAMETER RemoteMode
-Required remote certification mode, core or strict.
+Required remote mode, core or explicit browser-only playwright diagnostics.
 .PARAMETER Hook
 Runs the existing bounded advisory local hook path.
 .PARAMETER ValidationModeEnvironment
@@ -54,10 +54,10 @@ param(
     [switch]$LocalFallback,
 
     # #3601: browser-emulated E2E is temporarily quarantined while its fixture and locator
-    # failures are reviewed. Core remains the complete fail-closed non-browser suite; 'strict'
+    # failures are reviewed. Core remains the complete fail-closed non-browser suite; 'playwright'
     # remains available only for focused diagnostics. Explicit full/playwright entry points stay
     # in Invoke-AzureBuildTest.ps1 and the runner, but ordinary validation must not select them.
-    [ValidateSet('strict', 'core')]
+    [ValidateSet('playwright', 'core')]
     [string]$RemoteMode = 'core',
 
     # Advisory pre-commit scope (#2331): impacted projects only, bounded per step, and a

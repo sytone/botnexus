@@ -1,5 +1,14 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 
+function Get-TestAdapterExecutionId {
+    param($Request, $Files, [string]$Root, $Tests)
+    $execution = $Request.execution
+    if ($Request.coreLane -cne 'windows' -or $execution.qualified -ne $true) { throw 'Windows lane requires qualified offline Windows Sandbox evidence.' }
+    if (-not $Files.ContainsKey($execution.proofPath)) { throw 'Missing Sandbox source proof.' }
+    Assert-WindowsSandboxReady -Request $Request -Proof (Get-Content -LiteralPath $Files[$execution.proofPath] -Raw | ConvertFrom-Json)
+    return "sandbox:$($Request.runId)"
+}
+
 function Assert-SandboxArtifactPath {
     param([string]$Root, [string]$Path, [ValidateSet('testing', 'test-toolchains')][string]$Area)
     $rootPath = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar)

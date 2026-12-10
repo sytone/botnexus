@@ -111,48 +111,9 @@ function Import-CoreMatrixLane {
         throw 'CORE lane does not prove every independently expected project.'
     }
     Assert-UnifiedTestResult -Request $lane -Result $lane
-    $execution = $lane.execution
-    $executionId = $null
-    switch ($lane.coreLane) {
-        'windows' {
-            if ($lane.target -cne 'sandbox' -or $execution.qualified -ne $true) { throw 'Windows lane requires qualified offline Windows Sandbox evidence.' }
-            . (Get-TestAdapterPath -Target sandbox)
-            if (-not $files.ContainsKey($execution.proofPath)) { throw 'Missing Sandbox source proof.' }
-            Assert-WindowsSandboxReady -Request $lane -Proof (Get-Content -LiteralPath $files[$execution.proofPath] -Raw | ConvertFrom-Json)
-            $executionId = "sandbox:$($lane.runId)"
-        }
-        { $_ -in @('linux', 'provider') } {
-            if ($execution.operatingSystem -cne 'linux') { throw 'Linux/provider lane must prove Linux execution.' }
-            if ($lane.target -ceq 'remote-container') {
-                foreach ($name in @($execution.receiptPath, $execution.providerResultPath)) {
-                    if (-not $files.ContainsKey($name)) { throw 'Missing qualified Azure lane evidence.' }
-                }
-                $receipt = Get-Content -LiteralPath $files[$execution.receiptPath] -Raw | ConvertFrom-Json
-                $provider = Get-Content -LiteralPath $files[$execution.providerResultPath] -Raw | ConvertFrom-Json
-                if ($receipt.runId -cne $execution.providerRunId -or $receipt.fingerprint -cne $lane.candidate.fingerprint) { throw 'Azure receipt lane identity mismatch.' }
-                Assert-SourceSnapshotResult -Result $provider -Digest $lane.candidate.sourceSnapshot.digest -RunId $receipt.runId -Mode core
-                Import-Module (Join-Path $PSScriptRoot '../test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
-                Assert-RunnerReleaseBinding -Binding $receipt.runnerRelease -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST `
-                    -CandidateRoot $Root -DeployedImage $receipt.runnerRelease.image -Mode core -ExecutionConfiguration $receipt.executionConfiguration | Out-Null
-                $executionId = "azure:$($receipt.runId)"
-            }
-            elseif ($lane.coreLane -ceq 'linux' -and $lane.target -ceq 'local-container') {
-                foreach ($name in @($execution.inspectionPath, $execution.proofPath, 'worker-result.json')) {
-                    if (-not $files.ContainsKey($name)) { throw 'Missing mount-free local-container lane proof.' }
-                }
-                $inspection = Get-Content -LiteralPath $files[$execution.inspectionPath] -Raw | ConvertFrom-Json
-                Assert-TestContainer -Inspection $inspection
-                if ($inspection.Id -cne $execution.container -or $inspection.Image -cne $execution.image) { throw 'Container lane identity mismatch.' }
-                $worker = Get-Content -LiteralPath $files['worker-result.json'] -Raw | ConvertFrom-Json
-                if ($worker.runId -cne $lane.runId -or $worker.execution.operatingSystem -cne 'linux') { throw 'Missing Linux worker proof.' }
-                $proof = Get-Content -LiteralPath $files[$execution.proofPath] -Raw | ConvertFrom-Json
-                Assert-SourceSnapshotResult -Result ([pscustomobject]@{
-                    sourceSnapshot = $proof; runId = $lane.runId; mode = 'core'; exitCode = 0; tests = $tests
-                }) -Digest $lane.candidate.sourceSnapshot.digest -RunId $lane.runId -Mode core
-                $executionId = "$($execution.technology):$($inspection.Id)"
-            }
-            else { throw 'Provider lane requires the independently qualified Azure adapter; no new egress or credential transport is authorized.' }
-        }
+    $executionId = & {
+        . (Get-TestAdapterPath -Target $lane.target)
+        Get-TestAdapterExecutionId -Request $lane -Files $files -Root $Root -Tests $tests
     }
     $cases = @(Get-CoreMatrixCase -Paths $trx)
     foreach ($file in $lane.evidenceHashes) {

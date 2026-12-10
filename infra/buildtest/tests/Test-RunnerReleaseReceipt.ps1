@@ -17,8 +17,8 @@ param()
 BeforeAll {
     $script:repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
     $script:scripts = Join-Path $script:repository 'scripts/repo'
-    Import-Module (Join-Path $script:scripts 'AzureBuildTestRecovery.psm1') -Force
-    Import-Module (Join-Path $script:scripts 'RunnerReleaseCompatibility.psm1') -Force
+    Import-Module (Join-Path $script:scripts 'test-adapters/remote-container/AzureBuildTestRecovery.psm1') -Force
+    Import-Module (Join-Path $script:scripts 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
 
     function Initialize-ApprovedRelease {
         <#
@@ -99,12 +99,15 @@ Describe 'Real receipt boundary compatibility' {
         $script:candidate = Join-Path $script:root ([guid]::NewGuid().ToString('N'))
         $fixtureScripts = Join-Path $script:candidate 'scripts/repo'
         [IO.Directory]::CreateDirectory($fixtureScripts) | Out-Null
-        $script:dependencies = @('Invoke-PreCommitValidation.ps1', 'Get-ValidationMode.ps1', 'Get-WorktreeValidationFingerprint.ps1', 'SourceSnapshot.psm1')
-        if (Test-Path -LiteralPath (Join-Path $script:scripts 'RunnerReleaseCompatibility.psm1')) {
-            $script:dependencies += 'RunnerReleaseCompatibility.psm1'
-        }
+        $script:dependencies = @(
+            'Invoke-PreCommitValidation.ps1', 'Get-ValidationMode.ps1',
+            'test-library/Get-WorktreeValidationFingerprint.ps1', 'test-library/SourceSnapshot.psm1',
+            'test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
+        )
         foreach ($name in $script:dependencies) {
-            Copy-Item -LiteralPath (Join-Path $script:scripts $name) -Destination $fixtureScripts
+            $destination = Join-Path $fixtureScripts $name
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $script:scripts $name) -Destination $destination
         }
         & git -C $script:candidate init --quiet
         if ($LASTEXITCODE -ne 0) {
@@ -120,7 +123,7 @@ Describe 'Real receipt boundary compatibility' {
         if ($LASTEXITCODE -ne 0) {
             throw 'Synthetic Git commit failed.'
         }
-        $script:fingerprint = & (Join-Path $script:scripts 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $script:candidate -BaseRef HEAD
+        $script:fingerprint = & (Join-Path $script:scripts 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $script:candidate -BaseRef HEAD
         $script:receiptPath = Join-Path $script:candidate '.git/botnexus-validation/azure-buildtest.json'
         $script:context = [pscustomobject]@{
             version = 1

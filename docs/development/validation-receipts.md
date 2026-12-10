@@ -109,7 +109,7 @@ Creation requires successful provider execution, the matching immutable image an
 configuration, current external qualification, unchanged candidate, verified source proof and
 complete numeric test evidence. Diagnostic runs never issue a receipt. The current gate remains
 `scripts/repo/Invoke-PreCommitValidation.ps1`; remote certification defaults to `core`. The lower-level
-`strict` mode is distinct and still needs its fresh Playwright artifact.
+`playwright` mode is browser-only and still needs its fresh Playwright artifact.
 
 Cache reuse requires v2 evidence, matching fingerprint/HEAD/base/tree and the requested mode,
 valid source proof and a fresh approval comparison selected by the trusted coordinator's
@@ -128,7 +128,7 @@ must still pass qualification. See the [manifest schema, lifecycle and trust lim
 
 ## Related Documentation
 
-- **[running-tests.md](running-tests.md)** - impacted-test selection and firewall rules
+- **[running-tests.md](running-tests.md)** - scope, isolation and capability-matrix acceptance
 - **[azure-build-test-runner.md](azure-build-test-runner.md)** - remote Azure validation
 
 ## Recover an interrupted Azure receipt wait
@@ -167,7 +167,7 @@ The previous receipt is archived by byte hash in the Git validation directory. N
 subsequent runs and recovery can therefore replace the expected old receipt without
 manual deletion. A distinct intervening writer wins: a late conflicting run fails closed
 and cannot overwrite its receipt. Do not delete or edit receipts to bypass that conflict.
-Strict mode checks `playwright.log` in the fresh canonical download before merging local
+Playwright mode checks `playwright.log` in the fresh canonical download before merging local
 artifacts, so a stale local copy cannot certify a run.
 Older runs without a v2 qualified launch context cannot use this recovery path. Legacy contexts
 cannot acquire approval after the fact. Changed manifest bytes, even whitespace-only edits,

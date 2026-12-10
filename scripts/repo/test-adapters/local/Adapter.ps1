@@ -1,5 +1,35 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 
+function Assert-LocalTestSafety {
+    param([string]$Root, [string]$Project)
+    if ($Project -cne 'scripts/repo/UnifiedTesting.Tests.ps1') { throw 'No source-reviewed local test qualification for this project.' }
+    $qualification = Import-PowerShellDataFile (Join-Path $Root 'scripts/repo/test-adapters/local/Safety.psd1')
+    $closure = @(
+        'scripts/repo/test-library/Policy.ps1', 'scripts/repo/UnifiedTesting.Tests.ps1',
+        'scripts/repo/test-adapters/local/Adapter.ps1', 'scripts/repo/test-adapters/local-container/Adapter.ps1',
+        'scripts/repo/test-adapters/remote-container/Adapter.ps1', 'scripts/repo/test-adapters/sandbox/Adapter.ps1',
+        'scripts/repo/test-library/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
+        'scripts/repo/Invoke-PreCommitValidation.ps1', 'scripts/repo/Get-ValidationMode.ps1',
+        'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1', 'scripts/repo/test-library/CoreCapabilityMatrix.ps1',
+        'infra/buildtest/runner/RunnerResult.ps1', 'scripts/repo/test-library/Testing.psm1',
+        'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1'
+    )
+    if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
+        @($qualification.Files.Path | Sort-Object -Unique).Count -ne $closure.Count) { throw 'Invalid local safety qualification version or closure.' }
+    foreach ($entry in $qualification.Files) {
+        if ($entry.Path -cnotin $closure -or $entry.Sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Invalid local safety qualification path or hash.' }
+        $path = Join-Path $Root $entry.Path
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $entry.Sha256) {
+            throw "Local test safety review is stale: $($entry.Path). Use isolation or renew the source review."
+        }
+    }
+}
+
+function Get-TestAdapterExecutionId {
+    param($Request, $Files, [string]$Root, $Tests)
+    throw 'Host execution cannot certify a required CORE capability lane.'
+}
+
 function Invoke-TestAdapter {
     param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
     $Result.execution = [pscustomobject]@{ technology = 'local host'; providerRunId = $Request.runId }

@@ -39,8 +39,7 @@ $env:BOTNEXUS_VALIDATION_MODE = 'remote'
 Set these as user-level environment variables when the runner should survive shell restarts and reboots. On Windows, use `[Environment]::SetEnvironmentVariable('<name>', '<value>', 'User')`, then open a new shell. Explicit script parameters remain available for one-off overrides.
 
 The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`. Its
-legacy remote mode defaults to `core`; the “strict gate” label is not the lower-level
-`-Mode strict`. That legacy path accepts a qualifying v2 exact-content receipt or
+remote mode defaults to `core`. That path accepts a qualifying v2 exact-content receipt or
 invokes Azure, with current operator approval required in both paths. A single
 receipt does not replace the [required capability matrix](running-tests.md#required-capability-matrix).
 Use the lower-level runner for provider diagnostics:
@@ -55,13 +54,6 @@ Modes:
 # Every test project including the quarantined browser/E2E ones. Also floors at 12,000,
 # but those projects are what push a run into the replica timeout described below.
 ./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode full
-
-# Full build, impacted/architecture/scenario, and strict Playwright.
-# Minimum test total is 0 - see the note below before treating it as authoritative.
-./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode strict
-
-# Full solution build plus impacted, architecture, and scenario tests
-./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode impacted
 
 # Integration E2E suite with Playwright Chromium available
 ./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode playwright
@@ -97,11 +89,9 @@ Supplementary VSTest traces, event journals, dump-attempt records, and source/ru
 `full`. They are quarantined rather than deleted, and they are passed to the completeness
 check as known exclusions so a filtered run never accuses a project it deliberately skipped.
 
-**`strict` validates less than its name suggests, and is not the mode to reach for by default.**
-The runner's minimum-test-total map is `full = 12000`, `core = 12000`, `strict = 0`,
-`playwright = 0`. A `core` or `full` run therefore fails closed when the executed count
-collapses; a `strict` run has no floor at all and cannot detect that failure. Prefer `core`
-for non-portal changes and `full` when the browser/E2E projects genuinely need to run.
+`core` and `full` retain the 12,000-test minimum. `playwright` is a
+browser-only diagnostic, not a CORE replacement. The removed `strict` and
+`impacted` modes are rejected; there is no compatibility dispatch.
 
 Results are downloaded to `artifacts/azure-buildtest/<run-id>/`. The script returns a failing exit status when the Azure execution or test process fails.
 
@@ -153,7 +143,7 @@ Two properties are deliberate:
 
 A successful non-diagnostic run can write a v2 receipt under the worktree's Git metadata only after provider, release, exact-source and complete-test checks pass. Its fingerprint covers HEAD, resolved base commit, candidate tree and raw source-manifest digest, including staged, unstaged and untracked candidate content. `Invoke-PreCommitValidation.ps1` recomputes that identity and rereads current external approval before reuse. The receipt mode must equal the requested remote mode (`core` by default); other modes do not substitute. Legacy receipts cannot self-upgrade.
 
-No git hook consumes this receipt: #2841 removed the pre-commit hook, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). Lower-level `strict` still requires a fresh `playwright.log`; this does not change the browser quarantine or make it the ordinary gate. See [receipt reuse and interrupted-run recovery](validation-receipts.md).
+No git hook consumes this receipt: #2841 removed the pre-commit hook, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). Lower-level `playwright` requires a fresh `playwright.log`; this does not change the browser quarantine or make it the ordinary gate. See [receipt reuse and interrupted-run recovery](validation-receipts.md).
 
 **Remote is the default and local is opt-in (#2158).** With nothing configured, `Resolve-BotNexusValidationMode` returns `remote`. Local validation spawns real gateway processes on the development host; when their parent dies the children survive, and because every gateway opens the shared cron store they claim scheduled jobs belonging to the live gateway and fail them. On 2026-08-06 three such orphans - two of them 30+ hours old - starved the live gateway until the portal would not load. To choose local deliberately, set `BOTNEXUS_VALIDATION_MODE=local` at process, user, or machine scope (process scope wins), pass `-ValidationMode local`, or use the `-LocalFallback` / `BOTNEXUS_VALIDATION_LOCAL_FALLBACK=1` aliases.
 

@@ -115,10 +115,10 @@ Included inputs are:
 
 - Nonfixture files under `infra/buildtest/`.
 - Direct `scripts/repo/*.ps1` and `*.psm1` execution inputs, excluding fixture names.
-  **`scripts/repo/test-impacted.ps1` is explicitly included**, despite its test-like name.
-- Application-owned `scripts/repo/test-adapters/*.ps1` and `*.psm1` execution inputs,
-  excluding fixture names, plus `scripts/repo/LocalTestSafety.psd1`. Moving a delegate
-  behind the common facade must not remove it from operator qualification.
+- Application-owned `.ps1`, `.psm1` and `.psd1` inputs recursively under
+  `scripts/repo/test-adapters/` and `scripts/repo/test-library/`, excluding fixture
+  names. Moving a delegate or safety policy into a target folder must not remove
+  it from operator qualification.
 - Files ending in `.props`, `.targets`, `.proj`, `.csproj` or `.runsettings`, at any depth.
 - `global.json`, `nuget.config`, root `dotnet-tools.json` and `.config/dotnet-tools.json`.
 - `.cs` and `.json` files under `tools/BotNexus.TestEventCollector/`.
@@ -126,7 +126,7 @@ Included inputs are:
 Traversal excludes `.git`, `bin`, `obj`, `node_modules`, `artifacts` and `.affected` directories,
 and every `tests` subtree under `infra/buildtest/`. The repository PowerShell fixture-name
 convention is `Test-*.ps1`, `*.Tests.ps1` or `*.Mutation.ps1`, matched case-insensitively;
-it excludes those names from the direct repository-script selection, except `test-impacted.ps1`.
+it excludes those names from the repository-script selection.
 Ordinary application and test `.cs` files are not selected. Project, build and toolchain policy
 is deliberately conservative: even a policy change that ultimately proves compatible needs
 external requalification. Linked traversal paths and portable case-colliding selected paths fail.

@@ -85,7 +85,7 @@ Describe 'Target folder dispatch' {
             $errors | Should -BeNullOrEmpty
             $source = $ast.Extent.Text
             $source | Should -Match 'test-library/Testing.psm1'
-            $source | Should -Not -Match "Join-Path\s+\`$Root\s+'scripts/repo/"
+            $source | Should -Not -Match ("Join-Path\s+\`$Root\s+'scripts/repo/(?!test-adapters/" + [regex]::Escape($target) + "/)")
             $ast.FindAll({
                 param($node)
                 $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-TestAdapter'
@@ -492,7 +492,7 @@ Describe 'Unified testing safety' {
     It 'binds adapter execution input <Path> to operator qualification' -ForEach @(
         @{ Path = 'scripts/repo/test-adapters/local/Adapter.ps1' }
         @{ Path = 'scripts/repo/test-library/Worker.ps1' }
-        @{ Path = 'scripts/repo/LocalTestSafety.psd1' }
+        @{ Path = 'scripts/repo/test-adapters/local/Safety.psd1' }
     ) {
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory((Split-Path -Parent (Join-Path $root $Path))) | Out-Null
@@ -553,8 +553,8 @@ Describe 'Unified testing safety' {
 
     It 'rejects an empty local safety qualification rather than accepting unchecked code' {
         $root = Join-Path $TestDrive 'empty-qualification'
-        [IO.Directory]::CreateDirectory((Join-Path $root 'scripts/repo')) | Out-Null
-        Set-Content -LiteralPath (Join-Path $root 'scripts/repo/LocalTestSafety.psd1') -Value '@{ Version = 1; Files = @() }'
+        [IO.Directory]::CreateDirectory((Join-Path $root 'scripts/repo/test-adapters/local')) | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'scripts/repo/test-adapters/local/Safety.psd1') -Value '@{ Version = 1; Files = @() }'
         { Assert-LocalTestSafety -Root $root -Project 'scripts/repo/UnifiedTesting.Tests.ps1' } | Should -Throw '*qualification*'
     }
 

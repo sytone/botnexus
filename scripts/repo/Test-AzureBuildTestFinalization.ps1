@@ -3,7 +3,7 @@
 Tests reviewed Azure receipt finalization defects without remote execution.
 .DESCRIPTION
 Uses isolated Git and synthetic Azure responses. Tests ARM identity, replacement lifecycle
-and fresh strict artifacts. Never starts Azure, dotnet, gateways or product test hosts.
+and fresh browser artifacts. Never starts Azure, dotnet, gateways or product test hosts.
 .EXAMPLE
 ./Test-AzureBuildTestFinalization.ps1
 Runs offline finalization regressions. Run this explicit path separately on Linux;
@@ -112,7 +112,7 @@ try {
         approved = $true
         revoked = $false
         runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
-        modes = @('core', 'strict')
+        modes = @('core', 'playwright')
         payloadVersion = 1
         evidenceVersion = 1
         capabilities = @('exact-source-v1')
@@ -274,19 +274,19 @@ try {
     'PASS base-only movement rejects unchanged source bytes'
 
     # Exercise actual Resume GET/download with production-shaped ARM response. A stale local
-    # strict artifact must not substitute for evidence omitted from the fresh prefix.
+    # browser artifact must not substitute for evidence omitted from the fresh prefix.
     $context = $goodContext | ConvertFrom-Json
     $provider = $goodProvider | ConvertFrom-Json
     $result = $goodResult | ConvertFrom-Json
-    $context.mode = 'strict'
-    $context.runnerRelease.mode = 'strict'
+    $context.mode = 'playwright'
+    $context.runnerRelease.mode = 'playwright'
     $context.expectedPreviousReceipt = Get-AzureBuildTestReceiptToken -Path $receiptPath
-    $provider.properties.template.containers[0].env[1].value = 'strict'
-    $result.mode = 'strict'
+    $provider.properties.template.containers[0].env[1].value = 'playwright'
+    $result.mode = 'playwright'
     $output = Join-Path $root '.git/download'
     [IO.Directory]::CreateDirectory($output) | Out-Null
     Set-Content -LiteralPath (Join-Path $output 'playwright.log') -Value 'stale'
-    $contextPath = Join-Path $root '.git/strict-context.json'
+    $contextPath = Join-Path $root '.git/playwright-context.json'
     Write-AzureBuildTestEvidence -Path $contextPath -Evidence $context | Out-Null
     $azure = @{ provider = ($provider | ConvertTo-Json -Depth 20); result = ($result | ConvertTo-Json -Depth 20); fresh = $false; runId = $context.runId; getExit = 0; downloadExit = 0; calls = [Collections.Generic.List[string]]::new() }
     Set-Item Function:az -Value ({
@@ -315,9 +315,9 @@ try {
             & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
         }
         if ([IO.File]::ReadAllText($receiptPath) -cne $installed) {
-            throw 'Stale strict artifact changed receipt.'
+            throw 'Stale browser artifact changed receipt.'
         }
-        'PASS command rejects stale strict artifact before merge'
+        'PASS command rejects stale browser artifact before merge'
         $azure.getExit = 1
         Assert-Rejection -Pattern '*Could not query the existing Azure execution*' -Action {
             & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
@@ -330,15 +330,15 @@ try {
         $azure.downloadExit = 0
         $azure.fresh = $true
         & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output | Out-Null
-        $strictBytes = [IO.File]::ReadAllText($receiptPath)
+        $browserBytes = [IO.File]::ReadAllText($receiptPath)
         & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output | Out-Null
-        if ([IO.File]::ReadAllText($receiptPath) -cne $strictBytes) {
-            throw 'Repeated strict recovery changed receipt.'
+        if ([IO.File]::ReadAllText($receiptPath) -cne $browserBytes) {
+            throw 'Repeated browser recovery changed receipt.'
         }
         if (@($azure.calls | Where-Object { $_ -match 'upload|start|delete' }).Count -ne 0) {
             throw 'Recovery wrote to Azure.'
         }
-        'PASS GET/download errors fail closed and fresh strict recovery replaces old receipt idempotently'
+        'PASS GET/download errors fail closed and fresh browser recovery replaces old receipt idempotently'
     }
     finally {
         Remove-Item Function:az

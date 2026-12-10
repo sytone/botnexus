@@ -8,7 +8,7 @@ foreach ($name in @('SOURCE_BLOB_URL', 'ARTIFACT_BLOB_URL')) {
 }
 
 $runId = if ($env:RUN_ID) { $env:RUN_ID } else { [Guid]::NewGuid().ToString('N') }
-$mode = if ($env:TEST_MODE) { $env:TEST_MODE } else { 'impacted' }
+$mode = if ($env:TEST_MODE) { $env:TEST_MODE } else { 'core' }
 $baseRef = if ($env:BASE_REF) { $env:BASE_REF } else { 'origin/main' }
 $workRoot = Join-Path '/work' $runId
 $payloadArchive = Join-Path $workRoot 'payload.tar.gz'
@@ -168,7 +168,7 @@ $diagnosticOuterSeconds = 0
 try {
     # Source proof was established before any restore/build command; do not manufacture a
     # pre-validation commit. Keep HEAD as history and populate the clone index for diff tools.
-    if ($mode -notin @('strict','impacted','full','core','playwright','diagnostic')) { throw "Unsupported runner mode: $mode" }
+    if ($mode -notin @('full','core','playwright','diagnostic')) { throw "Unsupported runner mode: $mode" }
     if ($mode -eq 'diagnostic') {
         Resolve-DiagnosticProject -SourceRoot $sourceRoot -Project $diagnosticProject | Out-Null
         if ([string]::IsNullOrWhiteSpace($env:RUNNER_IMAGE)) { throw 'Diagnostic runner image identity is required.' }
@@ -269,7 +269,6 @@ try {
     # holds no test projects. Do not copy the production argument string wholesale.
     #
     # Diagnostic can name a fixture-bearing project, so it also gets the production closure.
-    # Impacted/strict retain their existing build behavior.
     $needsReleaseBuild = $mode -in @('full', 'core', 'playwright', 'diagnostic')
     if ($needsReleaseBuild) {
         # Debug and Release use configuration-specific bin/obj trees. Starting both after the
@@ -361,28 +360,12 @@ try {
                 '--filter', $coreFilter,
                 '--logger', 'trx;LogFilePrefix=runner', '--results-directory', $resultsRoot)
         }
-        'strict' {
-            $impacted = Invoke-BoundedProcess -FilePath 'pwsh' -TimeoutSeconds $testBudgetSeconds -LogPath $testLog -ArgumentList @(
-                '-NoProfile', '-File', './scripts/repo/test-adapters/LegacyImpacted.ps1', '-From', $baseRef, '-NoBuild', '-ResultsDirectory', $resultsRoot)
-            if ($impacted.ExitCode -ne 0 -or $impacted.TimedOut) {
-                $impacted
-            }
-            else {
-                $remaining = [int][Math]::Max(30, $runDeadlineSeconds - $runStopwatch.Elapsed.TotalSeconds)
-                Invoke-BoundedProcess -FilePath 'dotnet' -TimeoutSeconds $remaining -LogPath $playwrightLog -ArgumentList @(
-                    'test', $e2eProject, '--nologo', '--tl:off', '-c', 'Debug', '--no-build',
-                    '--logger', 'trx;LogFileName=playwright.trx', '--results-directory', $resultsRoot)
-            }
-        }
         'playwright' {
             Invoke-BoundedProcess -FilePath 'dotnet' -TimeoutSeconds $testBudgetSeconds -LogPath $playwrightLog -ArgumentList @(
                 'test', $e2eProject, '--nologo', '--tl:off', '-c', 'Debug', '--no-build',
                 '--logger', 'trx;LogFileName=playwright.trx', '--results-directory', $resultsRoot)
         }
-        default {
-            Invoke-BoundedProcess -FilePath 'pwsh' -TimeoutSeconds $testBudgetSeconds -LogPath $testLog -ArgumentList @(
-                '-NoProfile', '-File', './scripts/repo/test-adapters/LegacyImpacted.ps1', '-From', $baseRef, '-NoBuild', '-ResultsDirectory', $resultsRoot)
-        }
+        default { throw "Unsupported runner mode: $mode" }
     }
     $exitCode = $run.ExitCode
     $testStopwatch.Stop()
@@ -416,7 +399,7 @@ try {
     # silently stopped being discovered would certify green. The floors are set well
     # below the observed counts (core measured 12,802 on 2026-08-06) so ordinary suite
     # growth and churn never trip them, but a collapse cannot hide.
-    $minimumTotals = @{ full = 12000; core = 12000; strict = 0; playwright = 0 }
+    $minimumTotals = @{ full = 12000; core = 12000; playwright = 0 }
     $minimumTotal = if ($minimumTotals.ContainsKey($mode)) { $minimumTotals[$mode] } else { 0 }
 
     $testResult = Get-RunnerTestResult -TrxPaths $trxPaths -RequireZeroSkipped -MinimumTotal $minimumTotal

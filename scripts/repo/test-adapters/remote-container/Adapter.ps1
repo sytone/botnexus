@@ -1,5 +1,22 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 
+function Get-TestAdapterExecutionId {
+    param($Request, $Files, [string]$Root, $Tests)
+    $execution = $Request.execution
+    if ($Request.coreLane -cnotin @('linux', 'provider') -or $execution.operatingSystem -cne 'linux') { throw 'Linux/provider lane must prove Linux execution.' }
+    foreach ($name in @($execution.receiptPath, $execution.providerResultPath)) {
+        if (-not $Files.ContainsKey($name)) { throw 'Missing qualified Azure lane evidence.' }
+    }
+    $receipt = Get-Content -LiteralPath $Files[$execution.receiptPath] -Raw | ConvertFrom-Json
+    $provider = Get-Content -LiteralPath $Files[$execution.providerResultPath] -Raw | ConvertFrom-Json
+    if ($receipt.runId -cne $execution.providerRunId -or $receipt.fingerprint -cne $Request.candidate.fingerprint) { throw 'Azure receipt lane identity mismatch.' }
+    Assert-SourceSnapshotResult -Result $provider -Digest $Request.candidate.sourceSnapshot.digest -RunId $receipt.runId -Mode core
+    Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+    Assert-RunnerReleaseBinding -Binding $receipt.runnerRelease -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST `
+        -CandidateRoot $Root -DeployedImage $receipt.runnerRelease.image -Mode core -ExecutionConfiguration $receipt.executionConfiguration | Out-Null
+    return "azure:$($receipt.runId)"
+}
+
 function Invoke-TestAdapter {
     param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
     $BaseRef = $Options['BaseRef']

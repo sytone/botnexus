@@ -1,5 +1,24 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 
+function Get-TestAdapterExecutionId {
+    param($Request, $Files, [string]$Root, $Tests)
+    $execution = $Request.execution
+    if ($Request.coreLane -cne 'linux' -or $execution.operatingSystem -cne 'linux') { throw 'Local-container capability evidence requires the Linux lane.' }
+    foreach ($name in @($execution.inspectionPath, $execution.proofPath, 'worker-result.json')) {
+        if (-not $Files.ContainsKey($name)) { throw 'Missing mount-free local-container lane proof.' }
+    }
+    $inspection = Get-Content -LiteralPath $Files[$execution.inspectionPath] -Raw | ConvertFrom-Json
+    Assert-TestContainer -Inspection $inspection
+    if ($inspection.Id -cne $execution.container -or $inspection.Image -cne $execution.image) { throw 'Container lane identity mismatch.' }
+    $worker = Get-Content -LiteralPath $Files['worker-result.json'] -Raw | ConvertFrom-Json
+    if ($worker.runId -cne $Request.runId -or $worker.execution.operatingSystem -cne 'linux') { throw 'Missing Linux worker proof.' }
+    $proof = Get-Content -LiteralPath $Files[$execution.proofPath] -Raw | ConvertFrom-Json
+    Assert-SourceSnapshotResult -Result ([pscustomobject]@{
+        sourceSnapshot = $proof; runId = $Request.runId; mode = 'core'; exitCode = 0; tests = $Tests
+    }) -Digest $Request.candidate.sourceSnapshot.digest -RunId $Request.runId -Mode core
+    return "$($execution.technology):$($inspection.Id)"
+}
+
 function Invoke-TestAdapter {
     param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
     $Engine = $Options['ContainerEngine']

@@ -176,14 +176,14 @@ function Assert-AzureBuildTestArtifact {
     .PARAMETER Path
     Fresh canonical run staging directory, not the merged output directory.
     .EXAMPLE
-    Assert-AzureBuildTestArtifact -Mode strict -Path $freshRun
+    Assert-AzureBuildTestArtifact -Mode playwright -Path $freshRun
     .OUTPUTS
     None. Throws when required evidence is absent.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Mode, [Parameter(Mandatory)][string]$Path)
-    if ($Mode -ceq 'strict' -and -not (Test-Path -LiteralPath (Join-Path $Path 'playwright.log') -PathType Leaf)) {
-        throw 'Strict Playwright artifact is missing from fresh canonical download.'
+    if ($Mode -ceq 'playwright' -and -not (Test-Path -LiteralPath (Join-Path $Path 'playwright.log') -PathType Leaf)) {
+        throw 'Playwright artifact is missing from fresh canonical download.'
     }
 }
 
@@ -212,7 +212,7 @@ function Complete-AzureBuildTestRecovery {
     .PARAMETER WorktreePath
     Current Git candidate to compare against the start-time fingerprint.
     .PARAMETER ArtifactPath
-    Downloaded run artifact directory; strict mode also requires playwright.log.
+    Downloaded run artifact directory; playwright mode also requires playwright.log.
     .EXAMPLE
     Complete-AzureBuildTestRecovery -Context $context -Provider $execution -Result $result -WorktreePath $repo
     .OUTPUTS
@@ -231,7 +231,7 @@ function Complete-AzureBuildTestRecovery {
         throw 'Invalid recovery context version.'
     }
     if ($Context.runId -cnotmatch '^[A-Za-z0-9-]+$' -or $Context.executionName -cnotmatch '^[A-Za-z0-9-]+$' -or
-        $Context.mode -cnotin @('strict', 'impacted', 'full', 'core', 'playwright')) {
+        $Context.mode -cnotin @('full', 'core', 'playwright')) {
         throw 'Invalid recovery run or mode identity.'
     }
     $expectedId = "/subscriptions/$($Context.subscriptionId)/resourceGroups/$($Context.resourceGroup)/providers/Microsoft.App/jobs/$($Context.jobName)/executions/$($Context.executionName)"
@@ -277,7 +277,7 @@ function Complete-AzureBuildTestRecovery {
         throw 'Missing or malformed runner completion time.'
     }
     Assert-SourceSnapshotResult -Result $Result -Digest $fingerprint.sourceSnapshot.digest -RunId $Context.runId -Mode $Context.mode
-    if ($Context.mode -ceq 'strict' -and (-not $ArtifactPath -or -not (Test-Path -LiteralPath (Join-Path $ArtifactPath 'playwright.log') -PathType Leaf))) {
+    if ($Context.mode -ceq 'playwright' -and (-not $ArtifactPath -or -not (Test-Path -LiteralPath (Join-Path $ArtifactPath 'playwright.log') -PathType Leaf))) {
         throw 'Strict Playwright artifact is missing.'
     }
     $current = & (Join-Path $PSScriptRoot '../../test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $WorktreePath -BaseRef $fingerprint.baseRef

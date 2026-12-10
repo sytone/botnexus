@@ -101,14 +101,9 @@ function Get-RunnerReleaseInputDigest {
                 $pending.Push($entry)
                 continue
             }
-            # This production entrypoint is invoked by strict/impacted runner modes.
-            # Classify it explicitly before the case-insensitive fixture convention;
-            # changing regex case sensitivity would silently lose it on another host.
-            $productionEntrypoint = $relative -ieq 'scripts/repo/test-impacted.ps1'
-            $fixture = -not $productionEntrypoint -and $relative -match '(^|/)(Test-[^/]+\.ps1|[^/]+\.(Tests|Mutation)\.ps1)$'
+            $fixture = $relative -match '(^|/)(Test-[^/]+\.ps1|[^/]+\.(Tests|Mutation)\.ps1)$'
             $selected = $relative -match '^infra/buildtest/' -or
-            ($relative -match '^scripts/repo/([^/]+|test-adapters/.+|test-library/.+)\.ps(m1|1)$' -and -not $fixture) -or
-            $relative -ieq 'scripts/repo/LocalTestSafety.psd1' -or
+            ($relative -match '^scripts/repo/([^/]+|test-adapters/.+|test-library/.+)\.ps(m1|1|d1)$' -and -not $fixture) -or
             $relative -match '\.(props|targets|proj|csproj|runsettings)$' -or
             $relative -match '(^|/)(global\.json|nuget\.config)$' -or
             $relative -in @('dotnet-tools.json', '.config/dotnet-tools.json') -or
@@ -326,7 +321,7 @@ function Assert-RunnerReleaseCompatibility {
         if ($document.image -cnotmatch $imagePattern -or $document.image -cne $DeployedImage) {
             throw 'Provider image must equal the approved immutable repository@sha256 digest.'
         }
-        $knownModes = @('strict', 'impacted', 'full', 'core', 'playwright', 'diagnostic')
+        $knownModes = @('full', 'core', 'playwright', 'diagnostic')
         if ($Mode -cnotin $knownModes -or $Mode -cnotin $document.modes) {
             throw 'Requested mode is unknown or not qualified by this release.'
         }

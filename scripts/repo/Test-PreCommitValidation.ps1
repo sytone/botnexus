@@ -204,7 +204,7 @@ function Write-Receipt([string]$Repository, [string]$Mode = 'core') {
         approved = $true
         revoked = $false
         runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
-        modes = @('core', 'strict')
+        modes = @('core', 'playwright')
         payloadVersion = 1
         evidenceVersion = 1
         capabilities = @('exact-source-v1')
@@ -284,9 +284,9 @@ else {
         $failures.Add("Timeout budget drift: main.bicep replicaTimeout is ${bicepSeconds}s but Invoke-AzureBuildTest reports ${scriptMinutes} min ($($scriptMinutes * 60)s).")
     }
 }
-if ($azureRunnerSource -notmatch "(?s)Mode -ne 'strict'.+playwrightArtifact" -or
+if ($azureRunnerSource -notmatch "(?s)Mode -ne 'playwright'.+playwrightArtifact" -or
     $azureRunnerSource -notmatch 'result.exitCode -eq 0 -and\s+\$requiredArtifactsPresent') {
-    $failures.Add('Strict Azure receipt creation must require a Playwright artifact.')
+    $failures.Add('Browser Azure receipt creation must require a Playwright artifact.')
 }
 # Preserve the original cross-platform path-safety invariant with the replacement
 # transport: NUL-safe Git enumeration and ZIP entries replace tar list-file parsing.
@@ -300,8 +300,8 @@ if ($azureRunnerSource -match 'ls-files.+-z.+tar --null' -or
 }
 $entrypointSource = Get-Content (Join-Path $repoRoot 'infra/buildtest/runner/entrypoint.ps1') -Raw
 if ($entrypointSource -notmatch "playwright\.log" -or
-    $entrypointSource -notmatch "'strict' \{") {
-    $failures.Add('The remote runner must implement strict mode and fail when Playwright did not run.')
+    $entrypointSource -notmatch "'playwright' \{") {
+    $failures.Add('The remote runner must implement playwright mode and fail when Playwright did not run.')
 }
 
 $repositories = [Collections.Generic.List[string]]::new()
@@ -338,7 +338,7 @@ try {
 
     # #3601: remote validation dispatches the complete non-browser CORE suite while browser-
     # emulated E2E is quarantined for review. Strict was measured to exercise ~4,700 tests, so
-    # a silent regression to it would still drop most coverage. A strict receipt must NOT satisfy
+    # a silent regression to it would still drop most coverage. A browser-only receipt must NOT satisfy
     # the core gate either.
     $repo = Initialize-TestRepository; $repositories.Add($repo)
     $marker = Join-Path $repo 'commands.log'
@@ -352,9 +352,9 @@ try {
     $marker = Join-Path $repo 'commands.log'
     $remote = Initialize-CommandScript -Directory $repo -Name 'remote.ps1' -Marker $marker
     $local = Initialize-CommandScript -Directory $repo -Name 'local.ps1' -Marker $marker
-    Write-Receipt -Repository $repo -Mode 'strict'
+    Write-Receipt -Repository $repo -Mode 'playwright'
     $result = Invoke-ValidationScript -Parameters @{ WorktreePath = $repo; AzureValidationScript = $remote; LocalValidationScript = $local; ValidationMode = 'remote' }
-    Assert-Equal -Expected $true -Actual (Test-Path $marker) -Message 'A strict receipt must not satisfy the core remote gate.'
+    Assert-Equal -Expected $true -Actual (Test-Path $marker) -Message 'A browser-only receipt must not satisfy the core remote gate.'
 
     # #2158: REMOTE is the operational default. An unconfigured caller must reach the Azure
     # runner and must NOT touch the local script, because local validation spawns gateway

@@ -247,19 +247,19 @@ Describe 'Operator-owned release compatibility API' {
         (Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core).runnerInputDigest | Should -BeExactly $script:inputDigest
     }
 
-    It 'rejects impacted policy mutation after qualification and accepts external requalification of the SAME image' {
-        $policyPath = Join-Path $script:candidate 'scripts/repo/test-impacted.ps1'
+    It 'rejects nested adapter policy mutation after qualification and accepts external requalification of the SAME image' {
+        $policyPath = Join-Path $script:candidate 'scripts/repo/test-library/Policy.ps1'
         [IO.Directory]::CreateDirectory((Split-Path -Parent $policyPath)) | Out-Null
-        [IO.File]::WriteAllText($policyPath, '# initial impacted policy')
+        [IO.File]::WriteAllText($policyPath, '# initial adapter policy')
         # Model the qualification tool against the current implementation, so the
         # pre-mutation positive is valid both before and after the scope repair.
         $loadedModule = Get-Module RunnerReleaseCompatibility
         $script:document.runnerInputDigest = & $loadedModule { param($root) Get-RunnerReleaseInputDigest -Root $root } $script:candidate
         $script:document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:manifestPath -Encoding utf8NoBOM
         (Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core).image | Should -BeExactly $script:image
-        [IO.File]::WriteAllText($policyPath, '# changed impacted policy')
+        [IO.File]::WriteAllText($policyPath, '# changed adapter policy')
         { Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core } | Should -Throw '*Execution inputs changed*' -ErrorId 'RunnerReleaseCompatibility*'
-        $material = "botnexus-qualified-execution-inputs-v1`0" + (& $script:frame 'infra/buildtest/runner/entrypoint.ps1' "# synthetic runner`n") + (& $script:frame 'scripts/repo/test-impacted.ps1' '# changed impacted policy')
+        $material = "botnexus-qualified-execution-inputs-v1`0" + (& $script:frame 'infra/buildtest/runner/entrypoint.ps1' "# synthetic runner`n") + (& $script:frame 'scripts/repo/test-library/Policy.ps1' '# changed adapter policy')
         $script:document.runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
         $script:document.releaseId = 'fixture-requalified-policy'
         $script:document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:manifestPath -Encoding utf8NoBOM

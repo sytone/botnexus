@@ -50,8 +50,8 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('strict', 'impacted', 'full', 'core', 'playwright', 'diagnostic')]
-    [string]$Mode = 'strict',
+    [ValidateSet('full', 'core', 'playwright', 'diagnostic')]
+    [string]$Mode = 'core',
     [string]$DiagnosticProject,
     [ValidateRange(1, 600)][int]$DiagnosticHangSeconds = 120,
 
@@ -419,7 +419,7 @@ try {
     }
 
     $playwrightArtifact = Get-ChildItem -Path $OutputPath -Filter playwright.log -Recurse | Select-Object -First 1
-    $requiredArtifactsPresent = $Mode -ne 'strict' -or $null -ne $playwrightArtifact
+    $requiredArtifactsPresent = $Mode -ne 'playwright' -or $null -ne $playwrightArtifact
     if ($Mode -eq 'diagnostic') {
         if ($status.name -cne $executionName -or
             $status.id -ine "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.App/jobs/$JobName/executions/$executionName" -or
@@ -479,7 +479,7 @@ try {
             ''
         }
         else {
-            ' The strict Playwright artifact is missing; the deployed runner does not prove strict mode.'
+            ' The Playwright artifact is missing; the deployed runner does not prove browser execution.'
         }
         $timeoutNote = if ($runnerTimeout) {
             (' The runner stopped the test phase at its own {0}s deadline, inside the {1} min replica budget, so artifacts were still uploaded. {2}' -f $runnerTimeout.deadlineSeconds, $budgetMinutes, $runnerTimeout.attribution)
