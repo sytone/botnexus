@@ -78,7 +78,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `design-system.md` | Developer guide |
 | `development/agent-execution.md` | Architecture guide |
 | `development/app-integration-surfaces.md` | Developer guide |
-| `development/autonomous-maintenance-orchestration.md` | Developer guide |
 | `development/azure-build-test-runner.md` | Developer guide |
 | `development/cli-wizard.md` | Developer guide |
 | `development/code-standards.md` | Developer guide |
@@ -99,7 +98,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `development/inbound-delivery-modes.md` | Architecture guide |
 | `development/issue-conventions.md` | Developer guide |
 | `development/llm-request-lifecycle.md` | Architecture guide |
-| `development/maintenance-pr-footprints.md` | Developer guide |
 | `development/maintenance-pr-freshness.md` | Developer guide |
 | `development/message-flow.md` | Architecture guide |
 | `development/newline-delta-conformance.md` | Developer guide |
