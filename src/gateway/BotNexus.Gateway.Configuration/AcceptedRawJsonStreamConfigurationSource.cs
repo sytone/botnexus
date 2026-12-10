@@ -24,8 +24,9 @@ internal sealed class AcceptedRawJsonStreamConfigurationProvider(AcceptedRawJson
     {
         using var copy = new MemoryStream();
         stream.CopyTo(copy);
-        var bytes = copy.ToArray();
-        _acceptedRawDocument = ConfigDocument.Parse(Encoding.UTF8.GetString(bytes));
+        copy.Position = 0;
+        using var reader = new StreamReader(copy, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        _acceptedRawDocument = ConfigDocument.Parse(reader.ReadToEnd());
         using var bindingStream = ExactModelCapacityConfiguration.CreateBindingStream(_acceptedRawDocument);
         base.Load(bindingStream);
     }

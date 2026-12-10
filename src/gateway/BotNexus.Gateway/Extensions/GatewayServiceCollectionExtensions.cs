@@ -577,8 +577,8 @@ public static class GatewayServiceCollectionExtensions
         // from reloadOnChange on the file provider and the store's reload token.
         services.AddOptions<PlatformConfig>().Bind(configuration);
         services.TryAddSingleton(configuration);
-        services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(sp =>
-            new PlatformConfigPostConfigure(sp.GetRequiredService<IConfiguration>(), resolvedConfigPath));
+        services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(
+            new PlatformConfigPostConfigure(configuration, resolvedConfigPath));
         // Explicit factory: the validator has a second, internal constructor used only by
         // tests, so resolve the logger deliberately rather than relying on constructor
         // selection. Without the logger the #3037 unknown-property warning would be silent.

@@ -11,8 +11,12 @@ using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace BotNexus.Gateway.Tests.Configuration;
@@ -39,6 +43,28 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
         Directory.CreateDirectory(_rootPath);
         _configPath = Path.Combine(_rootPath, "config.json");
         _home = new BotNexusHome(_fileSystem, _rootPath);
+    }
+
+    [Fact]
+    public void NativeSkillsOptions_UseTheBoundPlatformProvider_NotAnExistingHostConfiguration()
+    {
+        File.WriteAllText(_configPath, """
+            {"agents":{"alpha":{"skills":{"enabled":false,"allowed":["reviewed"]}}}}
+            """);
+        using var platform = (ConfigurationRoot)new ConfigurationBuilder()
+            .AddPlatformConfiguration(_configPath).Build();
+        using var host = (ConfigurationRoot)new ConfigurationBuilder().Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(host);
+        services.AddPlatformConfiguration(_configPath, platform);
+        using var provider = services.BuildServiceProvider();
+
+        var config = provider.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;
+
+        var skills = config.Agents.ShouldNotBeNull()["alpha"].Skills.ShouldNotBeNull();
+        skills.GetProperty("enabled").GetBoolean().ShouldBeFalse();
+        skills.GetProperty("allowed")[0].GetString().ShouldBe("reviewed");
     }
 
     // ------------------------------------------------------------------

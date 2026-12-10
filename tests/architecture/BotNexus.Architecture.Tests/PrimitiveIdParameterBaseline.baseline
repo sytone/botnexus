@@ -62,6 +62,6 @@ src/gateway/BotNexus.Memory/MarkdownNoteIndexer.cs|2
 src/gateway/BotNexus.Memory/MemoryIndexer.cs|3
 src/gateway/BotNexus.Memory/SharedMemoryPromoter.cs|1
 src/gateway/BotNexus.Memory/SharedMemoryStoreRegistry.cs|5
-src/gateway/BotNexus.Skills/SkillsCommandContributor.cs|1
 src/gateway/BotNexus.Memory/Tools/MemorySaveTool.cs|1
 src/gateway/BotNexus.Memory/Tools/MemorySearchTool.cs|1
+src/gateway/BotNexus.Skills/SkillsCommandContributor.cs|1

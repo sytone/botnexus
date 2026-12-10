@@ -83,6 +83,11 @@ public static class CoreSkillsMigration
                 defaults["skills"] = new JsonObject { ["enabled"] = false };
                 changed = true;
             }
+            else if (Find(defaults, "skills")?.Value is JsonObject settings && Find(settings, "enabled") is null)
+            {
+                settings["enabled"] = false;
+                changed = true;
+            }
         }
         if (changed)
             document.ReplaceWith(new ConfigDocument(candidate));

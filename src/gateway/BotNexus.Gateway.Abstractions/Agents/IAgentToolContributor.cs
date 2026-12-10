@@ -11,7 +11,7 @@ namespace BotNexus.Gateway.Abstractions.Agents;
 /// <remarks>
 /// <para>
 /// <strong>Shared core and extension contract.</strong> The
-/// standing platform direction is that built-in capabilities should use the same contracts as
+/// #3539 platform direction is that built-in capabilities should use the same contracts as
 /// extensions, so the extension path cannot rot. Core skills use this contract for tools
 /// that depend on per-agent settings and filesystem state.
 /// </para>

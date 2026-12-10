@@ -2069,6 +2069,7 @@ public sealed class AgentDefinitionConfig
     /// properties across upgrades; the skills resolver binds the effective runtime policy.
     /// </summary>
     [Display(Name = "Skills", Description = "Core skill loading and management policy.", GroupName = "Skills")]
+    [ConfigField(Widget = ConfigFieldWidget.Text, Group = "skills", Order = 0)]
     public JsonElement? Skills { get; set; }
 
     /// <summary>Optional positive compaction trigger ceiling in tokens; null inherits the enclosing scope. Not model capacity.</summary>
