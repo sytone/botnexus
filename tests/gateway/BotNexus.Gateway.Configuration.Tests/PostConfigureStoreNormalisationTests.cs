@@ -37,6 +37,26 @@ namespace BotNexus.Gateway.Configuration.Tests;
 /// </remarks>
 public sealed class PostConfigureStoreNormalisationTests : IDisposable
 {
+    [Fact]
+    public void PostConfigure_UndefinedSkillsBindingArtifacts_RemainSerializable()
+    {
+        var config = new PlatformConfig
+        {
+            AgentDefaults = new AgentDefaultsConfig { Skills = default(JsonElement) },
+            Agents = new Dictionary<string, AgentDefinitionConfig>
+            {
+                ["alpha"] = new() { Skills = default(JsonElement) }
+            }
+        };
+        var configuration = new ConfigurationBuilder().Build();
+
+        new PlatformConfigPostConfigure(configuration).PostConfigure(Options.DefaultName, config);
+
+        config.AgentDefaults.Skills.ShouldBeNull();
+        config.Agents["alpha"].Skills.ShouldBeNull();
+        Should.NotThrow(() => JsonSerializer.Serialize(config));
+    }
+
     private readonly string _directory;
     private readonly string _configPath;
     private readonly IFileSystem _fileSystem = new FileSystem();

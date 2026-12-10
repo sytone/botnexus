@@ -1,6 +1,7 @@
 using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text;
 using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 using System.IO.Abstractions;
@@ -9,6 +10,22 @@ namespace BotNexus.Gateway.Configuration.Tests;
 
 public sealed class CoreSkillsUpgradeTests
 {
+    [Fact]
+    public void Load_Utf8BomConfiguration_PreservesLegacySkillsDuringStartupSnapshot()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "skills-upgrade-bom", "config.json");
+        var fs = new MockFileSystem();
+        var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes("""
+            {"agents":{"defaults":{"extensions":{"botnexus-skills":{"enabled":false,"allowed":["reviewed"]}}}}}
+            """)).ToArray();
+        fs.AddFile(path, new MockFileData(bytes));
+
+        var config = PlatformConfigurationSources.BuildSnapshot(path, fs);
+
+        config.AgentDefaults?.Skills?.GetProperty("enabled").GetBoolean().ShouldBeFalse();
+        config.AgentDefaults?.Skills?.GetProperty("allowed")[0].GetString().ShouldBe("reviewed");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("{broken projection")]
@@ -96,10 +113,12 @@ public sealed class CoreSkillsUpgradeTests
         document.GetBool("gateway.extensionLoader.enabled").ShouldBeFalse();
     }
 
-    [Fact]
-    public void Apply_DisabledLoaderWithoutLegacyFilesOrSettings_PreservesOptOutWithoutOverridingLaterEdits()
+    [Theory]
+    [InlineData("""{"gateway":{"extensionLoader":{"enabled":false}}}""")]
+    [InlineData("""{"gateway":{"extensionLoader":{"enabled":false}},"agents":{"defaults":{"skills":{"allowSkillCreation":false}}}}""")]
+    public void Apply_DisabledLoaderWithoutLegacyFilesOrSettings_PreservesOptOutWithoutOverridingLaterEdits(string json)
     {
-        var document = ConfigDocument.Parse("""{"gateway":{"extensionLoader":{"enabled":false}}}""");
+        var document = ConfigDocument.Parse(json);
 
         CoreSkillsMigration.Apply(document).ShouldBeTrue();
         document.GetBool("agents.defaults.skills.enabled").ShouldBeFalse();
