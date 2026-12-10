@@ -2,6 +2,7 @@ using BotNexus.Agent.Core.Tools;
 using BotNexus.Skills.Telemetry;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Skills;
 
@@ -11,7 +12,7 @@ namespace BotNexus.Skills;
 /// The write tool is contributed alongside the existing <see cref="SkillTool"/>
 /// (contributed by <see cref="SkillsToolContributor"/>).
 /// </summary>
-public sealed class SkillManagerToolContributor(ISkillUsageTelemetry? telemetry = null) : IAgentToolContributor
+public sealed class SkillManagerToolContributor(ISkillUsageTelemetry? telemetry = null, BotNexusHome? home = null) : IAgentToolContributor
 {
     /// <inheritdoc />
     public Task<AgentToolContribution> ContributeAsync(
@@ -26,11 +27,11 @@ public sealed class SkillManagerToolContributor(ISkillUsageTelemetry? telemetry 
         if (!config.Enabled || !config.AllowSkillCreation)
             return Task.FromResult(new AgentToolContribution(Array.Empty<IAgentTool>()));
 
-        var homeDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var agentSkillsDir = Path.Combine(homeDir, ".botnexus", "agents", context.Descriptor.AgentId.Value, "skills");
+        var platformHome = home ?? new BotNexusHome();
+        var agentSkillsDir = Path.Combine(platformHome.AgentsPath, context.Descriptor.AgentId.Value, "skills");
         var workspaceSkillsDir = Path.Combine(context.WorkspacePath, "skills");
         // Shared (all-agent) skills live at ~/.botnexus/skills. Writes there require AllowSharedSkillManagement.
-        var globalSkillsDir = Path.Combine(homeDir, ".botnexus", "skills");
+        var globalSkillsDir = Path.Combine(platformHome.RootPath, "skills");
 
         IReadOnlyList<IAgentTool> tools =
         [

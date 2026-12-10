@@ -16,7 +16,7 @@ namespace BotNexus.Skills;
 /// Registers the Skills file-browser API endpoints (<c>/api/skills</c>) as minimal API routes.
 /// Replaces the former SkillsController that lived in Gateway.Api.
 /// </summary>
-public sealed class SkillsEndpointContributor : IEndpointContributor
+public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndpointContributor
 {
     private const int DefaultTreeDepthLimit = 2;
     private const int MaximumTreeDepthLimit = 5;
@@ -28,18 +28,19 @@ public sealed class SkillsEndpointContributor : IEndpointContributor
     public void MapEndpoints(WebApplication app)
     {
         var group = app.MapGroup("/api/skills");
+        var skillsRoot = GetSkillsRootPath(home);
 
-        group.MapGet("/", (IFileSystem fs, int depth = DefaultTreeDepthLimit) => GetSkillsRoot(fs, depth));
+        group.MapGet("/", (IFileSystem fs, int depth = DefaultTreeDepthLimit) => GetSkillsRoot(fs, skillsRoot, depth));
         // Usage telemetry read surface (#1833). Registered before the catch-all `/{**path}` route so
         // "telemetry" is matched as a literal segment rather than a skills-relative file path.
         group.MapGet("/telemetry", (ISkillUsageTelemetry? telemetry) => GetTelemetry(telemetry));
         group.MapGet("/telemetry/{skillName}", (string skillName, ISkillUsageTelemetry? telemetry) => GetTelemetryForSkill(skillName, telemetry));
         group.MapPost("/security-acknowledgements", (SkillSecurityAcknowledgementRequest request, HttpContext context,
             IFileSystem fs, PlatformConfigWriter writer, ISecurityEventSink securityEvents) =>
-            AcknowledgeSecurityFinding(request, context, fs, writer, securityEvents));
-        group.MapGet("/{**path}", (string path, IFileSystem fs) => GetSkillsPath(path, fs));
-        group.MapPut("/{**path}", (string path, IFileSystem fs, HttpRequest req) => WriteSkillsPath(path, fs, req));
-        group.MapDelete("/{**path}", (string path, IFileSystem fs, bool force = false) => DeleteSkillsPath(path, fs, force));
+            AcknowledgeSecurityFinding(request, context, fs, writer, securityEvents, skillsRoot));
+        group.MapGet("/{**path}", (string path, IFileSystem fs) => GetSkillsPath(path, fs, skillsRoot));
+        group.MapPut("/{**path}", (string path, IFileSystem fs, HttpRequest req) => WriteSkillsPath(path, fs, req, skillsRoot));
+        group.MapDelete("/{**path}", (string path, IFileSystem fs, bool force = false) => DeleteSkillsPath(path, fs, skillsRoot, force));
     }
 
     /// <summary>
@@ -481,10 +482,10 @@ public sealed class SkillsEndpointContributor : IEndpointContributor
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    internal static string GetSkillsRootPath()
+    internal static string GetSkillsRootPath(BotNexusHome? home = null)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Path.Combine(home, ".botnexus", "skills");
+        var platformHome = home ?? new BotNexusHome();
+        return Path.Combine(platformHome.RootPath, "skills");
     }
 
     private static bool IsAbsolutePath(string path) =>

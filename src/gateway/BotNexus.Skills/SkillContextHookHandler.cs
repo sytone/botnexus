@@ -5,6 +5,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.IO.Abstractions;
+using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Skills;
 
@@ -19,31 +20,21 @@ public sealed class SkillContextHookHandler
     private readonly IAgentWorkspaceManager _workspaceManager;
     private readonly IFileSystem _fileSystem;
     private readonly ILogger<SkillContextHookHandler> _logger;
+    private readonly BotNexusHome _home;
 
     /// <summary>Skills load after other hooks.</summary>
     public int Priority => 100;
 
+    /// <summary>Discovers skills under the same configured home as the core skill tools.</summary>
     public SkillContextHookHandler(
         IAgentWorkspaceManager workspaceManager,
-        ILogger<SkillContextHookHandler>? logger = null)
+        ILogger<SkillContextHookHandler>? logger = null,
+        BotNexusHome? home = null)
     {
         _workspaceManager = workspaceManager;
         _fileSystem = new FileSystem();
         _logger = logger ?? NullLogger<SkillContextHookHandler>.Instance;
-    }
-
-    /// <summary>
-    /// Backward-compatible constructor for callers that still pass IAgentRegistry.
-    /// The registry parameter is accepted but unused — the descriptor is now
-    /// obtained directly from <see cref="BeforePromptBuildEvent.Descriptor"/>.
-    /// </summary>
-    [System.Obsolete("Use the constructor without IAgentRegistry. The descriptor is now provided via BeforePromptBuildEvent.Descriptor.")]
-    public SkillContextHookHandler(
-        IAgentWorkspaceManager workspaceManager,
-        IAgentRegistry agentRegistry,
-        ILogger<SkillContextHookHandler>? logger = null)
-        : this(workspaceManager, logger)
-    {
+        _home = home ?? new BotNexusHome(_fileSystem);
     }
 
     public Task<BeforePromptBuildResult?> HandleAsync(
@@ -83,16 +74,14 @@ public sealed class SkillContextHookHandler
 
         var workspacePath = _workspaceManager.GetWorkspacePath(hookEvent.AgentId.Value);
 
-        var botnexusHome = Path.Combine(ResolveUserHomePath(), ".botnexus");
-
-        var globalSkillsDir = Path.Combine(botnexusHome, "skills");
-        var agentSkillsDir = Path.Combine(botnexusHome, "agents", hookEvent.AgentId.Value, "skills");
+        var globalSkillsDir = _fileSystem.Path.Combine(_home.RootPath, "skills");
+        var agentSkillsDir = _fileSystem.Path.Combine(_home.AgentsPath, hookEvent.AgentId.Value, "skills");
         var workspaceSkillsDir = Path.Combine(workspacePath, "skills");
 
         // Plugin-shipped skills join at the global/shared tier (#2684). Resolution is driven by the
         // installed-plugin record, so a directory that was never installed contributes nothing.
         var pluginSkillsDirs = PluginSkillRootResolver.Resolve(
-            Path.Combine(botnexusHome, PluginSkillRootResolver.PluginRootDirectoryName),
+            _fileSystem.Path.Combine(_home.RootPath, PluginSkillRootResolver.PluginRootDirectoryName),
             _fileSystem);
 
         var allSkills = SkillDiscovery.Discover(
@@ -125,25 +114,9 @@ public sealed class SkillContextHookHandler
     }
 
     /// <summary>
-    /// Binds through the extension's single JSON seam so camelCase operator config binds (#3495).
+    /// Binds through the core JSON seam so camelCase operator config binds (#3495).
     /// </summary>
     private static SkillsConfig? ResolveSkillsConfig(AgentDescriptor descriptor)
         => SkillsConfigResolver.Resolve(descriptor);
 
-    private static string ResolveUserHomePath()
-    {
-        var userProfile = Environment.GetEnvironmentVariable("USERPROFILE");
-        if (!string.IsNullOrWhiteSpace(userProfile))
-            return userProfile;
-
-        var specialFolder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrWhiteSpace(specialFolder))
-            return specialFolder;
-
-        var home = Environment.GetEnvironmentVariable("HOME");
-        if (!string.IsNullOrWhiteSpace(home))
-            return home;
-
-        return AppContext.BaseDirectory;
-    }
 }

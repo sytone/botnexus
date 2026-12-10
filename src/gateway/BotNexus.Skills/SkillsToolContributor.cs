@@ -4,6 +4,7 @@ using BotNexus.Agent.Core.Tools;
 using BotNexus.Skills.Telemetry;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Skills;
 
@@ -14,20 +15,18 @@ public sealed class SkillsToolContributor : IAgentToolContributor
 {
     private readonly ISkillUsageTelemetry? _telemetry;
     private readonly IFileSystem _fileSystem = new FileSystem();
-    private readonly string? _homeDirectory;
+    private readonly BotNexusHome _home;
 
-    /// <summary>Creates session tools using the existing user-profile skill and prompt roots.</summary>
-    public SkillsToolContributor(ISkillUsageTelemetry? telemetry = null)
+    /// <summary>Shares the platform's configured home across session tools and prompt seeding.</summary>
+    public SkillsToolContributor(ISkillUsageTelemetry? telemetry = null, BotNexusHome? home = null)
     {
         _telemetry = telemetry;
+        _home = home ?? new BotNexusHome(_fileSystem);
     }
 
-    // Tests must exercise startup without seeding the actual user profile. This is not a
-    // caller-selectable production home policy; the public constructor retains UserProfile.
     internal SkillsToolContributor(string homeDirectory, IFileSystem fileSystem, ISkillUsageTelemetry? telemetry = null)
-        : this(telemetry)
+        : this(telemetry, new BotNexusHome(fileSystem, fileSystem.Path.Combine(homeDirectory, ".botnexus")))
     {
-        _homeDirectory = homeDirectory;
         _fileSystem = fileSystem;
     }
     /// <inheritdoc />
@@ -37,19 +36,18 @@ public sealed class SkillsToolContributor : IAgentToolContributor
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var homeDir = _homeDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var globalSkillsDir = _fileSystem.Path.Combine(homeDir, ".botnexus", "skills");
-        var agentSkillsDir = _fileSystem.Path.Combine(homeDir, ".botnexus", "agents", context.Descriptor.AgentId.Value, "skills");
+        var globalSkillsDir = _fileSystem.Path.Combine(_home.RootPath, "skills");
+        var agentSkillsDir = _fileSystem.Path.Combine(_home.AgentsPath, context.Descriptor.AgentId.Value, "skills");
         var workspaceSkillsDir = _fileSystem.Path.Combine(context.WorkspacePath, "skills");
         // Plugin-shipped skills join at the global/shared tier (#2684).
-        var pluginRootDir = _fileSystem.Path.Combine(homeDir, ".botnexus", PluginSkillRootResolver.PluginRootDirectoryName);
+        var pluginRootDir = _fileSystem.Path.Combine(_home.RootPath, PluginSkillRootResolver.PluginRootDirectoryName);
         var config = SkillsConfigResolver.Resolve(context.Descriptor);
         if (config?.Enabled is false)
             return Task.FromResult(new AgentToolContribution([]));
 
         // Seed core onboarding artifacts without overwriting operator content.
         SkillsSeeder.EnsureGlobalSkillsSeed(globalSkillsDir, _fileSystem);
-        SkillsPromptSeeder.EnsureSharedPromptSeed(_fileSystem.Path.Combine(homeDir, ".botnexus", "prompts"), _fileSystem);
+        SkillsPromptSeeder.EnsureSharedPromptSeed(_fileSystem.Path.Combine(_home.RootPath, "prompts"), _fileSystem);
 
         // Single implementation; the explicit aliases delegate to it and share its per-session
         // loaded-skill state so all three tool names stay perfectly consistent (#1831).

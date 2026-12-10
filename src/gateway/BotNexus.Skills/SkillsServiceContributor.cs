@@ -3,6 +3,7 @@ using BotNexus.Gateway.Abstractions.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using BotNexus.Persistence.Sqlite;
+using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Skills;
 
@@ -17,14 +18,11 @@ public sealed class SkillsServiceContributor : IServiceContributor
     /// <inheritdoc />
     public void ConfigureServices(IServiceCollection services)
     {
-        // Persist alongside the other BotNexus SQLite state under ~/.botnexus/data. The skill tool
-        // contributors compute their skill directories from the same UserProfile root, so telemetry
-        // lands next to the state it describes without a compile-time dependency on Gateway internals.
-        services.TryAddSingleton<ISkillUsageTelemetry>(_ =>
+        services.TryAddSingleton<ISkillUsageTelemetry>(provider =>
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var home = provider.GetService<BotNexusHome>() ?? new BotNexusHome();
             var dbPath = SqliteStorePathPolicy.ResolveOwnedStorePath(
-                Path.Combine(home, ".botnexus", "data"),
+                Path.Combine(home.DataPath, "data"),
                 "skill-usage");
             return new SqliteSkillUsageStore(dbPath);
         });

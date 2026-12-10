@@ -12,6 +12,7 @@ using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Dispatching;
 using BotNexus.Gateway.Extensions;
+using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Hooks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -402,40 +403,28 @@ public sealed class ExtensionLoaderTests : IDisposable
             Use this skill for meeting cleanup.
             """);
 
-        var originalUserProfile = Environment.GetEnvironmentVariable("USERPROFILE");
-        var originalHome = Environment.GetEnvironmentVariable("HOME");
-        try
-        {
-            Environment.SetEnvironmentVariable("USERPROFILE", userProfile);
-            Environment.SetEnvironmentVariable("HOME", userProfile);
+        var descriptor = CreateDescriptor();
+        var workspaceManager = new StubWorkspaceManager(workspacePath);
+        var services = CreateSkillsServices(workspacePath, descriptor);
+        services.AddLogging();
+        services.AddSingleton<IFileSystem>(new FileSystem());
+        services.AddSingleton(new BotNexusHome(new FileSystem(), Path.Combine(userProfile, ".botnexus")));
+        services.AddBotNexusGateway();
+        using var provider = services.BuildServiceProvider();
+        var hookDispatcher = provider.GetRequiredService<IHookDispatcher>();
+        var initializer = ActivatorUtilities.CreateInstance<HookDispatcherInitializer>(provider);
+        await initializer.StartAsync(CancellationToken.None);
 
-            var descriptor = CreateDescriptor();
-            var workspaceManager = new StubWorkspaceManager(workspacePath);
-            var services = CreateSkillsServices(workspacePath, descriptor);
-            services.AddLogging();
-            services.AddSingleton<IFileSystem>(new FileSystem());
-            services.AddBotNexusGateway();
-            using var provider = services.BuildServiceProvider();
-            var hookDispatcher = provider.GetRequiredService<IHookDispatcher>();
-            var initializer = ActivatorUtilities.CreateInstance<HookDispatcherInitializer>(provider);
-            await initializer.StartAsync(CancellationToken.None);
+        var builder = new WorkspaceContextBuilder(
+            workspaceManager,
+            new FileSystem(),
+            hookDispatcher);
 
-            var builder = new WorkspaceContextBuilder(
-                workspaceManager,
-                new FileSystem(),
-                hookDispatcher);
+        var prompt = await builder.BuildSystemContextAsync(descriptor);
 
-            var prompt = await builder.BuildSystemContextAsync(descriptor);
-
-            prompt.ShouldContain("<!-- SKILLS_CONTEXT -->");
-            prompt.ShouldContain("## Skills Available (not loaded)");
-            prompt.ShouldContain("calendar-interaction");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("USERPROFILE", originalUserProfile);
-            Environment.SetEnvironmentVariable("HOME", originalHome);
-        }
+        prompt.ShouldContain("<!-- SKILLS_CONTEXT -->");
+        prompt.ShouldContain("## Skills Available (not loaded)");
+        prompt.ShouldContain("calendar-interaction");
     }
 
     private static AssemblyLoadContextExtensionLoader CreateLoader(IServiceCollection services)

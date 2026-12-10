@@ -19,6 +19,10 @@ The Portal's Skills navigation is also part of core and no longer depends on the
 list. Disabling skills for an agent removes its skill tools and prompt context, not the operator's
 Skills administration page.
 
+Core skills use the platform's configured home: shared skills and prompts live under
+`BOTNEXUS_HOME`, agent skills follow the platform agent directory, and usage telemetry follows
+`BOTNEXUS_DATA_DIR` when configured. Without overrides, existing home-relative paths are unchanged.
+
 To disable skills for inheriting agents:
 
 ```shell

@@ -10,11 +10,56 @@ using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Skills.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 using BotNexus.Gateway.Abstractions.Hooks;
+using BotNexus.Gateway.Configuration;
+using BotNexus.Persistence.Sqlite;
 
 namespace BotNexus.Skills.Tests;
 
 public sealed class SkillsToolContributorStartupTests
 {
+    [Fact]
+    public async Task ContributeAsync_UsesTheRegisteredPlatformHome_ForToolsPromptsAndApi()
+    {
+        using var directory = new IsolatedHome(seedExample: false);
+        var home = new BotNexusHome(new FileSystem(),
+            homePath: System.IO.Path.Combine(directory.Path, "configured-home"),
+            dataPath: System.IO.Path.Combine(directory.Path, "configured-data"));
+        var services = new ServiceCollection();
+        services.AddSingleton(home);
+        services.AddSingleton(Substitute.For<ISkillUsageTelemetry>());
+        services.AddBotNexusSkills();
+        using var provider = services.BuildServiceProvider();
+        var contributor = provider.GetServices<IAgentToolContributor>().OfType<SkillsToolContributor>().Single();
+
+        var contribution = await contributor.ContributeAsync(Context(directory.Path, 0));
+
+        contribution.Tools.Count.ShouldBe(3);
+        File.Exists(System.IO.Path.Combine(home.RootPath, "skills", "example-skill", "SKILL.md")).ShouldBeTrue();
+        File.Exists(System.IO.Path.Combine(home.RootPath, "prompts", "optimize-shared-skills.prompt.md")).ShouldBeTrue();
+        SkillsEndpointContributor.GetSkillsRootPath(home).ShouldBe(System.IO.Path.Combine(home.RootPath, "skills"));
+        Directory.Exists(System.IO.Path.Combine(directory.Path, ".botnexus")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task UsageTelemetry_UsesTheRegisteredWritableDataDirectory()
+    {
+        using var directory = new IsolatedHome(seedExample: false);
+        var home = new BotNexusHome(new FileSystem(),
+            homePath: System.IO.Path.Combine(directory.Path, "configured-home"),
+            dataPath: System.IO.Path.Combine(directory.Path, "configured-data"));
+        var services = new ServiceCollection();
+        services.AddSingleton(home);
+        new SkillsServiceContributor().ConfigureServices(services);
+        await using var provider = services.BuildServiceProvider();
+        var telemetry = provider.GetRequiredService<ISkillUsageTelemetry>();
+
+        await telemetry.RecordViewAsync("isolated-skill");
+
+        File.Exists(SqliteStorePathPolicy.ResolveOwnedStorePath(
+            System.IO.Path.Combine(home.DataPath, "data"), "skill-usage")).ShouldBeTrue();
+        Directory.Exists(home.RootPath).ShouldBeFalse();
+    }
+
     [Fact]
     public void AddBotNexusSkills_WithoutExtensionLoading_RegistersOneOfEachCoreContribution()
     {
