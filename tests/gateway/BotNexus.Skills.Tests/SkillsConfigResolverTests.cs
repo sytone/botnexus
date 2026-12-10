@@ -10,6 +10,45 @@ namespace BotNexus.Skills.Tests;
 public sealed class SkillsConfigResolverTests
 {
     [Theory]
+    [InlineData("allowSkillCreation", false)]
+    [InlineData("allowSkillCreation", true)]
+    [InlineData("allowSkillDeletion", false)]
+    [InlineData("allowSkillDeletion", true)]
+    public async Task Resolve_WritePermission_InheritsRestrictionsUnlessExplicitlyOverridden(
+        string permission, bool explicitOverride)
+    {
+        var named = explicitOverride
+            ? JsonSerializer.Serialize(new Dictionary<string, bool> { [permission] = true })
+            : """{"maxLoadedSkills":7}""";
+        var defaults = JsonSerializer.Serialize(new Dictionary<string, bool> { [permission] = false });
+        var config = SkillsConfigResolver.Resolve(Descriptor(namedJson: named, defaultJson: defaults));
+        config.ShouldNotBeNull();
+        var fs = new MockFileSystem();
+        var root = Path.Combine(Path.GetTempPath(), "restricted-agent", "skills");
+        var skillPath = Path.Combine(root, "local-skill", "SKILL.md");
+        var content = "---\nname: local-skill\ndescription: A reusable procedure\n---\nBody.";
+        var deleting = permission == "allowSkillDeletion";
+        if (deleting)
+            fs.AddFile(skillPath, new MockFileData(content));
+        var tool = new SkillManagerTool(root, null, null, config, fs);
+
+        var result = await tool.ExecuteAsync("write-permission", new Dictionary<string, object?>
+        {
+            ["action"] = deleting ? "delete" : "create",
+            ["name"] = "local-skill",
+            ["scope"] = "agent",
+            ["content"] = content
+        });
+
+        var text = string.Join("", result.Content.Select(value => value.Value));
+        if (explicitOverride)
+            text.ShouldNotContain("Error:");
+        else
+            text.ShouldContain("Error:");
+        fs.File.Exists(skillPath).ShouldBe(deleting ? !explicitOverride : explicitOverride);
+    }
+
+    [Theory]
     [InlineData(null, "{}", false)]
     [InlineData(null, """{"allowSymlinkedSkills":true}""", true)]
     [InlineData("""{"maxLoadedSkills":7}""", """{"allowSymlinkedSkills":true}""", true)]

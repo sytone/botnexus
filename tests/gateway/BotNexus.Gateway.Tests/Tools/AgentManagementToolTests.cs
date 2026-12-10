@@ -1,14 +1,18 @@
+using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json;
+using BotNexus.Agent.Core.Types;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Tools;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Streaming;
+using BotNexus.Skills;
 using Microsoft.Extensions.Options;
 using Moq;
 
@@ -54,6 +58,62 @@ public sealed class AgentManagementToolTests
         pairs.ToDictionary(p => p.key, p => p.value);
 
     // --- CreateAgentTool Tests ---
+
+    [Theory]
+    [InlineData("agent")]
+    [InlineData("shared")]
+    public async Task CreateAgent_DefaultPolicy_CanCreateEditAndReadSkills(string scope)
+    {
+        var directory = Directory.CreateTempSubdirectory("botnexus-created-agent-skills-");
+        try
+        {
+            var (registry, writer, _, notifier) = MakeDeps();
+            var home = new BotNexusHome(new FileSystem(), directory.FullName);
+            AgentDescriptor? registered = null;
+            registry.Setup(r => r.Register(It.IsAny<AgentDescriptor>()))
+                .Callback<AgentDescriptor>(descriptor => registered = descriptor);
+            var tool = new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home);
+
+            var created = await tool.ExecuteAsync("create", Args(
+                ("id", "rw-default-agent"), ("displayName", "Read Write Agent"),
+                ("modelId", "test-model"), ("apiProvider", "test")));
+
+            created.Content[0].Value.ShouldNotContain("error");
+            var descriptor = registered.ShouldNotBeNull();
+            var context = new AgentToolContributionContext(
+                descriptor, new AgentExecutionContext { SessionId = SessionId.Create() },
+                Path.Combine(directory.FullName, "workspace"), Mock.Of<IPathValidator>(),
+                null, (_, _) => Task.FromResult<string?>(null));
+            var writeContribution = await new SkillManagerToolContributor(home: home).ContributeAsync(context);
+            var writeTool = writeContribution.Tools.ShouldHaveSingleItem();
+            var readContribution = await new SkillsToolContributor(home: home).ContributeAsync(context);
+            var readTool = readContribution.Tools.Single(value => value.Name == "skills");
+            var content = "---\nname: writable-skill\ndescription: A reusable test procedure\n---\nOriginal body.";
+
+            var written = await writeTool.ExecuteAsync("write", Args(
+                ("action", "create"), ("name", "writable-skill"), ("scope", scope), ("content", content)));
+            string.Join("", written.Content.Select(value => value.Value)).ShouldNotContain("Error:");
+            var root = scope == "shared"
+                ? Path.Combine(home.RootPath, "skills")
+                : Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+            var skillPath = Path.Combine(root, "writable-skill", "SKILL.md");
+            File.ReadAllText(skillPath).ShouldBe(content);
+
+            var updated = content.Replace("Original body.", "Updated procedure.");
+            var edited = await writeTool.ExecuteAsync("edit", Args(
+                ("action", "edit"), ("name", "writable-skill"), ("content", updated)));
+            string.Join("", edited.Content.Select(value => value.Value)).ShouldNotContain("Error:");
+            File.ReadAllText(skillPath).ShouldBe(updated);
+
+            var read = await readTool.ExecuteAsync("read", Args(
+                ("action", "load"), ("skillName", "writable-skill")));
+            string.Join("", read.Content.Select(value => value.Value)).ShouldContain("Updated procedure.");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     [Theory]
     [InlineData(false, "systemContext")]
