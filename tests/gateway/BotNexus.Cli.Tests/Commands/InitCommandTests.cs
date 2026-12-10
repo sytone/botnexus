@@ -38,7 +38,7 @@ public sealed class InitCommandTests
             // Assert - skills world defaults must be explicit and portable.
             var configPath = Path.Combine(tempHome, "config.json");
             var root = JsonNode.Parse(await File.ReadAllTextAsync(configPath))!;
-            var skills = root["agents"]!["defaults"]!["extensions"]!["botnexus-skills"]!;
+            var skills = root["agents"]!["defaults"]!["skills"]!;
             skills["enabled"]!.GetValue<bool>().ShouldBeTrue();
             skills["allowSharedSkillManagement"]!.GetValue<bool>().ShouldBeTrue();
         }
@@ -61,7 +61,7 @@ public sealed class InitCommandTests
             await new InitCommand().ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
 
             var entries = await new SqliteConfigStore($"Data Source={storePath}").ReadEntriesAsync();
-            entries["agents.defaults.extensions.botnexus-skills.allowSharedSkillManagement"]
+            entries["agents.defaults.skills.allowSharedSkillManagement"]
                 .Value.ShouldBe("true");
         }
         finally

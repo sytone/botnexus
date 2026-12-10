@@ -1,3 +1,5 @@
+using BotNexus.Skills;
+using BotNexus.Domain.Plugins;
 using System.Text.Json;
 using BotNexus.Extensions.Plugins.Agents;
 using BotNexus.Extensions.Plugins.Lifecycle;
@@ -30,7 +32,7 @@ public sealed class ClaudePluginImportTests : IDisposable
         record.ManifestVersion.ShouldBe("1.2.3");
         record.Files.ShouldContain(".claude-plugin/plugin.json");
         record.Files.ShouldNotContain(".botnexus-plugin/plugin.json");
-        var skillRoot = PluginSkillRootResolver.Resolve(_store).ShouldHaveSingleItem();
+        var skillRoot = PluginSkillRootResolver.Resolve(_store.PluginRoot).ShouldHaveSingleItem();
         File.ReadAllText(Path.Combine(skillRoot, "greet", "SKILL.md")).ShouldBe("# greet");
         (await new PluginAgentConfigurationSource(_root).LoadAsync()).ShouldBeEmpty();
         _manager.Remove("example").Outcome.ShouldBe(PluginOperationOutcome.Removed);
@@ -43,7 +45,7 @@ public sealed class ClaudePluginImportTests : IDisposable
     {
         _fetcher.Enqueue("v1", Content("{\"name\":\"example\",\"skills\":\"./skills\"}"));
         (await Install()).Outcome.ShouldBe(PluginOperationOutcome.Installed);
-        PluginSkillRootResolver.Resolve(_store).Count.ShouldBe(1);
+        PluginSkillRootResolver.Resolve(_store.PluginRoot).Count.ShouldBe(1);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
+using BotNexus.Domain.Plugins;
 using System.Text.Json;
 using BotNexus.Extensions.Plugins.Lifecycle;
-using BotNexus.Extensions.Skills;
+using BotNexus.Skills;
 
 namespace BotNexus.Extensions.Plugins.Tests;
 
@@ -30,7 +31,7 @@ public sealed class ManifestlessClaudeImportTests : IDisposable
         record.Files.ShouldContain("skills/greet/SKILL.md");
         record.Files.ShouldNotContain(".botnexus-plugin/plugin.json");
         record.Files.ShouldNotContain(".claude-plugin/plugin.json");
-        PluginSkillRootResolver.Resolve(_store).ShouldHaveSingleItem();
+        PluginSkillRootResolver.Resolve(_store.PluginRoot).ShouldHaveSingleItem();
         var local = Path.Combine(_root, "operator-name", "local.txt");
         File.WriteAllText(local, "keep");
         _manager.Remove("operator-name").Outcome.ShouldBe(PluginOperationOutcome.Removed);
@@ -252,7 +253,7 @@ public sealed class ManifestlessClaudeImportTests : IDisposable
             ["skills/greet/SKILL.md"] = "---\nname: greet\ndescription: Greet the user when they say hello.\n---\n# Greeting\nSay hello.",
         });
         (await Install("operator-name")).Outcome.ShouldBe(PluginOperationOutcome.Installed);
-        var roots = PluginSkillRootResolver.Resolve(new PluginStateStore(_root));
+        var roots = PluginSkillRootResolver.Resolve(_root);
         roots.ShouldHaveSingleItem();
         var skill = SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: roots).ShouldHaveSingleItem();
         skill.Name.ShouldBe("greet");
@@ -263,7 +264,7 @@ public sealed class ManifestlessClaudeImportTests : IDisposable
         skill.Content.ShouldContain("Say hello.");
         _manager.Remove("operator-name").Outcome.ShouldBe(PluginOperationOutcome.Removed);
         SkillDiscovery.Discover(null, null, null,
-            pluginSkillsDirs: PluginSkillRootResolver.Resolve(new PluginStateStore(_root))).ShouldBeEmpty();
+            pluginSkillsDirs: PluginSkillRootResolver.Resolve(_root)).ShouldBeEmpty();
         Directory.Exists(Path.Combine(_root, "operator-name")).ShouldBeFalse();
         _fetcher.StagingDirectories.ShouldAllBe(path => !Directory.Exists(path));
     }

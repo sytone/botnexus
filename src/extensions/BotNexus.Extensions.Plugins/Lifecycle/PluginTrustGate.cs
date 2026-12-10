@@ -1,5 +1,5 @@
 using System.IO.Abstractions;
-using BotNexus.Extensions.Plugins.Security;
+using BotNexus.Skills.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 

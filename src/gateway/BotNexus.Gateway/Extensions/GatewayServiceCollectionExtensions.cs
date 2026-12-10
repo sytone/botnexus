@@ -336,6 +336,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IConversationResetService, DefaultConversationResetService>();
         services.AddSingleton<IMediaPipeline, MediaPipeline>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ICommandContributor, BuiltInCommandContributor>());
+        BotNexus.Skills.SkillsServiceCollectionExtensions.AddBotNexusSkills(services);
         services.TryAddSingleton<CommandRegistry>();
         services.AddSingleton<IActivityBroadcaster, InMemoryActivityBroadcaster>();
         // Feature flags (#1931 rollout safety): AddFeatureManagement binds onto the same

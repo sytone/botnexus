@@ -1,3 +1,5 @@
+using BotNexus.Skills;
+using BotNexus.Domain.Plugins;
 using System.IO.Abstractions;
 using System.Text.Json;
 using BotNexus.Extensions.Plugins.Cron;

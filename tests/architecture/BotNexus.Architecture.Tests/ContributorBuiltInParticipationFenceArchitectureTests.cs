@@ -39,25 +39,6 @@ public sealed class ContributorBuiltInParticipationFenceArchitectureTests : Arch
     private static readonly IReadOnlyDictionary<string, string> ExemptContributors =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["IAgentToolContributor"] =
-                "Deliberate. The gateway has three tool paths and composes all three per handle in " +
-                "InProcessIsolationStrategy: IAgentToolFactory (per-agent built-in, already carries " +
-                "workspace, path validator and shell command), IToolRegistry (flat, for " +
-                "agent-invariant built-ins), and this contract (extensions). What this contract " +
-                "adds over IAgentToolFactory is asynchrony, handle-scoped ResourcesToDispose, and " +
-                "construction with no compile-time Gateway reference - the last of which is worth " +
-                "nothing to a built-in, and the first two of which no built-in needs today. A " +
-                "built-in that later needs async construction or handle-scoped disposal SHOULD " +
-                "move here; that migration needs no new decision. See the remarks on the " +
-                "interface and on IToolRegistry.",
-
-            ["IServiceContributor"] =
-                "By design. This contract exists so a dynamically loaded extension assembly can " +
-                "register services into the host container. Built-in gateway services are " +
-                "registered directly by the composition root, which is the same mechanism reached " +
-                "by a different route - not a privileged bypass. A built-in implementation would " +
-                "be ceremony around a call the composition root already makes.",
-
             ["IApiContributor"] =
                 "Zero implementations anywhere (#3539). Resolved and invoked by " +
                 "AssemblyLoadContextExtensionLoader.MapExtensionEndpoints, but nothing implements " +
@@ -85,10 +66,12 @@ public sealed class ContributorBuiltInParticipationFenceArchitectureTests : Arch
     /// </summary>
     private static readonly IReadOnlyList<string> ExpectedBuiltInParticipants =
     [
+        "IAgentToolContributor",
         "ICommandContributor",
         "IConfigSchemaContributor",
         "IEndpointContributor",
         "ISearchContributor",
+        "IServiceContributor",
     ];
 
     /// <summary>

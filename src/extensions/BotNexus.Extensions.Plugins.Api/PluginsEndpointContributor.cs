@@ -1,3 +1,4 @@
+using BotNexus.Skills;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Abstractions.Security;

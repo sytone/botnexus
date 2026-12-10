@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 using BotNexus.Cron;
 using BotNexus.Domain.Primitives;
 using BotNexus.Extensions.Plugins.Cron;

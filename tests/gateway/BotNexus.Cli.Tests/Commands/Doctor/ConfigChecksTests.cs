@@ -73,7 +73,7 @@ public sealed class ConfigChecksTests
     public void SkillsWorldDefaultCheck_ApplicableWhenSharedManagementDecisionIsAbsent()
     {
         new SkillsWorldDefaultCheck()
-            .IsApplicable(Parse("{\"agents\":{\"defaults\":{\"extensions\":{\"botnexus-skills\":{\"enabled\":true}}}}}"))
+            .IsApplicable(Parse("{\"agents\":{\"defaults\":{\"skills\":{\"enabled\":true}}}}"))
             .ShouldBeTrue();
     }
 
@@ -84,7 +84,7 @@ public sealed class ConfigChecksTests
     {
         var value = allowed ? "true" : "false";
         new SkillsWorldDefaultCheck()
-            .IsApplicable(Parse("{\"agents\":{\"defaults\":{\"extensions\":{\"botnexus-skills\":{\"enabled\":true,\"allowSharedSkillManagement\":" + value + "}}}}}"))
+            .IsApplicable(Parse("{\"agents\":{\"defaults\":{\"skills\":{\"enabled\":true,\"allowSharedSkillManagement\":" + value + "}}}}"))
             .ShouldBeFalse();
     }
 
@@ -92,7 +92,7 @@ public sealed class ConfigChecksTests
     public void SkillsWorldDefaultCheck_ApplicableWhenExplicitlyDisabled()
     {
         new SkillsWorldDefaultCheck()
-            .IsApplicable(Parse("{\"agents\":{\"defaults\":{\"extensions\":{\"botnexus-skills\":{\"enabled\":false}}}}}"))
+            .IsApplicable(Parse("{\"agents\":{\"defaults\":{\"skills\":{\"enabled\":false}}}}"))
             .ShouldBeTrue();
     }
 
@@ -102,8 +102,8 @@ public sealed class ConfigChecksTests
         var config = ConfigDocument.Empty();
         new SkillsWorldDefaultCheck().Apply(config);
 
-        config.GetBool("agents.defaults.extensions.botnexus-skills.enabled").ShouldBe(true);
-        config.GetBool("agents.defaults.extensions.botnexus-skills.allowSharedSkillManagement").ShouldBe(true);
+        config.GetBool("agents.defaults.skills.enabled").ShouldBe(true);
+        config.GetBool("agents.defaults.skills.allowSharedSkillManagement").ShouldBe(true);
         config.GetBool("gateway.extensionLoader.enabled").ShouldBeNull();
     }
 
@@ -115,18 +115,18 @@ public sealed class ConfigChecksTests
 
         var defaults = config.GetEntryKeys("agents.defaults.extensions");
         defaults.ShouldContain("other-ext");
-        defaults.ShouldContain("botnexus-skills");
+        config.HasObject("agents.defaults.skills").ShouldBeTrue();
     }
 
     [Fact]
     public void SkillsWorldDefaultCheck_Apply_PreservesExplicitSharedManagementFalse()
     {
-        var config = Parse("{\"agents\":{\"defaults\":{\"extensions\":{\"botnexus-skills\":{\"enabled\":false,\"allowSharedSkillManagement\":false}}}}}");
+        var config = Parse("{\"agents\":{\"defaults\":{\"skills\":{\"enabled\":false,\"allowSharedSkillManagement\":false}}}}");
 
         new SkillsWorldDefaultCheck().Apply(config);
 
-        config.GetBool("agents.defaults.extensions.botnexus-skills.enabled").ShouldBe(true);
-        config.GetBool("agents.defaults.extensions.botnexus-skills.allowSharedSkillManagement").ShouldBeFalse();
+        config.GetBool("agents.defaults.skills.enabled").ShouldBe(true);
+        config.GetBool("agents.defaults.skills.allowSharedSkillManagement").ShouldBeFalse();
     }
 
     // ── CronCheck ─────────────────────────────────────────────────────────────

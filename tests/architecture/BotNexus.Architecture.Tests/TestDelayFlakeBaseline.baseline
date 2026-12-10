@@ -22,7 +22,6 @@ tests/extensions/BotNexus.Extensions.ProcessTool.Tests/ManagedProcessCancellatio
 tests/extensions/BotNexus.Extensions.ProcessTool.Tests/ProcessToolAdditionalTests.cs|3
 tests/extensions/BotNexus.Extensions.ProcessTool.Tests/ProcessToolTailCeilingTests.cs|1
 tests/extensions/BotNexus.Extensions.Qmd.Tests/QmdCliBackendCancellationTests.cs|2
-tests/extensions/BotNexus.Extensions.Skills.Tests/SqliteSkillUsageStoreTests.cs|1
 tests/extensions/BotNexus.Extensions.WebTools.Tests/Helpers/MockHttpMessageHandler.cs|1
 tests/extensions/BotNexus.Extensions.WebTools.Tests/WebSearchToolTests.cs|1
 tests/gateway/BotNexus.Cli.Tests/Commands/DoctorConfigCommandTests.cs|1
@@ -89,6 +88,7 @@ tests/gateway/BotNexus.Memory.Tests/MarkdownAgentMemoryBudgetTests.cs|1
 tests/gateway/BotNexus.Memory.Tests/MarkdownNoteIndexingTests.cs|1
 tests/gateway/BotNexus.Memory.Tests/MemoryIsolationTests.cs|1
 tests/gateway/BotNexus.Memory.Tests/MemoryProvenanceTests.cs|1
+tests/gateway/BotNexus.Skills.Tests/SqliteSkillUsageStoreTests.cs|1
 tests/integration/BotNexus.Integration.ConfigDiskE2E.Tests/ConfigMutationMatrixDiskTests.cs|1
 tests/integration/BotNexus.Integration.ConfigDiskE2E.Tests/ConfigWriterOpenReaderDiskTests.cs|1
 tests/integration/BotNexus.Integration.E2E.Tests/Helpers/TcpReadinessProbe.cs|1

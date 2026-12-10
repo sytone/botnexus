@@ -49,7 +49,7 @@ public sealed class PersonalPathLeakArchitectureTests : ArchitectureTest
         "vscode",     // VS Code dev container
         "codespace",  // GitHub Codespaces
         "circleci",   // CircleCI
-        "agent",      // generic test fixture (tests/extensions/BotNexus.Extensions.Skills.Tests/SkillManagerToolTests.cs)
+        "agent",      // generic test fixture (tests/gateway/BotNexus.Skills.Tests/SkillManagerToolTests.cs)
         "user",       // generic test fixture (tests/gateway/BotNexus.Gateway.Tests/PlatformConfigurationTests.cs)
         "you",        // generic docs placeholder for the reader (docs/guides/watchdog-setup.md)
     };

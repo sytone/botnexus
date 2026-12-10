@@ -83,6 +83,10 @@ public sealed class PlatformConfigAgentWriter : IAgentConfigurationWriter
             SetOptionalObject(entry, "metadata", descriptor.Metadata);
             SetOptionalObject(entry, "isolationOptions", descriptor.IsolationOptions);
             SetOptionalNode(entry, "memory", descriptor.Memory);
+            if (descriptor.Skills is { } skills)
+                entry["skills"] = JsonNode.Parse(skills.GetRawText());
+            else
+                entry.Remove("skills");
             SetOptionalNode(entry, "soul", descriptor.Soul);
             SetOptionalNode(entry, "heartbeat", descriptor.Heartbeat);
             SetOptionalNode(entry, "dateTimeInjection", descriptor.DateTimeInjection);

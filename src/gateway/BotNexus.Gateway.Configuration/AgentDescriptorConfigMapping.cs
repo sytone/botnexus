@@ -74,6 +74,7 @@ public static class AgentDescriptorConfigMapping
         nameof(AgentDescriptor.ConversationAllowedAgents),
         nameof(AgentDescriptor.FileAccess),
         nameof(AgentDescriptor.ExtensionConfig),
+        nameof(AgentDescriptor.Skills),
         nameof(AgentDescriptor.ShellCommand),
     };
 
@@ -106,5 +107,6 @@ public static class AgentDescriptorConfigMapping
         nameof(AgentDescriptor.SystemContext),
         nameof(AgentDescriptor.ConversationRetention),
         nameof(AgentDescriptor.DefaultExtensionConfig),
+        nameof(AgentDescriptor.DefaultSkills),
     };
 }

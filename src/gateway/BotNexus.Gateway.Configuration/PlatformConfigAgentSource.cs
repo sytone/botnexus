@@ -245,6 +245,8 @@ public sealed class PlatformConfigAgentSource(
             Metadata = metadata,
             IsolationOptions = ConvertObject(effectiveConfig.IsolationOptions),
             Memory = CloneMemoryConfig(effectiveConfig.Memory),
+            Skills = effectiveConfig.Skills?.Clone(),
+            DefaultSkills = platformConfig.AgentDefaults?.Skills?.Clone(),
             Soul = CloneSoulConfig(effectiveConfig.Soul),
             Heartbeat = CloneHeartbeatConfig(effectiveConfig.Heartbeat),
             DateTimeInjection = effectiveConfig.DateTimeInjection,

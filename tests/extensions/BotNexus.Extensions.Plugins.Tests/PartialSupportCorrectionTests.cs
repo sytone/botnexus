@@ -1,6 +1,6 @@
 using System.Text.Json;
-using BotNexus.Extensions.Skills;
-using BotNexus.Extensions.Skills.Security;
+using BotNexus.Skills;
+using BotNexus.Skills.Security;
 using BotNexus.Extensions.Plugins.Agents;
 using NSubstitute;
 using BotNexus.Extensions.Plugins.Lifecycle;
@@ -168,7 +168,7 @@ public sealed class PartialSupportCorrectionTests : IDisposable
         files["skills/helper/scripts/run.sh"] = "echo harmless";
         _fetcher.Enqueue("v1", files);
         (await Manager().InstallAsync(Request(false))).IsSuccess.ShouldBeTrue();
-        var roots = PluginSkillRootResolver.Resolve(new PluginStateStore(_root));
+        var roots = PluginSkillRootResolver.Resolve(_root);
         var skillDirectory = Path.Combine(_root, "sample", "skills", "helper");
         var bytes = System.Text.Encoding.UTF8.GetBytes("echo harmless");
         var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));

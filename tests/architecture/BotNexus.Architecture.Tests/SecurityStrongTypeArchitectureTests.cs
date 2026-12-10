@@ -86,8 +86,8 @@ public sealed partial class SecurityStrongTypeArchitectureTests : ArchitectureTe
     public void SkillSandboxBoundary_DoesNotAcceptBareStringsForValidatedPaths()
     {
         var srcRoot = Repository.SourceRoot;
-        var validator = Path.Combine(srcRoot, "extensions", "BotNexus.Extensions.Skills", "Security", "SkillPathValidator.cs");
-        var verifier = Path.Combine(srcRoot, "extensions", "BotNexus.Extensions.Skills", "Security", "SkillTrustVerifier.cs");
+        var validator = Path.Combine(srcRoot, "gateway", "BotNexus.Skills", "Security", "SkillPathValidator.cs");
+        var verifier = Path.Combine(srcRoot, "gateway", "BotNexus.Skills", "Security", "SkillTrustVerifier.cs");
 
         Assert.True(File.Exists(validator), $"Expected {validator} to exist.");
         Assert.True(File.Exists(verifier), $"Expected {verifier} to exist.");

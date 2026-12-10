@@ -119,7 +119,7 @@ public sealed class DoctorConfigCommandTests : IDisposable
             var root = JsonNode.Parse(written)!.AsObject();
 
             // skills default applied
-            var skillsEnabled = root["agents"]!["defaults"]!["extensions"]!["botnexus-skills"]!["enabled"]!.GetValue<bool>();
+            var skillsEnabled = root["agents"]!["defaults"]!["skills"]!["enabled"]!.GetValue<bool>();
             skillsEnabled.ShouldBeTrue();
 
             // cron applied

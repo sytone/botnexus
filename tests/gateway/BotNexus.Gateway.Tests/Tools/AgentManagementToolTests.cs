@@ -427,10 +427,7 @@ public sealed class AgentManagementToolTests
         {
             AgentDefaults = new AgentDefaultsConfig
             {
-                Extensions = new Dictionary<string, JsonElement>
-                {
-                    ["botnexus-skills"] = skillsElement
-                }
+                Skills = skillsElement
             }
         };
         var options = Options.Create(platformConfig);
@@ -444,7 +441,9 @@ public sealed class AgentManagementToolTests
 
         result.Content[0].Value.ShouldNotContain("error");
         savedDescriptor.ShouldNotBeNull();
-        savedDescriptor!.ExtensionConfig.ShouldContainKey("botnexus-skills");
+        savedDescriptor.Skills.ShouldNotBeNull();
+        savedDescriptor.Skills?.GetProperty("allowSkillCreation").GetBoolean().ShouldBeFalse();
+        savedDescriptor.DefaultSkills?.GetRawText().ShouldBe(skillsElement.GetRawText());
     }
 
     [Fact]

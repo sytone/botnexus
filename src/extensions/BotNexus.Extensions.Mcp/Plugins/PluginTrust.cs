@@ -4,7 +4,7 @@ namespace BotNexus.Extensions.Mcp.Plugins;
 /// Trust posture applied to a plugin before its declared MCP servers are started.
 /// </summary>
 /// <remarks>
-/// The member names deliberately mirror <c>BotNexus.Extensions.Skills.Security.SkillTrustMode</c>.
+/// The member names deliberately mirror <c>BotNexus.Skills.Security.SkillTrustMode</c>.
 /// Plugins reuse the skills trust model rather than introducing a second one - a second trust
 /// vocabulary is how the enforced set and the reported set drift apart. This enum exists here only
 /// so the MCP extension does not have to take a project reference on the skills extension for

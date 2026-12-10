@@ -69,6 +69,7 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
                 migration.Errors);
         }
 
+        CoreSkillsMigration.Apply(document);
         var rawJson = document.ToJsonString();
         using var parsed = JsonDocument.Parse(rawJson);
         var root = parsed.RootElement;
@@ -90,6 +91,8 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
         }
         configuration.GetSection("agents:defaults").Bind(config.AgentDefaults);
         config.AgentDefaults.Extensions = rawDefaultExtensions;
+        config.AgentDefaults.Skills = root.TryGetProperty("agents", out var rawAgents)
+            ? ReadSkills(rawAgents, "defaults") : null;
         PopulateJsonElementFields(config, root);
 
         // Loader values are the one typed subtree introduced by this migration. Materialize that
@@ -158,7 +161,21 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
                     property => property.Value.Clone(),
                     StringComparer.OrdinalIgnoreCase);
             }
+            agentConfig.Skills = ReadSkills(agentsElement, agentId);
         }
+    }
+
+    private static JsonElement? ReadSkills(JsonElement agents, string agentId)
+    {
+        if (agents.ValueKind != JsonValueKind.Object)
+            return null;
+        var agent = agents.EnumerateObject().LastOrDefault(property =>
+            property.Name.Equals(agentId, StringComparison.OrdinalIgnoreCase)).Value;
+        if (agent.ValueKind != JsonValueKind.Object)
+            return null;
+        var skills = agent.EnumerateObject().LastOrDefault(property =>
+            property.Name.Equals("skills", StringComparison.OrdinalIgnoreCase)).Value;
+        return skills.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : skills.Clone();
     }
 
     private static void PopulateExtensionBag(JsonElement root, string scope, Action<Dictionary<string, JsonElement>> setter)

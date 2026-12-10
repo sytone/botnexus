@@ -1,5 +1,6 @@
+using BotNexus.Domain.Plugins;
 using BotNexus.Extensions.Plugins.Cron;
-using BotNexus.Extensions.Plugins.Security;
+using BotNexus.Skills.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 

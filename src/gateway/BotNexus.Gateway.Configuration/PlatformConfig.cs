@@ -2064,6 +2064,13 @@ public sealed class ExtensionLoaderConfig
 /// <summary>Agent definition in platform config.</summary>
 public sealed class AgentDefinitionConfig
 {
+    /// <summary>
+    /// Core skills settings. Raw JSON retains omitted permissions, explicit nulls and future
+    /// properties across upgrades; the skills resolver binds the effective runtime policy.
+    /// </summary>
+    [Display(Name = "Skills", Description = "Core skill loading and management policy.", GroupName = "Skills")]
+    public JsonElement? Skills { get; set; }
+
     /// <summary>Optional positive compaction trigger ceiling in tokens; null inherits the enclosing scope. Not model capacity.</summary>
     [Range(1, int.MaxValue)]
     [Display(Name = "Compaction token ceiling", Description = "Optional positive compaction trigger ceiling, not model capacity. Null inherits.")]
