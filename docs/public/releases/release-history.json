@@ -2,6 +2,242 @@
   "schemaVersion": "1.0.0",
   "releases": [
     {
+      "version": "0.53.0",
+      "tag": "v0.53.0",
+      "commit": "9a7eca84c2026fd6371edc3cab75b117df4209ca",
+      "releasedAt": "2026-12-10",
+      "releaseUrl": "https://github.com/sytone/botnexus/releases/tag/v0.53.0",
+      "documentationUrl": "https://sytone.github.io/botnexus/releases/v0.53.0/",
+      "categories": [
+        {
+          "name": "Features",
+          "changes": [
+            {
+              "summary": "**#5088:** Project live tool execution capacity (#5112)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**plugins:** Persist marketplace source registrations (#5080)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**agents:** Persist fenced peer delivery evidence (#5081)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**satellites:** Add Windows tray client with secure tunnel auth (#4846)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**skills:** Allow trusted symlinked skill roots (#5158)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**agents:** Unify versioned prompt sections and safe refresh",
+              "documentationUrls": []
+            }
+          ]
+        },
+        {
+          "name": "Bug Fixes",
+          "changes": [
+            {
+              "summary": "**agents:** Run heartbeats independently of active conversations (#5097)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#5120:** Synchronize dns resolver task publication (#5122)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#5092:** Store tool payloads once and bulk-clean history (#5115)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#5104:** Isolate generated guide assets by configuration (#5109)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#5094:** Recover interrupted remote validation receipts (#5110)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**agents:** Recover abandoned provider probes and queued calls (#5105)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4952:** Preserve agent configuration on quick model save (#5102)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**tools:** Preserve windows runtime environment essentials (#5083)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4827:** Keep polling delays within one deadline sample (#5126)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4566:** Clean linked legacy tool payloads (#5138)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4922:** Report queued processing failures safely (#5136)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4934:** Defer bundled agents until prerequisites exist (#5099)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4193:** Honor foundry-owned provider health (#5106)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**agents:** Retain interrupted peer exchange evidence (#5078)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**portal:** Show durable tool-result budget notices (#5084)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4540:** Address nested extension configuration (#5103)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#5055:** Verify update identity and expose build failures (#5100)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#4117:** Surface and reconcile configuration drift (#5107)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#5140:** Separate approved runner releases from candidates (#5149)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**plugins:** Load skills while keeping unsupported components inactive (#5152)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**gateway:** Bound compaction tails and restore evicted file reads",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**ci:** Prevent full test watcher exhaustion (#5192)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**cron:** Bound job session cleanup to owned ids (#5190)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**gateway:** Clarify provider messaging routing boundaries (#5194)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**gateway:** Await durable results before compaction (#5199)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**prompts:** Expose instruction file identity as an extension",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**prompts:** Omit empty snapshots and preserve fresh formatting",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**context:** Reference the existing datetime tool",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**context:** Preserve instruction content and migrate regression fixtures",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**gateway:** Preserve cold-resumed tool evidence (#5201)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**gateway:** Recover ambiguous retained tool evidence (#5208)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**gateway:** Remove static model fallbacks and pin validation package (#5218)",
+              "documentationUrls": []
+            }
+          ]
+        },
+        {
+          "name": "Documentation",
+          "changes": [
+            {
+              "summary": "**prompts:** Add blameless agent session rca template (#5143)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**tooling:** Commit development candidates before validation (#5157)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**context:** Explain generation and refresh boundaries (#5214)",
+              "documentationUrls": []
+            }
+          ]
+        },
+        {
+          "name": "Performance",
+          "changes": [
+            {
+              "summary": "**portal:** Bound activity to the last 24 hours (#5086)",
+              "documentationUrls": []
+            }
+          ]
+        },
+        {
+          "name": "Refactor",
+          "changes": [
+            {
+              "summary": "**gateway:** Remove provider types from gateway contracts (#5082)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**context:** Discover self-contained system context sections",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**context:** Migrate owned context fields with legacy boundary aliases",
+              "documentationUrls": []
+            }
+          ]
+        },
+        {
+          "name": "Testing",
+          "changes": [
+            {
+              "summary": "**gateway:** Cover persisted canvas reconnect hydration (#5031)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**#2092:** Cover concurrent service bus event projection (#5108)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**sessions:** Bound candidate query temporary logical footprint (#5119)",
+              "documentationUrls": []
+            },
+            {
+              "summary": "**config:** Supply registry for deferred agent recovery (#5148)",
+              "documentationUrls": []
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.52.0",
       "tag": "v0.52.0",
       "commit": "a62c58a03521775b2bf0f410971bbd7d10a238c3",
