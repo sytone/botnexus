@@ -1,3 +1,5 @@
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
+
 function Assert-SandboxArtifactPath {
     param([string]$Root, [string]$Path, [ValidateSet('testing', 'test-toolchains')][string]$Area)
     $rootPath = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -50,8 +52,9 @@ function Assert-WindowsSandboxReady {
     if ($Proof.networkAdaptersUp -ne 0) { throw 'Windows Sandbox has an active network adapter; live gateway access is forbidden.' }
 }
 
-function Invoke-WindowsSandboxTestAdapter {
-    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [string]$ToolchainPath)
+function Invoke-TestAdapter {
+    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
+    $ToolchainPath = $Options['SandboxToolchainPath']
     $Result.execution = [pscustomobject]@{
         technology = 'Windows Sandbox'; qualified = $false; processId = $null; providerRunId = $null
         operatingSystem = 'windows'; proofPath = 'sandbox-evidence/sandbox-ready.json'
@@ -99,8 +102,8 @@ function Invoke-WindowsSandboxTestAdapter {
         $Request | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $payload 'request.json') -Encoding utf8NoBOM
         [IO.Compression.ZipFile]::CreateFromDirectory($capture, (Join-Path $payload 'workspace.zip'))
         Remove-Item -LiteralPath $capture -Recurse -Force
-        Copy-Item -LiteralPath (Join-Path $Root 'scripts/repo/SourceSnapshot.psm1') -Destination $payload
-        Copy-Item -LiteralPath (Join-Path $Root 'scripts/repo/test-adapters/SandboxBootstrap.ps1') -Destination $payload
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../test-library/SourceSnapshot.psm1') -Destination $payload
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Bootstrap.ps1') -Destination (Join-Path $payload 'SandboxBootstrap.ps1')
         Set-Content -LiteralPath (Join-Path $payload 'container-owned') -Value $Request.runId
         $bundleLog = Join-Path $OutputPath 'bundle.log'
         $bundle = Invoke-BoundedProcess -FilePath git -ArgumentList @('-C', $Root, 'bundle', 'create', (Join-Path $payload 'repository.bundle'), 'HEAD', 'origin/main') `

@@ -1,15 +1,15 @@
 # Executable acceptance rules for docs/development/running-tests.md. No runtime launch here.
 Set-StrictMode -Version Latest
-Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
 
 function Assert-TestRequest {
     param(
         [string]$Scope, [string]$Target, [string]$Project, [string]$Filter,
         [switch]$BuildOnly, [string]$CoreLane = ''
     )
-    if ($Scope -notin @('focused', 'core', 'full') -or $Target -notin @('local', 'local-container', 'sandbox', 'remote-container')) {
+    if ($Scope -notin @('focused', 'core', 'full')) {
         throw 'Unsupported test scope or target.'
     }
+    Get-TestAdapterPath -Target $Target | Out-Null
     if ($Scope -ne 'focused' -and ($Project -or $Filter)) { throw 'Project and filter require focused scope.' }
     if ($Scope -eq 'focused' -and -not $Project) { throw 'Focused scope requires a project.' }
     if ($Project) { Assert-SourceSnapshotPath -Path $Project.Replace('\', '/') }
@@ -35,13 +35,14 @@ function Assert-LocalTestSafety {
     if ($Project -cne 'scripts/repo/UnifiedTesting.Tests.ps1') { throw 'No source-reviewed local test qualification for this project.' }
     $qualification = Import-PowerShellDataFile (Join-Path $Root 'scripts/repo/LocalTestSafety.psd1')
     $closure = @(
-        'scripts/repo/TestingPolicy.ps1', 'scripts/repo/UnifiedTesting.Tests.ps1',
-        'scripts/repo/test-adapters/Local.ps1', 'scripts/repo/test-adapters/LocalContainer.ps1',
-        'scripts/repo/test-adapters/AzureContainer.ps1', 'scripts/repo/test-adapters/WindowsSandbox.ps1',
-        'scripts/repo/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
+        'scripts/repo/test-library/Policy.ps1', 'scripts/repo/UnifiedTesting.Tests.ps1',
+        'scripts/repo/test-adapters/local/Adapter.ps1', 'scripts/repo/test-adapters/local-container/Adapter.ps1',
+        'scripts/repo/test-adapters/remote-container/Adapter.ps1', 'scripts/repo/test-adapters/sandbox/Adapter.ps1',
+        'scripts/repo/test-library/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
         'scripts/repo/Invoke-PreCommitValidation.ps1', 'scripts/repo/Get-ValidationMode.ps1',
-        'scripts/repo/RunnerReleaseCompatibility.psm1', 'scripts/repo/CoreCapabilityMatrix.ps1',
-        'infra/buildtest/runner/RunnerResult.ps1'
+        'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1', 'scripts/repo/test-library/CoreCapabilityMatrix.ps1',
+        'infra/buildtest/runner/RunnerResult.ps1', 'scripts/repo/test-library/Testing.psm1',
+        'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1'
     )
     if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
         @($qualification.Files.Path | Sort-Object -Unique).Count -ne $closure.Count) { throw 'Invalid local safety qualification version or closure.' }

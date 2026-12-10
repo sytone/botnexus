@@ -43,7 +43,7 @@ A version 1 result.json and process exit code. Blocked/failed/partial runs are n
 [CmdletBinding()]
 param(
     [ValidateSet('focused', 'core', 'full')][string]$Scope = 'core',
-    [ValidateSet('local', 'local-container', 'sandbox', 'remote-container')][string]$Target = 'local-container',
+    [string]$Target = 'local-container',
     [string]$Project = '',
     [string]$Filter = '',
     [switch]$BuildOnly,
@@ -62,9 +62,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repoRoot = (git -C $WorktreePath rev-parse --show-toplevel).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Candidate must be a Git worktree.' }
-. (Join-Path $PSScriptRoot 'TestingPolicy.ps1')
-. (Join-Path $repoRoot 'infra/buildtest/runner/RunnerTimeout.ps1')
-$candidate = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repoRoot -BaseRef $BaseRef
+Import-Module (Join-Path $PSScriptRoot 'test-library/Testing.psm1') -DisableNameChecking
+$candidate = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repoRoot -BaseRef $BaseRef
 $request = [pscustomobject]@{
     version = 1; runId = [guid]::NewGuid().ToString('N'); candidate = $candidate
     scope = $Scope; target = $Target; project = $Project.Replace('\', '/'); filter = $Filter; buildOnly = [bool]$BuildOnly
@@ -83,33 +82,20 @@ try {
         if ($Scope -cne 'core') { throw 'Capability matrix assembly is CORE only.' }
         $request.target = 'capability-matrix'
         $result.target = $request.target
-        . (Join-Path $PSScriptRoot 'CoreCapabilityMatrix.ps1')
         Invoke-CoreCapabilityMatrix -Paths $CoreLaneResultPath -Request $request -Result $result -Root $repoRoot -OutputPath $OutputPath
     }
     else {
         Assert-TestRequest -Scope $Scope -Target $Target -Project $request.project -Filter $Filter -BuildOnly:$BuildOnly -CoreLane $CoreLane
-        $common = @{ Request = $request; Result = $result; Root = $repoRoot; OutputPath = $OutputPath; TimeoutSeconds = $TimeoutSeconds }
-        switch ($Target) {
-            'local' {
-                . (Join-Path $PSScriptRoot 'test-adapters/Local.ps1')
-                Invoke-LocalTestAdapter @common
-            }
-            'local-container' {
-                . (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1')
-                Invoke-LocalContainerTestAdapter @common -Engine $ContainerEngine -Connection $ContainerConnection -Image $ContainerImage
-            }
-            'sandbox' {
-                . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
-                Invoke-WindowsSandboxTestAdapter @common -ToolchainPath $SandboxToolchainPath
-            }
-            'remote-container' {
-                . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')
-                Invoke-AzureContainerTestAdapter @common -BaseRef $BaseRef
-            }
+        $options = @{
+            BaseRef = $BaseRef; ContainerEngine = $ContainerEngine; ContainerConnection = $ContainerConnection
+            ContainerImage = $ContainerImage; SandboxToolchainPath = $SandboxToolchainPath
         }
+        . (Get-TestAdapterPath -Target $Target)
+        Invoke-TestAdapter -Request $request -Result $result -Root $repoRoot -OutputPath $OutputPath `
+            -TimeoutSeconds $TimeoutSeconds -Options $options
     }
     Assert-UnifiedTestResult -Request $request -Result $result
-    $after = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repoRoot -BaseRef $BaseRef
+    $after = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repoRoot -BaseRef $BaseRef
     if ($after.fingerprint -cne $candidate.fingerprint) { throw 'Candidate source changed during execution.' }
     $result.validationComplete = ($request.target -ceq 'capability-matrix')
     if ($CoreLane) {

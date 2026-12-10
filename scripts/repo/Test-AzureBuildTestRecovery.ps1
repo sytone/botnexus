@@ -12,7 +12,7 @@ System.String. Regression case results.
 param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$module = Join-Path $PSScriptRoot 'AzureBuildTestRecovery.psm1'
+$module = Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestRecovery.psm1'
 if (-not (Test-Path -LiteralPath $module)) {
     throw 'RED: supported existing-run recovery module is missing.'
 }
@@ -37,7 +37,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Fixture Git commit failed.'
     }
-    $fingerprint = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
+    $fingerprint = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
     $context = [pscustomobject]@{
         version = 2
         runId = 'offline-run'
@@ -85,7 +85,7 @@ try {
         evidenceVersion = 1
         capabilities = @('exact-source-v1')
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM
-    Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
     $binding = Assert-RunnerReleaseCompatibility -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -CandidateRoot $root -DeployedImage $image -Mode core
     $context | Add-Member -NotePropertyName runnerRelease -NotePropertyValue $binding
     $context | Add-Member -NotePropertyName executionConfiguration -NotePropertyValue 'image-entrypoint-v1'
@@ -258,7 +258,7 @@ try {
         Remove-Item -LiteralPath $receiptPath
         $rejected = $false
         try {
-            & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath (Join-Path $root '.git/download')
+            & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath (Join-Path $root '.git/download')
         }
         catch {
             $rejected = $_.Exception.Message -like '*Synthetic interruption*'
@@ -270,7 +270,7 @@ try {
             throw 'Interrupted download certified success.'
         }
         $azureFixture.interrupted = $false
-        & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath (Join-Path $root '.git/download') | Out-Null
+        & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath (Join-Path $root '.git/download') | Out-Null
         if ([IO.File]::ReadAllText($receiptPath) -cne $before) {
             throw 'Command recovery differs from original receipt.'
         }
@@ -291,7 +291,7 @@ try {
 
             $rejected = $false
             try {
-                & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath (Join-Path $root '.git/download') | Out-Null
+                & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath (Join-Path $root '.git/download') | Out-Null
             }
             catch {
                 $rejected = $true

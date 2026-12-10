@@ -144,7 +144,7 @@ Azure CLI, and access to the original job and artifact storage, run this from th
 repository root. Replace the two variables with the original context and worktree:
 
 ```powershell
-scripts/repo/Resume-AzureBuildTest.ps1 -ContextPath $contextPath -WorktreePath $worktree
+scripts/repo/test-adapters/remote-container/Resume-AzureBuildTest.ps1 -ContextPath $contextPath -WorktreePath $worktree
 ```
 
 This queries the **existing execution** and downloads its original artifact prefix.

@@ -212,8 +212,8 @@ Describe 'Fenced sender qualification and resume' {
         }
         $fixture = $script:fixture
         Set-Item -Path Function:az -Value (${function:Invoke-FixtureAzure}.GetNewClosure())
-        $script:sender = Join-Path $script:candidate 'scripts/repo/Invoke-AzureBuildTest.ps1'
-        $script:resume = Join-Path $script:candidate 'scripts/repo/Resume-AzureBuildTest.ps1'
+        $script:sender = Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1'
+        $script:resume = Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/Resume-AzureBuildTest.ps1'
         $script:parameters = @{ WorktreePath = $script:candidate; BaseRef = 'HEAD'; SubscriptionId = 'fixture'; ResourceGroup = 'fixture'; StorageAccount = 'fixturestorage'; JobName = 'fixture'; Mode = 'core'; NoWait = $true; OutputPath = (Join-Path $script:candidate '.git/download') }
     }
 
@@ -269,8 +269,8 @@ Describe 'Fenced sender qualification and resume' {
         [IO.File]::WriteAllText($policyPath, '# initial impacted policy')
         $script:parameters.Mode = $Mode
         $fixture.approval.modes = @('core', 'strict', 'impacted', 'diagnostic')
-        Import-Module (Join-Path $script:candidate 'scripts/repo/RunnerReleaseCompatibility.psm1') -Force
-        $modulePath = Join-Path $script:candidate 'scripts/repo/RunnerReleaseCompatibility.psm1'
+        Import-Module (Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
+        $modulePath = Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
         $loadedModule = Get-Module RunnerReleaseCompatibility | Where-Object Path -EQ $modulePath | Select-Object -First 1
         $fixture.approval.runnerInputDigest = & $loadedModule { param($root) Get-RunnerReleaseInputDigest -Root $root } $script:candidate
         $fixture.approval | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM

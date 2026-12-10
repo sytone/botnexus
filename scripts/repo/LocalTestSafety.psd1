@@ -3,31 +3,39 @@
     # Source-reviewed closure: synthetic fixtures; process calls are mocked or rejected.
     Files = @(
         @{
-            Path = 'scripts/repo/TestingPolicy.ps1'
-            Sha256 = 'C01EEEE821DC365C1EAA74800FEBA18FE9F95D176F5E84F1B17B4629FD0B81B4'
+            Path = 'scripts/repo/test-library/Testing.psm1'
+            Sha256 = '0BA0AFF1BE69E4D64A94F499B5C09B35858A9E20FD335BABA7700CA8DED0EC69'
+        }
+        @{
+            Path = 'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1'
+            Sha256 = '9089F9F6013C530705D5202D5DAB8D044FD9D0D614CF14D2F12085CB9C9FEB41'
+        }
+        @{
+            Path = 'scripts/repo/test-library/Policy.ps1'
+            Sha256 = 'C784DCA6F2B0AA7774233614CFD733D06DE7AA0282B0F452B69EFB7F0702C50C'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '8A8757BA578D4E3980C0637850329FCD6849EF66A6F7B4E6E610FC49577B37EA'
+            Sha256 = 'C676B07B756A7AF153FD8798DB3ED1822DCF53FA65764F3A844520574E5A01F7'
         }
         @{
-            Path = 'scripts/repo/test-adapters/Local.ps1'
-            Sha256 = 'D908A756BD584F2BB5DA181BEE3C2E90C5CD6CD69A267161BFED10C1F3E07502'
+            Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
+            Sha256 = '399983F38C49D0AD5CECDA5A63CCE684947C6366A79AE315D5DABD9A03608AD5'
         }
         @{
-            Path = 'scripts/repo/test-adapters/LocalContainer.ps1'
-            Sha256 = '35B0D4D1D160E28E7131C466A048F9FC4FF27AA92CA4919F93CF0E153A293CE7'
+            Path = 'scripts/repo/test-adapters/local-container/Adapter.ps1'
+            Sha256 = '62524E09BAD9644830D3EB097BCED69BC6FEC17A07145648893B5F8343A0B80C'
         }
         @{
-            Path = 'scripts/repo/test-adapters/AzureContainer.ps1'
-            Sha256 = '9932128B365398D4246E3FC060936868F972F22D098A976B2777BDA9F329A301'
+            Path = 'scripts/repo/test-adapters/remote-container/Adapter.ps1'
+            Sha256 = 'EEE50BC318E7AC6737489A6B955D1D5B77179DCB915AAB9C47336D6FFD6657D1'
         }
         @{
-            Path = 'scripts/repo/test-adapters/WindowsSandbox.ps1'
-            Sha256 = '7DDAED42E63502A1A9C50E027EB85B17F96E5D7F33AD27C36D70A7EC0148233C'
+            Path = 'scripts/repo/test-adapters/sandbox/Adapter.ps1'
+            Sha256 = '4B59D1FC1F2EEFBE0F434A164D3DD7FFBF395195EDE4ECC3E12727F4530214AF'
         }
         @{
-            Path = 'scripts/repo/SourceSnapshot.psm1'
+            Path = 'scripts/repo/test-library/SourceSnapshot.psm1'
             Sha256 = 'D90133A027CDF786BC5081D6A718F8B00C842172CF7AA2A59FF303F630DC2E5C'
         }
         @{
@@ -36,23 +44,23 @@
         }
         @{
             Path = 'scripts/repo/Invoke-PreCommitValidation.ps1'
-            Sha256 = '3805745C0828F18E81320AE3B4CF3374D264E1ACDD8D2F5A644EBCCCB4D360AF'
+            Sha256 = 'D44C7F8101840B1A2B6143CFE509AF6C939B837D55C61FB5581862678649D1F3'
         }
         @{
             Path = 'scripts/repo/Get-ValidationMode.ps1'
             Sha256 = '89D98343EBEAAE2041A8174582A87E959C8692586069D25146454BB4B0590F23'
         }
         @{
-            Path = 'scripts/repo/RunnerReleaseCompatibility.psm1'
-            Sha256 = '3D8BE473A4A0C326604C4F4A34E0657ED05C6FA4596F933AC695C4B02D4FD894'
+            Path = 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
+            Sha256 = 'A9C5E37714C8B11B0969D4FF3675DDA5FF3A69AFFA696BDAF339BF93ABAD50DC'
         }
         @{
             Path = 'infra/buildtest/runner/RunnerResult.ps1'
             Sha256 = '99386346F9E8256E6CF582C2D3E208EEA303C57A074A9505227D3A4918A792E2'
         }
         @{
-            Path = 'scripts/repo/CoreCapabilityMatrix.ps1'
-            Sha256 = '8B6B54FD848BD138E2E450147380BCB1EAB24FCF05EF39DE0709A8263502378B'
+            Path = 'scripts/repo/test-library/CoreCapabilityMatrix.ps1'
+            Sha256 = 'E99E7AB14D4E1A563A6EA020BB7DA35AF3831F1C4CA8373ACB91CBB1FF6DB849'
         }
     )
 }

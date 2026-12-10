@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
 $validationScript = Join-Path $repoRoot 'scripts/repo/Invoke-PreCommitValidation.ps1'
-$fingerprintScript = Join-Path $repoRoot 'scripts/repo/Get-WorktreeValidationFingerprint.ps1'
+$fingerprintScript = Join-Path $repoRoot 'scripts/repo/test-library/Get-WorktreeValidationFingerprint.ps1'
 $failures = [Collections.Generic.List[string]]::new()
 $savedSelector = $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST
 if (-not $env:BOTNEXUS_TEST_SCRATCH_ROOT) {
@@ -209,7 +209,7 @@ function Write-Receipt([string]$Repository, [string]$Mode = 'core') {
         evidenceVersion = 1
         capabilities = @('exact-source-v1')
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM
-    Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
     $binding = Assert-RunnerReleaseCompatibility -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -CandidateRoot $Repository -DeployedImage $image -Mode $Mode
     $fingerprint = & $fingerprintScript -WorktreePath $Repository
     $gitDirectory = (Invoke-IsolatedGit -Arguments @('-C', $Repository, 'rev-parse', '--absolute-git-dir')).Trim()
@@ -265,7 +265,7 @@ if ($localRunnerSource -notmatch "botnexus-local-validation-global" -or
     $failures.Add('Local fallback must use a global host lock across all BotNexus worktrees.')
 }
 
-$azureRunnerSource = Get-Content (Join-Path $repoRoot 'scripts/repo/Invoke-AzureBuildTest.ps1') -Raw
+$azureRunnerSource = Get-Content (Join-Path $repoRoot 'scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1') -Raw
 
 # The reported timeout budget must equal the DEPLOYED replicaTimeout, or the breach warning
 # reassures against a number nobody is enforcing. Two spellings of one value is the same
@@ -290,7 +290,7 @@ if ($azureRunnerSource -notmatch "(?s)Mode -ne 'strict'.+playwrightArtifact" -or
 }
 # Preserve the original cross-platform path-safety invariant with the replacement
 # transport: NUL-safe Git enumeration and ZIP entries replace tar list-file parsing.
-$snapshotSource = Get-Content (Join-Path $repoRoot 'scripts/repo/SourceSnapshot.psm1') -Raw
+$snapshotSource = Get-Content (Join-Path $repoRoot 'scripts/repo/test-library/SourceSnapshot.psm1') -Raw
 if ($azureRunnerSource -match 'ls-files.+-z.+tar --null' -or
     $azureRunnerSource -notmatch 'SourceSnapshot\.psm1' -or
     $azureRunnerSource -notmatch 'ZipFile\]::CreateFromDirectory' -or

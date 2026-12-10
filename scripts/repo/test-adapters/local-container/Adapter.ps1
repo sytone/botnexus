@@ -1,8 +1,11 @@
-function Invoke-LocalContainerTestAdapter {
-    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds,
-        [string]$Engine, [string]$Connection, [string]$Image)
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
+
+function Invoke-TestAdapter {
+    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
+    $Engine = $Options['ContainerEngine']
+    $Connection = $Options['ContainerConnection']
+    $Image = $Options['ContainerImage']
     if (-not $Connection -or -not $Image) { throw 'An explicit dedicated container connection/context and toolchain image are required. No implicit engine or host fallback.' }
-    Import-Module (Join-Path $Root 'scripts/repo/SourceSnapshot.psm1') -Force
     $prefix = if ($Engine -eq 'podman') { @('--connection', $Connection) } else { @('--context', $Connection) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $engineState = @{ sequence = 0 }
@@ -31,7 +34,7 @@ function Invoke-LocalContainerTestAdapter {
     $Request | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $payload 'request.json') -Encoding utf8NoBOM
     [IO.Compression.ZipFile]::CreateFromDirectory($capture, (Join-Path $payload 'workspace.zip'))
     Remove-Item -LiteralPath $capture -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $Root 'scripts/repo/SourceSnapshot.psm1') -Destination $payload
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../test-library/SourceSnapshot.psm1') -Destination $payload
     Invoke-SnapshotGit $Root @('bundle', 'create', (Join-Path $payload 'repository.bundle'), 'HEAD', 'origin/main') | Out-Null
     Set-Content -LiteralPath (Join-Path $payload 'container-owned') -Value $Request.runId
     try {
@@ -44,7 +47,7 @@ function Invoke-LocalContainerTestAdapter {
         $restore = "git clone /input/repository.bundle /source; if (`$LASTEXITCODE -ne 0) { throw 'Clone failed' }; git -C /source checkout --detach '$($Request.candidate.head)'; if (`$LASTEXITCODE -ne 0) { throw 'Candidate checkout failed' }; Import-Module /input/SourceSnapshot.psm1; `$m = Get-Content /input/source-manifest.json -Raw | ConvertFrom-Json; `$proof = Restore-SourceSnapshot -Root /source -Archive /input/workspace.zip -Manifest `$m -RunId '$($Request.runId)'; [IO.Directory]::CreateDirectory('/evidence') | Out-Null; `$proof | ConvertTo-Json | Set-Content /evidence/source-proof.json"
         Invoke-TestEngine @('exec', $buildName, 'pwsh', '-NoProfile', '-Command', $restore) | Out-Null
         $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 60
-        Invoke-TestEngine @('exec', $buildName, 'pwsh', '-NoProfile', '-File', '/source/scripts/repo/test-adapters/ContainerWorker.ps1',
+        Invoke-TestEngine @('exec', $buildName, 'pwsh', '-NoProfile', '-File', '/source/scripts/repo/test-library/Worker.ps1',
             '-RequestPath', '/input/request.json', '-Phase', 'build', '-TimeoutSeconds', "$remaining") | Out-Null
         Invoke-TestEngine @('cp', "${buildName}:/evidence/.", $OutputPath) | Out-Null
         if (-not $Request.buildOnly) {
@@ -62,7 +65,7 @@ function Invoke-LocalContainerTestAdapter {
             }
             Invoke-TestEngine @('start', $name) | Out-Null
             $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 60
-            Invoke-TestEngine @('exec', $name, 'pwsh', '-NoProfile', '-File', '/source/scripts/repo/test-adapters/ContainerWorker.ps1',
+            Invoke-TestEngine @('exec', $name, 'pwsh', '-NoProfile', '-File', '/source/scripts/repo/test-library/Worker.ps1',
                 '-RequestPath', '/input/request.json', '-Phase', 'test', '-TimeoutSeconds', "$remaining") | Out-Null
             Invoke-TestEngine @('cp', "${name}:/evidence/.", $OutputPath) | Out-Null
         }

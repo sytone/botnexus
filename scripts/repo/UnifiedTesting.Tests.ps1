@@ -1,10 +1,15 @@
 BeforeAll {
-    . (Join-Path $PSScriptRoot 'TestingPolicy.ps1')
-    . (Join-Path $PSScriptRoot 'test-adapters/Local.ps1')
-    . (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1')
-    . (Join-Path $PSScriptRoot 'test-adapters/AzureContainer.ps1')
-    . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
-    $matrixPath = Join-Path $PSScriptRoot 'CoreCapabilityMatrix.ps1'
+    Import-Module (Join-Path $PSScriptRoot 'test-library/Testing.psm1') -DisableNameChecking
+    . (Join-Path $PSScriptRoot 'test-library/Policy.ps1')
+    . (Join-Path $PSScriptRoot 'test-adapters/local/Adapter.ps1')
+    Set-Item Function:Invoke-LocalTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
+    . (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1')
+    Set-Item Function:Invoke-LocalContainerTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
+    . (Join-Path $PSScriptRoot 'test-adapters/remote-container/Adapter.ps1')
+    Set-Item Function:Invoke-AzureContainerTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
+    . (Join-Path $PSScriptRoot 'test-adapters/sandbox/Adapter.ps1')
+    Set-Item Function:Invoke-WindowsSandboxTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
+    $matrixPath = Join-Path $PSScriptRoot 'test-library/CoreCapabilityMatrix.ps1'
     if (Test-Path -LiteralPath $matrixPath) { . $matrixPath }
     $tokens = $null; $parseErrors = $null
     $runnerPath = Join-Path ($PSScriptRoot | Split-Path -Parent | Split-Path -Parent) 'infra/buildtest/runner/RunnerTimeout.ps1'
@@ -14,7 +19,7 @@ BeforeAll {
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-BoundedProcess'
     }, $true).Body.GetScriptBlock()
     $qualificationAst = [Management.Automation.Language.Parser]::ParseFile(
-        (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1'), [ref]$tokens, [ref]$parseErrors)
+        (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1'), [ref]$tokens, [ref]$parseErrors)
     foreach ($definition in $qualificationAst.FindAll({
         param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
@@ -29,6 +34,63 @@ BeforeAll {
     function Invoke-TestEngine {
         param([string[]]$Arguments, [int]$Budget)
         throw "Fixture must mock engine execution: $($Arguments -join ' '), $Budget."
+    }
+}
+
+Describe 'Target folder dispatch' {
+    It 'loads <Target> through the same adapter contract' -ForEach @(
+        @{ Target = 'local'; ExpectedError = '' }
+        @{ Target = 'local-container'; ExpectedError = '*explicit*' }
+        @{ Target = 'sandbox'; ExpectedError = '*Windows Sandbox*' }
+        @{ Target = 'remote-container'; ExpectedError = '*does not support*' }
+    ) {
+        $path = Get-TestAdapterPath -Target $Target
+        $request = [pscustomobject]@{
+            version = 1; runId = 'dispatch'; scope = 'focused'; target = $Target
+            project = 'fixture.csproj'; filter = ''; buildOnly = $true
+            candidate = [pscustomobject]@{ head = 'head'; fingerprint = 'fingerprint' }
+        }
+        $result = Get-EmptyUnifiedTestResult $request
+        Mock Invoke-BoundedProcess { [pscustomobject]@{ ExitCode = 0; TimedOut = $false } }
+        $invoke = {
+            & {
+                . $path
+                Invoke-TestAdapter -Request $request -Result $result -Root $TestDrive `
+                    -OutputPath $TestDrive -TimeoutSeconds 30 -Options @{}
+            }
+        }
+        if ($ExpectedError) { $invoke | Should -Throw $ExpectedError }
+        else {
+            & $invoke
+            $result.status | Should -Be 'completed'
+            Should -Invoke Invoke-BoundedProcess -Times 1
+        }
+    }
+
+    It 'rejects unknown and escaping target names before loading code: <Target>' -ForEach @(
+        @{ Target = 'absent' }
+        @{ Target = '../local' }
+        @{ Target = '..\local' }
+        @{ Target = 'LOCAL' }
+    ) {
+        { Get-TestAdapterPath -Target $Target } | Should -Throw '*target*'
+    }
+
+    It 'keeps adapter imports inside their folder or the shared testing library' {
+        $root = Join-Path $PSScriptRoot 'test-adapters'
+        foreach ($target in 'local', 'local-container', 'sandbox', 'remote-container') {
+            $path = Join-Path $root "$target/Adapter.ps1"
+            $tokens = $null; $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            $errors | Should -BeNullOrEmpty
+            $source = $ast.Extent.Text
+            $source | Should -Match 'test-library/Testing.psm1'
+            $source | Should -Not -Match "Join-Path\s+\`$Root\s+'scripts/repo/"
+            $ast.FindAll({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-TestAdapter'
+            }, $false).Count | Should -Be 1
+        }
     }
 }
 
@@ -135,7 +197,7 @@ exit 0
     }
 
     It 'blocks Windows Sandbox without claiming container equivalence' {
-        { Invoke-WindowsSandboxTestAdapter -Result $adapterResult } | Should -Throw '*Windows Sandbox*'
+        { Invoke-WindowsSandboxTestAdapter -Result $adapterResult -Options @{} } | Should -Throw '*Windows Sandbox*'
         $adapterResult.status | Should -Be 'blocked'
         $adapterResult.execution.qualified | Should -BeFalse
     }
@@ -198,21 +260,21 @@ exit 0
 
     It 'does not select the implicit container engine connection' {
         { Invoke-LocalContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
-            -TimeoutSeconds 30 -Engine podman -Connection '' -Image test-image } | Should -Throw '*explicit*'
+            -TimeoutSeconds 30 -Options @{ ContainerEngine = 'podman'; ContainerConnection = ''; ContainerImage = 'test-image' } } | Should -Throw '*explicit*'
     }
 
     It 'does not downgrade an unsupported Azure focused selection to CORE' {
         $adapterRequest.scope = 'focused'
         $adapterRequest.buildOnly = $false
         { Invoke-AzureContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
-            -TimeoutSeconds 30 -BaseRef origin/main } | Should -Throw '*does not support*'
+            -TimeoutSeconds 30 -Options @{ BaseRef = 'origin/main' } } | Should -Throw '*does not support*'
         $adapterResult.tests.isComplete | Should -BeFalse
     }
 
     It 'attempts every owned cleanup even when the first container removal fails' {
         $tokens = $null; $parseErrors = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $PSScriptRoot 'test-adapters/LocalContainer.ps1'), [ref]$tokens, [ref]$parseErrors)
+            (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1'), [ref]$tokens, [ref]$parseErrors)
         $cleanup = $ast.Find({
             param($node)
             $node -is [Management.Automation.Language.TryStatementAst] -and $null -ne $node.Finally
@@ -428,12 +490,12 @@ Describe 'CORE lane evidence import' {
 
 Describe 'Unified testing safety' {
     It 'binds adapter execution input <Path> to operator qualification' -ForEach @(
-        @{ Path = 'scripts/repo/test-adapters/LegacyImpacted.ps1' }
-        @{ Path = 'scripts/repo/test-adapters/ContainerWorker.ps1' }
+        @{ Path = 'scripts/repo/test-adapters/local/Adapter.ps1' }
+        @{ Path = 'scripts/repo/test-library/Worker.ps1' }
         @{ Path = 'scripts/repo/LocalTestSafety.psd1' }
     ) {
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-        [IO.Directory]::CreateDirectory((Join-Path $root 'scripts/repo/test-adapters')) | Out-Null
+        [IO.Directory]::CreateDirectory((Split-Path -Parent (Join-Path $root $Path))) | Out-Null
         Set-Content -LiteralPath (Join-Path $root 'global.json') -Value '{}'
         $path = Join-Path $root $Path
         Set-Content -LiteralPath $path -Value '# initial execution input'

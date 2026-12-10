@@ -50,31 +50,31 @@ Modes:
 ```powershell
 # Recommended for ordinary non-portal work: full tree build, then every test project
 # EXCEPT the quarantined browser/E2E ones. Carries a 12,000 minimum test total.
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core
+./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode core
 
 # Every test project including the quarantined browser/E2E ones. Also floors at 12,000,
 # but those projects are what push a run into the replica timeout described below.
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode full
+./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode full
 
 # Full build, impacted/architecture/scenario, and strict Playwright.
 # Minimum test total is 0 - see the note below before treating it as authoritative.
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode strict
+./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode strict
 
 # Full solution build plus impacted, architecture, and scenario tests
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode impacted
+./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode impacted
 
 # Integration E2E suite with Playwright Chromium available
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode playwright
+./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode playwright
 ```
 
-The runner also accepts `diagnostic` for a single named test project. This mode is not an authoritative validation gate and never writes a validation receipt. Other values are rejected by the `ValidateSet` on the `-Mode` parameter in `scripts/repo/Invoke-AzureBuildTest.ps1`.
+The runner also accepts `diagnostic` for a single named test project. This mode is not an authoritative validation gate and never writes a validation receipt. Other values are rejected by the `ValidateSet` on the `-Mode` parameter in `scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1`.
 
 ### Diagnose one test project
 
 For maintainers investigating a hung test host, use a literal repository-relative project path:
 
 ```powershell
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode diagnostic -DiagnosticProject tests/gateway/BotNexus.Gateway.Conversations.Tests/BotNexus.Gateway.Conversations.Tests.csproj -DiagnosticHangSeconds 120
+./scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode diagnostic -DiagnosticProject tests/gateway/BotNexus.Gateway.Conversations.Tests/BotNexus.Gateway.Conversations.Tests.csproj -DiagnosticHangSeconds 120
 ```
 
 The source snapshot is verified before building. The sender requires an externally qualified immutable image, matching execution-input digest and requested mode. Diagnostic runs also require `diagnostic-containment-v1` as well as `exact-source-v1`. A source-tag difference is advisory, not automatic grounds for rebuilding or redeploying. Changing a worktree does not deploy its runner image. See the [release contract](runner-release-contract.md) for blockers and separate operator qualification.

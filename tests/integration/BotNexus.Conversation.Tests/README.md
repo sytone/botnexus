@@ -8,7 +8,7 @@ They do not connect to a developer gateway, open a TCP listener, or require mode
 From an isolated repository worktree, use remote CORE validation:
 
 ```powershell
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
+scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
 ```
 
 Do not run a test host on a machine hosting the live gateway. A local `dotnet build`

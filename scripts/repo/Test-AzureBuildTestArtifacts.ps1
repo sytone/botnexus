@@ -21,10 +21,10 @@ None. Pester reports filesystem and source-wiring assertions.
 # the placement of files on disk, so mocking the filesystem would prove nothing.
 
 BeforeAll {
-    $script:ModulePath = Join-Path $PSScriptRoot 'AzureBuildTestArtifacts.psm1'
+    $script:ModulePath = Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestArtifacts.psm1'
     Import-Module $script:ModulePath -Force
 
-    $script:ScriptPath = Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'
+    $script:ScriptPath = Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'
 
     if (-not $env:BOTNEXUS_TEST_SCRATCH_ROOT) {
         throw 'Set BOTNEXUS_TEST_SCRATCH_ROOT to owned task scratch.'

@@ -1,5 +1,5 @@
 Set-StrictMode -Version Latest
-Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
 
 function Write-AzureBuildTestEvidence {
@@ -280,7 +280,7 @@ function Complete-AzureBuildTestRecovery {
     if ($Context.mode -ceq 'strict' -and (-not $ArtifactPath -or -not (Test-Path -LiteralPath (Join-Path $ArtifactPath 'playwright.log') -PathType Leaf))) {
         throw 'Strict Playwright artifact is missing.'
     }
-    $current = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $WorktreePath -BaseRef $fingerprint.baseRef
+    $current = & (Join-Path $PSScriptRoot '../../test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $WorktreePath -BaseRef $fingerprint.baseRef
     foreach ($field in @('fingerprint', 'head', 'baseRef', 'baseCommit', 'tree')) {
         if ($current.$field -cne $fingerprint.$field) {
             throw 'Source changed before receipt; validation cannot certify this worktree.'

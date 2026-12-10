@@ -96,7 +96,7 @@ jobs:
       # FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E
       - name: Test (core)
         shell: pwsh
-        run: ./scripts/repo/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10
+        run: ./scripts/repo/test-library/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10
 
       # Judge the run by the same fail-closed contract the remote container gate uses (#3602).
       #
@@ -113,7 +113,7 @@ jobs:
       - name: Validate test-result contract (core)
         if: always()
         shell: pwsh
-        run: ./scripts/repo/Assert-TestResultContract.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -MinimumTotal 12000 -SummaryPath '${{ github.workspace }}/artifacts/test-results/contract-core.json'
+        run: ./scripts/repo/test-library/Assert-TestResultContract.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -MinimumTotal 12000 -SummaryPath '${{ github.workspace }}/artifacts/test-results/contract-core.json'
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -160,7 +160,7 @@ jobs:
         # execute them and report honest skips rather than never running them at all.
         # FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E
         shell: pwsh
-        run: ./scripts/repo/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10 -CollectCoverage
+        run: ./scripts/repo/test-library/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10 -CollectCoverage
 
       # Same fail-closed contract as the PR job above (#3602). Main's push run is the safety net;
       # a safety net judged by a weaker standard than the PR gate it backstops is not one.
@@ -171,7 +171,7 @@ jobs:
       - name: Validate test-result contract (full)
         if: always()
         shell: pwsh
-        run: ./scripts/repo/Assert-TestResultContract.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -MinimumTotal 12000 -SummaryPath '${{ github.workspace }}/artifacts/test-results/contract-full.json'
+        run: ./scripts/repo/test-library/Assert-TestResultContract.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -MinimumTotal 12000 -SummaryPath '${{ github.workspace }}/artifacts/test-results/contract-full.json'
 
       - name: Upload test results
         uses: actions/upload-artifact@v4

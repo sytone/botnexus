@@ -54,6 +54,19 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 | `sandbox` | Windows Sandbox on Windows with an explicit offline toolchain; only run-owned input/evidence mappings, networking and clipboard disabled; missing qualification/dependencies block execution |
 | `remote-container` | Existing Azure CORE/full protocol; focused filters and build-only contracts are unsupported and blocked |
 
+### Adapter implementation
+
+Each target is implemented in `scripts/repo/test-adapters/<target>/Adapter.ps1`.
+The folder name is the exact `-Target` value; the facade loads that script and calls
+`Invoke-TestAdapter -Request -Result -Root -OutputPath -TimeoutSeconds -Options`.
+There is no separate target-to-script switch to maintain.
+
+Keep transport-specific scripts and helpers in their adapter folder. All adapters
+import `scripts/repo/test-library/Testing.psm1` for shared source, process and
+evidence functions. The shared worker owns application build/test commands;
+adapters own isolation, transport and cleanup. Do not add adapter dependencies on
+loose scripts in `scripts/repo/` or retain superseded public entry points.
+
 The local-container adapter builds in a mount-free container with package-network
 access, then runs tests in a second container with **network disabled** and zero
 mounts. It uses a standalone clone with a real `.git` directory, restores the exact
@@ -100,10 +113,10 @@ explicitly `null` (no exact-case charter), not fabricated from completed results
 This contract does not certify exact browser case or screenshot coverage.
 Keep TRX raw rows as evidence; aggregate counters alone cannot prove execution.
 
-Reuse [`SourceSnapshot.psm1`](../../scripts/repo/SourceSnapshot.psm1),
+Reuse [`SourceSnapshot.psm1`](../../scripts/repo/test-library/SourceSnapshot.psm1),
 [`RunnerResult.ps1`](https://github.com/sytone/botnexus/blob/main/infra/buildtest/runner/RunnerResult.ps1),
-[`Invoke-BoundedCoreTests.ps1`](../../scripts/repo/Invoke-BoundedCoreTests.ps1) and
-[`Assert-TestResultContract.ps1`](../../scripts/repo/Assert-TestResultContract.ps1).
+[`Invoke-BoundedCoreTests.ps1`](../../scripts/repo/test-library/Invoke-BoundedCoreTests.ps1) and
+[`Assert-TestResultContract.ps1`](../../scripts/repo/test-library/Assert-TestResultContract.ps1).
 Each CORE lane still requires terminal results from every expected project, valid
 raw-row evidence and at least 12,000 tests. The existing CI/Azure helper recognizes
 declared credential/platform skips: its `RequireZeroSkipped` parameter is unused,

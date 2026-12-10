@@ -1,5 +1,7 @@
-function Invoke-LocalTestAdapter {
-    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds)
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
+
+function Invoke-TestAdapter {
+    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
     $Result.execution = [pscustomobject]@{ technology = 'local host'; providerRunId = $Request.runId }
     if ($Request.buildOnly) {
         $project = if ($Request.project) { Join-Path $Root $Request.project } else { Join-Path $Root 'dirs.proj' }
@@ -20,7 +22,7 @@ function Invoke-LocalTestAdapter {
     $log = Join-Path $OutputPath 'focused.log'
     # Only the hash-qualified synthetic fixture closure executes here, never product code.
     $command = @'
-Import-Module Pester -MinimumVersion 5.4
+Import-Module Pester -MinimumVersion 5.4 -MaximumVersion 5.999
 $configuration = New-PesterConfiguration
 $configuration.Run.Path = '__TEST_PATH__'
 $configuration.Run.SkipRun = $true

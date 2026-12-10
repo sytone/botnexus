@@ -1,12 +1,15 @@
-function Invoke-AzureContainerTestAdapter {
-    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [string]$BaseRef)
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
+
+function Invoke-TestAdapter {
+    param($Request, $Result, [string]$Root, [string]$OutputPath, [int]$TimeoutSeconds, [hashtable]$Options)
+    $BaseRef = $Options['BaseRef']
     if ($Request.scope -eq 'focused' -or $Request.buildOnly) {
         throw 'The qualified Azure image-entrypoint-v1 protocol does not support focused filters or build-only results. No mode substitution or host fallback.'
     }
     $providerPath = Join-Path $OutputPath 'azure'
     $log = Join-Path $OutputPath 'azure-adapter.log'
     $run = Invoke-BoundedProcess -FilePath pwsh -ArgumentList @(
-        '-NoProfile', '-File', (Join-Path $Root 'scripts/repo/Invoke-AzureBuildTest.ps1'),
+        '-NoProfile', '-File', (Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'),
         '-WorktreePath', $Root, '-BaseRef', $BaseRef, '-Mode', $Request.scope, '-OutputPath', $providerPath, '-KeepRemoteArtifacts'
     ) -LogPath $log -TimeoutSeconds $TimeoutSeconds
     $Result.evidence = @($log)
@@ -22,14 +25,12 @@ function Invoke-AzureContainerTestAdapter {
         operatingSystem = 'linux'; receiptPath = 'azure-receipt.json'; providerResultPath = 'azure/result.json'
     }
     if ($run.ExitCode -ne 0) { throw 'Azure delegate failed. Inspect its retained result and recovery artifacts.' }
-    Import-Module (Join-Path $Root 'scripts/repo/SourceSnapshot.psm1') -Force
     Assert-SourceSnapshotResult -Result $provider -Digest $Request.candidate.sourceSnapshot.digest -RunId $provider.runId -Mode $Request.scope
     $gitDirectory = (Invoke-SnapshotGit $Root @('rev-parse', '--absolute-git-dir')).Trim()
     $receiptPath = Join-Path $gitDirectory 'botnexus-validation/azure-buildtest.json'
     $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
     if ($receipt.runId -cne $provider.runId -or $receipt.fingerprint -cne $Request.candidate.fingerprint) { throw 'Azure delegate receipt does not bind this exact lane execution.' }
     Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $OutputPath 'azure-receipt.json')
-    . (Join-Path $Root 'infra/buildtest/runner/RunnerTimeout.ps1')
     $trx = @(Get-ChildItem -LiteralPath $providerPath -Recurse -Filter '*.trx' -File | Select-Object -ExpandProperty FullName)
     $expected = @(Get-ExpectedProjectsForMode -Mode $Request.scope -ExpectedProjects @(Get-ExpectedTestProjects (Join-Path $Root 'tests')) -E2EProject 'BotNexus.Integration.E2E.Tests')
     $completed = @(Get-CompletedTestAssemblies $trx)

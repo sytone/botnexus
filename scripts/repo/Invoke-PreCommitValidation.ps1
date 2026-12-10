@@ -67,7 +67,7 @@ param(
 
     [System.Collections.IDictionary]$ValidationModeEnvironment,
     [System.Collections.IDictionary]$LegacyFallbackEnvironment,
-    [string]$AzureValidationScript = (Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'),
+    [string]$AzureValidationScript = (Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'),
     [string]$LocalValidationScript = (Join-Path $PSScriptRoot 'Invoke-LocalValidation.ps1'),
     [ValidateSet('local-container', 'sandbox')][string]$Target = 'local-container',
     [string]$SandboxToolchainPath,
@@ -146,7 +146,7 @@ if ($selectedMode -eq 'local' -or $Hook) {
     exit $LASTEXITCODE
 }
 
-$fingerprintScript = Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1'
+$fingerprintScript = Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1'
 $gitDirectory = (& git -C $repoRoot rev-parse --absolute-git-dir).Trim()
 $receiptPath = Join-Path $gitDirectory 'botnexus-validation/azure-buildtest.json'
 if (Test-Path $receiptPath) {
@@ -160,7 +160,7 @@ if (Test-Path $receiptPath) {
             $receipt.baseCommit -eq $current.baseCommit -and
             $receipt.tree -eq $current.tree -and
             $receipt.mode -eq $RemoteMode) {
-            Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+            Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
             $bindingParameters = @{
                 Binding = $receipt.runnerRelease
                 ManifestPath = $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST

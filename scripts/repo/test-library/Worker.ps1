@@ -3,7 +3,7 @@
 Executes application-owned build/test commands inside an adapter-owned container.
 .DESCRIPTION
 Internal worker for test.ps1; not a host execution entry point. Source restoration,
-container inspection and network separation belong to LocalContainer.ps1.
+container inspection and network separation belong to the selected adapter.
 .PARAMETER RequestPath
 Captured request with exact candidate identity.
 .PARAMETER Phase
@@ -15,7 +15,7 @@ Remaining bounded phase budget.
 .PARAMETER RestoreConfigPath
 Optional adapter-owned offline NuGet configuration; never host runtime configuration.
 .EXAMPLE
-pwsh -File scripts/repo/test-adapters/ContainerWorker.ps1 -RequestPath /input/request.json -Phase test
+pwsh -File scripts/repo/test-library/Worker.ps1 -RequestPath /input/request.json -Phase test
 .OUTPUTS
 Version 1 worker-result.json plus unchanged CORE completion and result artifacts.
 #>
@@ -32,9 +32,7 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath '/input/container-owned')) { throw 'Internal container worker cannot execute on the host.' }
 $root = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
 Set-Location $root
-. (Join-Path $root 'scripts/repo/TestingPolicy.ps1')
-. (Join-Path $root 'infra/buildtest/runner/RunnerTimeout.ps1')
-. (Join-Path $root 'infra/buildtest/runner/RunnerResult.ps1')
+Import-Module (Join-Path $PSScriptRoot 'Testing.psm1') -DisableNameChecking
 $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
 $result = Get-EmptyUnifiedTestResult $request
 $result.execution = [pscustomobject]@{ operatingSystem = $(if ($IsWindows) { 'windows' } elseif ($IsLinux) { 'linux' } else { 'unsupported' }) }
@@ -88,12 +86,12 @@ try {
             $result.completion.unfinishedProjects = $expected
             $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 30
             Invoke-WorkerCommand -Name core -Executable pwsh -Arguments @(
-                '-NoProfile', '-File', (Join-Path $root 'scripts/repo/Invoke-BoundedCoreTests.ps1'),
+                '-NoProfile', '-File', (Join-Path $PSScriptRoot 'Invoke-BoundedCoreTests.ps1'),
                 '-ResultsDirectory', $results, '-CompletionPath', $completionPath, '-TimeoutSeconds', "$remaining"
             )
             # Preserve the CI acceptance script and its exact floor, not a weaker substitute.
             Invoke-WorkerCommand -Name contract -Executable pwsh -Arguments @(
-                '-NoProfile', '-File', (Join-Path $root 'scripts/repo/Assert-TestResultContract.ps1'),
+                '-NoProfile', '-File', (Join-Path $PSScriptRoot 'Assert-TestResultContract.ps1'),
                 '-ResultsDirectory', $results, '-CompletionPath', $completionPath, '-MinimumTotal', '12000'
             )
         }

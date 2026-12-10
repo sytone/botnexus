@@ -52,7 +52,7 @@ try {
 <packageSourceMapping><clear/><packageSource key="offline"><package pattern="*"/></packageSource></packageSourceMapping>
 </configuration>
 '@
-    $worker = 'C:\source\scripts\repo\test-adapters\ContainerWorker.ps1'
+    $worker = 'C:\source\scripts\repo\test-library\Worker.ps1'
     foreach ($phase in $(if ($request.buildOnly) { @('build') } else { @('build', 'test') })) {
         $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 10
         if ($remaining -le 0) { throw 'Sandbox guest deadline expired.' }

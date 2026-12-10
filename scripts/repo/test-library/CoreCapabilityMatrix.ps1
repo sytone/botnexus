@@ -1,6 +1,4 @@
 # Application-owned evidence assembly, never a provisioning or test execution path.
-. (Join-Path $PSScriptRoot '../../infra/buildtest/runner/RunnerResult.ps1')
-. (Join-Path $PSScriptRoot '../../infra/buildtest/runner/RunnerTimeout.ps1')
 
 function Get-CoreCapabilityCoverage {
     param([object[]]$Lanes)
@@ -118,7 +116,7 @@ function Import-CoreMatrixLane {
     switch ($lane.coreLane) {
         'windows' {
             if ($lane.target -cne 'sandbox' -or $execution.qualified -ne $true) { throw 'Windows lane requires qualified offline Windows Sandbox evidence.' }
-            . (Join-Path $PSScriptRoot 'test-adapters/WindowsSandbox.ps1')
+            . (Get-TestAdapterPath -Target sandbox)
             if (-not $files.ContainsKey($execution.proofPath)) { throw 'Missing Sandbox source proof.' }
             Assert-WindowsSandboxReady -Request $lane -Proof (Get-Content -LiteralPath $files[$execution.proofPath] -Raw | ConvertFrom-Json)
             $executionId = "sandbox:$($lane.runId)"
@@ -133,7 +131,7 @@ function Import-CoreMatrixLane {
                 $provider = Get-Content -LiteralPath $files[$execution.providerResultPath] -Raw | ConvertFrom-Json
                 if ($receipt.runId -cne $execution.providerRunId -or $receipt.fingerprint -cne $lane.candidate.fingerprint) { throw 'Azure receipt lane identity mismatch.' }
                 Assert-SourceSnapshotResult -Result $provider -Digest $lane.candidate.sourceSnapshot.digest -RunId $receipt.runId -Mode core
-                Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+                Import-Module (Join-Path $PSScriptRoot '../test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
                 Assert-RunnerReleaseBinding -Binding $receipt.runnerRelease -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST `
                     -CandidateRoot $Root -DeployedImage $receipt.runnerRelease.image -Mode core -ExecutionConfiguration $receipt.executionConfiguration | Out-Null
                 $executionId = "azure:$($receipt.runId)"
