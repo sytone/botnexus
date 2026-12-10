@@ -41,7 +41,8 @@ public sealed class CoreSkillsUpgradeTests
         var defaults = JsonSerializer.SerializeToNode(config.AgentDefaults);
         var named = JsonSerializer.SerializeToNode(config.Agents?["worker"]);
 
-        var skills = defaults?["Skills"].ShouldNotBeNull();
+        var skills = defaults?["Skills"];
+        skills.ShouldNotBeNull();
         skills["enabled"]?.GetValue<bool>().ShouldBeFalse();
         skills["allowSharedSkillManagement"]?.GetValue<bool>().ShouldBeFalse();
         skills["securityAcknowledgements"]?[0]?["future"].ShouldBeNull();
@@ -75,7 +76,8 @@ public sealed class CoreSkillsUpgradeTests
 
         var config = PlatformConfigLoader.Load(path, validateOnLoad: false, fileSystem: fs);
         var named = JsonSerializer.SerializeToNode(config.Agents?["worker"]);
-        var skills = named?["Skills"].ShouldNotBeNull();
+        var skills = named?["Skills"];
+        skills.ShouldNotBeNull();
 
         skills["enabled"]?.GetValue<bool>().ShouldBeFalse();
         skills["allowed"].ShouldBeNull();
