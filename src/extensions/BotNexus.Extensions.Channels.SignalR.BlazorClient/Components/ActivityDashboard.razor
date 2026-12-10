@@ -272,7 +272,7 @@
     // later evolution (see #1888). Kept as a field so a future enhancement can make it configurable.
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
 
-    private static ActivityDashboardFilter DefaultFilter => new(Recency: ActivityRecencyWindow.Last24Hours);
+    private static ActivityDashboardFilter DefaultFilter => new(Recency: ActivityRecencyWindow.Today);
     private ActivityDashboardFilter _filter = DefaultFilter;
 
     // #3421: resolved optionally rather than @inject'ed so a host that has not registered the cron

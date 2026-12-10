@@ -85,6 +85,7 @@ public sealed class ActivityDashboardComponentTests : IDisposable
     [InlineData("Month", 30)]
     [InlineData("Any", 0)]
     [InlineData("Today", -1)]
+    [InlineData("Last24Hours", -2)]
     public void Recency_changes_request_the_matching_server_window(string window, int days)
     {
         var before = DateTimeOffset.UtcNow;
@@ -95,14 +96,14 @@ public sealed class ActivityDashboardComponentTests : IDisposable
             .Where(c => c.GetMethodInfo().Name == nameof(IGatewayRestClient.GetAllConversationsAsync))
             .Select(c => c.GetArguments()).Where(a => a.Length == 2).ToList();
         calls.Count.ShouldBe(2);
-        ((DateTimeOffset?)calls[0][0]).ShouldNotBeNull();
-        var initial = (DateTimeOffset?)calls[0][0];
-        initial.GetValueOrDefault().ShouldBeInRange(before.AddHours(-24), after.AddHours(-24));
+        ((DateTimeOffset?)calls[0][0]).ShouldBe(new DateTimeOffset(DateTime.Today));
         var cutoff = (DateTimeOffset?)calls[1][0];
         if (days == 0)
             cutoff.ShouldBeNull();
         else if (days == -1)
             cutoff.ShouldBe(new DateTimeOffset(DateTime.Today));
+        else if (days == -2)
+            cutoff.GetValueOrDefault().ShouldBeInRange(before.AddHours(-24), after.AddHours(-24));
         else
         {
             cutoff.ShouldNotBeNull();
@@ -130,7 +131,7 @@ public sealed class ActivityDashboardComponentTests : IDisposable
             .ShouldBeInRange(before.AddDays(-7), after.AddDays(-7));
         cut.Find("[data-testid='activity-summary-conversations']").Click();
         await _rest.Received(2).GetAllConversationsAsync(
-            Arg.Is<DateTimeOffset?>(at => at.HasValue && at.Value > before.AddHours(-25)),
+            Arg.Is<DateTimeOffset?>(at => at == new DateTimeOffset(DateTime.Today)),
             Arg.Any<CancellationToken>());
     }
     [Fact]
@@ -253,18 +254,18 @@ public sealed class ActivityDashboardComponentTests : IDisposable
     // ── Structure ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void Initial_load_selects_rolling_last_24_hours()
+    public void Initial_load_selects_today()
     {
         var cut = _ctx.Render<ActivityDashboard>();
 
         cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value")
-            .ShouldBe("Last24Hours");
-        cut.Find("[data-testid='activity-filter-recency'] option[value='Last24Hours']")
-            .TextContent.ShouldBe("Last 24 hours");
+            .ShouldBe("Today");
+        cut.Find("[data-testid='activity-filter-recency'] option[value='Today']")
+            .TextContent.ShouldBe("Today");
     }
 
     [Fact]
-    public void Recency_can_expand_to_any_time_and_reset_returns_to_last_24_hours()
+    public void Recency_can_expand_to_any_time_and_reset_returns_to_today()
     {
         var cut = _ctx.Render<ActivityDashboard>();
         cut.Find("[data-testid='activity-filter-recency']").Change("Any");
@@ -273,16 +274,16 @@ public sealed class ActivityDashboardComponentTests : IDisposable
         cut.Find("[data-testid='activity-summary-conversations']").Click();
 
         cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value")
-            .ShouldBe("Last24Hours");
+            .ShouldBe("Today");
     }
 
     [Fact]
-    public void Initial_load_excludes_activity_older_than_rolling_day()
+    public void Initial_load_excludes_activity_before_local_midnight()
     {
         SetupConversations(Conv("recent"), Conv("old") with
         {
             CreatedAt = DateTimeOffset.UtcNow.AddDays(-3),
-            UpdatedAt = DateTimeOffset.UtcNow.AddHours(-25)
+            UpdatedAt = new DateTimeOffset(DateTime.Today).AddTicks(-1)
         });
 
         var cut = _ctx.Render<ActivityDashboard>();
@@ -583,7 +584,7 @@ public sealed class ActivityDashboardComponentTests : IDisposable
         Assert.DoesNotContain("Archived scheduled", cut.Markup);
         Assert.Equal("", cut.Find("[data-testid='activity-filter-agent']").GetAttribute("value"));
         Assert.Equal(ActivityStatusFilter.Active.ToString(), cut.Find("[data-testid='activity-filter-status']").GetAttribute("value"));
-        Assert.Equal(ActivityRecencyWindow.Last24Hours.ToString(), cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value"));
+        Assert.Equal(ActivityRecencyWindow.Today.ToString(), cut.Find("[data-testid='activity-filter-recency']").GetAttribute("value"));
         Assert.False(cut.Find("[data-testid='activity-filter-cron']").HasAttribute("aria-pressed"));
     }
 
