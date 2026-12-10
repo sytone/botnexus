@@ -1930,7 +1930,7 @@ botnexus provider copilot test --model gpt-5-mini --prompt "Respond with the sin
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--model <ID>` | `gpt-5-mini` | Copilot model id to round-trip |
+| `--model <ID>` | first invokable discovered model | Copilot model id to round-trip |
 | `--prompt <TEXT>` | `Respond with the single word: ok.` | Prompt to send |
 
 See [GitHub Copilot Provider](providers/github-copilot.md) for full setup and configuration details.

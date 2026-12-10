@@ -24,7 +24,7 @@ public sealed class LlmSessionCompactorResilienceTests
         BaseUrl: "https://primary.example.com", Reasoning: false, Input: ["text"],
         Cost: new ModelCost(0, 0, 0, 0), ContextWindow: 32000, MaxTokens: 4096);
 
-    // A registered default-waterfall fallback model id (must be in DefaultSummaryModelIds).
+    // A second registered model used as a fallback candidate after the primary fails.
     private static readonly LlmModel FallbackModel = new(
         Id: "claude-haiku-4.5", Name: "Haiku", Api: "fallback-api", Provider: "fallback-provider",
         BaseUrl: "https://fallback.example.com", Reasoning: false, Input: ["text"],
