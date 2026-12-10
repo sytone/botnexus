@@ -107,9 +107,14 @@ public sealed class InProcessIsolationStrategyTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CreateAsync_SkillFileAccess_PreservesReadOnlyPolicyAndExplicitDenies(bool explicitDeny)
+    [InlineData("allowSkillCreation", false)]
+    [InlineData("allowSkillCreation", true)]
+    [InlineData("allowSharedSkillManagement", false)]
+    [InlineData("allowSharedSkillManagement", true)]
+    [InlineData("enabled", false)]
+    [InlineData("enabled", true)]
+    public async Task CreateAsync_SkillFileAccess_PreservesReadOnlyPolicyAndExplicitDenies(
+        string permission, bool explicitDeny)
     {
         var directory = Directory.CreateTempSubdirectory("botnexus-skill-file-denies-");
         try
@@ -121,7 +126,7 @@ public sealed class InProcessIsolationStrategyTests
             using var provider = new ServiceCollection().AddSingleton(home).BuildServiceProvider();
             var descriptor = CreateDescriptor() with
             {
-                DefaultSkills = JsonSerializer.SerializeToElement(new { allowSkillCreation = false }),
+                DefaultSkills = JsonSerializer.SerializeToElement(new Dictionary<string, bool> { [permission] = false }),
                 Skills = JsonSerializer.SerializeToElement(new { maxLoadedSkills = 7 }),
                 FileAccess = explicitDeny ? new FileAccessPolicy { DeniedPaths = [path] } : null
             };
@@ -133,7 +138,7 @@ public sealed class InProcessIsolationStrategyTests
             var read = await tools.Single(tool => tool.Name == "read")
                 .ExecuteAsync("read", new Dictionary<string, object?> { ["path"] = path });
             var text = string.Join("", read.Content.Select(value => value.Value));
-            if (explicitDeny)
+            if (explicitDeny || permission == "enabled")
                 text.ShouldContain("Access denied");
             else
                 text.ShouldContain("Operator-owned skill.");
