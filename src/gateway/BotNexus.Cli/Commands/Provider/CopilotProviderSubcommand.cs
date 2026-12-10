@@ -25,8 +25,6 @@ namespace BotNexus.Cli.Commands.Provider;
 /// </summary>
 internal static class CopilotProviderSubcommand
 {
-    private const string DefaultTestModel = "gpt-5-mini";
-
     /// <summary>
     /// Constructs the <c>copilot</c> command tree. <paramref name="setupAlias"/>
     /// is invoked by <c>copilot login</c> so the device-code flow stays
@@ -111,7 +109,7 @@ internal static class CopilotProviderSubcommand
     private static Command BuildTest(Option<string?> targetOption)
     {
         var instanceOption = CreateInstanceOption();
-        var modelOption = new Option<string>("--model", () => DefaultTestModel, $"Copilot model id to round-trip (default: {DefaultTestModel}).");
+        var modelOption = new Option<string?>("--model", "Copilot model id to round-trip. Defaults to the first invokable model returned by discovery.");
         var promptOption = new Option<string>("--prompt", () => "Respond with the single word: ok.", "Prompt to send.");
         var cmd = new Command("test", "Round-trip a single request through the carved-out Copilot provider to confirm end-to-end connectivity.");
         cmd.AddOption(instanceOption);
@@ -121,7 +119,7 @@ internal static class CopilotProviderSubcommand
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var instance = ResolveInstance(context.ParseResult.GetValueForOption(instanceOption));
-            var modelId = context.ParseResult.GetValueForOption(modelOption) ?? DefaultTestModel;
+            var modelId = context.ParseResult.GetValueForOption(modelOption);
             var prompt = context.ParseResult.GetValueForOption(promptOption) ?? "Respond with the single word: ok.";
             context.ExitCode = await ExecuteTestAsync(CliPaths.ResolveTarget(target), instance, modelId, prompt, CancellationToken.None);
         });
@@ -299,7 +297,7 @@ internal static class CopilotProviderSubcommand
         return 0;
     }
 
-    private static async Task<int> ExecuteTestAsync(string home, string instance, string modelId, string prompt, CancellationToken ct)
+    private static async Task<int> ExecuteTestAsync(string home, string instance, string? modelId, string prompt, CancellationToken ct)
     {
         var auth = await CopilotAuthLoader.LoadAsync(home, instance, ct);
         if (auth is null)
@@ -325,6 +323,15 @@ internal static class CopilotProviderSubcommand
         {
             AnsiConsole.MarkupLine($"[red]Failed to discover the effective Copilot model catalogue:[/] {CliText.SafeDisplay(ex.Message)}");
             return 2;
+        }
+
+        modelId = string.IsNullOrWhiteSpace(modelId)
+            ? ResolveDefaultInvokableModelId(discovered, auth.ApiEndpoint, instance)
+            : modelId;
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            AnsiConsole.MarkupLine("[red]Copilot discovery returned no invokable models.[/] Run [green]botnexus provider copilot models[/] to inspect the catalogue.");
+            return 1;
         }
 
         var model = ResolveEffectiveModel(discovered, auth.ApiEndpoint, modelId, instance);
@@ -470,4 +477,11 @@ internal static class CopilotProviderSubcommand
         false => "no",
         _ => "[dim]—[/]"
     };
+
+    private static string? ResolveDefaultInvokableModelId(CopilotModelsResponse discovered, string apiEndpoint, string providerKey)
+    {
+        return CopilotModelDiscoveryProvider.ProjectModels(discovered, apiEndpoint, providerKey)
+            .Select(model => model.Id)
+            .FirstOrDefault();
+    }
 }
