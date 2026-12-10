@@ -79,9 +79,9 @@ Effective last activity is the latest creation, update, binding inbound, or bind
 returned as `updatedAt`. Calls that omit both Activity parameters retain their existing unbounded
 query and update-timestamp meaning. Agent-relative queries retain owner and participant relevance.
 
-The Activity overview selects **Today** by default, using local midnight as the cutoff. Initial
-load, polling, filter changes, and reset send the selected time cutoff. Last 24 hours, Last 7 days,
-and Last 30 days use rolling windows. Any time sends `effectiveActivity=true` without a cutoff,
+The Activity overview selects **Today (last 24 hours)** by default. Initial load, polling, filter
+changes, and reset send the selected time cutoff. Today, Last 7 days, and Last 30 days use rolling
+windows. Any time sends `effectiveActivity=true` without a cutoff,
 so older conversations can return without changing the timestamp meaning. Other Activity facets
 are applied in the client after the time-bounded response. Cost reporting defaults are unchanged.
 
