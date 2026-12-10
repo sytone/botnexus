@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using BotNexus.Gateway.Abstractions.Hooks;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Persistence.Sqlite;
+using Microsoft.Data.Sqlite;
 
 namespace BotNexus.Skills.Tests;
 
@@ -50,14 +51,24 @@ public sealed class SkillsToolContributorStartupTests
         var services = new ServiceCollection();
         services.AddSingleton(home);
         new SkillsServiceContributor().ConfigureServices(services);
-        await using var provider = services.BuildServiceProvider();
-        var telemetry = provider.GetRequiredService<ISkillUsageTelemetry>();
+        var databasePath = SqliteStorePathPolicy.ResolveOwnedStorePath(
+            System.IO.Path.Combine(home.DataPath, "data"), "skill-usage");
+        try
+        {
+            await using var provider = services.BuildServiceProvider();
+            var telemetry = provider.GetRequiredService<ISkillUsageTelemetry>();
 
-        await telemetry.RecordViewAsync("isolated-skill");
+            await telemetry.RecordViewAsync("isolated-skill");
 
-        File.Exists(SqliteStorePathPolicy.ResolveOwnedStorePath(
-            System.IO.Path.Combine(home.DataPath, "data"), "skill-usage")).ShouldBeTrue();
-        Directory.Exists(home.RootPath).ShouldBeFalse();
+            File.Exists(databasePath).ShouldBeTrue();
+            Directory.Exists(home.RootPath).ShouldBeFalse();
+        }
+        finally
+        {
+            // Release only this test's pool so Windows can remove the isolated directory.
+            using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadWriteCreate");
+            SqliteConnection.ClearPool(connection);
+        }
     }
 
     [Fact]
