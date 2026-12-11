@@ -1,8 +1,12 @@
 using System.Text;
+using System.Net;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Api;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -11,6 +15,40 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class GatewayAuthMiddlewareRuntimeTests
 {
+    [Fact]
+    public async Task RoutedAnonymousEndpoint_DelegatesOnlyMatchedRequestsToEndpointAuthentication()
+    {
+        var authHandler = new Mock<IGatewayAuthHandler>();
+        authHandler.Setup(h => h.AuthenticateAsync(It.IsAny<GatewayAuthContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GatewayAuthResult.Failure("Missing API key."));
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(authHandler.Object);
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseMiddleware<GatewayAuthMiddleware>();
+        app.MapPost("/extension-hook", (HttpRequest request) =>
+            request.Headers["X-Hook-Secret"] == "valid"
+                ? Results.Ok()
+                : Results.StatusCode(StatusCodes.Status403Forbidden)).AllowAnonymous();
+        app.MapPost("/protected", () => Results.Ok());
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        using var missingSecret = await client.PostAsync("/extension-hook", null);
+        missingSecret.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/extension-hook");
+        request.Headers.Add("X-Hook-Secret", "valid");
+        using var authenticated = await client.SendAsync(request);
+        authenticated.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var wrongMethod = await client.GetAsync("/extension-hook");
+        wrongMethod.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        using var childRoute = await client.PostAsync("/extension-hook/other", null);
+        childRoute.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        using var protectedRoute = await client.PostAsync("/protected", null);
+        protectedRoute.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
     [Fact]
     public async Task InvokeAsync_HealthPath_SkipsAuthentication()
     {
@@ -98,4 +136,3 @@ public sealed class GatewayAuthMiddlewareRuntimeTests
         return webHostEnvironment.Object;
     }
 }
-
