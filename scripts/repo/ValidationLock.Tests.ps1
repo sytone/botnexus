@@ -213,7 +213,7 @@ Describe 'ValidationSteps release on process exit (#2393)' {
             'exit 0'
         ) | Set-Content -LiteralPath $childScript -Encoding utf8
 
-        $proc = Start-Process -FilePath $script:PwshPath -PassThru -Wait -WindowStyle Hidden `
+        $proc = Start-Process -FilePath $script:PwshPath -PassThru -Wait `
             -ArgumentList @('-NoProfile', '-File', $childScript, '-ModulePath', $script:ModulePath, '-LockPath', $path)
         $proc.ExitCode | Should -Be 0
 
@@ -231,7 +231,7 @@ Describe 'ValidationSteps release on process exit (#2393)' {
             'exit 3'
         ) | Set-Content -LiteralPath $childScript -Encoding utf8
 
-        $proc = Start-Process -FilePath $script:PwshPath -PassThru -Wait -WindowStyle Hidden `
+        $proc = Start-Process -FilePath $script:PwshPath -PassThru -Wait `
             -ArgumentList @('-NoProfile', '-File', $childScript, '-ModulePath', $script:ModulePath, '-LockPath', $path)
         $proc.ExitCode | Should -Be 3
 

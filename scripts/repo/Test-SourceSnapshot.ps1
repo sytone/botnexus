@@ -19,7 +19,7 @@ BeforeAll {
     $script:scratch = Join-Path $taskRoot ('artifacts/source-snapshot-tests-' + [guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($scratch) | Out-Null
     $script:savedEnvironment = @{}
-    Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$)' } | ForEach-Object {
+    Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$|BOTNEXUS_RUNNER_RELEASE_MANIFEST$)' } | ForEach-Object {
         $savedEnvironment[$_.Name] = $_.Value
         Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue
     }
@@ -155,7 +155,7 @@ Describe 'Production source transport regression' {
         Invoke-GitFixture @('-C', $repo, 'commit', '-m', 'fixture base') | Out-Null
     }
     AfterAll {
-        Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$)' } | ForEach-Object { Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue }
+        Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$|BOTNEXUS_RUNNER_RELEASE_MANIFEST$)' } | ForEach-Object { Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue }
         foreach ($entry in $savedEnvironment.GetEnumerator()) {
             [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
         }
@@ -280,6 +280,22 @@ Describe 'Production source transport regression' {
         $guard = [regex]::Match($senderSource, '(?s)# BEGIN EXACT SOURCE RECEIPT GUARD(.*?)(?=    if \(-not \$KeepRemoteArtifacts\))').Groups[1].Value
         $guard | Should -Not -BeNullOrEmpty
         Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestRecovery.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
+        $runnerPath = Join-Path $repo 'infra/buildtest/runner/entrypoint.ps1'
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $runnerPath)) | Out-Null
+        $runnerContent = '# synthetic source proof runner'
+        [IO.File]::WriteAllText($runnerPath, $runnerContent)
+        $relative = 'infra/buildtest/runner/entrypoint.ps1'
+        $material = "botnexus-qualified-execution-inputs-v1`0" +
+            ('{0}:{1}{2}:{3}' -f [Text.Encoding]::UTF8.GetByteCount($relative), $relative,
+                [Text.Encoding]::UTF8.GetByteCount($runnerContent), $runnerContent)
+        $image = 'fixture.invalid/runner@sha256:' + ('b' * 64)
+        $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST = Join-Path $area 'operator-release.json'
+        @{
+            schemaVersion = 1; releaseId = 'synthetic-source-proof'; image = $image; approved = $true; revoked = $false
+            runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
+            modes = @('core'); payloadVersion = 1; evidenceVersion = 1; capabilities = @('exact-source-v1')
+        } | ConvertTo-Json | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM
         $executionName = 'offline-execution'
         $receiptPath = Join-Path $repo '.git/botnexus-validation/azure-buildtest.json'
         $runId = 'receipt-run'
@@ -287,10 +303,13 @@ Describe 'Production source transport regression' {
         $status = [pscustomobject]@{ properties = [pscustomobject]@{ status = 'Succeeded'; startTime = '2026-10-28T01:00:00Z'; endTime = '2026-10-28T01:10:00Z' } }
         $fingerprintScript = Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1'
         $fingerprint = & $fingerprintScript -WorktreePath $repo -BaseRef HEAD
-        $recoveryContext = [pscustomobject]@{version = 1; runId = $runId; mode = $Mode; executionName = $executionName; jobUrl = 'https://management.azure.com/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.App/jobs/fixture'; subscriptionId = 'fixture'; resourceGroup = 'fixture'; jobName = 'fixture'; expectedPreviousReceipt = 'absent'; fingerprint = $fingerprint }
+        $binding = Assert-RunnerReleaseCompatibility -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -CandidateRoot $repo -DeployedImage $image -Mode core
+        $recoveryContext = [pscustomobject]@{version = 2; runId = $runId; mode = $Mode; executionName = $executionName; jobUrl = 'https://management.azure.com/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.App/jobs/fixture'; subscriptionId = 'fixture'; resourceGroup = 'fixture'; jobName = 'fixture'; expectedPreviousReceipt = 'absent'; fingerprint = $fingerprint; runnerRelease = $binding; executionConfiguration = 'image-entrypoint-v1' }
+        $contextPath = Join-Path $repo '.git/source-recovery-context.json'
+        $recoveryContext | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $contextPath -Encoding utf8NoBOM
         $status | Add-Member name $executionName
         $status | Add-Member id "/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.App/jobs/fixture/executions/$executionName"
-        $status.properties | Add-Member template ([pscustomobject]@{containers = @([pscustomobject]@{env = @([pscustomobject]@{name = 'RUN_ID'; value = $runId }, [pscustomobject]@{name = 'TEST_MODE'; value = $Mode }, [pscustomobject]@{name = 'BASE_REF'; value = 'HEAD' }) }) })
+        $status.properties | Add-Member template ([pscustomobject]@{containers = @([pscustomobject]@{image = $image; env = @([pscustomobject]@{name = 'RUN_ID'; value = $runId }, [pscustomobject]@{name = 'TEST_MODE'; value = $Mode }, [pscustomobject]@{name = 'BASE_REF'; value = 'HEAD' }) }) })
         $result = [pscustomobject]@{completedUtc = [DateTime]::UtcNow.ToString('o'); runId = $runId; mode = $Mode; exitCode = 0; tests = [pscustomobject]@{total = 12000; executed = 12000; passed = 12000; failed = 0; skipped = 0; fixtureFailures = 0; isComplete = $true; failureReason = $null } }
         $guardContext = @{
             Mode = $Mode
@@ -303,6 +322,7 @@ Describe 'Production source transport regression' {
             repoRoot = $repo
             BaseRef = 'HEAD'
             recoveryContext = $recoveryContext
+            contextPath = $contextPath
             OutputPath = $area
         }
         { Invoke-SourceFragment -Source $guard -Context $guardContext } | Should -Throw '*operator*'

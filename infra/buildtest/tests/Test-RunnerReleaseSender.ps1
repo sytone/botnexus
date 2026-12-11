@@ -169,6 +169,7 @@ Describe 'Fenced sender qualification and resume' {
             'test-adapters/remote-container/AzureBuildTestArtifacts.psm1',
             'test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
         ) + @(Get-ChildItem -LiteralPath (Join-Path $script:repository 'scripts/repo/test-library') -File |
+            Where-Object Name -NotMatch '(^Test-|\.(Tests|Mutation)\.ps1$)' |
             ForEach-Object { 'test-library/' + $_.Name })
         foreach ($name in $names) {
             $path = Join-Path $script:candidate ('scripts/repo/' + $name)
