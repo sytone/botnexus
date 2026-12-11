@@ -46,6 +46,26 @@ public sealed class ConversationMetadataCrudContractTests
     }
 
     [Fact]
+    public void ExplicitNull_IsPresent_WhileMissingKey_IsAbsent_AcrossCrudOperations()
+    {
+        var subject = new ConversationMetadataCrudSubject();
+
+        subject.Upsert("explicit-null", value: null).ShouldBe(MetadataCrudOutcome.Created);
+
+        subject.TryRead("explicit-null", out var explicitNull).ShouldBeTrue();
+        explicitNull.ShouldBeNull();
+        subject.TryRead("missing", out var missing).ShouldBeFalse();
+        missing.ShouldBeNull();
+
+        subject.Snapshot().ShouldContainKey("explicit-null");
+        subject.Snapshot().ShouldNotContainKey("missing");
+        subject.Update("missing", null).ShouldBe(MetadataCrudOutcome.NotFound);
+        subject.Delete("missing").ShouldBe(MetadataCrudOutcome.NotFound);
+        subject.Delete("explicit-null").ShouldBe(MetadataCrudOutcome.Deleted);
+        subject.TryRead("explicit-null", out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public void Keys_UseOrdinalComparison_AndEnumerationIsAStableSnapshot()
     {
         var subject = new ConversationMetadataCrudSubject();

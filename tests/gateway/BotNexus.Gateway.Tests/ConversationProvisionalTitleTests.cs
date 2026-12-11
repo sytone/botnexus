@@ -116,7 +116,7 @@ public sealed class ConversationProvisionalTitleTests
     public void IsProvisionalTitle_BoolFlag_ReturnsTrue()
     {
         var conv = new Conversation { ConversationId = ConvId, AgentId = AgentId };
-        conv.Metadata[ConversationAutoTitleService.ProvisionalTitleMetadataKey] = true;
+        conv.UpsertMetadata(ConversationAutoTitleService.ProvisionalTitleMetadataKey, true);
         ConversationAutoTitleService.IsProvisionalTitle(conv).ShouldBeTrue();
     }
 
@@ -126,7 +126,7 @@ public sealed class ConversationProvisionalTitleTests
         // Round-tripped through JSON persistence the flag comes back as a JsonElement, not a bool.
         var conv = new Conversation { ConversationId = ConvId, AgentId = AgentId };
         using var doc = JsonDocument.Parse("true");
-        conv.Metadata[ConversationAutoTitleService.ProvisionalTitleMetadataKey] = doc.RootElement.Clone();
+        conv.UpsertMetadata(ConversationAutoTitleService.ProvisionalTitleMetadataKey, doc.RootElement.Clone());
         ConversationAutoTitleService.IsProvisionalTitle(conv).ShouldBeTrue();
     }
 
@@ -135,7 +135,7 @@ public sealed class ConversationProvisionalTitleTests
     {
         var conv = new Conversation { ConversationId = ConvId, AgentId = AgentId };
         using var doc = JsonDocument.Parse("false");
-        conv.Metadata[ConversationAutoTitleService.ProvisionalTitleMetadataKey] = doc.RootElement.Clone();
+        conv.UpsertMetadata(ConversationAutoTitleService.ProvisionalTitleMetadataKey, doc.RootElement.Clone());
         ConversationAutoTitleService.IsProvisionalTitle(conv).ShouldBeFalse();
     }
 
@@ -260,7 +260,7 @@ public sealed class ConversationProvisionalTitleTests
             AgentId = AgentId,
             Title = "Provisional Guess"
         };
-        conv.Metadata[ConversationAutoTitleService.ProvisionalTitleMetadataKey] = true;
+        conv.UpsertMetadata(ConversationAutoTitleService.ProvisionalTitleMetadataKey, true);
 
         var store = new Mock<IConversationStore>();
         store.Setup(s => s.GetAsync(ConvId, It.IsAny<CancellationToken>())).ReturnsAsync(conv);
@@ -302,7 +302,7 @@ public sealed class ConversationProvisionalTitleTests
         // After the refine save clears the provisional flag, a later post-response pass sees a
         // final custom title and does not re-title (refine-once, not refine-every-turn).
         var conv = new Conversation { ConversationId = ConvId, AgentId = AgentId, Title = "Provisional" };
-        conv.Metadata[ConversationAutoTitleService.ProvisionalTitleMetadataKey] = true;
+        conv.UpsertMetadata(ConversationAutoTitleService.ProvisionalTitleMetadataKey, true);
 
         var store = new Mock<IConversationStore>();
         store.Setup(s => s.GetAsync(ConvId, It.IsAny<CancellationToken>())).ReturnsAsync(conv);

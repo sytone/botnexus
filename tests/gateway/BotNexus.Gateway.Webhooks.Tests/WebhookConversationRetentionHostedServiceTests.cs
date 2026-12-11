@@ -155,7 +155,7 @@ public sealed class WebhookConversationRetentionHostedServiceTests
             Source = ConversationSource.Webhook,
             SourceId = webhookId,
         };
-        WebhookConversationProvenance.Stamp(conv.Metadata, WebhookId.From(webhookId));
+        WebhookConversationProvenance.Stamp(conv, WebhookId.From(webhookId));
         return conv;
     }
 
