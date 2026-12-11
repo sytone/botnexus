@@ -311,7 +311,7 @@ try {
             throw 'OFFLINE FENCE: unexpected Azure operation.'
         }.GetNewClosure())
     try {
-        Assert-Rejection -Pattern '*Strict Playwright artifact is missing from fresh canonical download*' -Action {
+        Assert-Rejection -Pattern '*Playwright artifact is missing from fresh canonical download*' -Action {
             & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
         }
         if ([IO.File]::ReadAllText($receiptPath) -cne $installed) {
