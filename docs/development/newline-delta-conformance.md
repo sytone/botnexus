@@ -76,27 +76,7 @@ remote validation. The parser now exits the text-delta case when
 `text.Length == 0`, before accumulation, counting, or emission. It does not
 trim or filter whitespace. Other parsers and rendering are unchanged.
 
-## Mutation evidence and remaining work
+## Implementation history
 
-Remote core run `20260906063149-6051e8e6` applied three mutations together:
-
-| Emit path | Temporary mutation | Observed newline test failures |
-| --- | --- | --- |
-| `ParseOpenAiCompletionsAsync` | Replace `text.Length > 0` with `!string.IsNullOrWhiteSpace(text)` | OpenAI and Copilot fixtures |
-| `ParseCompatAsync` | Replace `text.Length > 0` with `!string.IsNullOrWhiteSpace(text)` | OpenAICompat fixture |
-| Anthropic text-delta case | Add `if (text.Length > 0 && string.IsNullOrWhiteSpace(text)) break;` | Anthropic fixture |
-
-The Anthropic mutation deliberately leaves empty emission unchanged so the
-same run also tests the baseline defect. All four newline assertions failed
-because zero deltas were emitted. Anthropic's empty assertion failed because
-one empty delta was emitted; the other three empty assertions passed. No other
-tests failed. The result contract reports total 18,534, executed 18,496,
-passed 18,491, failed 5, skipped 38, fixture failures 0, `isComplete=false`,
-`failureReason=test-failures`, and no timeout. All mutations were reverted.
-
-This is a batched mutation result, not independently executed one-mutant runs.
-The issue remains referenced rather than automatically closed: separately
-running each producer mutation, and extending emitted-payload coverage to
-Responses and Copilot Messages if the broader all-producer scope is required,
-remain follow-up work owned by #3301. The PR records final clean validation;
-no existing assertion, skip policy, or threshold was relaxed.
+Mutation-run evidence and follow-up scope are recorded in
+[#3301](https://github.com/sytone/botnexus/issues/3301).

@@ -23,7 +23,7 @@ public class RunnerDeadlineConsistencyTests : ArchitectureTest
     [Fact]
     public void ClientPassesTheReplicaBudgetToTheRunner()
     {
-        var client = Read("scripts", "repo", "Invoke-AzureBuildTest.ps1");
+        var client = Read("scripts", "repo", "test-adapters", "remote-container", "Invoke-AzureBuildTest.ps1");
 
         // The runner cannot derive a deadline it was never told about. If this env var stops
         // being sent, Get-RunnerDeadlineSeconds silently falls back to its default and the two
@@ -64,7 +64,7 @@ public class RunnerDeadlineConsistencyTests : ArchitectureTest
     public void DeployedReplicaTimeoutMatchesTheClientDefault()
     {
         var bicep = Read("infra", "buildtest", "main.bicep");
-        var client = Read("scripts", "repo", "Invoke-AzureBuildTest.ps1");
+        var client = Read("scripts", "repo", "test-adapters", "remote-container", "Invoke-AzureBuildTest.ps1");
 
         Assert.Contains("replicaTimeout: 1200", bicep, StringComparison.Ordinal);
         Assert.Contains("[int]$ReplicaTimeoutMinutes = 20", client, StringComparison.Ordinal);

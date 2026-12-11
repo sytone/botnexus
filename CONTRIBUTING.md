@@ -203,18 +203,9 @@ code you are changing.
 **All tests must pass before a change is complete.** Prefer Test-Driven
 Development: write the failing test first, then implement until it passes.
 
-Run only the tests impacted by your change (plus the Architecture and Scenario
-safety-net suites):
-
-```powershell
-scripts/repo/test-impacted.ps1
-```
-
-This uses `dotnet-affected` to select affected test projects and always adds the
-`*.Architecture.Tests` and `*.Scenarios.Tests` projects as a safety net. See
-[Running Impacted Tests](docs/development/running-tests.md) for parameters
-(`-From`, `-Configuration`, `-All`, `-NoBuild`, `-DryRun`) and the Windows
-testhost firewall pre-authorization details.
+Follow [Running tests](docs/development/running-tests.md), the canonical owner of
+scope/target selection, host-safe focused feedback, isolated platform suites,
+browser quarantine and result acceptance.
 
 Architecture fitness functions live in
 `tests/architecture/BotNexus.Architecture.Tests/` and structurally enforce the
@@ -226,44 +217,28 @@ Blazor `.razor` component requires a corresponding bUnit component test.
 
 ## Validation
 
-The authoritative pre-push gate is:
+The session-specific candidate and publishing gate is defined in
+[Running tests](docs/development/running-tests.md#final-candidate-and-publishing).
+Make small logical commits, push each promptly to your development branch, and keep
+unfinished work in a draft PR. Pending or failing tests do not block development
+publication; they still block readiness and merge.
 
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-The canonical command was renamed from `scripts/repo/Validate-PreCommit.ps1` to
-`scripts/repo/Invoke-PreCommitValidation.ps1`. This is a breaking path change: the old
-file is removed, with no alias or wrapper. Update external scripts and local skill
-references before invoking validation. This repository change does not migrate those
-external consumers. Parameters, mode selection, approval checks and exit behavior stay
-the same. The policy identity changes, so pre-migration receipts must not be reused.
-The paired offline fixtures are now `Test-PreCommitValidation.ps1` and
-`Test-AzureBuildTestArtifacts.ps1` under `scripts/repo/`.
-
-Mode is selected via `BOTNEXUS_VALIDATION_MODE` (`local` or `remote`); the
-operational default is **`remote`** (#2158). Local validation spawns real gateway
-processes that outlive their parent and steal the live gateway's scheduled jobs, so
-it is opt-in and must not be run on a host with a live gateway. Select it explicitly
-only when remote infrastructure is genuinely unavailable:
-
-```powershell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
+Use `scripts/repo/test.ps1` with an explicit scope and target. Adapter folders,
+shared helpers, isolation prerequisites and result acceptance are documented in
+[Running tests](docs/development/running-tests.md). Superseded validation gates,
+environment-based mode selectors and staged/local receipt caches are removed,
+without compatibility wrappers. External callers must use the public facade.
 
 Install the versioned git hooks (the #1602 `core.bare` guard on push). There is
-deliberately no pre-commit hook - commit-time local validation is banned:
+deliberately no pre-commit hook:
 
 ```powershell
 pwsh scripts/repo/install-hooks.ps1
 ```
 
-Do not use `--no-verify` on commits containing code changes. A hand-run
-`dotnet build` is encouraged before validating - it costs seconds and starts no
-test host - but it is not itself the validation gate. Do not run `dotnet test`
-or `test-impacted.ps1` on a host with a live gateway: the test host leaks
-gateway processes that outlive it (#2158). Test execution is remote.
+Do not use `--no-verify` on commits containing code changes. Select build/test
+scope and execution targets through [Running tests](docs/development/running-tests.md);
+development publication does not authorize unsafe host execution.
 
 **Documentation-only changes skip the test gate.** If your change touches nothing
 but `*.md`, `docs/**`, or `mkdocs.yml`, build the docs instead - it takes about

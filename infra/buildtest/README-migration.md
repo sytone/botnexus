@@ -138,7 +138,7 @@ should be settled before this work is declared complete.
    ```
 5. **Prove the gate still works end to end** — a green deployment is not evidence the runner runs:
    ```powershell
-   scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <a clean worktree>
+   scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <a clean worktree>
    ```
    Read `test-result.json` (`total`, `executed`, `skipped`, `fixtureFailures`, `isComplete`).
    Exit 0 alone is not evidence.

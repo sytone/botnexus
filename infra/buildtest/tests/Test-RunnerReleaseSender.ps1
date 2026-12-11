@@ -92,7 +92,7 @@ BeforeAll {
         }
         if (($arguments[0..2] -join ' ') -eq 'storage blob upload') {
             if ($fixture.case -eq 'policy-on-upload') {
-                [IO.File]::WriteAllText((Join-Path $fixture.candidate 'scripts/repo/test-impacted.ps1'), '# changed impacted policy')
+                [IO.File]::WriteAllText((Join-Path $fixture.candidate 'scripts/repo/test-library/Policy.ps1'), '# changed adapter policy')
             }
             if ($fixture.case -eq 'revoke-on-upload') {
                 $fixture.approval.revoked = $true
@@ -105,8 +105,8 @@ BeforeAll {
             $run = Join-Path $destination $fixture.context.runId
             [IO.Directory]::CreateDirectory($run) | Out-Null
             $fixture.result | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8NoBOM
-            if ($fixture.context.mode -eq 'strict' -and $fixture.case -ne 'missing-strict') {
-                [IO.File]::WriteAllText((Join-Path $run 'playwright.log'), 'fixture strict evidence')
+            if ($fixture.context.mode -eq 'playwright' -and $fixture.case -ne 'missing-playwright') {
+                [IO.File]::WriteAllText((Join-Path $run 'playwright.log'), 'fixture browser evidence')
             }
             if ($fixture.context.mode -eq 'diagnostic') {
                 [ordered]@{
@@ -162,13 +162,22 @@ AfterAll {
 Describe 'Fenced sender qualification and resume' {
     BeforeEach {
         $script:candidate = Join-Path $script:root ([guid]::NewGuid().ToString('N'))
-        $names = @('Invoke-AzureBuildTest.ps1', 'Resume-AzureBuildTest.ps1', 'AzureBuildTestRecovery.psm1', 'AzureBuildTestArtifacts.psm1', 'SourceSnapshot.psm1', 'Get-WorktreeValidationFingerprint.ps1', 'RunnerReleaseCompatibility.psm1')
+        $names = @(
+            'test-adapters/remote-container/Invoke-AzureBuildTest.ps1',
+            'test-adapters/remote-container/Resume-AzureBuildTest.ps1',
+            'test-adapters/remote-container/AzureBuildTestRecovery.psm1',
+            'test-adapters/remote-container/AzureBuildTestArtifacts.psm1',
+            'test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
+        ) + @(Get-ChildItem -LiteralPath (Join-Path $script:repository 'scripts/repo/test-library') -File |
+            Where-Object Name -NotMatch '(^Test-|\.(Tests|Mutation)\.ps1$)' |
+            ForEach-Object { 'test-library/' + $_.Name })
         foreach ($name in $names) {
             $path = Join-Path $script:candidate ('scripts/repo/' + $name)
             [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
             Copy-Item -LiteralPath (Join-Path $script:repository ('scripts/repo/' + $name)) -Destination $path
         }
-        foreach ($relative in @('infra/buildtest/RunnerImageProvenance.ps1', 'infra/buildtest/runner/RunnerDiagnostic.ps1')) {
+        foreach ($relative in @('infra/buildtest/RunnerImageProvenance.ps1', 'infra/buildtest/runner/RunnerDiagnostic.ps1',
+            'infra/buildtest/runner/RunnerTimeout.ps1', 'infra/buildtest/runner/RunnerResult.ps1')) {
             $path = Join-Path $script:candidate $relative
             [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
             Copy-Item -LiteralPath (Join-Path $script:repository $relative) -Destination $path
@@ -201,7 +210,7 @@ Describe 'Fenced sender qualification and resume' {
         $approval = [ordered]@{
             schemaVersion = 1; releaseId = 'fixture-qualification-1'; image = $script:image; approved = $true; revoked = $false
             runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
-            modes = @('core', 'strict', 'diagnostic'); payloadVersion = 1; evidenceVersion = 1
+            modes = @('core', 'full', 'playwright', 'diagnostic'); payloadVersion = 1; evidenceVersion = 1
             capabilities = @('exact-source-v1', 'diagnostic-containment-v1')
         }
         $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST = Join-Path $script:root 'operator.json'
@@ -212,8 +221,8 @@ Describe 'Fenced sender qualification and resume' {
         }
         $fixture = $script:fixture
         Set-Item -Path Function:az -Value (${function:Invoke-FixtureAzure}.GetNewClosure())
-        $script:sender = Join-Path $script:candidate 'scripts/repo/Invoke-AzureBuildTest.ps1'
-        $script:resume = Join-Path $script:candidate 'scripts/repo/Resume-AzureBuildTest.ps1'
+        $script:sender = Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1'
+        $script:resume = Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/Resume-AzureBuildTest.ps1'
         $script:parameters = @{ WorktreePath = $script:candidate; BaseRef = 'HEAD'; SubscriptionId = 'fixture'; ResourceGroup = 'fixture'; StorageAccount = 'fixturestorage'; JobName = 'fixture'; Mode = 'core'; NoWait = $true; OutputPath = (Join-Path $script:candidate '.git/download') }
     }
 
@@ -258,26 +267,35 @@ Describe 'Fenced sender qualification and resume' {
         @($fixture.calls | Where-Object { $_ -match 'storage blob upload|--method post' }).Count | Should -Be 0
     }
 
-    It 'rejects impacted policy changed <Timing> for <Mode> before unsafe transfer or start' -ForEach @(
-        @{ Mode = 'strict'; Timing = 'before-upload' }
-        @{ Mode = 'impacted'; Timing = 'before-upload' }
-        @{ Mode = 'strict'; Timing = 'after-upload' }
-        @{ Mode = 'impacted'; Timing = 'after-upload' }
+    It 'rejects removed <Mode> mode before any provider operation' -ForEach @(
+        @{ Mode = 'strict' }
+        @{ Mode = 'impacted' }
+    ) {
+        $script:parameters.Mode = $Mode
+        { & $script:sender @script:parameters } | Should -Throw '*does not belong to the set*'
+        $script:fixture.calls.Count | Should -Be 0
+    }
+
+    It 'rejects shared adapter policy changed <Timing> for <Mode> before unsafe transfer or start' -ForEach @(
+        @{ Mode = 'core'; Timing = 'before-upload' }
+        @{ Mode = 'full'; Timing = 'before-upload' }
+        @{ Mode = 'core'; Timing = 'after-upload' }
+        @{ Mode = 'full'; Timing = 'after-upload' }
     ) {
         $fixture = $script:fixture
-        $policyPath = Join-Path $script:candidate 'scripts/repo/test-impacted.ps1'
-        [IO.File]::WriteAllText($policyPath, '# initial impacted policy')
+        $policyPath = Join-Path $script:candidate 'scripts/repo/test-library/Policy.ps1'
+        [IO.File]::WriteAllText($policyPath, '# initial adapter policy')
         $script:parameters.Mode = $Mode
-        $fixture.approval.modes = @('core', 'strict', 'impacted', 'diagnostic')
-        Import-Module (Join-Path $script:candidate 'scripts/repo/RunnerReleaseCompatibility.psm1') -Force
-        $modulePath = Join-Path $script:candidate 'scripts/repo/RunnerReleaseCompatibility.psm1'
+        $fixture.approval.modes = @('core', 'full', 'playwright', 'diagnostic')
+        Import-Module (Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
+        $modulePath = Join-Path $script:candidate 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
         $loadedModule = Get-Module RunnerReleaseCompatibility | Where-Object Path -EQ $modulePath | Select-Object -First 1
         $fixture.approval.runnerInputDigest = & $loadedModule { param($root) Get-RunnerReleaseInputDigest -Root $root } $script:candidate
         $fixture.approval | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM
         # Pre-mutation control proves that the synthetic candidate was qualified.
         Assert-RunnerReleaseCompatibility -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -CandidateRoot $script:candidate -DeployedImage $script:image -Mode $Mode | Out-Null
         if ($Timing -eq 'before-upload') {
-            [IO.File]::WriteAllText($policyPath, '# changed impacted policy')
+            [IO.File]::WriteAllText($policyPath, '# changed adapter policy')
         }
         else {
             $fixture.case = 'policy-on-upload'
@@ -324,7 +342,7 @@ Describe 'Fenced sender qualification and resume' {
     }
 
     It 'normal sender finalization <Case> preserves receipt and diagnostic contracts' -ForEach @(
-        @{ Case = 'valid' }, @{ Case = 'provider-image' }, @{ Case = 'provider-command' }, @{ Case = 'revoke-on-start' }, @{ Case = 'strict' }, @{ Case = 'missing-strict' }, @{ Case = 'diagnostic' }, @{ Case = 'diagnostic-image' }
+        @{ Case = 'valid' }, @{ Case = 'provider-image' }, @{ Case = 'provider-command' }, @{ Case = 'revoke-on-start' }, @{ Case = 'playwright' }, @{ Case = 'missing-playwright' }, @{ Case = 'diagnostic' }, @{ Case = 'diagnostic-image' }
     ) {
         $fixture = $script:fixture
         $fixture.case = if ($Case -eq 'diagnostic-image') {
@@ -335,8 +353,8 @@ Describe 'Fenced sender qualification and resume' {
         }
         $script:parameters.NoWait = $false
         $script:parameters.KeepRemoteArtifacts = $true
-        if ($Case -in @('strict', 'missing-strict')) {
-            $script:parameters.Mode = 'strict'
+        if ($Case -in @('playwright', 'missing-playwright')) {
+            $script:parameters.Mode = 'playwright'
         }
         if ($Case -in @('diagnostic', 'diagnostic-image')) {
             $script:parameters.Mode = 'diagnostic'
@@ -344,7 +362,7 @@ Describe 'Fenced sender qualification and resume' {
         }
         Mock Start-Sleep {}
         $receiptPath = Join-Path $script:candidate '.git/botnexus-validation/azure-buildtest.json'
-        if ($Case -in @('valid', 'strict', 'diagnostic')) {
+        if ($Case -in @('valid', 'playwright', 'diagnostic')) {
             { & $script:sender @script:parameters } | Should -Not -Throw
             (Test-Path -LiteralPath $receiptPath) | Should -Be ($Case -ne 'diagnostic')
         }

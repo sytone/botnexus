@@ -15,7 +15,7 @@ param()
 
 BeforeAll {
     $script:repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-    $script:module = Join-Path $script:repository 'scripts/repo/RunnerReleaseCompatibility.psm1'
+    $script:module = Join-Path $script:repository 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
     if (Test-Path -LiteralPath $script:module) {
         Import-Module $script:module -Force
     }
@@ -116,9 +116,9 @@ Describe 'Operator-owned release compatibility API' {
         @{ Path = 'infra/buildtest/runner/entrypoint.ps1' }
         @{ Path = 'infra/buildtest/runner/Dockerfile' }
         @{ Path = 'infra/buildtest/main.bicep' }
-        @{ Path = 'scripts/repo/SourceSnapshot.psm1' }
-        @{ Path = 'scripts/repo/Assert-TestResultContract.ps1' }
-        @{ Path = 'scripts/repo/Invoke-BoundedCoreTests.ps1' }
+        @{ Path = 'scripts/repo/test-library/SourceSnapshot.psm1' }
+        @{ Path = 'scripts/repo/test-library/Assert-TestResultContract.ps1' }
+        @{ Path = 'scripts/repo/test-library/Invoke-BoundedCoreTests.ps1' }
         @{ Path = 'global.json' }
         @{ Path = 'Directory.Packages.props' }
     ) {
@@ -247,19 +247,19 @@ Describe 'Operator-owned release compatibility API' {
         (Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core).runnerInputDigest | Should -BeExactly $script:inputDigest
     }
 
-    It 'rejects impacted policy mutation after qualification and accepts external requalification of the SAME image' {
-        $policyPath = Join-Path $script:candidate 'scripts/repo/test-impacted.ps1'
+    It 'rejects nested adapter policy mutation after qualification and accepts external requalification of the SAME image' {
+        $policyPath = Join-Path $script:candidate 'scripts/repo/test-library/Policy.ps1'
         [IO.Directory]::CreateDirectory((Split-Path -Parent $policyPath)) | Out-Null
-        [IO.File]::WriteAllText($policyPath, '# initial impacted policy')
+        [IO.File]::WriteAllText($policyPath, '# initial adapter policy')
         # Model the qualification tool against the current implementation, so the
         # pre-mutation positive is valid both before and after the scope repair.
         $loadedModule = Get-Module RunnerReleaseCompatibility
         $script:document.runnerInputDigest = & $loadedModule { param($root) Get-RunnerReleaseInputDigest -Root $root } $script:candidate
         $script:document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:manifestPath -Encoding utf8NoBOM
         (Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core).image | Should -BeExactly $script:image
-        [IO.File]::WriteAllText($policyPath, '# changed impacted policy')
+        [IO.File]::WriteAllText($policyPath, '# changed adapter policy')
         { Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core } | Should -Throw '*Execution inputs changed*' -ErrorId 'RunnerReleaseCompatibility*'
-        $material = "botnexus-qualified-execution-inputs-v1`0" + (& $script:frame 'infra/buildtest/runner/entrypoint.ps1' "# synthetic runner`n") + (& $script:frame 'scripts/repo/test-impacted.ps1' '# changed impacted policy')
+        $material = "botnexus-qualified-execution-inputs-v1`0" + (& $script:frame 'infra/buildtest/runner/entrypoint.ps1' "# synthetic runner`n") + (& $script:frame 'scripts/repo/test-library/Policy.ps1' '# changed adapter policy')
         $script:document.runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
         $script:document.releaseId = 'fixture-requalified-policy'
         $script:document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:manifestPath -Encoding utf8NoBOM
@@ -283,8 +283,8 @@ Describe 'Operator-owned release compatibility API' {
         @{ Path = 'scripts/repo/ValidationFreshness.psm1' }
         @{ Path = 'scripts/repo/Ensure-TesthostFirewallRules.ps1' }
         @{ Path = 'scripts/repo/FirewallLeaseProgram.ps1' }
-        @{ Path = 'scripts/repo/CoreTestFailureDiagnostics.ps1' }
-        @{ Path = 'scripts/repo/RunnerReleaseCompatibility.psm1' }
+        @{ Path = 'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1' }
+        @{ Path = 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1' }
         @{ Path = '.config/dotnet-tools.json' }
         @{ Path = 'dotnet-tools.json' }
         @{ Path = 'NuGet.Config' }
@@ -391,12 +391,12 @@ Describe 'Operator-owned release compatibility API' {
     }
 
     It 'allows external requalification of compatible sender inputs against the SAME immutable image' {
-        $path = Join-Path $script:candidate 'scripts/repo/SourceSnapshot.psm1'
+        $path = Join-Path $script:candidate 'scripts/repo/test-library/SourceSnapshot.psm1'
         [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
         [IO.File]::WriteAllText($path, '# compatible sender change')
         $script:document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:manifestPath -Encoding utf8NoBOM
         { Assert-RunnerReleaseCompatibility -ManifestPath $script:manifestPath -CandidateRoot $script:candidate -DeployedImage $script:image -Mode core } | Should -Throw '*qualification*' -ErrorId 'RunnerReleaseCompatibility*'
-        $material = "botnexus-qualified-execution-inputs-v1`0" + (& $script:frame 'infra/buildtest/runner/entrypoint.ps1' "# synthetic runner`n") + (& $script:frame 'scripts/repo/SourceSnapshot.psm1' '# compatible sender change')
+        $material = "botnexus-qualified-execution-inputs-v1`0" + (& $script:frame 'infra/buildtest/runner/entrypoint.ps1' "# synthetic runner`n") + (& $script:frame 'scripts/repo/test-library/SourceSnapshot.psm1' '# compatible sender change')
         $script:document.runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
         $script:document.releaseId = 'fixture-qualification-2'
         $script:document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:manifestPath -Encoding utf8NoBOM

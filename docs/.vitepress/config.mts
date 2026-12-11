@@ -250,7 +250,6 @@ export default defineConfig({
               { text: "Gateway Crash Diagnostics", link: "/development/gateway-crash-diagnostics" },
               { text: "Running Impacted Tests", link: "/development/running-tests" },
               { text: "Persistence Seam Testing", link: "/development/persistence-seam-testing" },
-              { text: "Pre-Commit Gate", link: "/development/pre-commit-gate" },
               { text: "Stale-Base Merges", link: "/development/stale-base-merges" },
               { text: "Azure Build and Test Runner", link: "/development/azure-build-test-runner" },
               { text: "Exact-Source Remote Snapshots", link: "/development/remote-source-snapshots" },
@@ -263,8 +262,6 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: "Comment Moderation", link: "/development/comment-moderation" },
-              { text: "Maintenance Orchestration", link: "/development/autonomous-maintenance-orchestration" },
-              { text: "Maintenance PR file coverage", link: "/development/maintenance-pr-footprints" },
               { text: "Maintenance PR freshness", link: "/development/maintenance-pr-freshness" },
             ],
           },

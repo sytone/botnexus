@@ -5,10 +5,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$runnerPath = Join-Path $repoRoot 'scripts/repo/Invoke-BoundedCoreTests.ps1'
+$runnerPath = Join-Path $repoRoot 'scripts/repo/test-library/Invoke-BoundedCoreTests.ps1'
 $workflowPath = Join-Path $repoRoot '.github/workflows/ci-build-test.yml'
-$contractPath = Join-Path $repoRoot 'scripts/repo/Assert-TestResultContract.ps1'
-$diagnosticsPath = Join-Path $repoRoot 'scripts/repo/CoreTestFailureDiagnostics.ps1'
+$contractPath = Join-Path $repoRoot 'scripts/repo/test-library/Assert-TestResultContract.ps1'
+$diagnosticsPath = Join-Path $repoRoot 'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1'
 $failures = [Collections.Generic.List[string]]::new()
 
 function Assert-True([bool]$Condition, [string]$Message) {

@@ -50,8 +50,9 @@ restored exactly, including removing the environment entry when originally absen
 
 The fingerprint includes HEAD, base commit, normalized candidate tree, and raw manifest
 digest under `botnexus-validation-exact-source-v1`. This invalidates old fingerprints.
-Old fingerprints cannot match the new hashing domain. The current `Invoke-PreCommitValidation.ps1`
-also explicitly checks the v2 receipt version, verified source proof and release binding.
+Old fingerprints cannot match the new hashing domain. The remote adapter
+also checks the v2 receipt version, full candidate identity, verified source proof
+and current release binding.
 
 The sender also requires [current external runner qualification](runner-release-contract.md).
 The immutable image, qualified execution-input digest and raw candidate snapshot are separate
@@ -88,13 +89,11 @@ Exact manifest-byte changes invalidate old launch bindings, including whitespace
 This documentation approves no currently installed image and authorizes no live install,
 deployment, authentication or resource change. See the [release lifecycle and trust limits](runner-release-contract.md).
 
-A core run launched through the **canonical main-checkout wrapper does not exercise these
-unmerged sender/entrypoint changes**. It may validate candidate .NET inputs but is not
-end-to-end evidence for this transport implementation. Independent release qualification plus
-an explicitly matched sender/runner run remains required before claiming remote transport
-validation. Deployment is needed only when a separately reviewed image change requires it.
-Linux execution, deployed image compatibility, actual Azure transfer/results, and impacted
-selection behavior without a synthetic commit remain rollout verification items.
+A run validates only the sender and entrypoint versions it actually executes.
+Candidate .NET results alone are not end-to-end evidence for the transport implementation.
+Independent release qualification plus an explicitly matched sender/runner run is required
+before claiming remote transport validation. Deployment is needed only when a separately
+reviewed image change requires it.
 
 ## Offline regression suite
 
@@ -114,7 +113,7 @@ credentials/configuration are isolated and the inherited environment is restored
 task-created fixture directories are removed afterward. No .NET tests, gateway processes,
 Azure calls or deployment are part of this suite.
 
-## Readiness regression evidence
+## Platform requirements and regression coverage
 
 The Linux-only case-sensitive fixtures intentionally fail on a non-Linux host rather than
 skip acceptance coverage. Run the complete suite in a clean Linux filesystem, not a
@@ -122,20 +121,14 @@ case-insensitive host bind mount. A disposable offline container with read-only 
 input and container-private fixture copies avoids both host Git credentials and installed
 PowerShell module state. No .NET test hosts are needed for these transport fixtures.
 
-The readiness repair retains all existing assertions and adds file-to-directory replacement,
-case-only unstaged rename, a genuine two-existing-file case-collision negative, and a
-matching archive/manifest link-attribute negative with a regular-file positive control.
+The suite covers file-to-directory replacement, case-only unstaged rename, a genuine
+two-existing-file case-collision negative, and a matching archive/manifest link-attribute
+negative with a regular-file positive control.
 Only surviving regular files reserve portable names; deleted index entries cannot collide
 with a valid renamed candidate. Link, submodule and unresolved-index guards remain intact.
 
 Failure-result diagnostics still run for failed executions. Source proof and stable-candidate
 checks guard every prospective successful receipt, including legacy results missing proof.
-The existing verdict fixture now imports its actual artifact dependency in its isolated
-runspace. The receipt-selection fixture pins ZIP/NUL-safe reconstruction instead of the
-retired tar list-file representation while retaining its nine receipt-selection scenarios.
-
-Measured in clean Linux PowerShell7.6.2/Pester6.0.1: initial49passed/5failed (two snapshot
-edge cases plus three inherited verdict dependency failures), repaired54passed/0failed/
-0skipped. Each isolated link-guard, collision-order and directory-rejection mutation gives
-53passed/1failed at its specific new test. Receipt-selection scenarios9passed/0failed.
-These are offline fixture results, not a claim of deployed runner or FULL validation.
+The verdict fixture imports its artifact dependency in its isolated runspace.
+The receipt-selection fixture pins ZIP/NUL-safe reconstruction.
+These offline fixtures do not establish deployed runner compatibility or FULL validation.

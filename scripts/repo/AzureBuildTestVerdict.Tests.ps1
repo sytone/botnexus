@@ -25,7 +25,7 @@
 # the file by source markers. Re-implementing the logic here would prove nothing about the script
 # an operator actually runs.
 BeforeAll {
-    $script:ScriptPath = Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'
+    $script:ScriptPath = Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'
 
     # Extract the verdict tail verbatim: from the #3305 runner-timeout guard through the script's
     # own failure `throw`. Anchoring on source text rather than line numbers keeps this honest if
@@ -76,7 +76,7 @@ param_placeholder
             }
             $ps = [powershell]::Create()
             try {
-                $ps.AddCommand('Import-Module').AddParameter('Name', (Join-Path $PSScriptRoot 'AzureBuildTestArtifacts.psm1')) | Out-Null
+                $ps.AddCommand('Import-Module').AddParameter('Name', (Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestArtifacts.psm1')) | Out-Null
                 $ps.Invoke() | Out-Null
                 $ps.Commands.Clear()
                 $ps.AddScript($tail.ToString()) | Out-Null

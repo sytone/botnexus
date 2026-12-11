@@ -18,7 +18,7 @@ A throwing child cancellation callback does not reverse the winning `Killed` dis
 
 The file-backed cleanup implementation returns `true` only after deleting an existing owned child directory. An absent directory, including a directory removed by another cleanup before deletion, returns `false`. The lifecycle emits its successful reclamation audit only for `true`. Parent directories and persistent-agent workspaces are not cleanup targets.
 
-The interface's legacy XML return description still includes an already-absent directory as success. That description is outside this change's reserved file scope; callers requiring evidence of actual deletion must use the file-backed behavior described here. Correcting that interface documentation remains follow-up work.
+The interface's legacy XML return description includes an already-absent directory as success. Callers requiring evidence of actual deletion must use the file-backed behavior described here.
 
 ## Missing-workspace diagnostics
 
@@ -32,7 +32,7 @@ The message does not assert prior creation, successful use, or deletion, and doe
 
 `FileAgentWorkspaceManagerTests` covers absent and repeated cleanup without directory recreation. `ReclaimedWorkspacePreflightTests` covers both a never-created directory and a genuinely created/deleted directory while requiring the same factual, history-unknown diagnostic. Existing lifecycle, liveness and policy tests remain in place.
 
-Validation runs remotely in `core` mode; local builds compile the affected projects without starting test hosts.
+Follow [Running tests](running-tests.md) for execution scope, isolation and validation requirements.
 
 ## Timeout and budget recovery artifacts
 

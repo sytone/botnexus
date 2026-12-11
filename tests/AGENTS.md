@@ -118,7 +118,9 @@ Use `bool?.ShouldBeTrue()` and `bool?.ShouldBeFalse()` — custom extensions are
 
 ### Isolation
 
-All tests run with `BOTNEXUS_HOME` set to a temp directory via `test.runsettings` (applied automatically by `Directory.Build.props`). Tests never touch `~/.botnexus/`.
+Generated per-project run settings set `BOTNEXUS_HOME` to temporary test state.
+That implementation mechanism is not host-safety qualification. Execution eligibility
+and target isolation are owned by [Running tests](../docs/development/running-tests.md).
 
 ### Shared Dependencies
 
@@ -129,42 +131,11 @@ All tests run with `BOTNEXUS_HOME` set to a temp directory via `test.runsettings
 
 ### Build Shortcuts
 
-Run from your task worktree. Local compilation is safe; local test execution is not permitted on a host with a live gateway.
-
-```powershell
-# Compile production projects without traversing tests
-dotnet build src/dirs.proj
-
-# Preview impacted selection only; do not remove -DryRun on a live-gateway host
-scripts/repo/test-impacted.ps1 -DryRun
-
-# Configured workstation candidate gate (not the cloud-session route)
-scripts/repo/Invoke-PreCommitValidation.ps1
-
-# Configured workstation: explicit remote non-browser CORE execution
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-
-# Documentation-only gate (npm ci first if dependencies are not installed)
-npm run docs:build
-```
-
-Replace `<worktree>` with the task worktree path. `src/dirs.proj` and `tests/dirs.proj` discover `.csproj` files recursively, excluding `bin` and `obj`; root `dirs.proj` composes both plus tooling. Do not maintain a separate `.slnx` project list for this traversal.
-
-Cloud-hosted and remote coding-agent sessions use the PR's GitHub Actions **instead of**
-the Azure/container and workstation gates above. Push the committed feature branch and
-open or update its PR to trigger validation; inspect `CI: Build & Test`'s `core-tests`
-job, its fail-closed result contract and the other applicable required checks. Keep
-validation pending until the current candidate's checks pass. Missing host Azure tooling,
-credentials or receipts is not a blocker, and local tests are not a substitute. Follow
-the root [Cloud-session validation](../AGENTS.md#cloud-session-validation) rules.
-
-Configured workstations retain the remote non-browser core gate and receipt rules.
-Browser-emulated E2E remains quarantined under #3601; `-Mode full` and `-Mode playwright`
-are explicit diagnostics, not normal gates or proof that the quarantine is cleared.
-Documentation-only changes use documentation validation, not CORE; mixed code and docs
-changes require CORE through the session-appropriate route. Never substitute local
-`dotnet test`, `test.ps1`, or executing `test-impacted.ps1` on a live-gateway host.
-Follow the root `AGENTS.md` for the explicitly selected, safe workstation local fallback.
+Use [Running tests](../docs/development/running-tests.md) for the public runner,
+build-only checks, focused host-safety qualification and isolated suites.
+`src/dirs.proj` and `tests/dirs.proj` discover `.csproj` files recursively, excluding
+`bin` and `obj`; root `dirs.proj` composes both plus tooling. Do not maintain a
+separate `.slnx` project list for this traversal.
 
 ## Test Conventions
 
