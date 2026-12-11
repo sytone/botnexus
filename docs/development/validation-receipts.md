@@ -100,9 +100,13 @@ remote evidence needs to remain available after success.
 
 ### Run the isolated recovery regressions
 
-CORE runs the .NET suite; it does **not** automatically run these PowerShell fixtures.
-From the exact candidate checkout, run these explicit commands separately in the isolated
-Linux validation environment and retain their output alongside CORE evidence:
+The `adapter-contracts` CI job runs the synthetic facade, release/sender/receipt,
+source-snapshot, ownership and recovery regressions on an isolated Linux runner.
+It requires no real container engine connection, Azure approval or credentials.
+It is separate from .NET CORE and does not replace capability-matrix validation.
+
+To reproduce the recovery checks in another isolated Linux validation environment,
+run these commands from the exact candidate and retain their output alongside CORE evidence:
 
 ```powershell
 pwsh -NoProfile -File scripts/repo/Test-AzureBuildTestRecovery.ps1

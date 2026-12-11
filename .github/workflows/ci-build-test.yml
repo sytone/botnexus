@@ -53,6 +53,68 @@ permissions:
   contents: read
 
 jobs:
+  adapter-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install existing PowerShell test dependency
+        shell: pwsh
+        run: Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force
+
+      - name: Test public facade synthetic contracts
+        shell: pwsh
+        run: ./scripts/repo/test.ps1 -Scope focused -Target local -Project scripts/repo/UnifiedTesting.Tests.ps1
+
+      - name: Test offline adapter and ownership regressions
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $env:BOTNEXUS_TEST_SCRATCH_ROOT = Join-Path $env:RUNNER_TEMP 'adapter-contracts'
+          [IO.Directory]::CreateDirectory($env:BOTNEXUS_TEST_SCRATCH_ROOT) | Out-Null
+          $configuration = New-PesterConfiguration
+          $configuration.Run.Path = @(
+            './infra/buildtest/tests/Test-RunnerReleaseContract.ps1',
+            './infra/buildtest/tests/Test-RunnerReleaseSender.ps1',
+            './infra/buildtest/tests/Test-RunnerReleaseReceipt.ps1',
+            './infra/buildtest/tests/Test-TestEntryPointLayout.ps1',
+            './scripts/repo/Test-SourceSnapshot.ps1',
+            './scripts/repo/ValidationLock.Tests.ps1',
+            './scripts/repo/ValidationLockWait.Tests.ps1'
+          )
+          $configuration.Run.PassThru = $true
+          $configuration.TestResult.Enabled = $true
+          $configuration.TestResult.OutputPath = './artifacts/testing/adapter-contracts.xml'
+          $result = Invoke-Pester -Configuration $configuration
+          Write-Host "Adapter regressions: $($result.PassedCount)/$($result.FailedCount)/$($result.SkippedCount)"
+          if ($result.Result -ne 'Passed' -or $result.TotalCount -le 0 -or $result.SkippedCount -ne 0 -or $result.NotRunCount -ne 0) {
+            throw 'Adapter regression evidence is failed, empty, skipped or incomplete.'
+          }
+
+      - name: Test interrupted receipt recovery and process boundaries
+        shell: pwsh
+        run: |
+          $env:BOTNEXUS_TEST_SCRATCH_ROOT = Join-Path $env:RUNNER_TEMP 'adapter-contracts'
+          & ./scripts/repo/Test-AzureBuildTestRecovery.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Offline receipt recovery regressions failed.' }
+          & ./scripts/repo/Test-AzureBuildTestFinalization.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Offline receipt finalization regressions failed.' }
+          & ./scripts/repo/Test-BrowserE2EQuarantine.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Browser quarantine contract failed.' }
+          & ./scripts/repo/Test-ValidationSteps.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Bounded process regressions failed.' }
+
+      - name: Upload adapter contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adapter-contract-results
+          path: artifacts/testing
+          if-no-files-found: error
+
   # PRs: run the CORE suite -- everything except the browser/E2E projects.
   #
   # This deliberately replaced an impacted-only job. Impacted selection decides what to run from
