@@ -106,7 +106,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `development/portal-surface-parity.md` | Developer guide |
 | `development/powershell-test-isolation.md` | Developer guide |
 | `development/pr-and-commit-conventions.md` | Developer guide |
-| `development/pre-commit-gate.md` | Developer guide |
 | `development/context-pipeline.md` | Architecture guide |
 | `development/README.md` | Developer guide |
 | `development/remote-source-snapshots.md` | Developer guide |

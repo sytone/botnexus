@@ -248,15 +248,16 @@ Describe 'ValidationSteps release on process exit (#2393)' {
     }
 }
 
-Describe 'Invoke-LocalValidation wiring (#2393)' {
-    It 'releases the lock through the shared release helper rather than an ad-hoc dispose' {
-        $runner = Get-Content (Join-Path $PSScriptRoot 'Invoke-LocalValidation.ps1') -Raw
-        $runner | Should -Match 'Remove-BotNexusValidationLock'
+Describe 'Worktree lock ownership wiring' {
+    It 'uses the shared ownership classifier instead of duplicating process liveness checks' {
+        $runner = Get-Content (Join-Path $PSScriptRoot 'Remove-Worktree.ps1') -Raw
+        $runner | Should -Match 'Import-Module \$script:ValidationStepsModule'
+        $runner | Should -Match 'Test-BotNexusLockOwnerAlive'
     }
 
     It 'reports the blocking owner instead of a bare "already running" message' {
-        $runner = Get-Content (Join-Path $PSScriptRoot 'Invoke-LocalValidation.ps1') -Raw
-        $runner | Should -Match 'lock\.Owner'
-        $runner | Should -Match 'OwnerState'
+        $runner = Get-Content (Join-Path $PSScriptRoot 'Remove-Worktree.ps1') -Raw
+        $runner | Should -Match 'Get-WorktreeLockOwnerState'
+        $runner | Should -Match 'Unknown'
     }
 }

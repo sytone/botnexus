@@ -32,15 +32,13 @@ $env:BOTNEXUS_BUILDTEST_SUBSCRIPTION_ID = '<subscription-id>'
 $env:BOTNEXUS_BUILDTEST_RESOURCE_GROUP = '<resource-group>'
 $env:BOTNEXUS_BUILDTEST_STORAGE_ACCOUNT = '<storage-account>'
 $env:BOTNEXUS_BUILDTEST_JOB_NAME = '<container-apps-job>'
-$env:BOTNEXUS_VALIDATION_MODE = 'remote'
-./scripts/repo/Invoke-PreCommitValidation.ps1
+./scripts/repo/test.ps1 -Scope core -Target remote-container
 ```
 
 Set these as user-level environment variables when the runner should survive shell restarts and reboots. On Windows, use `[Environment]::SetEnvironmentVariable('<name>', '<value>', 'User')`, then open a new shell. Explicit script parameters remain available for one-off overrides.
 
-The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`. Its
-remote mode defaults to `core`. That path accepts a qualifying v2 exact-content receipt or
-invokes Azure, with current operator approval required in both paths. A single
+The public facade invokes this adapter with current operator approval required.
+It does not reuse an old receipt instead of starting the requested execution. A single
 receipt does not replace the [required capability matrix](running-tests.md#required-capability-matrix).
 Use the lower-level runner for provider diagnostics:
 
@@ -141,11 +139,13 @@ Two properties are deliberate:
 
 **The budget itself was deliberately not raised.** A larger number would hide the defect rather than remove it: the failure mode was "killed, no evidence", not "killed too early". Whether `-Mode full` genuinely needs more than 20 minutes is a separate question, answerable only once a timed-out run produces attribution — which is what this change delivers.
 
-A successful non-diagnostic run can write a v2 receipt under the worktree's Git metadata only after provider, release, exact-source and complete-test checks pass. Its fingerprint covers HEAD, resolved base commit, candidate tree and raw source-manifest digest, including staged, unstaged and untracked candidate content. `Invoke-PreCommitValidation.ps1` recomputes that identity and rereads current external approval before reuse. The receipt mode must equal the requested remote mode (`core` by default); other modes do not substitute. Legacy receipts cannot self-upgrade.
+A successful non-diagnostic run can write a v2 receipt under the worktree's Git metadata only after provider, release, exact-source and complete-test checks pass. Its fingerprint covers HEAD, resolved base commit, candidate tree and raw source-manifest digest, including staged, unstaged and untracked candidate content. The adapter verifies the full candidate identity, source proof and current external approval when accepting that evidence. The receipt mode must equal the requested remote mode (`core` by default); other modes do not substitute. Older receipt schemas are rejected.
 
 No git hook consumes this receipt: #2841 removed the pre-commit hook, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). Lower-level `playwright` requires a fresh `playwright.log`; this does not change the browser quarantine or make it the ordinary gate. See [receipt reuse and interrupted-run recovery](validation-receipts.md).
 
-**Remote is the default and local is opt-in (#2158).** With nothing configured, `Resolve-BotNexusValidationMode` returns `remote`. Local validation spawns real gateway processes on the development host; when their parent dies the children survive, and because every gateway opens the shared cron store they claim scheduled jobs belonging to the live gateway and fail them. On 2026-08-06 three such orphans - two of them 30+ hours old - starved the live gateway until the portal would not load. To choose local deliberately, set `BOTNEXUS_VALIDATION_MODE=local` at process, user, or machine scope (process scope wins), pass `-ValidationMode local`, or use the `-LocalFallback` / `BOTNEXUS_VALIDATION_LOCAL_FALLBACK=1` aliases.
+Select `-Target remote-container` explicitly. Environment-based local/remote mode
+selection and fallback aliases are removed. A missing remote prerequisite blocks this
+adapter; it never falls back to running platform tests on the host.
 
 Deployment-specific settings come from the environment:
 

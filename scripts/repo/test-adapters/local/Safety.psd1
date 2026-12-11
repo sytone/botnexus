@@ -3,6 +3,18 @@
     # Source-reviewed closure: synthetic fixtures; process calls are mocked or rejected.
     Files = @(
         @{
+            Path = 'scripts/repo/test-library/FacadeDispatch.Tests.ps1'
+            Sha256 = 'EF7C8EF87100F4D1FDB337522A9CE9B93BBCFEF2D7E1E686B1DD2252EE843F94'
+        }
+        @{
+            Path = 'scripts/repo/test.ps1'
+            Sha256 = '6FB3D20CC7F7C357C3843C530DFFAB9F6C3D28D18D48E34541459BCF0D1D8810'
+        }
+        @{
+            Path = 'scripts/repo/test-adapters/remote-container/Receipt.Tests.ps1'
+            Sha256 = 'B6958BA7978E239893CFBAB5E8F4DF915D2DA22BC69FE0134A7C095B6B9E3AED'
+        }
+        @{
             Path = 'scripts/repo/test-library/Testing.psm1'
             Sha256 = '0BA0AFF1BE69E4D64A94F499B5C09B35858A9E20FD335BABA7700CA8DED0EC69'
         }
@@ -16,11 +28,11 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '8D038B7BF7F0A8B3A292AA1F35968F14C5FC416988B11A0DBEBB47F36399745A'
+            Sha256 = 'AC5AA7E63F2C0C12539B21CFC5339FC766CC43C876B86F61428B9DDD0E8F93AE'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
-            Sha256 = 'C8820920A358C10F8AD71DD238DB8D13B3E68E19E63DFA1C5E9E45A7304F29DC'
+            Sha256 = 'E3AE8FB7E2474F364466D506646DEB075DFC04B39CFD98B6B7AB97B04EB8E9CF'
         }
         @{
             Path = 'scripts/repo/test-adapters/local-container/Adapter.ps1'
@@ -28,7 +40,7 @@
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/Adapter.ps1'
-            Sha256 = '86DF25A0B735D5DE52A2A618156E2ED9021A859EB6F6C892574D404EF9735709'
+            Sha256 = 'EEA37EC502CCA576AE33D6BCB7C616CB83FD9CC06BF07A74A3B71082D72ABA0F'
         }
         @{
             Path = 'scripts/repo/test-adapters/sandbox/Adapter.ps1'
@@ -43,12 +55,12 @@
             Sha256 = '9632458CB91BA670B8F038EA7EA5A20D8741CFC6E46C11D5128979892A3DFB93'
         }
         @{
-            Path = 'scripts/repo/Invoke-PreCommitValidation.ps1'
-            Sha256 = '746D3CD7DF479FC69D86C8F8473BA3F908B124AEC60EF73D9465904013D4AA06'
+            Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'
+            Sha256 = '81B69EA7BE6D0F4B14A6F1B71BEF36BD8BA87B61003933F233947B1EB6A0359D'
         }
         @{
-            Path = 'scripts/repo/Get-ValidationMode.ps1'
-            Sha256 = '89D98343EBEAAE2041A8174582A87E959C8692586069D25146454BB4B0590F23'
+            Path = 'scripts/repo/test-library/ResultAcceptance.Tests.ps1'
+            Sha256 = '5FA29EED0060FCE7EC7F5333F1FDD44AD0BAF798B7B75E6D2E0665309788FB28'
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'

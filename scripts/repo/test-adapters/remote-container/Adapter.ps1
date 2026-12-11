@@ -1,5 +1,25 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 
+function Assert-TestAdapterReceipt {
+    param($Receipt, $Candidate, [string]$RunId, [string]$Mode, [string]$Root)
+    if (($Receipt.version -isnot [int] -and $Receipt.version -isnot [long]) -or $Receipt.version -ne 2 -or
+        $Receipt.runId -cne $RunId -or $Receipt.mode -cne $Mode) {
+        throw 'Azure receipt schema or execution identity mismatch.'
+    }
+    foreach ($field in @('fingerprint', 'head', 'baseRef', 'baseCommit', 'tree')) {
+        if ($Receipt.$field -cne $Candidate.$field) { throw "Azure receipt candidate $field mismatch." }
+    }
+    if ($Receipt.sourceSnapshot.version -ne 1 -or $Receipt.sourceSnapshot.verified -isnot [bool] -or
+        -not $Receipt.sourceSnapshot.verified -or $Receipt.sourceSnapshot.digest -cne $Candidate.sourceSnapshot.digest -or
+        $Receipt.sourceSnapshot.runId -cne $RunId) {
+        throw 'Azure receipt source proof mismatch.'
+    }
+    Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+    Assert-RunnerReleaseBinding -Binding $Receipt.runnerRelease -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST `
+        -CandidateRoot $Root -DeployedImage $Receipt.runnerRelease.image -Mode $Mode `
+        -ExecutionConfiguration $Receipt.executionConfiguration | Out-Null
+}
+
 function Get-TestAdapterExecutionId {
     param($Request, $Files, [string]$Root, $Tests)
     $execution = $Request.execution
@@ -9,11 +29,8 @@ function Get-TestAdapterExecutionId {
     }
     $receipt = Get-Content -LiteralPath $Files[$execution.receiptPath] -Raw | ConvertFrom-Json
     $provider = Get-Content -LiteralPath $Files[$execution.providerResultPath] -Raw | ConvertFrom-Json
-    if ($receipt.runId -cne $execution.providerRunId -or $receipt.fingerprint -cne $Request.candidate.fingerprint) { throw 'Azure receipt lane identity mismatch.' }
+    Assert-TestAdapterReceipt -Receipt $receipt -Candidate $Request.candidate -RunId $execution.providerRunId -Mode core -Root $Root
     Assert-SourceSnapshotResult -Result $provider -Digest $Request.candidate.sourceSnapshot.digest -RunId $receipt.runId -Mode core
-    Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
-    Assert-RunnerReleaseBinding -Binding $receipt.runnerRelease -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST `
-        -CandidateRoot $Root -DeployedImage $receipt.runnerRelease.image -Mode core -ExecutionConfiguration $receipt.executionConfiguration | Out-Null
     return "azure:$($receipt.runId)"
 }
 
@@ -46,7 +63,7 @@ function Invoke-TestAdapter {
     $gitDirectory = (Invoke-SnapshotGit $Root @('rev-parse', '--absolute-git-dir')).Trim()
     $receiptPath = Join-Path $gitDirectory 'botnexus-validation/azure-buildtest.json'
     $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-    if ($receipt.runId -cne $provider.runId -or $receipt.fingerprint -cne $Request.candidate.fingerprint) { throw 'Azure delegate receipt does not bind this exact lane execution.' }
+    Assert-TestAdapterReceipt -Receipt $receipt -Candidate $Request.candidate -RunId $provider.runId -Mode $Request.scope -Root $Root
     Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $OutputPath 'azure-receipt.json')
     $trx = @(Get-ChildItem -LiteralPath $providerPath -Recurse -Filter '*.trx' -File | Select-Object -ExpandProperty FullName)
     $expected = @(Get-ExpectedProjectsForMode -Mode $Request.scope -ExpectedProjects @(Get-ExpectedTestProjects (Join-Path $Root 'tests')) -E2EProject 'BotNexus.Integration.E2E.Tests')

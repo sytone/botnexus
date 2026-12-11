@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Pins compatibility enforcement at the actual cached and recovered receipt boundaries.
+Pins qualification enforcement at adapter and recovered receipt boundaries.
 .DESCRIPTION
-Uses disposable Git repositories and synthetic provider results. Only the copied
-remote receipt consumer is launched, with both execution delegates pointing at a
-nonexistent file. Therefore it cannot launch Azure, dotnet, testhost or a gateway.
+Uses disposable Git repositories and synthetic provider results. Calls the actual
+adapter receipt validator directly; never launches an execution delegate, Azure,
+dotnet, testhost or a gateway.
 Set BOTNEXUS_TEST_SCRATCH_ROOT to owned task scratch before invoking Pester 5.
 .EXAMPLE
 Invoke-Pester -Path ./infra/buildtest/tests/Test-RunnerReleaseReceipt.ps1
@@ -19,6 +19,7 @@ BeforeAll {
     $script:scripts = Join-Path $script:repository 'scripts/repo'
     Import-Module (Join-Path $script:scripts 'test-adapters/remote-container/AzureBuildTestRecovery.psm1') -Force
     Import-Module (Join-Path $script:scripts 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
+    . (Join-Path $script:scripts 'test-adapters/remote-container/Adapter.ps1')
 
     function Initialize-ApprovedRelease {
         <#
@@ -65,10 +66,9 @@ BeforeAll {
     function Invoke-FixtureReceiptGate {
         <#
         .SYNOPSIS
-        Runs the copied remote receipt consumer with both execution delegates blocked.
+        Checks the adapter's receipt boundary against current candidate identity.
         .DESCRIPTION
-        Uses only the disposable Git candidate and nonexistent delegate paths; cannot
-        launch Azure or a local product host even when approval or a receipt fails.
+        Uses only the disposable Git candidate and read-only receipt validation.
         .EXAMPLE
         Invoke-FixtureReceiptGate
         .OUTPUTS
@@ -76,10 +76,15 @@ BeforeAll {
         #>
         [CmdletBinding()]
         param()
-        $blocked = Join-Path $script:root 'execution-delegate-does-not-exist.ps1'
-        $gate = Join-Path $script:candidate 'scripts/repo/Invoke-PreCommitValidation.ps1'
-        $output = & pwsh -NoProfile -File $gate -WorktreePath $script:candidate -BaseRef HEAD -ValidationMode remote -AzureValidationScript $blocked -LocalValidationScript $blocked 2>&1
-        [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
+        try {
+            $receipt = Get-Content -LiteralPath $script:receiptPath -Raw | ConvertFrom-Json
+            $candidate = & (Join-Path $script:scripts 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $script:candidate -BaseRef HEAD
+            Assert-TestAdapterReceipt -Receipt $receipt -Candidate $candidate -RunId 'fixture-run' -Mode core -Root $script:candidate
+            [pscustomobject]@{ ExitCode = 0; Output = 'Qualified adapter receipt accepted.' }
+        }
+        catch {
+            [pscustomobject]@{ ExitCode = 1; Output = $_.Exception.Message }
+        }
     }
     if (-not $env:BOTNEXUS_TEST_SCRATCH_ROOT) {
         throw 'Set BOTNEXUS_TEST_SCRATCH_ROOT to owned isolated scratch.'
@@ -100,7 +105,6 @@ Describe 'Real receipt boundary compatibility' {
         $fixtureScripts = Join-Path $script:candidate 'scripts/repo'
         [IO.Directory]::CreateDirectory($fixtureScripts) | Out-Null
         $script:dependencies = @(
-            'Invoke-PreCommitValidation.ps1', 'Get-ValidationMode.ps1',
             'test-library/Get-WorktreeValidationFingerprint.ps1', 'test-library/SourceSnapshot.psm1',
             'test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
         )
@@ -207,13 +211,9 @@ Describe 'Real receipt boundary compatibility' {
         }
         [IO.Directory]::CreateDirectory((Split-Path -Parent $script:receiptPath)) | Out-Null
         $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:receiptPath -Encoding utf8NoBOM
-        $blockedDelegate = Join-Path $script:root 'execution-delegate-does-not-exist.ps1'
-        $gate = Join-Path $script:candidate 'scripts/repo/Invoke-PreCommitValidation.ps1'
-        $output = & pwsh -NoProfile -File $gate -WorktreePath $script:candidate -BaseRef HEAD -ValidationMode remote -AzureValidationScript $blockedDelegate -LocalValidationScript $blockedDelegate 2>&1
-        $code = $LASTEXITCODE
-        ($output -join "`n") | Set-Content -LiteralPath (Join-Path $env:BOTNEXUS_TEST_SCRATCH_ROOT "cached-$State-output.txt") -Encoding utf8NoBOM
-        $code | Should -Not -Be 0 -Because 'a cached candidate fingerprint is not current operator release approval'
-        ($output -join "`n") | Should -Not -Match 'skipping redundant remote validation'
+        $check = Invoke-FixtureReceiptGate
+        $check.ExitCode | Should -Not -Be 0 -Because 'a candidate fingerprint is not current operator release approval'
+        $check.Output | Should -Not -Match 'Qualified adapter receipt accepted'
     }
 
     It 'does not recover a receipt without current operator manifest approval' {
@@ -250,7 +250,7 @@ Describe 'Real receipt boundary compatibility' {
         $receipt.sourceSnapshot.digest | Should -BeExactly $script:fingerprint.sourceSnapshot.digest
         $gate = Invoke-FixtureReceiptGate
         $gate.ExitCode | Should -Be 0 -Because $gate.Output
-        $gate.Output | Should -Match 'skipping redundant remote validation'
+        $gate.Output | Should -Match 'Qualified adapter receipt accepted'
         $before = [IO.File]::ReadAllText($script:receiptPath)
         Complete-AzureBuildTestRecovery -Context $script:context -Provider $script:provider -Result $script:result -WorktreePath $script:candidate | Out-Null
         [IO.File]::ReadAllText($script:receiptPath) | Should -BeExactly $before
@@ -286,7 +286,7 @@ Describe 'Real receipt boundary compatibility' {
         [IO.File]::ReadAllText($script:receiptPath) | Should -BeExactly $before
         $gate = Invoke-FixtureReceiptGate
         $gate.ExitCode | Should -Not -Be 0
-        $gate.Output | Should -Not -Match 'skipping redundant remote validation'
+        $gate.Output | Should -Not -Match 'Qualified adapter receipt accepted'
     }
 
     It 'rejects provider or launch binding violation <Case>' -ForEach @(

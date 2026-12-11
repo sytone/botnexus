@@ -133,11 +133,11 @@ try {
     # --- Wiring assertions on the callers -----------------------------------
 
     $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-    $localRunner = Get-Content (Join-Path $repoRoot 'scripts/repo/Invoke-LocalValidation.ps1') -Raw
-    Assert-True -Condition ($localRunner -match 'Get-BotNexusValidationLock') -Message 'The local runner must use the bounded waiting lock.'
-    Assert-True -Condition ($localRunner -match 'Invoke-BotNexusValidationStep') -Message 'The local runner must run steps under named, bounded timeouts.'
-    Assert-True -Condition ($localRunner -notmatch "throw \`"Another BotNexus local validation is already running") -Message 'The local runner must no longer throw on lock contention.'
-    Assert-True -Condition ($localRunner -match "'hook'") -Message 'The local runner must support an impacted-only hook mode.'
+    $worker = Get-Content (Join-Path $repoRoot 'scripts/repo/test-library/Worker.ps1') -Raw
+    Assert-True -Condition ($worker -match 'Invoke-BoundedProcess') -Message 'The shared worker must use bounded child execution.'
+    Assert-True -Condition ($worker -match '-WorkingDirectory \$root') -Message 'Child commands must execute in the candidate directory.'
+    Assert-True -Condition ($worker -match 'TimeoutSeconds -') -Message 'Phases must share the remaining run budget.'
+    Assert-True -Condition ($worker -notmatch 'Invoke-LocalValidation') -Message 'The worker must not route through retired host validation.'
 
     # The pre-commit hook was REMOVED deliberately: it ran local validation on the developer
     # workstation, which is banned. Local gates spawn real gateway processes that outlive their
@@ -147,9 +147,9 @@ try {
     Assert-True -Condition (-not (Test-Path (Join-Path $repoRoot 'scripts/repo/githooks/pre-commit'))) -Message 'The pre-commit hook must not exist: local validation is banned, remote is authoritative.'
     Assert-True -Condition (-not (Test-Path (Join-Path $repoRoot 'scripts/install-pre-commit-hook.ps1'))) -Message 'The pre-commit hook installer must not exist: local validation is banned.'
 
-    $validate = Get-Content (Join-Path $repoRoot 'scripts/repo/Invoke-PreCommitValidation.ps1') -Raw
-    Assert-True -Condition ($validate -match '\[switch\]\$Hook') -Message 'Invoke-PreCommitValidation must expose a -Hook switch.'
-    Assert-True -Condition ($validate -match 'SkipOnLockContention') -Message 'Hook mode must be able to skip rather than fail on lock contention.'
+    $validate = Get-Content (Join-Path $repoRoot 'scripts/repo/test.ps1') -Raw
+    Assert-True -Condition ($validate -notmatch '\[switch\]\$Hook') -Message 'The facade must not expose retired commit-time hook selection.'
+    Assert-True -Condition ($validate -notmatch 'SkipOnLockContention') -Message 'Skipped execution must not masquerade as validation.'
 }
 finally {
     Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue

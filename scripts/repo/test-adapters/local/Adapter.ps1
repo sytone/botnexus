@@ -9,10 +9,12 @@ function Assert-LocalTestSafety {
         'scripts/repo/test-adapters/local/Adapter.ps1', 'scripts/repo/test-adapters/local-container/Adapter.ps1',
         'scripts/repo/test-adapters/remote-container/Adapter.ps1', 'scripts/repo/test-adapters/sandbox/Adapter.ps1',
         'scripts/repo/test-library/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
-        'scripts/repo/Invoke-PreCommitValidation.ps1', 'scripts/repo/Get-ValidationMode.ps1',
+        'scripts/repo/test-library/TargetSelection.Tests.ps1', 'scripts/repo/test-library/ResultAcceptance.Tests.ps1',
+        'scripts/repo/test-library/FacadeDispatch.Tests.ps1', 'scripts/repo/test.ps1',
         'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1', 'scripts/repo/test-library/CoreCapabilityMatrix.ps1',
         'infra/buildtest/runner/RunnerResult.ps1', 'scripts/repo/test-library/Testing.psm1',
-        'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1'
+        'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1',
+        'scripts/repo/test-adapters/remote-container/Receipt.Tests.ps1'
     )
     if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
         @($qualification.Files.Path | Sort-Object -Unique).Count -ne $closure.Count) { throw 'Invalid local safety qualification version or closure.' }

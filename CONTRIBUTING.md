@@ -223,14 +223,11 @@ Make small logical commits, push each promptly to your development branch, and k
 unfinished work in a draft PR. Pending or failing tests do not block development
 publication; they still block readiness and merge.
 
-The canonical command was renamed from `scripts/repo/Validate-PreCommit.ps1` to
-`scripts/repo/Invoke-PreCommitValidation.ps1`. This is a breaking path change: the old
-file is removed, with no alias or wrapper. Update external scripts and local skill
-references before invoking validation. This repository change does not migrate those
-external consumers. Parameters, mode selection, approval checks and exit behavior stay
-the same. The policy identity changes, so pre-migration receipts must not be reused.
-The paired offline fixtures are now `Test-PreCommitValidation.ps1` and
-`Test-AzureBuildTestArtifacts.ps1` under `scripts/repo/`.
+Use `scripts/repo/test.ps1` with an explicit scope and target. Adapter folders,
+shared helpers, isolation prerequisites and result acceptance are documented in
+[Running tests](docs/development/running-tests.md). Superseded validation gates,
+environment-based mode selectors and staged/local receipt caches are removed,
+without compatibility wrappers. External callers must use the public facade.
 
 Install the versioned git hooks (the #1602 `core.bare` guard on push). There is
 deliberately no pre-commit hook:

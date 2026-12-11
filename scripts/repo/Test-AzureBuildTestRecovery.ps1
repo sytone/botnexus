@@ -344,12 +344,11 @@ try {
         throw 'Concurrent winner replaced.'
     }
     'PASS concurrent winner conflict refusal'
-    # The real strict consumer must exit before its Azure script can be invoked.
-    & (Join-Path $PSScriptRoot 'Invoke-PreCommitValidation.ps1') -WorktreePath $root -BaseRef HEAD -ValidationMode remote -AzureValidationScript (Join-Path $root 'MUST-NOT-RUN.ps1')
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Strict consumer did not reuse receipt.'
-    }
-    'PASS strict-consumer reuse'
+    . (Join-Path $PSScriptRoot 'test-adapters/remote-container/Adapter.ps1')
+    $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+    $candidate = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
+    Assert-TestAdapterReceipt -Receipt $receipt -Candidate $candidate -RunId $receipt.runId -Mode core -Root $root
+    'PASS recovered receipt accepted by the current adapter boundary'
 }
 finally {
     Remove-Item -LiteralPath ($root + '.operator-release.json') -ErrorAction SilentlyContinue

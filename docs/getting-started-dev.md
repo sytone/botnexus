@@ -342,7 +342,7 @@ All scripts live in `scripts/`.
 | OAuth code expired | Send another message to trigger a fresh device code |
 | WebUI shows "Disconnected" | Check the gateway first. On a dedicated development host, stop the previous development instance before running `.\scripts\dev-loop.ps1 -SkipTests`; do not start a second instance against a live home. |
 | Config changes ignored | Most settings hot-reload. `listenUrl` changes require restart. |
-| Tests fail | `dotnet clean dirs.proj; dotnet build dirs.proj --nologo --tl:off; scripts/repo/Invoke-PreCommitValidation.ps1` |
+| Tests fail | Use the scoped, isolated commands in [Running tests](development/running-tests.md). |
 
 ---
 

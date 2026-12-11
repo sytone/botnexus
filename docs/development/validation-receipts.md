@@ -1,100 +1,21 @@
-# Content-Addressed Validation Receipts
+# Validation receipts and recovery
 
-> **Note:** receipts are still live, but no git hook consumes them. #2841 removed the
-> pre-commit hook; `scripts/repo/Invoke-PreCommitValidation.ps1` is now the only reader, and it
-> is invoked explicitly rather than on commit. References to "the pre-commit hook" below
-> mean that explicit invocation. The staged/local receipt below and the remote Azure v2 receipt
-> are different formats; see [Remote Azure receipts](#remote-azure-receipts) for the current remote path.
+For contributors operating the Azure adapter. This page describes exact-candidate
+receipt identity, storage and interrupted-run recovery. The candidate workflow and
+publishing gate are owned by [Running tests](running-tests.md#final-candidate-and-publishing).
 
-**Purpose:** Explain how BotNexus lets repeat validation safely skip redundant
-build/test work when the *exact content being committed* has already passed the current
-required validation policy (issue #2143).
-
----
-
-## The stage → commit → validate workflow
-
-The candidate workflow and publishing gate are owned by
-[Running tests](running-tests.md#final-candidate-and-publishing).
-This page describes receipt identity, storage and recovery, not another testing policy.
+The public facade never skips a requested execution because an old receipt exists.
 The [required capability matrix](running-tests.md#required-capability-matrix) rechecks
 qualified Azure lane receipts, but no single-run receipt certifies that matrix.
-
-A commit ID alone is not the reuse key. The remote receipt also binds actual source content,
-base, mode and current runner qualification. Staged, unstaged or untracked source changes,
-a changed HEAD or base, and changed validation inputs can invalidate it. The strict gate checks
-those conditions; do not skip it based on a remembered successful run.
-
-The historical local/staged format below remains available to its existing helpers,
-but the unified isolated local-container route does not issue or reuse host-suite receipts.
-
----
-
-## What a receipt certifies
-
-A receipt is a small JSON document (see `scripts/repo/ValidationReceipt.psm1`) containing
-at least:
-
-- schema version and repository identity
-- the **prospective Git tree hash** (`git write-tree` over the staged snapshot)
-- base commit/reference used for impact analysis
-- **validation policy hash** (the validation scripts + mandatory safety-net patterns)
-- **toolchain hash** (`global.json` / SDK pin, tool manifest, package pins)
-- configuration and target framework, .NET SDK identity
-- validation scope (`impacted`, `full`, `strict`, `playwright`) and the projects run
-- build result, test result, creation time, and optional expiry
-
-The receipt is written **atomically** (temp file + move) only after every required
-command succeeds. A failed or interrupted run removes any prior receipt first, so it can
-never leave stale-but-matching evidence behind.
-
----
-
-## The exact-content rule (fail closed)
-
-A receipt is reusable **only** when its prospective tree hash equals the current staged
-tree hash **and** every identity input still matches. The hook never reuses evidence
-based on branch name, HEAD alone, timestamps, output directories, or a dirty working-tree
-hash. Any of the following causes fallback validation:
-
-- missing, malformed, or partial receipt
-- schema-version mismatch
-- expired receipt
-- non-success build or test result, or a scope that is not required
-- a different staged tree, base commit, policy hash, toolchain hash, configuration, or
-  target framework
-
-Because `dotnet test` reads the working tree rather than the index, a receipt is only
-emitted when the working tree already matches the staged snapshot for tracked files (or
-when the producer explicitly validated a materialized snapshot). This prevents certifying
-staged content using binaries built from different unstaged content.
-
----
-
-## Portable storage (containers / CI)
-
-By default the receipt lives under the Git **common directory**
-(`<git-common-dir>/botnexus-validation/receipt.json`), so it is shared correctly across
-linked worktrees and is never a tracked workspace file.
-
-For container or CI artifact exchange, set an explicit path so a mounted host path or
-copied container artifact can be consumed safely:
-
-```powershell
-$env:BOTNEXUS_VALIDATION_RECEIPT = '/mnt/artifacts/receipt.json'
-```
-
-The host hook accepts a receipt produced in a container through that path only when every
-identity field matches.
-
----
+Staged/local receipt caches, their environment selector and commit-time consumers
+have been removed. No git hook runs test validation.
 
 ## Remote Azure receipts
 
 The default remote path uses a separate receipt at
-`<worktree-git-dir>/botnexus-validation/azure-buildtest.json`, not the common-directory local
-receipt described above. `BOTNEXUS_VALIDATION_RECEIPT` is not its selector. The implementation
-is in `AzureBuildTestRecovery.psm1`; `Invoke-PreCommitValidation.ps1` is its explicit cache reader.
+`<worktree-git-dir>/botnexus-validation/azure-buildtest.json`. The implementation is
+[`AzureBuildTestRecovery.psm1`](../../scripts/repo/test-adapters/remote-container/AzureBuildTestRecovery.psm1);
+the remote adapter accepts the current execution's receipt and retains it as lane evidence.
 
 An Azure receipt uses outer `version: 2` and records:
 
@@ -107,14 +28,14 @@ An Azure receipt uses outer `version: 2` and records:
 
 Creation requires successful provider execution, the matching immutable image and execution
 configuration, current external qualification, unchanged candidate, verified source proof and
-complete numeric test evidence. Diagnostic runs never issue a receipt. The current gate remains
-`scripts/repo/Invoke-PreCommitValidation.ps1`; remote certification defaults to `core`. The lower-level
+complete numeric test evidence. Diagnostic runs never issue a receipt. Use
+`scripts/repo/test.ps1 -Scope core -Target remote-container`. The lower-level
 `playwright` mode is browser-only and still needs its fresh Playwright artifact.
 
-Cache reuse requires v2 evidence, matching fingerprint/HEAD/base/tree and the requested mode,
+Adapter acceptance requires v2 evidence, matching fingerprint/HEAD/base/tree and the requested mode,
 valid source proof and a fresh approval comparison selected by the trusted coordinator's
 launch-environment `BOTNEXUS_RUNNER_RELEASE_MANIFEST`. This external profile sits outside the
-repository under ordinary existing user-profile permissions. The cache trusts the previously
+repository under ordinary existing user-profile permissions. Matrix import trusts the previously
 validated execution image in local evidence; it does **not** query the provider again. The
 coordinator, local shell, scripts, Git metadata and receipts are trusted. Native peer tool
 restrictions do not provide OS/shell isolation or operator-only ACL/nonreplacement guarantees. Neither receipt data nor a persisted manifest path is approval
@@ -123,8 +44,8 @@ authority. Legacy receipts cannot self-upgrade.
 Changing or revoking approval blocks reuse. The launch binding hashes exact manifest bytes,
 so even whitespace-only rotation invalidates old evidence. Missing capabilities, unknown
 capabilities and changed execution inputs are real blockers, not permission to edit a receipt
-or bypass source/completeness checks. A cache miss can invoke the normal remote path; its launch
-must still pass qualification. See the [manifest schema, lifecycle and trust limits](runner-release-contract.md).
+or bypass source/completeness checks. A failed evidence check is not permission to
+relaunch an uncertain execution. See the [manifest schema, lifecycle and trust limits](runner-release-contract.md).
 
 ## Related Documentation
 
@@ -157,7 +78,8 @@ It requires the original provider's successful execution status, matching immuta
 image, `image-entrypoint-v1` without command/args overrides, matching run/mode environment,
 canonical `result.json`, verified source digest, and complete numeric test results. It recomputes HEAD, base commit, prospective tree and source fingerprint.
 Changed candidates, missing or malformed evidence, incomplete tests and fixture failures
-cannot produce a receipt. The normal strict gate can reuse the resulting receipt.
+cannot produce a receipt. The adapter's receipt validator also checks the full candidate
+identity, source proof and current qualification when importing recovered evidence.
 
 Identical recovery is safe to repeat and concurrent identical writers converge.
 Before execution starts, the launcher persists the current receipt's byte hash (or

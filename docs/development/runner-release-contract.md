@@ -203,7 +203,7 @@ proof and complete test evidence remain separate mandatory requirements.
 - [Compatibility parser, digest and binding checks](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1): `Read-RunnerReleaseManifest`, `Get-RunnerReleaseInputDigest`, `Assert-RunnerReleaseCompatibility`, `Assert-RunnerReleaseExecution` and `Assert-RunnerReleaseBinding`.
 - [Sender](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1): environment selector, provider resolution, digest-pinned launch and pre-upload/pre-start checks.
 - [Finalization](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/AzureBuildTestRecovery.psm1): `Complete-AzureBuildTestRecovery` and receipt writing.
-- [Recovery](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Resume-AzureBuildTest.ps1) and [current gate](https://github.com/sytone/botnexus/blob/main/scripts/repo/Invoke-PreCommitValidation.ps1): current approval at recovery and cache reuse.
+- [Recovery](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Resume-AzureBuildTest.ps1) and [adapter evidence acceptance](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Adapter.ps1): current approval at recovery and lane import.
 
 The source links identify repository files; availability on `main` depends on merge. This page
 records implementation behavior, not a released-image or installed-image acceptance receipt.

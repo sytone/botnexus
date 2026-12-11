@@ -228,20 +228,20 @@ blocker for this route. Do not substitute a local build or host suite.
 
 ### Configured developer workstations
 
-The compatibility gate remains `scripts/repo/Invoke-PreCommitValidation.ps1`.
-Use `-CoreLaneResultPath @(<windows-result>, <linux-result>, <provider-result>)`
+Use `scripts/repo/test.ps1` with
+`-CoreLaneResultPath @(<windows-result>, <linux-result>, <provider-result>)`
 for final matrix assembly, or `-CoreLane windows|linux|provider` to execute one
-noncertifying lane. These routes bypass the legacy single-run receipt fast path.
-Legacy mode remains remote by default and preserves its old receipt workflow for
-compatibility, not proof of the new matrix. Legacy local selection must not
-authorize host suites. Push development commits promptly; do not wait for this gate.
+noncertifying lane. There is no single-run receipt-cache shortcut, legacy mode
+resolver or commit-time validation wrapper. Select the execution target explicitly.
+Push development commits promptly; do not wait for final candidate validation.
 The applicable gate must pass before readiness or merge, not before development
 publication. Running tests does not authorize merge, deployment or qualification.
 
-For an explicitly selected local workstation route, the gate accepts
-`-ValidationMode local -Target sandbox -CoreLane windows -SandboxToolchainPath <prepared-directory>`.
-Its default local target remains `local-container`, with an explicit dedicated
-engine connection and image supplied through the existing environment settings.
+For Windows isolation, use
+`-Target sandbox -CoreLane windows -SandboxToolchainPath <prepared-directory>`.
+For container execution, use `-Target local-container` with a dedicated
+`-ContainerConnection` and `-ContainerImage`. These identify existing operator-prepared
+infrastructure; the adapter must not select an arbitrary shared engine or provision it.
 Neither route reuses historical host-suite receipts.
 
 Browser-emulated E2E remains quarantined under #3601/#4178. CORE exclusions are

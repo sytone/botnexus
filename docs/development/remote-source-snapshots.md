@@ -50,8 +50,9 @@ restored exactly, including removing the environment entry when originally absen
 
 The fingerprint includes HEAD, base commit, normalized candidate tree, and raw manifest
 digest under `botnexus-validation-exact-source-v1`. This invalidates old fingerprints.
-Old fingerprints cannot match the new hashing domain. The current `Invoke-PreCommitValidation.ps1`
-also explicitly checks the v2 receipt version, verified source proof and release binding.
+Old fingerprints cannot match the new hashing domain. The remote adapter
+also checks the v2 receipt version, full candidate identity, verified source proof
+and current release binding.
 
 The sender also requires [current external runner qualification](runner-release-contract.md).
 The immutable image, qualified execution-input digest and raw candidate snapshot are separate
