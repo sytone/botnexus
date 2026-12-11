@@ -6,12 +6,6 @@ namespace BotNexus.Domain.Tests;
 /// <summary>
 /// Contract tests for the conversation metadata boundary planned by issue #5216.
 /// </summary>
-/// <remarks>
-/// The production CRUD boundary is deliberately not implemented in this stage. The test subject
-/// is a compatibility adapter over a real Conversation.Metadata property so the required outcomes
-/// and value-isolation rules are executable now. The next stage can replace the adapter with the
-/// Conversation seam without changing these assertions.
-/// </remarks>
 public sealed class ConversationMetadataCrudContractTests
 {
     [Fact]
@@ -122,68 +116,28 @@ public sealed class ConversationMetadataCrudContractTests
     {
         private readonly Conversation _conversation = new();
 
-        public IReadOnlyDictionary<string, object?> RawDictionary => _conversation.Metadata;
+        public IReadOnlyDictionary<string, object?> RawDictionary => _conversation.SnapshotMetadata();
 
         public MetadataCrudOutcome Create(string key, object? value)
-        {
-            if (_conversation.Metadata.ContainsKey(key))
-                return MetadataCrudOutcome.AlreadyExists;
-
-            _conversation.Metadata.Add(key, CloneValue(value));
-            return MetadataCrudOutcome.Created;
-        }
+            => Map(_conversation.CreateMetadata(key, value));
 
         public bool TryRead(string key, out object? value)
-        {
-            if (!_conversation.Metadata.TryGetValue(key, out var stored))
-            {
-                value = null;
-                return false;
-            }
-
-            value = CloneValue(stored);
-            return true;
-        }
+            => _conversation.TryReadMetadata(key, out value);
 
         public MetadataCrudOutcome Update(string key, object? value)
-        {
-            if (!_conversation.Metadata.ContainsKey(key))
-                return MetadataCrudOutcome.NotFound;
-
-            _conversation.Metadata[key] = CloneValue(value);
-            return MetadataCrudOutcome.Updated;
-        }
+            => Map(_conversation.UpdateMetadata(key, value));
 
         public MetadataCrudOutcome Upsert(string key, object? value)
-        {
-            var outcome = _conversation.Metadata.ContainsKey(key)
-                ? MetadataCrudOutcome.Updated
-                : MetadataCrudOutcome.Created;
-            _conversation.Metadata[key] = CloneValue(value);
-            return outcome;
-        }
+            => Map(_conversation.UpsertMetadata(key, value));
 
         public MetadataCrudOutcome Delete(string key)
-            => _conversation.Metadata.Remove(key)
-                ? MetadataCrudOutcome.Deleted
-                : MetadataCrudOutcome.NotFound;
+            => Map(_conversation.DeleteMetadata(key));
 
         public IReadOnlyDictionary<string, object?> Snapshot()
-            => _conversation.Metadata.ToDictionary(
-                pair => pair.Key,
-                pair => CloneValue(pair.Value),
-                StringComparer.Ordinal);
+            => _conversation.SnapshotMetadata();
 
-        private static object? CloneValue(object? value)
-            => value switch
-            {
-                IReadOnlyDictionary<string, object?> dictionary => dictionary.ToDictionary(
-                    pair => pair.Key,
-                    pair => CloneValue(pair.Value),
-                    StringComparer.Ordinal),
-                IEnumerable<object?> sequence => sequence.Select(CloneValue).ToList(),
-                JsonElement element => element.Clone(),
-                _ => value
-            };
+        private static MetadataCrudOutcome Map(ConversationMetadataMutation outcome)
+            => (MetadataCrudOutcome)outcome;
     }
+
 }

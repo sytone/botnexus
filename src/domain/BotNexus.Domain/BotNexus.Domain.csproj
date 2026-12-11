@@ -22,4 +22,9 @@
     <ProjectReference Include="..\BotNexus.Domain.Wire\BotNexus.Domain.Wire.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Conversation persistence owns the only internal bridge to the encapsulated metadata bag. -->
+    <InternalsVisibleTo Include="BotNexus.Gateway.Conversations" />
+  </ItemGroup>
+
 </Project>

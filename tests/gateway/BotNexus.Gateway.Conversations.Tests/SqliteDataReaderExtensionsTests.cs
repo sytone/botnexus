@@ -74,7 +74,8 @@ public sealed class SqliteDataReaderExtensionsTests
         conversation.IsDefault.ShouldBeTrue();
         conversation.Status.ShouldBe(ConversationStatus.Archived);
         conversation.ActiveSessionId.ShouldBe(SessionId.From("sess-9"));
-        conversation.Metadata["k"]!.ToString().ShouldBe("v");
+        conversation.TryReadMetadata("k", out var metadataValue).ShouldBeTrue();
+        metadataValue!.ToString().ShouldBe("v");
         conversation.CreatedAt.ShouldBe(DateTimeOffset.Parse("2026-01-02T03:04:05.0000000+00:00"));
         conversation.UpdatedAt.ShouldBe(DateTimeOffset.Parse("2026-02-03T04:05:06.0000000+00:00"));
         conversation.Instructions.ShouldBe("Be terse");
@@ -126,7 +127,7 @@ public sealed class SqliteDataReaderExtensionsTests
 
         conversation.Purpose.ShouldBeNull();
         conversation.ActiveSessionId.ShouldBeNull();
-        conversation.Metadata.ShouldBeEmpty();
+        conversation.SnapshotMetadata().ShouldBeEmpty();
         conversation.Instructions.ShouldBeNull();
         conversation.CanvasHtml.ShouldBeNull();
         conversation.Initiator.ShouldBeNull();

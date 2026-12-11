@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using BotNexus.Domain.Primitives;
 using BotNexus.Domain.World;
 
@@ -95,8 +97,135 @@ public sealed record Conversation
     /// <summary>Gets or sets the channel bindings that route messages into and out of this conversation.</summary>
     public List<ChannelBinding> ChannelBindings { get; set; } = [];
 
-    /// <summary>Gets or sets arbitrary extension metadata for this conversation.</summary>
-    public Dictionary<string, object?> Metadata { get; set; } = [];
+    /// <summary>
+    /// Gets the arbitrary extension metadata for this conversation.
+    /// </summary>
+    /// <remarks>
+    /// The backing dictionary is intentionally private. Callers must use the CRUD methods on this
+    /// aggregate so reads and snapshots cannot leak mutable nested values and writes have explicit
+    /// missing/duplicate-key outcomes. <see cref="JsonIncludeAttribute"/> preserves the legacy
+    /// <c>metadata</c> JSON property for file storage; persistence assemblies use the internal
+    /// snapshot/restore bridge below rather than accessing this property directly.
+    /// </remarks>
+    [JsonInclude]
+    [JsonPropertyName("metadata")]
+    private Dictionary<string, object?> Metadata { get; set; } = [];
+
+    /// <summary>Creates a metadata entry when the key is not already present.</summary>
+    public ConversationMetadataMutation CreateMetadata(string key, object? value)
+    {
+        ValidateMetadataKey(key);
+        if (Metadata.ContainsKey(key))
+            return ConversationMetadataMutation.AlreadyExists;
+
+        Metadata.Add(key, CloneMetadataValue(value));
+        return ConversationMetadataMutation.Created;
+    }
+
+    /// <summary>Reads a metadata entry into a defensive value snapshot.</summary>
+    public bool TryReadMetadata(string key, out object? value)
+    {
+        ValidateMetadataKey(key);
+        if (!Metadata.TryGetValue(key, out var stored))
+        {
+            value = null;
+            return false;
+        }
+
+        value = CloneMetadataValue(stored);
+        return true;
+    }
+
+    /// <summary>Updates an existing metadata entry.</summary>
+    public ConversationMetadataMutation UpdateMetadata(string key, object? value)
+    {
+        ValidateMetadataKey(key);
+        if (!Metadata.ContainsKey(key))
+            return ConversationMetadataMutation.NotFound;
+
+        Metadata[key] = CloneMetadataValue(value);
+        return ConversationMetadataMutation.Updated;
+    }
+
+    /// <summary>Creates or updates a metadata entry and reports which operation occurred.</summary>
+    public ConversationMetadataMutation UpsertMetadata(string key, object? value)
+    {
+        ValidateMetadataKey(key);
+        var outcome = Metadata.ContainsKey(key)
+            ? ConversationMetadataMutation.Updated
+            : ConversationMetadataMutation.Created;
+        Metadata[key] = CloneMetadataValue(value);
+        return outcome;
+    }
+
+    /// <summary>Deletes a metadata entry when present.</summary>
+    public ConversationMetadataMutation DeleteMetadata(string key)
+    {
+        ValidateMetadataKey(key);
+        return Metadata.Remove(key)
+            ? ConversationMetadataMutation.Deleted
+            : ConversationMetadataMutation.NotFound;
+    }
+
+    /// <summary>Returns a deep, stable snapshot of all metadata entries.</summary>
+    public IReadOnlyDictionary<string, object?> SnapshotMetadata()
+        => Metadata.ToDictionary(
+            pair => pair.Key,
+            pair => CloneMetadataValue(pair.Value),
+            StringComparer.Ordinal);
+
+    /// <summary>Returns a persistence snapshot without exposing the backing dictionary.</summary>
+    internal IReadOnlyDictionary<string, object?> GetMetadataPersistenceSnapshot()
+        => SnapshotMetadata();
+
+    /// <summary>Restores metadata while hydrating a legacy persisted conversation.</summary>
+    internal void RestoreMetadataFromPersistence(IReadOnlyDictionary<string, object?> metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        Metadata = metadata.ToDictionary(
+            pair => pair.Key,
+            pair => CloneMetadataValue(pair.Value),
+            StringComparer.Ordinal);
+    }
+
+    private static void ValidateMetadataKey(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (key.Length == 0)
+            throw new ArgumentException("Metadata keys cannot be empty.", nameof(key));
+    }
+
+    private static object? CloneMetadataValue(object? value)
+        => value switch
+        {
+            null => null,
+            JsonElement element => element.Clone(),
+            IReadOnlyDictionary<string, object?> dictionary => dictionary.ToDictionary(
+                pair => pair.Key,
+                pair => CloneMetadataValue(pair.Value),
+                StringComparer.Ordinal),
+            IDictionary<string, object?> dictionary => dictionary.ToDictionary(
+                pair => pair.Key,
+                pair => CloneMetadataValue(pair.Value),
+                StringComparer.Ordinal),
+            IDictionary dictionary => CloneDictionary(dictionary),
+            IEnumerable sequence when value is not string => sequence.Cast<object?>()
+                .Select(CloneMetadataValue)
+                .ToList(),
+            _ => value
+        };
+
+    private static Dictionary<string, object?> CloneDictionary(IDictionary dictionary)
+    {
+        var clone = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (DictionaryEntry entry in dictionary)
+        {
+            if (entry.Key is string key)
+                clone[key] = CloneMetadataValue(entry.Value);
+        }
+
+        return clone;
+    }
 
     /// <summary>Gets or sets the last canvas HTML rendered for this conversation, if any.</summary>
     public string? CanvasHtml { get; set; }
@@ -361,4 +490,14 @@ public sealed record Conversation
     /// </para>
     /// </remarks>
     public string? ToolOverrideJson { get; set; }
+}
+
+/// <summary>Reports the result of a conversation metadata key mutation.</summary>
+public enum ConversationMetadataMutation
+{
+    Created,
+    AlreadyExists,
+    Updated,
+    Deleted,
+    NotFound
 }

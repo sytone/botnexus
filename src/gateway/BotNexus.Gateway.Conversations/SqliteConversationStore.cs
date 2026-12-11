@@ -1994,7 +1994,7 @@ public sealed class SqliteConversationStore : IConversationStore
         conversationCommand.Parameters.AddWithValue("$isDefault", conversation.IsDefault ? 1 : 0);
         conversationCommand.Parameters.AddWithValue("$status", conversation.Status.ToString());
         conversationCommand.Parameters.AddWithValue("$activeSessionId", conversation.ActiveSessionId is null ? DBNull.Value : conversation.ActiveSessionId.Value.Value);
-        conversationCommand.Parameters.AddWithValue("$metadata", JsonSerializer.Serialize(conversation.Metadata, JsonOptions));
+        conversationCommand.Parameters.AddWithValue("$metadata", JsonSerializer.Serialize(conversation.GetMetadataPersistenceSnapshot(), JsonOptions));
         conversationCommand.Parameters.AddWithValue("$createdAt", conversation.CreatedAt.ToString("O"));
         conversationCommand.Parameters.AddWithValue("$updatedAt", conversation.UpdatedAt.ToString("O"));
         conversationCommand.Parameters.AddWithValue("$instructions", conversation.Instructions is null ? (object)DBNull.Value : conversation.Instructions);
@@ -2076,7 +2076,8 @@ public sealed class SqliteConversationStore : IConversationStore
         => SqliteConnectionFactory.Create(_connectionString);
 
     private static Conversation CloneConversation(Conversation conversation)
-        => new()
+    {
+        var clone = new Conversation
         {
             ConversationId = conversation.ConversationId,
             AgentId = conversation.AgentId,
@@ -2114,7 +2115,6 @@ public sealed class SqliteConversationStore : IConversationStore
             // saves it later is compare-and-swapped against the revision it actually read.
             Version = conversation.Version,
             ActiveSessionId = conversation.ActiveSessionId,
-            Metadata = CloneMetadata(conversation.Metadata),
             ChannelBindings = conversation.ChannelBindings.Select(binding => new ChannelBinding
             {
                 BindingId = binding.BindingId,
@@ -2136,6 +2136,10 @@ public sealed class SqliteConversationStore : IConversationStore
                 .Select(p => new SessionParticipant { CitizenId = p.CitizenId, Role = p.Role })
                 .ToList()
         };
+
+        clone.RestoreMetadataFromPersistence(conversation.GetMetadataPersistenceSnapshot());
+        return clone;
+    }
 
     // #1751: defensive guard for the deep-clone metadata round-trip. A round-trip of a well-formed
     // in-memory dictionary does not normally throw, but if a value cannot be re-materialised into a

@@ -91,7 +91,7 @@ public sealed class RalphConversationTests
     public void RalphLoopMetadata_OnUnparseableBlob_FallsBackToBoundedDefaults()
     {
         var conversation = ConversationFactory.CreateForRalph(Id, Agent, "work", timestamp: Start);
-        conversation.Metadata[RalphLoopMetadata.Key] = "{ not json";
+        conversation.UpsertMetadata(RalphLoopMetadata.Key, "{ not json");
 
         var (config, state) = RalphLoopMetadata.Read(conversation);
 

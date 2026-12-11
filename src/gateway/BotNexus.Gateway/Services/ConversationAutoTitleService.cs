@@ -225,7 +225,7 @@ public sealed class ConversationAutoTitleService
         var changedFields = GetChangedFields(conversation, title, provisional: true);
         conversation.Title = title;
         // Mark provisional so the post-response path may refine exactly once (refine-once policy).
-        conversation.Metadata[ProvisionalTitleMetadataKey] = true;
+        conversation.UpsertMetadata(ProvisionalTitleMetadataKey, true);
         await _store.SaveAsync(conversation, ct).ConfigureAwait(false);
 
         await PublishUpdatedBestEffortAsync(conversationId, changedFields, ct).ConfigureAwait(false);
@@ -312,7 +312,7 @@ public sealed class ConversationAutoTitleService
         conversation.Title = title;
         // Refine-once (#2126): once the post-response path titles/refines, the title is final, so
         // clear the provisional flag. A subsequent turn then hits the standard custom-title guard.
-        conversation.Metadata.Remove(ProvisionalTitleMetadataKey);
+        conversation.DeleteMetadata(ProvisionalTitleMetadataKey);
         await _store.SaveAsync(conversation, ct).ConfigureAwait(false);
 
         await PublishUpdatedBestEffortAsync(conversationId, changedFields, ct).ConfigureAwait(false);
@@ -420,12 +420,12 @@ public sealed class ConversationAutoTitleService
         var fields = ImmutableArray.CreateBuilder<string>();
         if (!string.Equals(conversation.Title, title, StringComparison.Ordinal))
             fields.Add(nameof(Conversation.Title));
-        var hasFlag = conversation.Metadata.TryGetValue(ProvisionalTitleMetadataKey, out var flag);
+        var hasFlag = conversation.TryReadMetadata(ProvisionalTitleMetadataKey, out var flag);
         // Compare persisted JSON values, not just eligibility: removing false/null or replacing
         // the string "true" with a boolean also changes the metadata that this write owns.
         var alreadyTrue = flag is true || flag is JsonElement { ValueKind: JsonValueKind.True };
         if (provisional ? !hasFlag || !alreadyTrue : hasFlag)
-            fields.Add(nameof(Conversation.Metadata));
+            fields.Add("metadata");
         return fields.ToImmutable();
     }
 
@@ -493,7 +493,7 @@ public sealed class ConversationAutoTitleService
     /// </summary>
     public static bool IsProvisionalTitle(Conversation conversation)
     {
-        if (!conversation.Metadata.TryGetValue(ProvisionalTitleMetadataKey, out var raw) || raw is null)
+        if (!conversation.TryReadMetadata(ProvisionalTitleMetadataKey, out var raw) || raw is null)
             return false;
 
         return raw switch
