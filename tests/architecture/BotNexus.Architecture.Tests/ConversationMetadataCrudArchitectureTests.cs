@@ -15,16 +15,7 @@ namespace BotNexus.Architecture.Tests;
 public sealed class ConversationMetadataCrudArchitectureTests : ArchitectureTest
 {
     private static readonly IReadOnlyDictionary<string, int> CurrentAccessBaseline =
-        new Dictionary<string, int>(StringComparer.Ordinal)
-        {
-            ["domain/BotNexus.Domain/Gateway/Models/Ralph/RalphLoopMetadata.cs"] = 2,
-            ["gateway/BotNexus.Gateway/Agents/AgentExchangeTurnEngine.cs"] = 3,
-            ["gateway/BotNexus.Gateway.Api/Controllers/CrossWorldFederationController.cs"] = 8,
-            ["gateway/BotNexus.Gateway.Api/Controllers/WebhookInboundController.cs"] = 1,
-            ["gateway/BotNexus.Gateway.Conversations/SqliteConversationStore.cs"] = 2,
-            ["gateway/BotNexus.Gateway/Services/ConversationAutoTitleService.cs"] = 5,
-            ["gateway/BotNexus.Gateway.Webhooks/WebhookConversationProvenance.cs"] = 1
-        };
+        new Dictionary<string, int>(StringComparer.Ordinal);
 
     private static readonly Regex ConversationReceiverMetadataAccess = new(
         @"\b(?:conversation|Conversation|relayConversation)\.Metadata\b",

@@ -25,7 +25,7 @@ public sealed class ConversationMetadataPersistenceRegressionTests
               "conversationId": "legacy-file",
               "agentId": "agent-file",
               "title": "Legacy conversation",
-              "status": "Active",
+              "status": 0,
               "createdAt": "2026-01-02T03:04:05.0000000+00:00",
               "updatedAt": "2026-01-02T03:04:05.0000000+00:00",
               "metadata": {
@@ -43,7 +43,7 @@ public sealed class ConversationMetadataPersistenceRegressionTests
 
         loaded.ShouldNotBeNull();
         loaded!.TryReadMetadata("legacy", out var legacy).ShouldBeTrue();
-        legacy.ShouldBe("value");
+        legacy.ShouldBeOfType<JsonElement>().GetString().ShouldBe("value");
         loaded.TryReadMetadata("explicitNull", out var explicitNull).ShouldBeTrue();
         explicitNull.ShouldBeNull();
         loaded.TryReadMetadata("missing", out _).ShouldBeFalse();
@@ -129,6 +129,25 @@ public sealed class ConversationMetadataPersistenceRegressionTests
         committed.ShouldNotBeNull();
         committed!.TryReadMetadata("state", out var state).ShouldBeTrue();
         state!.ToString().ShouldBe("winner");
+    }
+
+    [Fact]
+    public async Task SqliteStore_CachedMetadataSnapshots_DoNotShareMutations()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var conversation = NewConversation("metadata-cache", "Cache");
+        conversation.UpsertMetadata("state", "original");
+        await store.CreateAsync(conversation);
+
+        var first = await store.GetAsync(conversation.ConversationId);
+        first.ShouldNotBeNull();
+        first.UpsertMetadata("state", "changed");
+
+        var second = await store.GetAsync(conversation.ConversationId);
+        second.ShouldNotBeNull();
+        second.TryReadMetadata("state", out var state).ShouldBeTrue();
+        state.ShouldBe("original");
     }
 
     private static Conversation NewConversation(string id, string title)
