@@ -877,7 +877,7 @@ public sealed class SqliteConversationStoreTests
 
         loaded.ShouldNotBeNull();
         loaded!.Title.ShouldBe("corrupt-meta");
-        loaded.Metadata.ShouldBeEmpty("A corrupt metadata column must degrade to an empty dictionary, not abort the load.");
+        loaded.SnapshotMetadata().ShouldBeEmpty("A corrupt metadata column must degrade to an empty dictionary, not abort the load.");
     }
 
     [Fact]
@@ -906,7 +906,7 @@ public sealed class SqliteConversationStoreTests
         var all = await fixture.CreateStore().ListAsync(Agent("agent-a"));
 
         all.Select(c => c.Title).OrderBy(t => t).ShouldBe(["bad-row", "good-row"]);
-        all.Single(c => c.Title == "bad-row").Metadata.ShouldBeEmpty();
+        all.Single(c => c.Title == "bad-row").SnapshotMetadata().ShouldBeEmpty();
     }
 
     [Fact]

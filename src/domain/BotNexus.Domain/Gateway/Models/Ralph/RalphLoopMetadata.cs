@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace BotNexus.Gateway.Abstractions.Models;
 
 /// <summary>
-/// Reads and writes the ralph loop's config and durable state on <see cref="Conversation.Metadata"/>
+/// Reads and writes the ralph loop's config and durable state through the conversation metadata boundary.
 /// (issue #2818).
 /// </summary>
 /// <remarks>
@@ -41,7 +41,7 @@ public static class RalphLoopMetadata
     {
         ArgumentNullException.ThrowIfNull(conversation);
 
-        if (!conversation.Metadata.TryGetValue(Key, out var raw) || raw is null)
+        if (!conversation.TryReadMetadata(Key, out var raw) || raw is null)
             return (RalphLoopConfig.Default, RalphLoopState.Initial);
 
         var json = raw switch
@@ -79,7 +79,7 @@ public static class RalphLoopMetadata
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(state);
 
-        conversation.Metadata[Key] = JsonSerializer.Serialize(new RalphLoopEnvelope(config, state), SerializerOptions);
+        conversation.UpsertMetadata(Key, JsonSerializer.Serialize(new RalphLoopEnvelope(config, state), SerializerOptions));
     }
 
     private sealed record RalphLoopEnvelope(RalphLoopConfig? Config, RalphLoopState? State);

@@ -307,14 +307,14 @@ public sealed class AgentExchangeTurnEngine
 
         if (channelType is { } ct)
         {
-            conversation.Metadata["channelType"] = ct.Value;
+            conversation.UpsertMetadata("channelType", ct.Value);
         }
 
         // Stash the (untrusted) objective on the conversation metadata for diagnostics — this
         // does NOT enter the target agent's system prompt.
         if (!string.IsNullOrWhiteSpace(objective))
         {
-            conversation.Metadata["objective"] = objective;
+            conversation.UpsertMetadata("objective", objective);
         }
 
         // #3176 AC5: stamp the originating conversation so the child exchange is resolvable FROM
@@ -326,7 +326,7 @@ public sealed class AgentExchangeTurnEngine
         // would force a schema migration on all three conversation stores for a read-only hint.
         if (parentConversationId is { } parentId && parentId.IsInitialized())
         {
-            conversation.Metadata["parentConversationId"] = parentId.Value;
+            conversation.UpsertMetadata("parentConversationId", parentId.Value);
         }
 
         return await _conversationStore.CreateAsync(conversation, cancellationToken).ConfigureAwait(false);

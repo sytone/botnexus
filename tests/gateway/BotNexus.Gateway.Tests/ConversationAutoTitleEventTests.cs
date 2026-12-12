@@ -47,7 +47,7 @@ public sealed class ConversationAutoTitleEventTests
         fact.OccurredAt.ShouldBe(persisted.UpdatedAt);
         fact.Origin.ShouldBe(ConversationEventOrigin.None);
         fact.SessionId.ShouldBeNull();
-        fact.ChangedFields.ShouldBe([nameof(Conversation.Title), nameof(Conversation.Metadata)], ignoreOrder: false);
+        fact.ChangedFields.ShouldBe([nameof(Conversation.Title), "metadata"], ignoreOrder: false);
         fact.Bindings.ShouldBe(ConversationBindingSnapshot.FromMany(persisted.ChannelBindings), ignoreOrder: false);
         var mutable = saved.ShouldHaveSingleItem();
         mutable.ChannelBindings.ShouldHaveSingleItem().ChannelAddress = ChannelAddress.From("changed");
@@ -230,8 +230,8 @@ public sealed class ConversationAutoTitleEventTests
     private static async Task<Conversation> SeedAsync(IConversationStore store, string title, bool? flag)
     {
         var c = new Conversation { ConversationId = ConversationId.Create(), AgentId = AgentId.From("title-agent"), Title = title };
-        c.Metadata["unrelated"] = "keep";
-        if (flag.HasValue) c.Metadata[ConversationAutoTitleService.ProvisionalTitleMetadataKey] = flag.Value;
+        c.UpsertMetadata("unrelated", "keep");
+        if (flag.HasValue) c.UpsertMetadata(ConversationAutoTitleService.ProvisionalTitleMetadataKey, flag.Value);
         await store.CreateAsync(c);
         await store.AddBindingAsync(c.ConversationId, new ChannelBinding
         {
@@ -256,7 +256,8 @@ public sealed class ConversationAutoTitleEventTests
                 var c = (await fixture.ReadAsync(fact.ConversationId)).ShouldNotBeNull();
                 Durable = c.Title == title && ConversationAutoTitleService.IsProvisionalTitle(c) == provisional
                     && c.UpdatedAt == fact.OccurredAt;
-                c.Metadata["unrelated"].ShouldNotBeNull().ToString().ShouldBe("keep");
+                c.TryReadMetadata("unrelated", out var unrelated).ShouldBeTrue();
+                unrelated.ShouldNotBeNull().ToString().ShouldBe("keep");
             }
             catch (Exception ex) { Errors.Add(ex.ToString()); }
         }
