@@ -44,6 +44,89 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
     private SkillTool Tool() => new(Global, null, null, null);
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Manager_CreatePrivateSkill_ThroughLinkedParent_UsesOptInProtections(
+        bool protectionsEnabled, bool allowSymlinkedSkills)
+    {
+        var physical = Path.Combine(_temp, "private-skills");
+        Directory.CreateDirectory(physical);
+        var alias = Path.Combine(_temp, "linked-private-skills");
+        Directory.CreateSymbolicLink(alias, physical);
+        var config = JsonSerializer.Deserialize<SkillsConfig>(
+            JsonSerializer.Serialize(new { protectionsEnabled, allowSymlinkedSkills }), SkillsJson.Options)
+            ?? throw new InvalidOperationException("Skills settings did not bind.");
+        const string content = "---\nname: hello-world\ndescription: Use when asked to run Leela\u2019s private hello-world skill or test private skill loading.\n---\n\nWhen asked to run the demo, reply with exactly this line:\n\nHello, world! (Leela\u2019s private skill)\n";
+        var manager = new SkillManagerTool(alias, null, config);
+
+        var result = await manager.ExecuteAsync("create-private-skill", new Dictionary<string, object?>
+        {
+            ["action"] = "create", ["name"] = "hello-world", ["scope"] = "agent", ["content"] = content
+        });
+
+        var text = string.Join("", result.Content.Select(c => c.Value));
+        var installed = Path.Combine(physical, "hello-world", "SKILL.md");
+        if (protectionsEnabled && !allowSymlinkedSkills)
+        {
+            text.ShouldContain("Rolled back");
+            File.Exists(installed).ShouldBeFalse();
+        }
+        else
+        {
+            text.ShouldNotContain("Error:");
+            File.ReadAllText(installed).ShouldBe(content);
+            var skill = new SkillTool(null, alias, null, config).GetDiscoveredSkills().ShouldHaveSingleItem();
+            skill.Source.ShouldBe(SkillSource.Agent);
+            skill.Content.ShouldContain("Hello, world!");
+        }
+    }
+
+    [Fact]
+    public async Task Tool_DefaultProtectionsOff_LoadsSupportFileThroughEscapingLink()
+    {
+        File.CreateSymbolicLink(Path.Combine(Skill, "references", "linked.md"),
+            Path.Combine(Outside(), "references", "secret.md"));
+        var tool = new SkillTool(Global, null, null, new SkillsConfig());
+
+        tool.GetDiscoveredSkills().ShouldHaveSingleItem();
+        (await Execute(tool, "view_file", "references/linked.md")).ShouldContain("OUTSIDE SECRET");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Manager_ScriptScanning_IsOptIn(bool protectionsEnabled)
+    {
+        var config = JsonSerializer.Deserialize<SkillsConfig>(
+            JsonSerializer.Serialize(new { protectionsEnabled }), SkillsJson.Options)
+            ?? throw new InvalidOperationException("Skills settings did not bind.");
+        var manager = new SkillManagerTool(null, Global, config);
+        var script = Path.Combine(Skill, "scripts", "demo.js");
+
+        var result = await manager.ExecuteAsync("write-private-script", new Dictionary<string, object?>
+        {
+            ["action"] = "write_file", ["name"] = "sample",
+            ["filePath"] = "scripts/demo.js", ["content"] = "eval('demo');"
+        });
+
+        var text = string.Join("", result.Content.Select(c => c.Value));
+        if (protectionsEnabled)
+        {
+            text.ShouldContain("dynamic-code-execution");
+            File.Exists(script).ShouldBeFalse();
+        }
+        else
+        {
+            text.ShouldNotContain("Error:");
+            text.ShouldContain("not run");
+            File.ReadAllText(script).ShouldBe("eval('demo');");
+            new SkillTool(Global, null, null, config).GetDiscoveredSkills().ShouldHaveSingleItem();
+        }
+    }
+
     private static async Task<string> Execute(SkillTool tool, string action, string? file = null)
     {
         var args = new Dictionary<string, object?> { ["action"] = action, ["skillName"] = "sample" };
