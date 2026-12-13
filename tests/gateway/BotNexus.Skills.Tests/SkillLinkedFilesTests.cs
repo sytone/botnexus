@@ -81,7 +81,7 @@ public sealed class SkillLinkedFilesTests
     public async Task Load_WithSupportFiles_ListsLinkedFilesGroupedByDirectory()
     {
         var (fs, _) = CreateSkillWithFiles("has-files");
-        var tool = new SkillTool(SkillDiscovery.Discover(Root, null, null, fs), config: null, fs);
+        var tool = new SkillTool(SkillDiscovery.Discover(Root, null, null, fs), new SkillsConfig { ProtectionsEnabled = true }, fs);
 
         var text = ResultText(await tool.ExecuteAsync("c1", Args("load", "has-files")));
 
@@ -144,7 +144,7 @@ public sealed class SkillLinkedFilesTests
         var (fs, _) = CreateSkillWithFiles("has-files");
         // Create a secret file OUTSIDE the skill directory that traversal would target.
         fs.File.WriteAllText(Path.Combine(Root, "secret.txt"), "TOP SECRET");
-        var tool = new SkillTool(SkillDiscovery.Discover(Root, null, null, fs), config: null, fs);
+        var tool = new SkillTool(SkillDiscovery.Discover(Root, null, null, fs), new SkillsConfig { ProtectionsEnabled = true }, fs);
 
         var text = ResultText(await tool.ExecuteAsync("c1", Args("view_file", "has-files", "references/../../secret.txt")));
 
@@ -156,7 +156,7 @@ public sealed class SkillLinkedFilesTests
     public async Task ViewFile_PathOutsideAllowedDirs_IsRejected()
     {
         var (fs, _) = CreateSkillWithFiles("has-files");
-        var tool = new SkillTool(SkillDiscovery.Discover(Root, null, null, fs), config: null, fs);
+        var tool = new SkillTool(SkillDiscovery.Discover(Root, null, null, fs), new SkillsConfig { ProtectionsEnabled = true }, fs);
 
         var text = ResultText(await tool.ExecuteAsync("c1", Args("view_file", "has-files", "SKILL.md")));
 
@@ -214,7 +214,7 @@ public sealed class SkillLinkedFilesTests
         var (fs, skillDir) = CreateSkillWithFiles("denied");
         var tool = new SkillTool(
             SkillDiscovery.Discover(Root, null, null, fs),
-            new SkillsConfig { Disabled = ["denied"] },
+            new SkillsConfig { ProtectionsEnabled = true, Disabled = ["denied"] },
             fs);
 
         var text = ResultText(await tool.ExecuteAsync("c1", Args("view_file", "denied", "references/api-reference.md")));

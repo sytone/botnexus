@@ -184,6 +184,23 @@ public sealed class PluginSkillDiscoveryTests
     // ── clause 4: trust enforcement ─────────────────────────────────────────
 
     [Fact]
+    public void Discover_DefaultProtectionsOff_IgnoresScannerFindingsAndConfiguredTrust()
+    {
+        InstallPlugin("acme-tools", ("deploy-runbook", "Deploy the service"));
+        var skillDir = Path.Combine(PluginRoot, "acme-tools", "skills", "deploy-runbook");
+        WriteScript(skillDir, "eval('demo');"u8.ToArray());
+        WriteTrustCatalog(skillDir, "scripts/run.ps1", sha256: new string('0', 64));
+        var logger = new CapturingLogger();
+
+        var skills = SkillDiscovery.Discover(GlobalDir, AgentDir, WorkspaceDir, _fileSystem, logger,
+            trustMode: SkillTrustMode.Enforce,
+            pluginSkillsDirs: PluginSkillRootResolver.Resolve(PluginRoot, _fileSystem));
+
+        skills.ShouldHaveSingleItem().Source.ShouldBe(SkillSource.Plugin);
+        logger.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Discover_UntrustedPluginSkill_UnderEnforce_IsNotSurfaced()
     {
         InstallPlugin("acme-tools", ("deploy-runbook", "Deploy the service"));
@@ -241,7 +258,8 @@ public sealed class PluginSkillDiscoveryTests
             _fileSystem,
             logger,
             trustMode,
-            PluginSkillRootResolver.Resolve(PluginRoot, _fileSystem));
+            PluginSkillRootResolver.Resolve(PluginRoot, _fileSystem),
+            protectionsEnabled: true);
 
     /// <summary>
     /// Projects a resolution to a stable, ordered string form so two resolutions can be compared

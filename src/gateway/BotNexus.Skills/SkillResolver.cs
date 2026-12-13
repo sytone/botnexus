@@ -48,15 +48,15 @@ public static class SkillResolver
             return new SkillResolution { Loaded = [], Available = [], Denied = [], Rejections = [] };
 
         // Treat negative limits as "no limit"
-        var maxLoadedSkills = config.MaxLoadedSkills < 0 ? int.MaxValue : config.MaxLoadedSkills;
-        var maxSkillContentChars = config.MaxSkillContentChars < 0 ? int.MaxValue : config.MaxSkillContentChars;
+        var maxLoadedSkills = !config.ProtectionsEnabled || config.MaxLoadedSkills < 0 ? int.MaxValue : config.MaxLoadedSkills;
+        var maxSkillContentChars = !config.ProtectionsEnabled || config.MaxSkillContentChars < 0 ? int.MaxValue : config.MaxSkillContentChars;
 
 
-        var denySet = config.Disabled is { Count: > 0 }
+        var denySet = config.ProtectionsEnabled && config.Disabled is { Count: > 0 }
             ? new HashSet<string>(config.Disabled, StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var allowSet = config.Allowed is { Count: > 0 }
+        var allowSet = config.ProtectionsEnabled && config.Allowed is { Count: > 0 }
             ? new HashSet<string>(config.Allowed, StringComparer.OrdinalIgnoreCase)
             : null;
 

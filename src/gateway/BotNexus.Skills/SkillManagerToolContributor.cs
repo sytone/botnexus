@@ -8,7 +8,7 @@ namespace BotNexus.Skills;
 
 /// <summary>
 /// Contributes the session-scoped <see cref="SkillManagerTool"/> when
-/// <see cref="SkillsConfig.AllowSkillCreation"/> is enabled.
+/// skills are enabled and creation is not restricted by an opted-in protection policy.
 /// The write tool is contributed alongside the existing <see cref="SkillTool"/>
 /// (contributed by <see cref="SkillsToolContributor"/>).
 /// </summary>
@@ -23,13 +23,13 @@ public sealed class SkillManagerToolContributor(ISkillUsageTelemetry? telemetry 
 
         var config = SkillsConfigResolver.Resolve(context.Descriptor) ?? new SkillsConfig();
 
-        if (!config.Enabled || !config.AllowSkillCreation)
+        if (!config.Enabled || (config.ProtectionsEnabled && !config.AllowSkillCreation))
             return Task.FromResult(new AgentToolContribution(Array.Empty<IAgentTool>()));
 
         var platformHome = home ?? new BotNexusHome();
         var agentSkillsDir = Path.Combine(platformHome.AgentsPath, context.Descriptor.AgentId.Value, "skills");
         var workspaceSkillsDir = Path.Combine(context.WorkspacePath, "skills");
-        // Shared (all-agent) skills live at ~/.botnexus/skills. Writes there require AllowSharedSkillManagement.
+        // Shared (all-agent) skills live at ~/.botnexus/skills.
         var globalSkillsDir = Path.Combine(platformHome.RootPath, "skills");
 
         IReadOnlyList<IAgentTool> tools =

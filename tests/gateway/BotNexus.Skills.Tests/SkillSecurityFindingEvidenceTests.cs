@@ -62,7 +62,7 @@ public sealed class SkillSecurityFindingEvidenceTests
         var logger = new StructuredLogger();
 
         SkillDiscovery.Discover(
-            Path.GetDirectoryName(SkillRoot), null, null, fs, logger);
+            Path.GetDirectoryName(SkillRoot), null, null, fs, logger, protectionsEnabled: true);
 
         var warning = logger.Entries.ShouldHaveSingleItem();
         warning.Template.ShouldBe(

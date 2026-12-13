@@ -33,15 +33,17 @@ in both of these locations by default:
 
 `allowSkillCreation`, `allowSkillDeletion`, and `allowSharedSkillManagement` default to `true`.
 An omitted permission inherits the agent-default value; an explicit named-agent value overrides
-it. Existing explicit opt-outs and write restrictions remain honored. These settings do not
-override operating-system filesystem permissions or skill security checks.
+it. These permission gates are enforced only when `protectionsEnabled` is `true`. By default,
+agents can manage shared and personal skills even if an older world configured write restrictions.
+Operating-system permissions still apply.
 
 Existing and newly created agents also receive access to these two roots through their normal
 file tools. You do not need to add the skills directories to `allowedReadPaths` or
 `allowedWritePaths`, even when you already use custom file allowlists. The runtime adds only the
 shared skills root and that agent's own skills root, not the whole platform home or another
-agent's private directories. Explicit file `deniedPaths` still take precedence, and disabling
-skill creation prevents implicit write access. These defaults take effect when the deployed
+agent's private directories. Explicit file `deniedPaths` still take precedence. With protections
+enabled, disabling skill creation prevents implicit write access. Linked skill roots also receive
+their physical read/write grants when links are permitted. These defaults take effect when the deployed
 gateway creates the agent's next session; existing agent configurations need no manual edits.
 
 To disable skills for inheriting agents:
@@ -62,6 +64,9 @@ On the first gateway startup after deploying this version, BotNexus automaticall
 
 - All authored properties move, including unknown settings, allow/deny lists, limits, trust
   posture, write restrictions, and scoped security acknowledgements.
+- Skill protections now default to **off**, including in upgraded worlds. Old policy values
+  remain stored but are inactive until you explicitly set `protectionsEnabled: true`.
+  No configuration rewrite is needed to receive the new default.
 - Existing native properties win on conflicts, including explicit nulls. Missing native
   properties are filled from the old block.
 - Explicitly disabled Skills manifests and disabled extension-loader settings preserve an
@@ -124,8 +129,8 @@ Only plugins recorded in `installed-plugins.json` contribute skills. A directory
 the plugin root by hand was never installed, has no removal manifest and no known provenance,
 so it is ignored rather than surfaced into agent context.
 
-Plugin skills go through exactly the same validation, security scan and trust verification as
-every other skill. Under `TrustMode: Enforce` a plugin skill whose `trust.json` catalog does
+Plugin skills use the same opt-in protections as every other skill. With protections enabled,
+under `TrustMode: Enforce` a plugin skill whose `trust.json` catalog does
 not match its content on disk is skipped and the refusal logged; under `Warn` it is loaded and
 the violation logged. See [plugin architecture](../architecture/plugins.md).
 
@@ -197,12 +202,12 @@ edit/patch/delete/write_file/remove_file the existing skill is matched across al
 #### Managing shared (all-agent) skills
 
 By default `skill_manage` can write shared skills in the global `~/.botnexus/skills/`
-directory, which is visible to every agent. Set `AllowSharedSkillManagement` to `false` at
+directory, which is visible to every agent. With `protectionsEnabled: true`, set `AllowSharedSkillManagement` to `false` at
 agent-default scope to make shared skills read-only for inheriting agents, or at named-agent
 scope to opt out one agent. Deleting a shared skill (or removing a supporting file from one)
 additionally requires `AllowSkillDeletion`.
-Symlink, path-traversal, size, and security scans apply to shared skills exactly as they do
-to agent and workspace skills.
+Symlink, path-traversal, size, and security scans are disabled by default for all three scopes.
+Enabling protections applies these checks consistently to shared, agent, and workspace skills.
 
 ## Prompt Integration
 
@@ -214,11 +219,47 @@ Skills integrate with the prompt pipeline through the `SkillContextHookHandler`:
 
 ## Configuration
 
+### Opt into skill protections
+
+`protectionsEnabled` defaults to `false` for new and existing worlds after updating. With this
+setting off, automatic security scanning and rollback, trust enforcement, allow/deny lists,
+skill budgets, management permission gates, and skill filesystem boundary checks are inactive.
+Symlinked skill directories and parents are allowed without another setting.
+
+**Security tradeoff:** skill tools can follow links outside a skill directory and accept
+unscanned scripts. Only install skills from sources you trust. This setting does not disable
+gateway authentication, operating-system permissions, or the ordinary file tools' separate
+access policy. Skills still require valid names and frontmatter; `enabled: false` still turns
+off the agent's skill tools and prompt integration.
+
+**CLI:** Open a terminal under the account that runs BotNexus. To enable protections for agents
+that inherit the world default, and for the shared Skills file browser:
+
+```shell
+botnexus config set agents.defaults.skills.protectionsEnabled true
+botnexus config get agents.defaults.skills
+```
+
+To turn them off again:
+
+```shell
+botnexus config set agents.defaults.skills.protectionsEnabled false
+```
+
+For one agent, use `agents.my-agent.skills.protectionsEnabled` instead. An explicit named-agent
+value overrides the default; partial agent settings inherit it. The shared Skills file browser
+uses only the world default. Start a new agent session after changing agent policy.
+
+Existing restrictions and acknowledgements are retained, not deleted or reset. They become
+active again when protections are enabled. Review them before opting in; linked roots also
+need `allowSymlinkedSkills: true` in protected mode, as described below.
+
 ### Allow skills linked from another repository
 
+Linked skills work by default while protections are off. When `protectionsEnabled` is `true`,
 `allowSymlinkedSkills` defaults to `false`: a skill directory or parent directory that is a
-symbolic link (or Windows junction) is rejected. Enable it when you keep skills in a separate
-repository and link its folders into one of the skill locations above.
+symbolic link (or Windows junction) is rejected. In protected mode, enable it when you keep
+skills in a separate repository and link its folders into one of the skill locations above.
 
 Only enable this for repositories you trust. Updates in the linked repository become available
 without copying files, and permitted `skill_manage` edits change that repository's working files,
@@ -255,11 +296,11 @@ support files. Load output reports the resolved repository directory as **Path**
 files use that same physical boundary. The link's skill-folder name must still match the
 `name` in `SKILL.md`.
 
-This setting authorizes the linked **root**, not arbitrary file access. Child links must still
+With protections enabled, this setting authorizes the linked **root**, not arbitrary file access. Child links must still
 resolve inside that physical skill directory. Escaping child links, link cycles, security-scan
 findings, and configured trust checks are not bypassed. Deleting a skill installed as a directory
 link removes that link, not its repository target. The Portal file browser retains its separate
-shared-directory boundary; this agent setting does not expand it.
+shared-directory boundary when the world default enables protections; this agent setting does not expand it.
 
 ### Agent-Level Skill Configuration
 
@@ -279,10 +320,12 @@ Auto-loaded skills are always available without the agent needing to call `skill
 
 ### skill_manage gates
 
-These flags live under `agents.defaults.skills` or `agents.<id>.skills`:
+These flags live under `agents.defaults.skills` or `agents.<id>.skills`.
+The permission gates apply only with `protectionsEnabled: true`:
 
 | Setting | Default | Effect |
 |---------|---------|--------|
+| `ProtectionsEnabled` | `false` | Opt into skill scanning, trust, permissions, limits, and filesystem boundary checks. |
 | `AllowSkillCreation` | `true` | Enables `skill_manage` (create/edit/patch/write_file). |
 | `AllowSkillDeletion` | `true` | Allows `delete` and `remove_file`. |
 | `AllowSharedSkillManagement` | `true` | Allows writing to the global all-agent skills dir via `scope: shared`. Set `false` to make shared skills read-only. |
@@ -295,8 +338,9 @@ thought was open may only now start working.
 
 ## Security scanning and scoped acknowledgements
 
-Every skill directory is scanned at discovery time by `SkillSecurityScanner`. A skill with **any
-critical finding is skipped** — it never reaches any agent. That is the right default, but many
+With `protectionsEnabled: true`, every skill directory is scanned at discovery time by
+`SkillSecurityScanner`. A skill with **any unacknowledged
+critical finding is skipped**. Automatic scanning is off by default because many
 legitimate skills exist precisely to shell out (`child_process`) or to read `process.env` in order
 to authenticate an HTTP call, and both of those are critical rules (`dangerous-exec`,
 `env-harvesting`).
@@ -342,7 +386,8 @@ An operator who has read the flagged code and accepts it records an acknowledgem
 | `sha256` | no | Hex SHA-256 of the reviewed file content. When present, the acknowledgement stops applying the moment the file changes. |
 | `reason` | no | Operator justification. Carried for audit; never matched on. |
 
-**This is not a "disable scanning" switch, by design:**
+**An acknowledgement is not a "disable scanning" switch:** use `protectionsEnabled: false`
+to disable automatic checks. When protections are on:
 
 - It is scoped to one `skill + ruleId + file` triple. An acknowledgement for `dangerous-exec` in
   one file says nothing about `dangerous-exec` in another file, or about any other rule.

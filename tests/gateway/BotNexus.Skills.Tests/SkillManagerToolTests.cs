@@ -17,6 +17,7 @@ public sealed class SkillManagerToolTests
 
     private static SkillsConfig EnabledConfig(bool deletionAllowed = false) => new()
     {
+        ProtectionsEnabled = true,
         AllowSkillCreation = true,
         AllowSkillDeletion = deletionAllowed
     };
@@ -47,7 +48,7 @@ public sealed class SkillManagerToolTests
     public async Task AllActions_WhenCreationDisabled_ReturnError()
     {
         var fs = new MockFileSystem();
-        var config = new SkillsConfig { AllowSkillCreation = false };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AllowSkillCreation = false };
         var tool = new SkillManagerTool(AgentSkillsDir, WorkspaceSkillsDir, config, fs);
 
         foreach (var action in new[] { "create", "edit", "patch", "delete", "write_file", "remove_file" })
@@ -58,6 +59,33 @@ public sealed class SkillManagerToolTests
     }
 
     // ── create ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DefaultProtectionsOff_IgnoresLegacyManagementRestrictionsAcrossActions()
+    {
+        var fs = new MockFileSystem();
+        var config = new SkillsConfig
+        {
+            AllowSkillCreation = false, AllowSkillDeletion = false, AllowSharedSkillManagement = false
+        };
+        var tool = new SkillManagerTool(AgentSkillsDir, WorkspaceSkillsDir, "/shared/skills", config, fs);
+
+        var create = await tool.ExecuteAsync("create", Args("create", "hello-world",
+            ("scope", "shared"), ("content", ValidSkillMd("hello-world"))));
+        ResultText(create).ShouldNotContain("Error:");
+        var write = await tool.ExecuteAsync("write", Args("write_file", "hello-world",
+            ("filePath", "scripts/demo.js"), ("content", "eval('demo');")));
+        ResultText(write).ShouldNotContain("Error:");
+        var patch = await tool.ExecuteAsync("patch", Args("patch", "hello-world",
+            ("oldText", "This is the body."), ("newText", "Hello, world!")));
+        ResultText(patch).ShouldNotContain("Error:");
+        var remove = await tool.ExecuteAsync("remove", Args("remove_file", "hello-world",
+            ("filePath", "scripts/demo.js")));
+        ResultText(remove).ShouldNotContain("Error:");
+        var delete = await tool.ExecuteAsync("delete", Args("delete", "hello-world"));
+        ResultText(delete).ShouldNotContain("Error:");
+        fs.Directory.Exists("/shared/skills/hello-world").ShouldBeFalse();
+    }
 
     [Fact]
     public async Task Create_ValidSkill_WritesFilesAndReturnsOk()

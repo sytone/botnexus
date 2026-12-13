@@ -18,6 +18,30 @@ namespace BotNexus.Skills.Tests;
 
 public sealed class SkillsToolContributorStartupTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManagerContribution_LegacyWriteRestriction_RequiresProtectionsOptIn(bool protectionsEnabled)
+    {
+        using var directory = new IsolatedHome(seedExample: false);
+        var context = Context(directory.Path, 0);
+        context = context with
+        {
+            Descriptor = context.Descriptor with
+            {
+                DefaultSkills = JsonSerializer.SerializeToElement(new { protectionsEnabled, allowSkillCreation = false }),
+                Skills = JsonSerializer.SerializeToElement(new { autoLoad = new[] { "hello-world" } })
+            }
+        };
+        var home = new BotNexusHome(new FileSystem(), directory.Path);
+
+        var contribution = await new SkillManagerToolContributor(home: home).ContributeAsync(context);
+
+        contribution.Tools.Count.ShouldBe(protectionsEnabled ? 0 : 1);
+        if (!protectionsEnabled)
+            contribution.Tools.ShouldHaveSingleItem().ShouldBeOfType<SkillManagerTool>();
+    }
+
     [Fact]
     public async Task ContributeAsync_UsesTheRegisteredPlatformHome_ForToolsPromptsAndApi()
     {

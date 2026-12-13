@@ -17,6 +17,7 @@ public sealed class SkillManagerToolSharedScopeTests
 
     private static SkillsConfig Config(bool sharedAllowed = false, bool deletionAllowed = false) => new()
     {
+        ProtectionsEnabled = true,
         AllowSkillCreation = true,
         AllowSkillDeletion = deletionAllowed,
         AllowSharedSkillManagement = sharedAllowed

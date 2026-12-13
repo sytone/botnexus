@@ -43,6 +43,7 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Contracts.Memory;
 using BotNexus.Memory;
 using BotNexus.Memory.Tools;
+using BotNexus.Tools.Utils;
 using BotNexus.Skills;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -959,22 +960,29 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
         var sharedRoot = Path.Combine(home.RootPath, "skills");
         var agentRoot = Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+        var sharedPaths = SkillRootPaths(sharedRoot);
+        var agentPaths = SkillRootPaths(agentRoot);
         var policy = descriptor.FileAccess ?? new FileAccessPolicy();
         var writable = new List<string>(policy.AllowedWritePaths);
-        if (skills.AllowSkillCreation)
+        if (!skills.ProtectionsEnabled || skills.AllowSkillCreation)
         {
-            writable.Add(agentRoot);
-            if (skills.AllowSharedSkillManagement)
-                writable.Add(sharedRoot);
+            writable.AddRange(agentPaths);
+            if (!skills.ProtectionsEnabled || skills.AllowSharedSkillManagement)
+                writable.AddRange(sharedPaths);
         }
 
         // Runtime-only grants upgrade existing agents without rewriting operator allowlists.
         // Cloning preserves explicit denies; the normal validator still checks physical paths.
         return policy with
         {
-            AllowedReadPaths = [.. policy.AllowedReadPaths, sharedRoot, agentRoot],
+            AllowedReadPaths = [.. policy.AllowedReadPaths, .. sharedPaths, .. agentPaths],
             AllowedWritePaths = writable
         };
+
+        IReadOnlyList<string> SkillRootPaths(string root)
+            => !skills.ProtectionsEnabled || skills.AllowSymlinkedSkills
+                ? [root, PathUtils.NormalizePath(root)]
+                : [root];
     }
 
     private static bool IsWildcardToolIds(IReadOnlyList<string> toolIds)

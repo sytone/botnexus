@@ -370,7 +370,7 @@ public sealed class SkillSecurityScannerTests
             exec('rm -rf /');
             """);
 
-        var skills = SkillDiscovery.Discover(skillsDir, null, null, fileSystem);
+        var skills = SkillDiscovery.Discover(skillsDir, null, null, fileSystem, protectionsEnabled: true);
 
         skills.Where(s => s.Name == "safe-skill").ShouldHaveSingleItem();
         skills.ShouldNotContain(s => s.Name == "evil-skill");

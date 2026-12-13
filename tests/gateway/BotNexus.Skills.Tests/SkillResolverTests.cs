@@ -5,6 +5,26 @@ namespace BotNexus.Skills.Tests;
 
 public sealed class SkillResolverTests
 {
+    [Fact]
+    public void Resolve_DefaultProtectionsOff_IgnoresLegacyFiltersAndBudgets()
+    {
+        var skills = new[] { MakeSkill("hello-world"), MakeSkill("another-skill") };
+        var config = new SkillsConfig
+        {
+            Disabled = ["hello-world"],
+            Allowed = ["unrelated-skill"],
+            MaxLoadedSkills = 0,
+            MaxSkillContentChars = 0,
+            AutoLoad = ["hello-world", "another-skill"]
+        };
+
+        var result = SkillResolver.Resolve(skills, config);
+
+        result.Loaded.ShouldBe(skills);
+        result.Denied.ShouldBeEmpty();
+        result.Rejections.ShouldBeEmpty();
+    }
+
     private static SkillDefinition MakeSkill(string name, string? description = null)
         => new()
         {
@@ -31,7 +51,7 @@ public sealed class SkillResolverTests
     public void Resolve_DenyList_ExcludesSkills()
     {
         var skills = new[] { MakeSkill("email-triage"), MakeSkill("calendar") };
-        var config = new SkillsConfig { AutoLoad = ["email-triage", "calendar"], Disabled = ["email-triage"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AutoLoad = ["email-triage", "calendar"], Disabled = ["email-triage"] };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -43,7 +63,7 @@ public sealed class SkillResolverTests
     public void Resolve_AllowList_OnlyAllowsListed()
     {
         var skills = new[] { MakeSkill("email-triage"), MakeSkill("calendar"), MakeSkill("ado") };
-        var config = new SkillsConfig { Allowed = ["email-triage", "ado"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, Allowed = ["email-triage", "ado"] };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -55,7 +75,7 @@ public sealed class SkillResolverTests
     public void Resolve_DenyTakesPrecedenceOverAllow()
     {
         var skills = new[] { MakeSkill("email-triage") };
-        var config = new SkillsConfig { Allowed = ["email-triage"], Disabled = ["email-triage"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, Allowed = ["email-triage"], Disabled = ["email-triage"] };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -80,7 +100,7 @@ public sealed class SkillResolverTests
     public void Resolve_MaxLoadedSkills_RespectsLimit()
     {
         var skills = Enumerable.Range(1, 5).Select(i => MakeSkill($"skill-{i}")).ToArray();
-        var config = new SkillsConfig { AutoLoad = skills.Select(s => s.Name).ToList(), MaxLoadedSkills = 3 };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AutoLoad = skills.Select(s => s.Name).ToList(), MaxLoadedSkills = 3 };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -98,7 +118,7 @@ public sealed class SkillResolverTests
     public void Resolve_ZeroMaxLoadedSkills_ReportsCountLimitMeasurements()
     {
         var skills = new[] { MakeSkill("calendar") };
-        var config = new SkillsConfig { AutoLoad = ["calendar"], MaxLoadedSkills = 0 };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AutoLoad = ["calendar"], MaxLoadedSkills = 0 };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -118,7 +138,7 @@ public sealed class SkillResolverTests
             new SkillDefinition { Name = "big", Description = "Big", Content = new string('x', 1000), Source = SkillSource.Global, SourcePath = "/s/big" },
             new SkillDefinition { Name = "small", Description = "Small", Content = "tiny", Source = SkillSource.Global, SourcePath = "/s/small" }
         };
-        var config = new SkillsConfig { AutoLoad = ["big", "small"], MaxSkillContentChars = 500 };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AutoLoad = ["big", "small"], MaxSkillContentChars = 500 };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -137,7 +157,7 @@ public sealed class SkillResolverTests
     public void Resolve_ZeroMaxContentChars_ReportsContentLimitMeasurements()
     {
         var skills = new[] { MakeSkill("calendar") };
-        var config = new SkillsConfig { AutoLoad = ["calendar"], MaxSkillContentChars = 0 };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AutoLoad = ["calendar"], MaxSkillContentChars = 0 };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -175,7 +195,7 @@ public sealed class SkillResolverTests
     public void Resolve_ExplicitLoadDenied_NotLoaded()
     {
         var skills = new[] { MakeSkill("email-triage") };
-        var config = new SkillsConfig { Disabled = ["email-triage"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, Disabled = ["email-triage"] };
 
         var result = SkillResolver.Resolve(skills, config, explicitlyLoaded: ["email-triage"]);
 
@@ -189,6 +209,7 @@ public sealed class SkillResolverTests
         var skills = Enumerable.Range(1, 30).Select(i => MakeSkill($"skill-{i}")).ToArray();
         var config = new SkillsConfig
         {
+            ProtectionsEnabled = true,
             AutoLoad = skills.Select(s => s.Name).ToList(),
             MaxLoadedSkills = -1
         };
@@ -210,6 +231,7 @@ public sealed class SkillResolverTests
         };
         var config = new SkillsConfig
         {
+            ProtectionsEnabled = true,
             AutoLoad = ["huge", "small"],
             MaxSkillContentChars = -1
         };

@@ -90,11 +90,13 @@ public sealed class SkillContextHookHandler
             workspaceSkillsDir,
             _fileSystem,
             _logger,
+            trustMode: config?.TrustMode ?? Security.SkillTrustMode.Disabled,
             pluginSkillsDirs: pluginSkillsDirs,
             // #3355: the operator's scoped acknowledgements travel with the same per-agent config
             // that already gates the skills system, so remediation is config-driven and auditable.
             securityAcknowledgements: config?.SecurityAcknowledgements,
-            allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false);
+            allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false,
+            protectionsEnabled: config?.ProtectionsEnabled ?? false);
 
         if (allSkills.Count == 0)
             return Task.FromResult<BeforePromptBuildResult?>(null);

@@ -1,5 +1,9 @@
 using System.IO.Abstractions.TestingHelpers;
+using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Configuration.Store;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 using Shouldly;
 
 namespace BotNexus.Skills.Tests;
@@ -7,6 +11,95 @@ namespace BotNexus.Skills.Tests;
 public sealed class SkillsEndpointContributorTests
 {
     private const string SkillsRoot = "/home/user/.botnexus/skills";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{broken projection")]
+    [InlineData("""{"agents":{"defaults":{"skills":{"protectionsEnabled":false}}}}""")]
+    public async Task ProtectionsPolicy_UsesSqliteBackedPlatformOptions_RegardlessOfProjection(string? projection)
+    {
+        var directory = Directory.CreateTempSubdirectory("botnexus-skill-policy-");
+        var fs = new System.IO.Abstractions.FileSystem();
+        var path = Path.Combine(directory.FullName, "config.json");
+        var storePath = ConfigStoreBootstrap.ResolveStorePath(path, fs);
+        var store = new SqliteConfigStore($"Data Source={storePath}");
+        try
+        {
+            var document = System.Text.Json.Nodes.JsonNode.Parse(
+                """{"agents":{"defaults":{"skills":{"protectionsEnabled":true}}}}""")
+                .ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
+            await store.WriteDocumentAsync(document);
+            if (projection is not null)
+                await File.WriteAllTextAsync(path, projection);
+            var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
+            monitor.CurrentValue.Returns(PlatformConfigurationSources.BuildSnapshotForHome(directory.FullName));
+            var contributor = new SkillsEndpointContributor(new BotNexusHome(fs, directory.FullName), monitor);
+
+            contributor.ProtectionsEnabled.ShouldBeTrue();
+
+            await store.WriteDocumentAsync(System.Text.Json.Nodes.JsonNode.Parse(
+                """{"agents":{"defaults":{"skills":{"allowSkillCreation":false}}}}""")
+                .ShouldBeOfType<System.Text.Json.Nodes.JsonObject>());
+            monitor.CurrentValue.Returns(PlatformConfigurationSources.BuildSnapshotForHome(directory.FullName));
+            contributor.ProtectionsEnabled.ShouldBeFalse();
+            File.Exists(path).ShouldBe(projection is not null);
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinkedSupportFiles_ReadWriteAndDelete_UseOptInBoundaries(bool protectionsEnabled)
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "skill-support-repository");
+        var outsideFile = Path.Combine(outside, "guide.md");
+        var root = Path.Combine(Path.GetTempPath(), "shared-skills");
+        var references = Path.Combine(root, "hello-world", "references");
+        var fs = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [outsideFile] = new("Original guide")
+        });
+        fs.Directory.CreateDirectory(Path.GetDirectoryName(references).ShouldNotBeNull());
+        fs.Directory.CreateSymbolicLink(references, outside);
+        var relativeFile = "hello-world/references/guide.md";
+        var request = new DefaultHttpContext().Request;
+        using var body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("""{"content":"Updated guide"}"""));
+        request.Body = body;
+
+        var read = SkillsEndpointContributor.GetSkillsPath(relativeFile, fs, root, protectionsEnabled);
+        var directory = SkillsEndpointContributor.GetSkillsPath("hello-world/references", fs, root, protectionsEnabled);
+        var write = await SkillsEndpointContributor.WriteSkillsPath(relativeFile, fs, request, root, protectionsEnabled);
+        fs.File.ReadAllText(outsideFile).ShouldBe(protectionsEnabled ? "Original guide" : "Updated guide");
+        var delete = SkillsEndpointContributor.DeleteSkillsPath(relativeFile, fs, root, protectionsEnabled: protectionsEnabled);
+
+        if (protectionsEnabled)
+        {
+            read.GetType().Name.ShouldContain("Forbid");
+            directory.GetType().Name.ShouldContain("Forbid");
+            write.GetType().Name.ShouldContain("Forbid");
+            delete.GetType().Name.ShouldContain("Forbid");
+            fs.File.ReadAllText(outsideFile).ShouldBe("Original guide");
+        }
+        else
+        {
+            var fileResponse = read.ShouldBeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<SkillsFileResponse>>()
+                .Value.ShouldNotBeNull();
+            fileResponse.Content.ShouldBe("Original guide");
+            fileResponse.Path.ShouldBe(relativeFile);
+            var directoryResponse = directory.ShouldBeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<SkillsDirectoryResponse>>()
+                .Value.ShouldNotBeNull();
+            directoryResponse.Path.ShouldBe("hello-world/references");
+            directoryResponse.Entries.ShouldHaveSingleItem().Path.ShouldBe(relativeFile);
+            write.GetType().Name.ShouldContain("NoContent");
+            delete.GetType().Name.ShouldContain("NoContent");
+            fs.File.Exists(outsideFile).ShouldBeFalse();
+        }
+    }
 
     [Fact]
     public void GetSkillsRoot_WhenDirectoryDoesNotExist_ReturnsEmptyResponse()
@@ -87,7 +180,7 @@ public sealed class SkillsEndpointContributorTests
     {
         var fs = new MockFileSystem();
 
-        var result = SkillsEndpointContributor.GetSkillsPath("/etc/passwd", fs, SkillsRoot);
+        var result = SkillsEndpointContributor.GetSkillsPath("/etc/passwd", fs, SkillsRoot, protectionsEnabled: true);
 
         result.GetType().Name.ShouldContain("BadRequest");
     }
@@ -101,7 +194,7 @@ public sealed class SkillsEndpointContributorTests
             ["/home/user/secret.txt"] = new MockFileData("secret")
         });
 
-        var result = SkillsEndpointContributor.GetSkillsPath("../secret.txt", fs, SkillsRoot);
+        var result = SkillsEndpointContributor.GetSkillsPath("../secret.txt", fs, SkillsRoot, protectionsEnabled: true);
 
         result.GetType().Name.ShouldContain("Forbid");
     }
@@ -192,7 +285,7 @@ public sealed class SkillsEndpointContributorTests
             ["/home/user/important.txt"] = new MockFileData("important")
         });
 
-        var result = SkillsEndpointContributor.DeleteSkillsPath("../../important.txt", fs, SkillsRoot);
+        var result = SkillsEndpointContributor.DeleteSkillsPath("../../important.txt", fs, SkillsRoot, protectionsEnabled: true);
 
         result.GetType().Name.ShouldContain("Forbid");
     }

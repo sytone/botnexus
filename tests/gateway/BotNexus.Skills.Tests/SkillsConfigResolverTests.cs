@@ -10,6 +10,31 @@ namespace BotNexus.Skills.Tests;
 public sealed class SkillsConfigResolverTests
 {
     [Theory]
+    [InlineData(null, """{"allowSkillCreation":false,"allowSkillDeletion":false,"allowSharedSkillManagement":false,"allowSymlinkedSkills":false,"trustMode":2}""", false)]
+    [InlineData("""{"maxLoadedSkills":7}""", """{"protectionsEnabled":true,"allowSkillCreation":false}""", true)]
+    [InlineData("""{"protectionsEnabled":false}""", """{"protectionsEnabled":true,"allowSkillCreation":false}""", false)]
+    [InlineData("""{"ProtectionsEnabled":true}""", """{"protectionsEnabled":false,"allowSkillCreation":false}""", true)]
+    public async Task Resolve_ProtectionsOptIn_OverridesLegacyRestrictions(
+        string? named, string defaults, bool shouldBlock)
+    {
+        var config = SkillsConfigResolver.Resolve(Descriptor(namedJson: named, defaultJson: defaults));
+        config.ShouldNotBeNull();
+        var fs = new MockFileSystem();
+        var root = Path.Combine(Path.GetTempPath(), "opt-in-skills");
+        var manager = new SkillManagerTool(root, null, config, fs);
+
+        var result = await manager.ExecuteAsync("opt-in-management", new Dictionary<string, object?>
+        {
+            ["action"] = "create", ["name"] = "hello-world", ["scope"] = "agent",
+            ["content"] = "---\nname: hello-world\ndescription: A private greeting\n---\nHello, world!"
+        });
+
+        var text = string.Join("", result.Content.Select(c => c.Value));
+        text.Contains("Error:", StringComparison.Ordinal).ShouldBe(shouldBlock);
+        fs.File.Exists(Path.Combine(root, "hello-world", "SKILL.md")).ShouldBe(!shouldBlock);
+    }
+
+    [Theory]
     [InlineData("allowSkillCreation", false)]
     [InlineData("allowSkillCreation", true)]
     [InlineData("allowSkillDeletion", false)]
@@ -20,7 +45,7 @@ public sealed class SkillsConfigResolverTests
         var named = explicitOverride
             ? JsonSerializer.Serialize(new Dictionary<string, bool> { [permission] = true })
             : """{"maxLoadedSkills":7}""";
-        var defaults = JsonSerializer.Serialize(new Dictionary<string, bool> { [permission] = false });
+        var defaults = JsonSerializer.Serialize(new Dictionary<string, bool> { ["protectionsEnabled"] = true, [permission] = false });
         var config = SkillsConfigResolver.Resolve(Descriptor(namedJson: named, defaultJson: defaults));
         config.ShouldNotBeNull();
         var fs = new MockFileSystem();
@@ -169,6 +194,7 @@ public sealed class SkillsConfigResolverTests
             : Descriptor(namedJson: """{"maxLoadedSkills":7}""", defaultJson: json);
         var resolved = SkillsConfigResolver.Resolve(descriptor);
         resolved.ShouldNotBeNull();
+        resolved.ProtectionsEnabled = true;
         var fs = new MockFileSystem();
         var tool = new SkillManagerTool("/agent/skills", "/workspace/skills", "/shared/skills", resolved, fs);
 

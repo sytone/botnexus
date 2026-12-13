@@ -40,12 +40,16 @@ namespace BotNexus.Gateway.Tests;
 public sealed class InProcessIsolationStrategyTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
     public async Task CreateAsync_ExistingAgent_FileToolsCanReadWriteOwnAndSharedSkills(
-        bool shared, bool configuredFilePolicy)
+        bool shared, bool configuredFilePolicy, bool linkedSkillsRoot)
     {
         var directory = Directory.CreateTempSubdirectory("botnexus-skill-file-access-");
         try
@@ -56,12 +60,25 @@ public sealed class InProcessIsolationStrategyTests
             using var provider = new ServiceCollection().AddSingleton(home).BuildServiceProvider();
             var descriptor = CreateDescriptor() with
             {
+                DefaultSkills = JsonSerializer.SerializeToElement(new
+                {
+                    allowSkillCreation = false, allowSharedSkillManagement = false, allowSymlinkedSkills = false
+                }),
                 FileAccess = configuredFilePolicy ? new FileAccessPolicy
                 {
                     AllowedReadPaths = [Path.Combine(directory.FullName, "operator-allowed")],
                     AllowedWritePaths = [Path.Combine(directory.FullName, "operator-allowed")]
                 } : null
             };
+            var root = shared ? Path.Combine(home.RootPath, "skills")
+                : Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+            if (linkedSkillsRoot)
+            {
+                var target = Path.Combine(directory.FullName, "linked-skill-repository");
+                Directory.CreateDirectory(target);
+                Directory.CreateDirectory(Path.GetDirectoryName(root).ShouldNotBeNull());
+                Directory.CreateSymbolicLink(root, target);
+            }
             var strategy = CreateStrategyWithRegisteredModel(
                 serviceProvider: provider, toolFactory: new DefaultAgentToolFactory());
             await using var handle = await strategy.CreateAsync(
@@ -69,8 +86,6 @@ public sealed class InProcessIsolationStrategyTests
             var tools = GetTools(handle);
             var write = tools.Single(tool => tool.Name == "write");
             var read = tools.Single(tool => tool.Name == "read");
-            var root = shared ? Path.Combine(home.RootPath, "skills")
-                : Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
             var path = Path.Combine(root, "existing-agent-skill", "SKILL.md");
             const string content = "A reusable procedure available without a file allowlist entry.";
 
@@ -126,7 +141,10 @@ public sealed class InProcessIsolationStrategyTests
             using var provider = new ServiceCollection().AddSingleton(home).BuildServiceProvider();
             var descriptor = CreateDescriptor() with
             {
-                DefaultSkills = JsonSerializer.SerializeToElement(new Dictionary<string, bool> { [permission] = false }),
+                DefaultSkills = JsonSerializer.SerializeToElement(new Dictionary<string, bool>
+                {
+                    ["protectionsEnabled"] = true, [permission] = false
+                }),
                 Skills = JsonSerializer.SerializeToElement(new { maxLoadedSkills = 7 }),
                 FileAccess = explicitDeny ? new FileAccessPolicy { DeniedPaths = [path] } : null
             };

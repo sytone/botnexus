@@ -151,7 +151,7 @@ public sealed class SkillDiscoveryTests
             {oversizedBody}
             """);
 
-        var skills = SkillDiscovery.Discover(Path.Combine(TempDir, "skills"), null, null, _fileSystem);
+        var skills = SkillDiscovery.Discover(Path.Combine(TempDir, "skills"), null, null, _fileSystem, protectionsEnabled: true);
 
         skills.ShouldBeEmpty();
     }
