@@ -1,7 +1,8 @@
+using BotNexus.Skills;
 using System.Text.Json;
 using BotNexus.Extensions.Plugins.Agents;
 using BotNexus.Extensions.Plugins.Lifecycle;
-using BotNexus.Extensions.Plugins.Security;
+using BotNexus.Skills.Security;
 
 namespace BotNexus.Extensions.Plugins.Tests;
 
@@ -32,7 +33,7 @@ public sealed class LegacyPluginImportTests : IDisposable
         record.Files.ShouldContain("plugin.json");
         ContentTrustCatalog.Verify(Path.Combine(_root, "example"),
             includeFile: ContentTrustCatalog.IncludeEveryFile, detectUnlistedFiles: true).Trusted.ShouldBeTrue();
-        PluginSkillRootResolver.Resolve(_store).ShouldHaveSingleItem();
+        PluginSkillRootResolver.Resolve(_store.PluginRoot).ShouldHaveSingleItem();
         (await new PluginAgentConfigurationSource(_root).LoadAsync()).ShouldBeEmpty();
         _manager.Remove("example").Outcome.ShouldBe(PluginOperationOutcome.Removed);
         Directory.Exists(Path.Combine(_root, "example")).ShouldBeFalse();
@@ -45,7 +46,7 @@ public sealed class LegacyPluginImportTests : IDisposable
         {
             _fetcher.Enqueue("v1", Content("{\"name\":\"example\",\"skills\":" + skills + "}"));
             (await Install()).Outcome.ShouldBe(PluginOperationOutcome.Installed);
-            PluginSkillRootResolver.Resolve(_store).ShouldHaveSingleItem();
+            PluginSkillRootResolver.Resolve(_store.PluginRoot).ShouldHaveSingleItem();
             _manager.Remove("example").Outcome.ShouldBe(PluginOperationOutcome.Removed);
         }
     }

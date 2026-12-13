@@ -12,6 +12,7 @@ using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Dispatching;
 using BotNexus.Gateway.Extensions;
+using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Hooks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -317,21 +318,52 @@ public sealed class ExtensionLoaderTests : IDisposable
             "SignalR extension load should register the 'SignalRHubAuth' authorization policy required by GatewayHub");
     }
 
+    [Theory]
+    [InlineData("""{"id":"botnexus-skills","enabled":false}""")]
+    [InlineData("""{"Id":"BOTNEXUS-SKILLS","Enabled":false}""")]
+    public async Task CoreSkillsUpgrade_DisabledManifestPreservesOptOutAndLogsMalformedUnrelatedManifest(string manifest)
+    {
+        var extensionRoot = Path.Combine(_rootPath, "extensions");
+        var legacyDirectory = Path.Combine(extensionRoot, "skills");
+        var brokenDirectory = Path.Combine(extensionRoot, "broken");
+        Directory.CreateDirectory(legacyDirectory);
+        Directory.CreateDirectory(brokenDirectory);
+        await File.WriteAllTextAsync(Path.Combine(legacyDirectory, "botnexus-extension.json"),
+            manifest);
+        await File.WriteAllTextAsync(Path.Combine(brokenDirectory, "botnexus-extension.json"), "{invalid");
+        var path = Path.Combine(_rootPath, "config.json");
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
+        {
+            gateway = new { extensionLoader = new { path = extensionRoot, enabled = true } },
+            agents = new { defaults = new { extensions = new Dictionary<string, object>
+                { ["botnexus-skills"] = new { enabled = true, allowSkillCreation = false } } } }
+        }));
+        var warnings = new List<string>();
+
+        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), (_, manifestPath) => warnings.Add(manifestPath));
+
+        warnings.ShouldBe([Path.Combine(brokenDirectory, "botnexus-extension.json")]);
+        using var migrated = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+        var defaults = migrated.RootElement.GetProperty("agents").GetProperty("defaults");
+        defaults.GetProperty("skills").GetProperty("enabled").GetBoolean().ShouldBeFalse();
+        defaults.GetProperty("skills").GetProperty("allowSkillCreation").GetBoolean().ShouldBeFalse();
+        defaults.GetProperty("extensions").TryGetProperty("botnexus-skills", out _).ShouldBeFalse();
+    }
+
     [Fact]
-    public async Task LoadAsync_SkillsExtension_RegistersSkillContextHookHandler()
+    public async Task RetiredSkillsExtension_IsNeitherDiscoveredNorLoaded()
     {
         var extensionDirectory = Path.Combine(_rootPath, "skills-extension");
         Directory.CreateDirectory(extensionDirectory);
-        CopySkillsExtensionArtifacts(extensionDirectory);
-
-        await File.WriteAllTextAsync(Path.Combine(extensionDirectory, "botnexus-extension.json"), JsonSerializer.Serialize(new ExtensionManifest
+        var manifest = new ExtensionManifest
         {
             Id = "botnexus-skills",
             Name = "Skills Manager",
             Version = "1.0.0",
-            EntryAssembly = "BotNexus.Extensions.Skills.dll",
+            EntryAssembly = "BotNexus.Skills.dll",
             ExtensionTypes = ["tool", "command"]
-        }));
+        };
+        await File.WriteAllTextAsync(Path.Combine(extensionDirectory, "botnexus-extension.json"), JsonSerializer.Serialize(manifest));
 
         var workspacePath = Path.Combine(_rootPath, "workspace");
         Directory.CreateDirectory(workspacePath);
@@ -340,30 +372,22 @@ public sealed class ExtensionLoaderTests : IDisposable
         var loader = CreateLoader(services);
         var discovered = await loader.DiscoverAsync(_rootPath);
 
-        var loadResult = await loader.LoadAsync(discovered.Single(x => x.Manifest.Id == "botnexus-skills"));
+        discovered.ShouldNotContain(x => x.Manifest.Id == "botnexus-skills");
+        var loadResult = await loader.LoadAsync(new ExtensionInfo
+        {
+            Manifest = manifest,
+            DirectoryPath = extensionDirectory,
+            ManifestPath = Path.Combine(extensionDirectory, "botnexus-extension.json"),
+            EntryAssemblyPath = Path.Combine(extensionDirectory, manifest.EntryAssembly)
+        });
 
-        loadResult.Success.ShouldBeTrue(loadResult.Error);
-        loadResult.RegisteredServices.ShouldContain(s =>
-            s.StartsWith("IHookHandler<BeforePromptBuildEvent,BeforePromptBuildResult>->", StringComparison.Ordinal) &&
-            s.Contains("SkillContextHookHandler", StringComparison.Ordinal));
+        loadResult.Success.ShouldBeFalse();
+        loadResult.Error.ShouldNotBeNull().ShouldContain("built into core");
     }
 
     [Fact]
-    public async Task BuildSystemContextAsync_WithEnabledSkillsExtension_AppendsSkillsContext()
+    public async Task BuildSystemContextAsync_WithCoreSkills_AppendsSkillsContextWithoutAnExtension()
     {
-        var extensionDirectory = Path.Combine(_rootPath, "skills-extension");
-        Directory.CreateDirectory(extensionDirectory);
-        CopySkillsExtensionArtifacts(extensionDirectory);
-
-        await File.WriteAllTextAsync(Path.Combine(extensionDirectory, "botnexus-extension.json"), JsonSerializer.Serialize(new ExtensionManifest
-        {
-            Id = "botnexus-skills",
-            Name = "Skills Manager",
-            Version = "1.0.0",
-            EntryAssembly = "BotNexus.Extensions.Skills.dll",
-            ExtensionTypes = ["tool", "command"]
-        }));
-
         var workspacePath = Path.Combine(_rootPath, "workspace");
         Directory.CreateDirectory(workspacePath);
         await File.WriteAllTextAsync(Path.Combine(workspacePath, "AGENTS.md"), "AGENTS");
@@ -379,42 +403,28 @@ public sealed class ExtensionLoaderTests : IDisposable
             Use this skill for meeting cleanup.
             """);
 
-        var originalUserProfile = Environment.GetEnvironmentVariable("USERPROFILE");
-        var originalHome = Environment.GetEnvironmentVariable("HOME");
-        try
-        {
-            Environment.SetEnvironmentVariable("USERPROFILE", userProfile);
-            Environment.SetEnvironmentVariable("HOME", userProfile);
+        var descriptor = CreateDescriptor();
+        var workspaceManager = new StubWorkspaceManager(workspacePath);
+        var services = CreateSkillsServices(workspacePath, descriptor);
+        services.AddLogging();
+        services.AddSingleton<IFileSystem>(new FileSystem());
+        services.AddSingleton(new BotNexusHome(new FileSystem(), Path.Combine(userProfile, ".botnexus")));
+        services.AddBotNexusGateway();
+        using var provider = services.BuildServiceProvider();
+        var hookDispatcher = provider.GetRequiredService<IHookDispatcher>();
+        var initializer = ActivatorUtilities.CreateInstance<HookDispatcherInitializer>(provider);
+        await initializer.StartAsync(CancellationToken.None);
 
-            var descriptor = CreateDescriptor();
-            var hookDispatcher = new HookDispatcher();
-            var workspaceManager = new StubWorkspaceManager(workspacePath);
-            var registry = new StubAgentRegistry(descriptor);
-            var services = new ServiceCollection();
-            services.AddSingleton<IAgentWorkspaceManager>(workspaceManager);
-            services.AddSingleton<IAgentRegistry>(registry);
-            var loader = CreateLoader(services, hookDispatcher);
-            var discovered = await loader.DiscoverAsync(_rootPath);
+        var builder = new WorkspaceContextBuilder(
+            workspaceManager,
+            new FileSystem(),
+            hookDispatcher);
 
-            var loadResult = await loader.LoadAsync(discovered.Single(x => x.Manifest.Id == "botnexus-skills"));
-            loadResult.Success.ShouldBeTrue(loadResult.Error);
+        var prompt = await builder.BuildSystemContextAsync(descriptor);
 
-            var builder = new WorkspaceContextBuilder(
-                workspaceManager,
-                new FileSystem(),
-                hookDispatcher);
-
-            var prompt = await builder.BuildSystemContextAsync(descriptor);
-
-            prompt.ShouldContain("<!-- SKILLS_CONTEXT -->");
-            prompt.ShouldContain("## Skills Available (not loaded)");
-            prompt.ShouldContain("calendar-interaction");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("USERPROFILE", originalUserProfile);
-            Environment.SetEnvironmentVariable("HOME", originalHome);
-        }
+        prompt.ShouldContain("<!-- SKILLS_CONTEXT -->");
+        prompt.ShouldContain("## Skills Available (not loaded)");
+        prompt.ShouldContain("calendar-interaction");
     }
 
     private static AssemblyLoadContextExtensionLoader CreateLoader(IServiceCollection services)
@@ -460,26 +470,6 @@ public sealed class ExtensionLoaderTests : IDisposable
         }
     }
 
-    private static void CopySkillsExtensionArtifacts(string destinationDirectory)
-    {
-        var sourceDirectory = ResolveSkillsExtensionSourceDirectory();
-        var filesToCopy = new[]
-        {
-            "BotNexus.Extensions.Skills.dll",
-            "BotNexus.Extensions.Skills.pdb",
-            "BotNexus.Extensions.Skills.deps.json"
-        };
-
-        foreach (var fileName in filesToCopy)
-        {
-            var sourcePath = Path.Combine(sourceDirectory, fileName);
-            if (!File.Exists(sourcePath))
-                continue;
-
-            File.Copy(sourcePath, Path.Combine(destinationDirectory, fileName), overwrite: true);
-        }
-    }
-
     private static string ResolveSignalRExtensionSourceDirectory()
     {
         if (File.Exists(Path.Combine(AppContext.BaseDirectory, "BotNexus.Extensions.Channels.SignalR.dll")))
@@ -491,19 +481,6 @@ public sealed class ExtensionLoaderTests : IDisposable
             return fallback;
 
         throw new DirectoryNotFoundException("Unable to locate SignalR extension build output for extension loader tests.");
-    }
-
-    private static string ResolveSkillsExtensionSourceDirectory()
-    {
-        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "BotNexus.Extensions.Skills.dll")))
-            return AppContext.BaseDirectory;
-
-        var root = FindRepositoryRoot();
-        var fallback = Path.Combine(root, "src", "extensions", "BotNexus.Extensions.Skills", "bin", "Debug", "net10.0");
-        if (File.Exists(Path.Combine(fallback, "BotNexus.Extensions.Skills.dll")))
-            return fallback;
-
-        throw new DirectoryNotFoundException("Unable to locate Skills extension build output for extension loader tests.");
     }
 
     private static ServiceCollection CreateSkillsServices(string workspacePath, AgentDescriptor descriptor)
@@ -522,10 +499,7 @@ public sealed class ExtensionLoaderTests : IDisposable
         DisplayName = "Farnsworth",
         ModelId = "test-model",
         ApiProvider = "test-provider",
-        ExtensionConfig = new Dictionary<string, JsonElement>
-        {
-            ["botnexus-skills"] = JsonSerializer.SerializeToElement(new { enabled = true })
-        }
+        Skills = JsonSerializer.SerializeToElement(new { enabled = true })
     };
 
     private static string FindRepositoryRoot()

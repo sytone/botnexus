@@ -43,6 +43,7 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Contracts.Memory;
 using BotNexus.Memory;
 using BotNexus.Memory.Tools;
+using BotNexus.Skills;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -208,7 +209,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ContextWindow: effectiveModel.ContextWindow);
 
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
-        var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
+        var platformHome = _serviceProvider.GetService<BotNexusHome>() ?? new BotNexusHome();
+        var pathValidator = new DefaultPathValidator(BuildSkillFileAccessPolicy(descriptor, platformHome), workspacePath);
         var workspaceTools = _toolFactory.CreateTools(WorkingDir.From(workspacePath), pathValidator, descriptor.ShellCommand);
         var workspaceToolNames = new HashSet<string>(workspaceTools.Select(tool => tool.Name), StringComparer.OrdinalIgnoreCase);
 
@@ -947,6 +949,32 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         return null;
+    }
+
+    private static FileAccessPolicy? BuildSkillFileAccessPolicy(AgentDescriptor descriptor, BotNexusHome home)
+    {
+        var skills = SkillsConfigResolver.Resolve(descriptor) ?? new SkillsConfig();
+        if (!skills.Enabled)
+            return descriptor.FileAccess;
+
+        var sharedRoot = Path.Combine(home.RootPath, "skills");
+        var agentRoot = Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+        var policy = descriptor.FileAccess ?? new FileAccessPolicy();
+        var writable = new List<string>(policy.AllowedWritePaths);
+        if (skills.AllowSkillCreation)
+        {
+            writable.Add(agentRoot);
+            if (skills.AllowSharedSkillManagement)
+                writable.Add(sharedRoot);
+        }
+
+        // Runtime-only grants upgrade existing agents without rewriting operator allowlists.
+        // Cloning preserves explicit denies; the normal validator still checks physical paths.
+        return policy with
+        {
+            AllowedReadPaths = [.. policy.AllowedReadPaths, sharedRoot, agentRoot],
+            AllowedWritePaths = writable
+        };
     }
 
     private static bool IsWildcardToolIds(IReadOnlyList<string> toolIds)

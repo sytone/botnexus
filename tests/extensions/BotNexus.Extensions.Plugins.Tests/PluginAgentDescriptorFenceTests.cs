@@ -598,6 +598,14 @@ public sealed class PluginAgentDescriptorFenceTests
     private static IReadOnlyDictionary<string, Func<AgentDescriptor, AgentDescriptor>> MutationRecipes { get; } =
         new Dictionary<string, Func<AgentDescriptor, AgentDescriptor>>(StringComparer.Ordinal)
         {
+            [nameof(AgentDescriptor.Skills)] = baseline => baseline with
+            {
+                Skills = System.Text.Json.JsonSerializer.SerializeToElement(new { enabled = true })
+            },
+            [nameof(AgentDescriptor.DefaultSkills)] = baseline => baseline with
+            {
+                DefaultSkills = System.Text.Json.JsonSerializer.SerializeToElement(new { enabled = true })
+            },
             [nameof(AgentDescriptor.Enabled)] = baseline => baseline with { Enabled = false },
             [nameof(AgentDescriptor.Kind)] = baseline => baseline with { Kind = AgentKind.SubAgent },
             [nameof(AgentDescriptor.CompactionTokenCeiling)] = baseline => baseline with { CompactionTokenCeiling = 24_000 },

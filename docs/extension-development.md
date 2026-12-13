@@ -193,7 +193,6 @@ One flat folder per extension, named by the manifest `id`. An actual
 ├── botnexus-qmd/
 ├── botnexus-servicebus/
 ├── botnexus-signalr/
-├── botnexus-skills/
 ├── botnexus-telegram/
 └── botnexus-web/
 ```

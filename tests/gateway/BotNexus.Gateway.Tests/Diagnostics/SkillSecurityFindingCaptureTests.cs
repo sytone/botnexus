@@ -12,7 +12,7 @@ public sealed class SkillSecurityFindingCaptureTests
         var buffer = new LogDiagnosticsRingBuffer();
         using var provider = new LogDiagnosticsProvider(buffer);
         using var factory = LoggerFactory.Create(builder => builder.AddProvider(provider));
-        var logger = factory.CreateLogger("BotNexus.Extensions.Skills.SkillDiscovery");
+        var logger = factory.CreateLogger("BotNexus.Skills.SkillDiscovery");
 
         using (logger.BeginScope(new Dictionary<string, object?>
         {
