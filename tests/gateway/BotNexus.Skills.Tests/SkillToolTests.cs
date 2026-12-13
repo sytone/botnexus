@@ -75,7 +75,7 @@ public sealed class SkillToolTests
     public async Task List_WithDenyList_DeniedSkillsNotShown()
     {
         var skills = new[] { MakeSkill("public-skill"), MakeSkill("secret-skill") };
-        var config = new SkillsConfig { Disabled = ["secret-skill"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, Disabled = ["secret-skill"] };
         var tool = new SkillTool(skills, config);
 
         var result = await tool.ExecuteAsync("call-1", Args("list"));
@@ -89,7 +89,7 @@ public sealed class SkillToolTests
     public async Task List_WithAllowList_OnlyAllowedSkillsShown()
     {
         var skills = new[] { MakeSkill("alpha"), MakeSkill("beta"), MakeSkill("gamma") };
-        var config = new SkillsConfig { Allowed = ["alpha", "gamma"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, Allowed = ["alpha", "gamma"] };
         var tool = new SkillTool(skills, config);
 
         var result = await tool.ExecuteAsync("call-1", Args("list"));
@@ -132,7 +132,7 @@ public sealed class SkillToolTests
     public async Task Load_DeniedSkill_ReturnsError()
     {
         var skills = new[] { MakeSkill("forbidden") };
-        var config = new SkillsConfig { Disabled = ["forbidden"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, Disabled = ["forbidden"] };
         var tool = new SkillTool(skills, config);
 
         var result = await tool.ExecuteAsync("call-1", Args("load", "forbidden"));
@@ -157,7 +157,7 @@ public sealed class SkillToolTests
     {
         // Put the new request first to prove discovery order cannot displace session-loaded usage.
         var skills = new[] { MakeSkill("requested"), MakeSkill("already-loaded") };
-        var config = new SkillsConfig { MaxLoadedSkills = 1 };
+        var config = new SkillsConfig { ProtectionsEnabled = true, MaxLoadedSkills = 1 };
         var tool = new SkillTool(skills, config);
         await tool.ExecuteAsync("call-1", Args("load", "already-loaded"));
 
@@ -185,7 +185,7 @@ public sealed class SkillToolTests
                 }
             ]
         };
-        var tool = new SkillTool([skill], new SkillsConfig { MaxSkillContentChars = 10 });
+        var tool = new SkillTool([skill], new SkillsConfig { ProtectionsEnabled = true, MaxSkillContentChars = 10 });
 
         var text = ResultText(await tool.ExecuteAsync("call-1", Args("load", "large")));
 

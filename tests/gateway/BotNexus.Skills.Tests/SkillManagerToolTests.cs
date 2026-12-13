@@ -17,6 +17,7 @@ public sealed class SkillManagerToolTests
 
     private static SkillsConfig EnabledConfig(bool deletionAllowed = false) => new()
     {
+        ProtectionsEnabled = true,
         AllowSkillCreation = true,
         AllowSkillDeletion = deletionAllowed
     };
@@ -47,7 +48,7 @@ public sealed class SkillManagerToolTests
     public async Task AllActions_WhenCreationDisabled_ReturnError()
     {
         var fs = new MockFileSystem();
-        var config = new SkillsConfig { AllowSkillCreation = false };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AllowSkillCreation = false };
         var tool = new SkillManagerTool(AgentSkillsDir, WorkspaceSkillsDir, config, fs);
 
         foreach (var action in new[] { "create", "edit", "patch", "delete", "write_file", "remove_file" })

@@ -40,9 +40,9 @@ public sealed class SkillReadBoundaryTests : IDisposable
     }
 
     private IReadOnlyList<SkillDefinition> Discover(ILogger? logger = null)
-        => SkillDiscovery.Discover(Global, null, null, logger: logger);
+        => SkillDiscovery.Discover(Global, null, null, logger: logger, protectionsEnabled: true);
 
-    private SkillTool Tool() => new(Global, null, null, null);
+    private SkillTool Tool() => new(Global, null, null, new SkillsConfig { ProtectionsEnabled = true });
 
     [Theory]
     [InlineData(false, false)]
@@ -93,6 +93,17 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
         tool.GetDiscoveredSkills().ShouldHaveSingleItem();
         (await Execute(tool, "view_file", "references/linked.md")).ShouldContain("OUTSIDE SECRET");
+    }
+
+    [Fact]
+    public void Discover_DefaultProtectionsOff_DirectoryCycleDoesNotRejectOrRecurseForever()
+    {
+        Directory.CreateSymbolicLink(Path.Combine(Skill, "references", "cycle"), Skill);
+
+        var skills = SkillDiscovery.Discover(Global, null, null);
+
+        var skill = skills.ShouldHaveSingleItem();
+        skill.LinkedFiles.ShouldHaveSingleItem().RelativePath.ShouldBe("references/safe.md");
     }
 
     [Theory]
@@ -162,7 +173,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         var repository = Outside();
         ReplaceRoot(repository);
-        var tool = new SkillTool(Global, null, null, new() { AllowSymlinkedSkills = true });
+        var tool = new SkillTool(Global, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true });
 
         var skill = tool.GetDiscoveredSkills().ShouldHaveSingleItem();
         skill.SourcePath.ShouldBe(repository);
@@ -174,7 +185,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
         File.WriteAllText(Path.Combine(repository, "references", "safe.md"), "UPDATED IN REPOSITORY");
         (await Execute(tool, "view_file", "references/safe.md")).ShouldContain("UPDATED IN REPOSITORY");
 
-        var disabled = new SkillTool(Global, null, null, new() { AllowSymlinkedSkills = false });
+        var disabled = new SkillTool(Global, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = false });
         (await Execute(disabled, "list")).ShouldNotContain("sample");
         (await Execute(disabled, "load")).ShouldContain("not found");
     }
@@ -184,7 +195,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         var alias = Path.Combine(_temp, "linked-skills");
         Directory.CreateSymbolicLink(alias, Global);
-        var tool = new SkillTool(alias, null, null, new() { AllowSymlinkedSkills = true });
+        var tool = new SkillTool(alias, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true });
 
         tool.GetDiscoveredSkills().ShouldHaveSingleItem().SourcePath.ShouldBe(Skill);
         (await Execute(tool, "load")).ShouldContain("SAFE BODY");
@@ -206,7 +217,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
             ModelId = "test-model",
             ApiProvider = "test-provider",
             DefaultSkills = JsonSerializer.SerializeToElement(
-                new { allowSymlinkedSkills = allow, autoLoad = new[] { "sample" } }, SkillsJson.Options)
+                new { protectionsEnabled = true, allowSymlinkedSkills = allow, autoLoad = new[] { "sample" } }, SkillsJson.Options)
         };
         var hookEvent = new BeforePromptBuildEvent(
             descriptor.AgentId, descriptor, "prompt", [],
@@ -233,7 +244,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
         WriteSkill(outside);
         Directory.CreateSymbolicLink(Path.Combine(root, "references", "external"), outside);
 
-        new SkillTool(Global, null, null, new() { AllowSymlinkedSkills = true })
+        new SkillTool(Global, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true })
             .GetDiscoveredSkills().ShouldBeEmpty();
     }
 
@@ -245,7 +256,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
         Directory.CreateDirectory(Path.Combine(repository, "scripts"));
         File.WriteAllText(Path.Combine(repository, "scripts", "unsafe.js"), "eval('unsafe');");
 
-        new SkillTool(Global, null, null, new() { AllowSymlinkedSkills = true })
+        new SkillTool(Global, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true })
             .GetDiscoveredSkills().ShouldBeEmpty();
     }
 
@@ -255,7 +266,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
         File.Delete(Path.Combine(Skill, "SKILL.md"));
         File.CreateSymbolicLink(Path.Combine(Skill, "SKILL.md"), Path.Combine(Outside(), "SKILL.md"));
 
-        new SkillTool(Global, null, null, new() { AllowSymlinkedSkills = true })
+        new SkillTool(Global, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true })
             .GetDiscoveredSkills().ShouldBeEmpty();
     }
 
@@ -266,7 +277,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
         ReplaceRoot(repository);
         Directory.CreateSymbolicLink(Path.Combine(repository, "references", "cycle"), repository);
 
-        new SkillTool(Global, null, null, new() { AllowSymlinkedSkills = true })
+        new SkillTool(Global, null, null, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true })
             .GetDiscoveredSkills().ShouldBeEmpty();
     }
 
@@ -275,7 +286,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         var repository = Outside();
         ReplaceRoot(repository);
-        var config = new SkillsConfig { AllowSymlinkedSkills = true };
+        var config = new SkillsConfig { ProtectionsEnabled = true, AllowSymlinkedSkills = true };
         var skill = new SkillTool(Global, null, null, config).GetDiscoveredSkills().ShouldHaveSingleItem();
         var cached = new SkillTool([skill], config, new FileSystem());
         var replacement = Path.Combine(_temp, "replacement");
@@ -292,7 +303,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         var repository = Outside();
         ReplaceRoot(repository);
-        var manager = new SkillManagerTool(null, Global, new() { AllowSymlinkedSkills = true });
+        var manager = new SkillManagerTool(null, Global, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true });
 
         var result = await manager.ExecuteAsync("linked-management", new Dictionary<string, object?>
         {
@@ -309,7 +320,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         var repository = Outside();
         ReplaceRoot(repository);
-        var manager = new SkillManagerTool(null, Global, new() { AllowSymlinkedSkills = true });
+        var manager = new SkillManagerTool(null, Global, new() { ProtectionsEnabled = true, AllowSymlinkedSkills = true });
 
         var result = await manager.ExecuteAsync("linked-delete", new Dictionary<string, object?>
         {
@@ -356,7 +367,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     public async Task Tool_RootReplacedAfterDiscovery_IsRejected()
     {
         var skill = Discover().ShouldHaveSingleItem();
-        var staticTool = new SkillTool([skill], null, new FileSystem());
+        var staticTool = new SkillTool([skill], new SkillsConfig { ProtectionsEnabled = true }, new FileSystem());
         ReplaceRoot(Outside());
         (await Execute(staticTool, "view_file", "references/secret.md")).ShouldNotContain("OUTSIDE SECRET");
         (await Execute(Tool(), "load")).ShouldContain("not found");
@@ -366,7 +377,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     public async Task Tool_ChildReplacedAfterDiscovery_IsRejected()
     {
         var skill = Discover().ShouldHaveSingleItem();
-        var staticTool = new SkillTool([skill], null, new FileSystem());
+        var staticTool = new SkillTool([skill], new SkillsConfig { ProtectionsEnabled = true }, new FileSystem());
         Directory.Delete(Path.Combine(Skill, "references"), true);
         Directory.CreateSymbolicLink(Path.Combine(Skill, "references"), Path.Combine(Outside(), "references"));
         (await Execute(staticTool, "view_file", "references/secret.md")).ShouldNotContain("OUTSIDE SECRET");
@@ -488,7 +499,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         var alias = Path.Combine(_temp, "linked-skills");
         Directory.CreateSymbolicLink(alias, Global);
-        SkillDiscovery.Discover(alias, null, null).ShouldBeEmpty();
+        SkillDiscovery.Discover(alias, null, null, protectionsEnabled: true).ShouldBeEmpty();
         SkillSecurityScanner.ScanDirectory(Path.Combine(alias, "sample")).Critical.ShouldBe(1);
     }
 
@@ -532,7 +543,7 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
     private async Task<string> Manage(string action, Dictionary<string, object?> args)
     {
-        var manager = new SkillManagerTool(null, Global, new() { AllowSkillCreation = true });
+        var manager = new SkillManagerTool(null, Global, new() { ProtectionsEnabled = true, AllowSkillCreation = true });
         args["action"] = action;
         args["name"] = "sample";
         var result = await manager.ExecuteAsync("boundary-management", args);

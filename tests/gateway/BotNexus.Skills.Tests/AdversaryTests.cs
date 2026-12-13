@@ -356,7 +356,7 @@ public sealed class AdversaryTests : IDisposable
         // Now "change" config to deny it
         // Note: SkillTool takes config at construction, so we can't change it
         // This test documents that config is immutable per tool instance
-        var newConfig = new SkillsConfig { Disabled = ["test-skill"] };
+        var newConfig = new SkillsConfig { ProtectionsEnabled = true, Disabled = ["test-skill"] };
         var newTool = new SkillTool(skills, newConfig);
 
         // The skill is still in _sessionLoaded but would be denied on new tool
@@ -377,7 +377,7 @@ public sealed class AdversaryTests : IDisposable
             new SkillDefinition { Name = "empty", Description = "Empty", Content = "", Source = SkillSource.Global, SourcePath = "/s/empty" },
             new SkillDefinition { Name = "nonempty", Description = "Non-empty", Content = "x", Source = SkillSource.Global, SourcePath = "/s/nonempty" }
         };
-        var config = new SkillsConfig { MaxSkillContentChars = 0, AutoLoad = ["empty", "nonempty"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, MaxSkillContentChars = 0, AutoLoad = ["empty", "nonempty"] };
 
         var result = SkillResolver.Resolve(skills, config);
 
@@ -394,7 +394,7 @@ public sealed class AdversaryTests : IDisposable
     public void SkillResolver_ZeroMaxLoadedSkills_LoadsNothing()
     {
         var skills = new[] { MakeSkill("test") };
-        var config = new SkillsConfig { MaxLoadedSkills = 0, AutoLoad = ["test"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, MaxLoadedSkills = 0, AutoLoad = ["test"] };
 
         var result = SkillResolver.Resolve(skills, config);
 

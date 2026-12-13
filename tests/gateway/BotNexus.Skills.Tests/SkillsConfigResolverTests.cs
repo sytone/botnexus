@@ -45,7 +45,7 @@ public sealed class SkillsConfigResolverTests
         var named = explicitOverride
             ? JsonSerializer.Serialize(new Dictionary<string, bool> { [permission] = true })
             : """{"maxLoadedSkills":7}""";
-        var defaults = JsonSerializer.Serialize(new Dictionary<string, bool> { [permission] = false });
+        var defaults = JsonSerializer.Serialize(new Dictionary<string, bool> { ["protectionsEnabled"] = true, [permission] = false });
         var config = SkillsConfigResolver.Resolve(Descriptor(namedJson: named, defaultJson: defaults));
         config.ShouldNotBeNull();
         var fs = new MockFileSystem();
@@ -194,6 +194,7 @@ public sealed class SkillsConfigResolverTests
             : Descriptor(namedJson: """{"maxLoadedSkills":7}""", defaultJson: json);
         var resolved = SkillsConfigResolver.Resolve(descriptor);
         resolved.ShouldNotBeNull();
+        resolved.ProtectionsEnabled = true;
         var fs = new MockFileSystem();
         var tool = new SkillManagerTool("/agent/skills", "/workspace/skills", "/shared/skills", resolved, fs);
 

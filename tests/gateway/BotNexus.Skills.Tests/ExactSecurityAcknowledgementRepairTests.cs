@@ -19,7 +19,7 @@ public sealed class ExactSecurityAcknowledgementRepairTests
         if (!includeSeverity) acknowledgement.Severity = null;
         if (!includeFindingId) acknowledgement.FindingId = null;
 
-        SkillDiscovery.Discover(root, null, null, fs, securityAcknowledgements: [acknowledgement])
+        SkillDiscovery.Discover(root, null, null, fs, securityAcknowledgements: [acknowledgement], protectionsEnabled: true)
             .ShouldNotContain(skill => skill.Name == "shelling-skill");
     }
 
@@ -49,7 +49,7 @@ public sealed class ExactSecurityAcknowledgementRepairTests
         config.ShouldNotBeNull();
         config.Enabled.ShouldBeFalse();
         config.MaxLoadedSkills.ShouldBe(7);
-        SkillDiscovery.Discover(root, null, null, fs, securityAcknowledgements: config.SecurityAcknowledgements)
+        SkillDiscovery.Discover(root, null, null, fs, securityAcknowledgements: config.SecurityAcknowledgements, protectionsEnabled: true)
             .ShouldContain(skill => skill.Name == "shelling-skill");
     }
 

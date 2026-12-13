@@ -131,6 +131,7 @@ public sealed class SkillsCommandContributorTests
         };
         var config = new SkillsConfig
         {
+            ProtectionsEnabled = true,
             AutoLoad = ["loaded-skill"],
             Disabled = ["denied-skill"],
             MaxLoadedSkills = 20,
@@ -390,6 +391,7 @@ public sealed class SkillsCommandContributorTests
         };
         var config = new SkillsConfig
         {
+            ProtectionsEnabled = true,
             AutoLoad = ["loaded-skill"],
             Disabled = ["denied-skill"],
             MaxLoadedSkills = 20,

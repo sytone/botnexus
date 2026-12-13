@@ -8,6 +8,47 @@ public sealed class SkillsEndpointContributorTests
 {
     private const string SkillsRoot = "/home/user/.botnexus/skills";
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinkedSupportFiles_ReadWriteAndDelete_UseOptInBoundaries(bool protectionsEnabled)
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "skill-support-repository");
+        var outsideFile = Path.Combine(outside, "guide.md");
+        var root = Path.Combine(Path.GetTempPath(), "shared-skills");
+        var references = Path.Combine(root, "hello-world", "references");
+        var fs = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [outsideFile] = new("Original guide")
+        });
+        fs.Directory.CreateDirectory(Path.GetDirectoryName(references).ShouldNotBeNull());
+        fs.Directory.CreateSymbolicLink(references, outside);
+        var relativeFile = "hello-world/references/guide.md";
+        var request = new DefaultHttpContext().Request;
+        using var body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("""{"content":"Updated guide"}"""));
+        request.Body = body;
+
+        var read = SkillsEndpointContributor.GetSkillsPath(relativeFile, fs, root, protectionsEnabled);
+        var write = await SkillsEndpointContributor.WriteSkillsPath(relativeFile, fs, request, root, protectionsEnabled);
+        var delete = SkillsEndpointContributor.DeleteSkillsPath(relativeFile, fs, root, protectionsEnabled: protectionsEnabled);
+
+        if (protectionsEnabled)
+        {
+            read.GetType().Name.ShouldContain("Forbid");
+            write.GetType().Name.ShouldContain("Forbid");
+            delete.GetType().Name.ShouldContain("Forbid");
+            fs.File.ReadAllText(outsideFile).ShouldBe("Original guide");
+        }
+        else
+        {
+            read.ShouldBeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<SkillsFileResponse>>()
+                .Value.ShouldNotBeNull().Content.ShouldBe("Original guide");
+            write.GetType().Name.ShouldContain("NoContent");
+            delete.GetType().Name.ShouldContain("NoContent");
+            fs.File.Exists(outsideFile).ShouldBeFalse();
+        }
+    }
+
     [Fact]
     public void GetSkillsRoot_WhenDirectoryDoesNotExist_ReturnsEmptyResponse()
     {
@@ -87,7 +128,7 @@ public sealed class SkillsEndpointContributorTests
     {
         var fs = new MockFileSystem();
 
-        var result = SkillsEndpointContributor.GetSkillsPath("/etc/passwd", fs, SkillsRoot);
+        var result = SkillsEndpointContributor.GetSkillsPath("/etc/passwd", fs, SkillsRoot, protectionsEnabled: true);
 
         result.GetType().Name.ShouldContain("BadRequest");
     }
@@ -101,7 +142,7 @@ public sealed class SkillsEndpointContributorTests
             ["/home/user/secret.txt"] = new MockFileData("secret")
         });
 
-        var result = SkillsEndpointContributor.GetSkillsPath("../secret.txt", fs, SkillsRoot);
+        var result = SkillsEndpointContributor.GetSkillsPath("../secret.txt", fs, SkillsRoot, protectionsEnabled: true);
 
         result.GetType().Name.ShouldContain("Forbid");
     }
@@ -192,7 +233,7 @@ public sealed class SkillsEndpointContributorTests
             ["/home/user/important.txt"] = new MockFileData("important")
         });
 
-        var result = SkillsEndpointContributor.DeleteSkillsPath("../../important.txt", fs, SkillsRoot);
+        var result = SkillsEndpointContributor.DeleteSkillsPath("../../important.txt", fs, SkillsRoot, protectionsEnabled: true);
 
         result.GetType().Name.ShouldContain("Forbid");
     }

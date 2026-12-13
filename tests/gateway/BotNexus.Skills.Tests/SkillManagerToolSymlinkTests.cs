@@ -13,6 +13,7 @@ public sealed class SkillManagerToolSymlinkTests
 
     private static SkillsConfig EnabledConfig(bool deletionAllowed = false) => new()
     {
+        ProtectionsEnabled = true,
         AllowSkillCreation = true,
         AllowSkillDeletion = deletionAllowed
     };
