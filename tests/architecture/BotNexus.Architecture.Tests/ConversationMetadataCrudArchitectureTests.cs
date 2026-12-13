@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Shouldly;
 
 namespace BotNexus.Architecture.Tests;
@@ -80,14 +82,43 @@ public sealed class ConversationMetadataCrudArchitectureTests : ArchitectureTest
         ConversationReceiverMetadataAccess.IsMatch("message.Metadata[\"key\"] = value;").ShouldBeFalse();
     }
 
+    [Fact]
+    public void FederationFence_DistinguishesSessionParameterFromConversationParameter()
+    {
+        const string path = "gateway/BotNexus.Gateway.Api/Controllers/CrossWorldFederationController.cs";
+        const string source = """
+            class Example
+            {
+                void Session(GatewaySession existing) { _ = existing.Metadata; }
+                void Conversation(Conversation existing) { _ = existing.Metadata; }
+                void Relay(Conversation relayConversation) { _ = relayConversation.Metadata; }
+            }
+            """;
+
+        CountAccesses(path, source).ShouldBe(2);
+    }
+
     private static int CountAccesses(string relativePath, string source)
     {
-        var pattern = relativePath.Equals(
+        var isFederation = relativePath.Equals(
             "gateway/BotNexus.Gateway.Api/Controllers/CrossWorldFederationController.cs",
-            StringComparison.Ordinal)
-            ? FederationConversationMetadataAccess
-            : ConversationReceiverMetadataAccess;
-        return pattern.Matches(StripComments(source)).Count;
+            StringComparison.Ordinal);
+        var stripped = StripComments(source);
+        if (!isFederation)
+            return ConversationReceiverMetadataAccess.Matches(stripped).Count;
+
+        var sessionMethods = CSharpSyntaxTree.ParseText(stripped).GetRoot()
+            .DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(method => method.ParameterList.Parameters.Any(parameter =>
+                parameter.Identifier.ValueText == "existing"
+                && parameter.Type is IdentifierNameSyntax type
+                && type.Identifier.ValueText == "GatewaySession"))
+            .ToArray();
+
+        return FederationConversationMetadataAccess.Matches(stripped).Cast<Match>()
+            .Count(match => !(match.Value.StartsWith("existing.", StringComparison.Ordinal)
+                && sessionMethods.Any(method => method.Body?.Span.Contains(match.Index) == true
+                    || method.ExpressionBody?.Span.Contains(match.Index) == true)));
     }
 
     private static IEnumerable<string> EnumerateProductionSources(string sourceRoot)
