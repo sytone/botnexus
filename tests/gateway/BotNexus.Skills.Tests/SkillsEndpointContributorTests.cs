@@ -72,6 +72,7 @@ public sealed class SkillsEndpointContributorTests
         request.Body = body;
 
         var read = SkillsEndpointContributor.GetSkillsPath(relativeFile, fs, root, protectionsEnabled);
+        var directory = SkillsEndpointContributor.GetSkillsPath("hello-world/references", fs, root, protectionsEnabled);
         var write = await SkillsEndpointContributor.WriteSkillsPath(relativeFile, fs, request, root, protectionsEnabled);
         fs.File.ReadAllText(outsideFile).ShouldBe(protectionsEnabled ? "Original guide" : "Updated guide");
         var delete = SkillsEndpointContributor.DeleteSkillsPath(relativeFile, fs, root, protectionsEnabled: protectionsEnabled);
@@ -79,14 +80,21 @@ public sealed class SkillsEndpointContributorTests
         if (protectionsEnabled)
         {
             read.GetType().Name.ShouldContain("Forbid");
+            directory.GetType().Name.ShouldContain("Forbid");
             write.GetType().Name.ShouldContain("Forbid");
             delete.GetType().Name.ShouldContain("Forbid");
             fs.File.ReadAllText(outsideFile).ShouldBe("Original guide");
         }
         else
         {
-            read.ShouldBeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<SkillsFileResponse>>()
-                .Value.ShouldNotBeNull().Content.ShouldBe("Original guide");
+            var fileResponse = read.ShouldBeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<SkillsFileResponse>>()
+                .Value.ShouldNotBeNull();
+            fileResponse.Content.ShouldBe("Original guide");
+            fileResponse.Path.ShouldBe(relativeFile);
+            var directoryResponse = directory.ShouldBeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<SkillsDirectoryResponse>>()
+                .Value.ShouldNotBeNull();
+            directoryResponse.Path.ShouldBe("hello-world/references");
+            directoryResponse.Entries.ShouldHaveSingleItem().Path.ShouldBe(relativeFile);
             write.GetType().Name.ShouldContain("NoContent");
             delete.GetType().Name.ShouldContain("NoContent");
             fs.File.Exists(outsideFile).ShouldBeFalse();

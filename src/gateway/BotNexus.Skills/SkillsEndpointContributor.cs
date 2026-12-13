@@ -360,22 +360,27 @@ public sealed class SkillsEndpointContributor(
                 return Results.Forbid();
             resolvedPath = validated.Value;
         }
+        else
+        {
+            resolvedPath = SkillPathValidator.ResolvePath(combinedPath, fileSystem);
+        }
+        var displayPath = protectionsEnabled ? resolvedPath : combinedPath;
 
         if (fileSystem.Directory.Exists(resolvedPath))
         {
             return Results.Ok(new SkillsDirectoryResponse
             {
                 Type = "directory",
-                Path = ToRelativePath(fileSystem, normalizedRoot, resolvedPath),
+                Path = ToRelativePath(fileSystem, normalizedRoot, displayPath),
                 DepthLimit = 0,
-                Entries = BuildTreeEntries(fileSystem, normalizedRoot, resolvedPath, depthLimit: 0, currentDepth: 0, protectionsEnabled)
+                Entries = BuildTreeEntries(fileSystem, normalizedRoot, displayPath, depthLimit: 0, currentDepth: 0, protectionsEnabled)
             });
         }
 
         if (!fileSystem.File.Exists(resolvedPath))
             return Results.NotFound();
 
-        var relativePath = ToRelativePath(fileSystem, normalizedRoot, resolvedPath);
+        var relativePath = ToRelativePath(fileSystem, normalizedRoot, displayPath);
         var fileInfo = fileSystem.FileInfo.New(resolvedPath);
         var fileSize = fileInfo.Length;
         var bytesToRead = (int)Math.Min(fileSize, MaximumFileReadBytes);
@@ -564,8 +569,11 @@ public sealed class SkillsEndpointContributor(
         bool protectionsEnabled)
     {
         var entries = new List<SkillsEntryDto>();
+        var enumerationDirectory = protectionsEnabled
+            ? currentDirectory
+            : SkillPathValidator.ResolvePath(currentDirectory, fileSystem);
         var items = fileSystem.Directory
-            .EnumerateFileSystemEntries(currentDirectory)
+            .EnumerateFileSystemEntries(enumerationDirectory)
             .OrderBy(p => fileSystem.Directory.Exists(p) ? 0 : 1)
             .ThenBy(p => fileSystem.Path.GetFileName(p), StringComparer.OrdinalIgnoreCase);
 
@@ -575,11 +583,12 @@ public sealed class SkillsEndpointContributor(
                 continue;
 
             var isDir = fileSystem.Directory.Exists(itemPath);
-            var relativePath = ToRelativePath(fileSystem, root, itemPath);
+            var displayPath = fileSystem.Path.Combine(currentDirectory, fileSystem.Path.GetFileName(itemPath));
+            var relativePath = ToRelativePath(fileSystem, root, displayPath);
             if (isDir)
             {
                 var children = currentDepth < depthLimit
-                    ? BuildTreeEntries(fileSystem, root, itemPath, depthLimit, currentDepth + 1, protectionsEnabled)
+                    ? BuildTreeEntries(fileSystem, root, displayPath, depthLimit, currentDepth + 1, protectionsEnabled)
                     : [];
                 entries.Add(new SkillsEntryDto
                 {
