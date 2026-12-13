@@ -425,7 +425,7 @@ public sealed class ConversationAutoTitleService
         // the string "true" with a boolean also changes the metadata that this write owns.
         var alreadyTrue = flag is true || flag is JsonElement { ValueKind: JsonValueKind.True };
         if (provisional ? !hasFlag || !alreadyTrue : hasFlag)
-            fields.Add("metadata");
+            fields.Add("Metadata");
         return fields.ToImmutable();
     }
 
