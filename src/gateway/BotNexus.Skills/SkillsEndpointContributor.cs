@@ -435,6 +435,10 @@ public sealed class SkillsEndpointContributor(
                 return Results.Forbid();
             resolvedPath = validated.Value;
         }
+        else
+        {
+            resolvedPath = SkillPathValidator.ResolvePath(combinedPath, fileSystem);
+        }
 
         if (fileSystem.Directory.Exists(resolvedPath))
             return Results.BadRequest(new { error = "Path refers to a directory, not a file." });
@@ -480,6 +484,10 @@ public sealed class SkillsEndpointContributor(
             if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
                 return Results.Forbid();
             resolvedPath = validated.Value;
+        }
+        else
+        {
+            resolvedPath = SkillPathValidator.ResolvePath(combinedPath, fileSystem);
         }
 
         if (fileSystem.Directory.Exists(resolvedPath))
