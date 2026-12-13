@@ -169,7 +169,8 @@ public static class SkillSecurityScanner
         string dirPath,
         int maxFiles = DefaultMaxFiles,
         int maxFileBytes = DefaultMaxFileBytes,
-        IFileSystem? fileSystem = null)
+        IFileSystem? fileSystem = null,
+        bool allowSymlinkedSkills = false)
     {
         var fs = fileSystem ?? new FileSystem();
         maxFiles = Math.Max(1, maxFiles);
@@ -179,7 +180,8 @@ public static class SkillSecurityScanner
         // not exceptions that bypass the caller's existing rollback branch.
         try
         {
-            return ScanValidatedDirectory(dirPath, maxFiles, maxFileBytes, fs);
+            var canonicalRoot = SkillInstallationValidator.ResolveRoot(dirPath, fs, allowSymlinkedSkills);
+            return ScanValidatedDirectory(canonicalRoot, maxFiles, maxFileBytes, fs);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {

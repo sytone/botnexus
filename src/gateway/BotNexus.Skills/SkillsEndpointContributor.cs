@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Skills;
 
@@ -16,7 +17,9 @@ namespace BotNexus.Skills;
 /// Registers the Skills file-browser API endpoints (<c>/api/skills</c>) as minimal API routes.
 /// Replaces the former SkillsController that lived in Gateway.Api.
 /// </summary>
-public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndpointContributor
+public sealed class SkillsEndpointContributor(
+    BotNexusHome? home = null,
+    IOptionsMonitor<PlatformConfig>? platformConfig = null) : IEndpointContributor
 {
     private const int DefaultTreeDepthLimit = 2;
     private const int MaximumTreeDepthLimit = 5;
@@ -24,13 +27,16 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
     private const int MaximumAcknowledgementReasonLength = 1000;
     private const string CallerIdentityItemKey = "BotNexus.Gateway.CallerIdentity";
 
+    internal bool ProtectionsEnabled
+        => SkillsConfigResolver.Bind(platformConfig?.CurrentValue.AgentDefaults?.Skills)?.ProtectionsEnabled ?? false;
+
     /// <inheritdoc />
     public void MapEndpoints(WebApplication app)
     {
         var group = app.MapGroup("/api/skills");
         var skillsRoot = GetSkillsRootPath(home);
 
-        group.MapGet("/", (IFileSystem fs, int depth = DefaultTreeDepthLimit) => GetSkillsRoot(fs, skillsRoot, depth));
+        group.MapGet("/", (IFileSystem fs, int depth = DefaultTreeDepthLimit) => GetSkillsRoot(fs, skillsRoot, depth, ProtectionsEnabled));
         // Usage telemetry read surface (#1833). Registered before the catch-all `/{**path}` route so
         // "telemetry" is matched as a literal segment rather than a skills-relative file path.
         group.MapGet("/telemetry", (ISkillUsageTelemetry? telemetry) => GetTelemetry(telemetry));
@@ -38,9 +44,9 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
         group.MapPost("/security-acknowledgements", (SkillSecurityAcknowledgementRequest request, HttpContext context,
             IFileSystem fs, PlatformConfigWriter writer, ISecurityEventSink securityEvents) =>
             AcknowledgeSecurityFinding(request, context, fs, writer, securityEvents, skillsRoot));
-        group.MapGet("/{**path}", (string path, IFileSystem fs) => GetSkillsPath(path, fs, skillsRoot));
-        group.MapPut("/{**path}", (string path, IFileSystem fs, HttpRequest req) => WriteSkillsPath(path, fs, req, skillsRoot));
-        group.MapDelete("/{**path}", (string path, IFileSystem fs, bool force = false) => DeleteSkillsPath(path, fs, skillsRoot, force));
+        group.MapGet("/{**path}", (string path, IFileSystem fs) => GetSkillsPath(path, fs, skillsRoot, ProtectionsEnabled));
+        group.MapPut("/{**path}", (string path, IFileSystem fs, HttpRequest req) => WriteSkillsPath(path, fs, req, skillsRoot, ProtectionsEnabled));
+        group.MapDelete("/{**path}", (string path, IFileSystem fs, bool force = false) => DeleteSkillsPath(path, fs, skillsRoot, force, ProtectionsEnabled));
     }
 
     /// <summary>
@@ -301,7 +307,8 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
     internal static IResult GetSkillsRoot(IFileSystem fileSystem, int depth = DefaultTreeDepthLimit)
         => GetSkillsRoot(fileSystem, GetSkillsRootPath(), depth);
 
-    internal static IResult GetSkillsRoot(IFileSystem fileSystem, string skillsRoot, int depth = DefaultTreeDepthLimit)
+    internal static IResult GetSkillsRoot(
+        IFileSystem fileSystem, string skillsRoot, int depth = DefaultTreeDepthLimit, bool protectionsEnabled = false)
     {
         if (depth is < 0 or > MaximumTreeDepthLimit)
             return Results.BadRequest(new { error = $"depth must be between 0 and {MaximumTreeDepthLimit}." });
@@ -317,7 +324,7 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
             });
         }
 
-        var entries = BuildTreeEntries(fileSystem, normalizedRoot, normalizedRoot, depth, 0);
+        var entries = BuildTreeEntries(fileSystem, normalizedRoot, normalizedRoot, depth, 0, protectionsEnabled);
         return Results.Ok(new SkillsDirectoryResponse
         {
             Path = string.Empty,
@@ -329,12 +336,12 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
     internal static IResult GetSkillsPath(string path, IFileSystem fileSystem)
         => GetSkillsPath(path, fileSystem, GetSkillsRootPath());
 
-    internal static IResult GetSkillsPath(string path, IFileSystem fileSystem, string skillsRoot)
+    internal static IResult GetSkillsPath(string path, IFileSystem fileSystem, string skillsRoot, bool protectionsEnabled = false)
     {
         if (string.IsNullOrWhiteSpace(path))
             return Results.BadRequest(new { error = "path is required." });
 
-        if (IsAbsolutePath(path))
+        if (protectionsEnabled && IsAbsolutePath(path))
             return Results.BadRequest(new { error = "path must be skills-relative." });
 
         if (path.Contains('\0'))
@@ -343,13 +350,16 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
         var combinedPath = fileSystem.Path.GetFullPath(
             fileSystem.Path.Combine(normalizedRoot, NormalizeRelativePath(fileSystem, path)));
 
-        if (!ValidateContainment(fileSystem, combinedPath, normalizedRoot))
+        if (protectionsEnabled && !ValidateContainment(fileSystem, combinedPath, normalizedRoot))
             return Results.Forbid();
 
-        if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
-            return Results.Forbid();
-
-        var resolvedPath = validated.Value;
+        var resolvedPath = combinedPath;
+        if (protectionsEnabled)
+        {
+            if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
+                return Results.Forbid();
+            resolvedPath = validated.Value;
+        }
 
         if (fileSystem.Directory.Exists(resolvedPath))
         {
@@ -358,7 +368,7 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
                 Type = "directory",
                 Path = ToRelativePath(fileSystem, normalizedRoot, resolvedPath),
                 DepthLimit = 0,
-                Entries = BuildTreeEntries(fileSystem, normalizedRoot, resolvedPath, depthLimit: 0, currentDepth: 0)
+                Entries = BuildTreeEntries(fileSystem, normalizedRoot, resolvedPath, depthLimit: 0, currentDepth: 0, protectionsEnabled)
             });
         }
 
@@ -399,12 +409,13 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
     internal static async Task<IResult> WriteSkillsPath(string path, IFileSystem fileSystem, HttpRequest request)
         => await WriteSkillsPath(path, fileSystem, request, GetSkillsRootPath());
 
-    internal static async Task<IResult> WriteSkillsPath(string path, IFileSystem fileSystem, HttpRequest request, string skillsRoot)
+    internal static async Task<IResult> WriteSkillsPath(
+        string path, IFileSystem fileSystem, HttpRequest request, string skillsRoot, bool protectionsEnabled = false)
     {
         if (string.IsNullOrWhiteSpace(path))
             return Results.BadRequest(new { error = "path is required." });
 
-        if (IsAbsolutePath(path))
+        if (protectionsEnabled && IsAbsolutePath(path))
             return Results.BadRequest(new { error = "path must be skills-relative." });
 
         if (path.Contains('\0'))
@@ -414,13 +425,16 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
         var combinedPath = fileSystem.Path.GetFullPath(
             fileSystem.Path.Combine(normalizedRoot, NormalizeRelativePath(fileSystem, path)));
 
-        if (!ValidateContainment(fileSystem, combinedPath, normalizedRoot))
+        if (protectionsEnabled && !ValidateContainment(fileSystem, combinedPath, normalizedRoot))
             return Results.Forbid();
 
-        if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
-            return Results.Forbid();
-
-        var resolvedPath = validated.Value;
+        var resolvedPath = combinedPath;
+        if (protectionsEnabled)
+        {
+            if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
+                return Results.Forbid();
+            resolvedPath = validated.Value;
+        }
 
         if (fileSystem.Directory.Exists(resolvedPath))
             return Results.BadRequest(new { error = "Path refers to a directory, not a file." });
@@ -442,12 +456,13 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
     internal static IResult DeleteSkillsPath(string path, IFileSystem fileSystem, bool force = false)
         => DeleteSkillsPath(path, fileSystem, GetSkillsRootPath(), force);
 
-    internal static IResult DeleteSkillsPath(string path, IFileSystem fileSystem, string skillsRoot, bool force = false)
+    internal static IResult DeleteSkillsPath(
+        string path, IFileSystem fileSystem, string skillsRoot, bool force = false, bool protectionsEnabled = false)
     {
         if (string.IsNullOrWhiteSpace(path))
             return Results.BadRequest(new { error = "path is required." });
 
-        if (IsAbsolutePath(path))
+        if (protectionsEnabled && IsAbsolutePath(path))
             return Results.BadRequest(new { error = "path must be skills-relative." });
 
         if (path.Contains('\0'))
@@ -456,13 +471,16 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
         var combinedPath = fileSystem.Path.GetFullPath(
             fileSystem.Path.Combine(normalizedRoot, NormalizeRelativePath(fileSystem, path)));
 
-        if (!ValidateContainment(fileSystem, combinedPath, normalizedRoot))
+        if (protectionsEnabled && !ValidateContainment(fileSystem, combinedPath, normalizedRoot))
             return Results.Forbid();
 
-        if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
-            return Results.Forbid();
-
-        var resolvedPath = validated.Value;
+        var resolvedPath = combinedPath;
+        if (protectionsEnabled)
+        {
+            if (!SkillPathValidator.TryValidate(combinedPath, SkillPath.CreateRoot(normalizedRoot, fileSystem), fileSystem, out var validated, out _))
+                return Results.Forbid();
+            resolvedPath = validated.Value;
+        }
 
         if (fileSystem.Directory.Exists(resolvedPath))
         {
@@ -534,7 +552,8 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
         string root,
         string currentDirectory,
         int depthLimit,
-        int currentDepth)
+        int currentDepth,
+        bool protectionsEnabled)
     {
         var entries = new List<SkillsEntryDto>();
         var items = fileSystem.Directory
@@ -544,7 +563,7 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
 
         foreach (var itemPath in items)
         {
-            if (!SkillPathValidator.TryValidate(itemPath, SkillPath.CreateRoot(root, fileSystem), fileSystem, out _, out _))
+            if (protectionsEnabled && !SkillPathValidator.TryValidate(itemPath, SkillPath.CreateRoot(root, fileSystem), fileSystem, out _, out _))
                 continue;
 
             var isDir = fileSystem.Directory.Exists(itemPath);
@@ -552,7 +571,7 @@ public sealed class SkillsEndpointContributor(BotNexusHome? home = null) : IEndp
             if (isDir)
             {
                 var children = currentDepth < depthLimit
-                    ? BuildTreeEntries(fileSystem, root, itemPath, depthLimit, currentDepth + 1)
+                    ? BuildTreeEntries(fileSystem, root, itemPath, depthLimit, currentDepth + 1, protectionsEnabled)
                     : [];
                 entries.Add(new SkillsEntryDto
                 {

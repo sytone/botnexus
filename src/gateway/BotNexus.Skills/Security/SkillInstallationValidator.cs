@@ -3,9 +3,9 @@ using System.IO.Abstractions;
 namespace BotNexus.Skills.Security;
 
 /// <summary>
-/// Installations and their ancestors must be ordinary paths unless linked roots are explicitly
-/// authorized. Child links must remain inside the physical installation. Checks are best-effort
-/// filesystem observations, not an atomic read/validation transaction.
+/// With protections enabled, installations must be ordinary paths unless linked roots are explicitly
+/// authorized, and child links must remain inside the physical installation. Unprotected enumeration
+/// follows links without containment enforcement, avoiding recursive directory cycles.
 /// </summary>
 internal static class SkillInstallationValidator
 {
@@ -21,10 +21,11 @@ internal static class SkillInstallationValidator
         return resolved;
     }
 
-    internal static IReadOnlyList<string> CollectFiles(string root, IFileSystem fileSystem)
+    internal static IReadOnlyList<string> CollectFiles(string root, IFileSystem fileSystem, bool protectionsEnabled = true)
     {
-        // Linked roots must have been explicitly authorized and resolved before collection.
-        EnsureOrdinaryPath(root, fileSystem);
+        // Protected collection requires an explicitly authorized, resolved root.
+        if (protectionsEnabled)
+            EnsureOrdinaryPath(root, fileSystem);
         var allowedRoot = SkillPath.CreateRoot(root, fileSystem);
         var files = new List<string>();
         var pending = new Stack<(string Path, bool Exit)>();
@@ -41,19 +42,26 @@ internal static class SkillInstallationValidator
                 continue;
             }
 
-            var directory = ResolveContainedPath(frame.Path, allowedRoot, fileSystem);
+            var directory = protectionsEnabled
+                ? ResolveContainedPath(frame.Path, allowedRoot, fileSystem)
+                : SkillPathValidator.ResolvePath(frame.Path, fileSystem);
             if (!ancestors.Add(directory))
-                throw new InvalidDataException("Skill installation contains a directory link cycle.");
+            {
+                if (protectionsEnabled)
+                    throw new InvalidDataException("Skill installation contains a directory link cycle.");
+                // Unprotected discovery follows links but must not recurse forever.
+                continue;
+            }
             pending.Push((directory, true));
 
-            // Enumerate only a validated canonical directory, never an unchecked link target.
+            // Protected enumeration reaches only directories whose canonical boundary was checked.
             foreach (var canonicalEntry in fileSystem.Directory.EnumerateFileSystemEntries(directory))
             {
-                if (++entries > MaxEntries)
+                if (protectionsEnabled && ++entries > MaxEntries)
                     throw new InvalidDataException($"Skill installation exceeds the {MaxEntries} entry validation limit.");
 
                 var entry = fileSystem.Path.Combine(frame.Path, fileSystem.Path.GetFileName(canonicalEntry));
-                var resolved = ResolveContainedPath(entry, allowedRoot, fileSystem);
+                var resolved = protectionsEnabled ? ResolveContainedPath(entry, allowedRoot, fileSystem) : entry;
                 var attributes = fileSystem.File.GetAttributes(resolved);
                 if ((attributes & FileAttributes.Directory) != 0)
                     pending.Push((entry, false));

@@ -44,8 +44,11 @@ public static class SkillDiscovery
     /// "any critical finding blocks the skill" behaviour unchanged.
     /// </param>
     /// <param name="allowSymlinkedSkills">
-    /// Authorizes linked skill roots and ancestors, using their canonical directories as boundaries.
-    /// Child links must still remain contained. Defaults to false.
+    /// With protections enabled, authorizes linked roots and ancestors using canonical boundaries.
+    /// Child links must still remain contained in protected mode. Ignored with protections disabled.
+    /// </param>
+    /// <param name="protectionsEnabled">
+    /// Enables scanning, trust enforcement, size limits and filesystem boundaries. Defaults to false.
     /// </param>
     public static IReadOnlyList<SkillDefinition> Discover(
         string? globalSkillsDir,
@@ -56,7 +59,8 @@ public static class SkillDiscovery
         SkillTrustMode trustMode = SkillTrustMode.Disabled,
         IReadOnlyList<string>? pluginSkillsDirs = null,
         IReadOnlyList<SkillSecurityAcknowledgement>? securityAcknowledgements = null,
-        bool allowSymlinkedSkills = false)
+        bool allowSymlinkedSkills = false,
+        bool protectionsEnabled = false)
     {
         var fs = fileSystem ?? new FileSystem();
         var skills = new Dictionary<string, SkillDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -68,13 +72,13 @@ public static class SkillDiscovery
         {
             foreach (var pluginSkillsDir in pluginSkillsDirs)
             {
-                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills);
+                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
             }
         }
 
-        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills);
-        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills);
-        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills);
+        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
+        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
+        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
 
         return skills.Values.ToList();
     }
@@ -87,7 +91,8 @@ public static class SkillDiscovery
         ILogger? logger,
         SkillTrustMode trustMode,
         IReadOnlyList<SkillSecurityAcknowledgement>? securityAcknowledgements,
-        bool allowSymlinkedSkills)
+        bool allowSymlinkedSkills,
+        bool protectionsEnabled)
     {
         if (string.IsNullOrWhiteSpace(directory) || !fileSystem.Directory.Exists(directory))
             return;
@@ -101,12 +106,16 @@ public static class SkillDiscovery
             var dirName = Path.GetFileName(skillDir);
             try
             {
-                var canonicalRoot = SkillInstallationValidator.ResolveRoot(skillDir, fileSystem, allowSymlinkedSkills);
-                var installationFiles = SkillInstallationValidator.CollectFiles(canonicalRoot, fileSystem);
-                var resolvedSkillMdPath = SkillInstallationValidator.ResolveContainedPath(
-                    fileSystem.Path.Combine(canonicalRoot, SkillFileName), canonicalRoot, fileSystem);
+                var canonicalRoot = protectionsEnabled
+                    ? SkillInstallationValidator.ResolveRoot(skillDir, fileSystem, allowSymlinkedSkills)
+                    : skillDir;
+                var installationFiles = SkillInstallationValidator.CollectFiles(canonicalRoot, fileSystem, protectionsEnabled);
+                var resolvedSkillMdPath = protectionsEnabled
+                    ? SkillInstallationValidator.ResolveContainedPath(
+                        fileSystem.Path.Combine(canonicalRoot, SkillFileName), canonicalRoot, fileSystem)
+                    : skillMdPath;
                 var skillFileInfo = fileSystem.FileInfo.New(resolvedSkillMdPath);
-                if (skillFileInfo.Length > MaxSkillFileBytes)
+                if (protectionsEnabled && skillFileInfo.Length > MaxSkillFileBytes)
                 {
                     logger?.LogWarning(
                         "Skill at '{SkillDir}' skipped: SKILL.md exceeds the {MaxBytes} byte size limit.",
@@ -128,9 +137,11 @@ public static class SkillDiscovery
                 // Security scan: block skills with critical findings that no operator has
                 // acknowledged. #3355 — a bare count gave the operator nothing to act on, so the
                 // outstanding findings are named individually by relative path and ruleId.
-                var scanSummary = SkillSecurityScanner.ScanDirectory(canonicalRoot, fileSystem: fileSystem);
-                var outstanding = FindUnacknowledgedCriticalFindings(
-                    scanSummary, skill.Name, canonicalRoot, source, fileSystem, securityAcknowledgements);
+                var outstanding = protectionsEnabled
+                    ? FindUnacknowledgedCriticalFindings(
+                        SkillSecurityScanner.ScanDirectory(canonicalRoot, fileSystem: fileSystem),
+                        skill.Name, canonicalRoot, source, fileSystem, securityAcknowledgements)
+                    : [];
 
                 if (outstanding.Count > 0)
                 {
@@ -155,7 +166,7 @@ public static class SkillDiscovery
                 }
 
                 // Trust verification: check script integrity against catalog
-                if (trustMode != SkillTrustMode.Disabled)
+                if (protectionsEnabled && trustMode != SkillTrustMode.Disabled)
                 {
                     var trustResult = SkillTrustVerifier.Verify(SkillPath.CreateRoot(canonicalRoot, fileSystem), fileSystem);
                     if (!trustResult.Trusted)

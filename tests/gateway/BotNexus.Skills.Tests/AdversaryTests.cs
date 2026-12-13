@@ -103,7 +103,7 @@ public sealed class AdversaryTests : IDisposable
         // ARRANGE: Many skills
         var skills = Enumerable.Range(1, 50).Select(i => MakeSkill($"skill-{i}")).ToList();
         // This test isolates concurrent dictionary safety; budget behavior has dedicated coverage.
-        var tool = new SkillTool(skills, new SkillsConfig { MaxLoadedSkills = -1 });
+        var tool = new SkillTool(skills, new SkillsConfig { ProtectionsEnabled = true, MaxLoadedSkills = -1 });
 
         // ACT: Concurrent loads - this may throw or corrupt with non-thread-safe HashSet
         var tasks = Enumerable.Range(0, 200).Select(i =>
@@ -148,7 +148,7 @@ public sealed class AdversaryTests : IDisposable
     public void SkillResolver_NegativeMaxLoadedSkills_ShouldBeHandled()
     {
         var skills = new[] { MakeSkill("test") };
-        var config = new SkillsConfig { MaxLoadedSkills = -1, AutoLoad = ["test"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, MaxLoadedSkills = -1, AutoLoad = ["test"] };
 
         // With MaxLoadedSkills = -1, the check `loaded.Count >= config.MaxLoadedSkills`
         // is `0 >= -1` which is true, so nothing loads. This is undefined behavior.
@@ -164,7 +164,7 @@ public sealed class AdversaryTests : IDisposable
     public void SkillResolver_NegativeMaxContentChars_ShouldBeHandled()
     {
         var skills = new[] { MakeSkill("test") };
-        var config = new SkillsConfig { MaxSkillContentChars = -1, AutoLoad = ["test"] };
+        var config = new SkillsConfig { ProtectionsEnabled = true, MaxSkillContentChars = -1, AutoLoad = ["test"] };
 
         var result = SkillResolver.Resolve(skills, config);
 

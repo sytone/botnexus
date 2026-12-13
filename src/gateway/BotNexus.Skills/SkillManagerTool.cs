@@ -10,10 +10,8 @@ namespace BotNexus.Skills;
 
 /// <summary>
 /// Agent-facing tool for creating, editing, patching, deleting, and managing supporting files
-/// for skills at runtime. Only contributed when <see cref="SkillsConfig.AllowSkillCreation"/>
-/// is enabled. Destructive actions additionally require <see cref="SkillsConfig.AllowSkillDeletion"/>.
-/// Writes to the shared (all-agent) global skills directory require
-/// <see cref="SkillsConfig.AllowSharedSkillManagement"/> and are requested via the "shared" scope.
+/// for skills at runtime. Permission gates, scanning and filesystem boundaries apply only when
+/// <see cref="SkillsConfig.ProtectionsEnabled"/> is enabled. Shared writes use the "shared" scope.
 /// </summary>
 public sealed class SkillManagerTool(
     string? agentSkillsDir,
@@ -69,7 +67,7 @@ public sealed class SkillManagerTool(
                 "scope": {
                   "type": "string",
                   "enum": ["agent", "workspace", "shared"],
-                  "description": "Where to manage the skill: 'agent' - this agent's private skills; 'workspace' - the current workspace; 'shared' - the global all-agent skills directory (requires AllowSharedSkillManagement). Omitting this argument resolves to workspace, which is the default. Existing skills are matched across all scopes regardless of this value."
+                  "description": "Where to manage the skill: 'agent' - this agent's private skills; 'workspace' - the current workspace; 'shared' - the global all-agent skills directory (requires AllowSharedSkillManagement only when protections are enabled). Omitting this argument resolves to workspace, which is the default. Existing skills are matched across all scopes regardless of this value."
                 },
                 "content": {
                   "type": "string",
@@ -112,7 +110,7 @@ public sealed class SkillManagerTool(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!config.AllowSkillCreation)
+        if (config.ProtectionsEnabled && !config.AllowSkillCreation)
             return Task.FromResult(Error("Skill management is not enabled for this agent."));
 
         var action = ReadString(arguments, "action") ?? string.Empty;
@@ -159,7 +157,7 @@ public sealed class SkillManagerTool(
             return Error("No writable skill directory is configured for this agent.");
 
         // Shared scope is gated; surface a clear error before touching the filesystem.
-        if (scope == SkillSource.Global && !config.AllowSharedSkillManagement)
+        if (config.ProtectionsEnabled && scope == SkillSource.Global && !config.AllowSharedSkillManagement)
             return Error(SharedGateMessage());
 
         var skillDir = Path.Combine(targetDir, name);
@@ -168,7 +166,7 @@ public sealed class SkillManagerTool(
         if (_fs.Directory.Exists(skillDir))
             return Error($"Skill '{name}' already exists at '{skillDir}'. Use 'edit' to update it.");
 
-        if (content.Length > MaxSkillFileBytes)
+        if (config.ProtectionsEnabled && content.Length > MaxSkillFileBytes)
             return Error($"SKILL.md content exceeds maximum size of {MaxSkillFileBytes / 1024} KB.");
 
         // Validate parseable + required fields before writing
@@ -183,8 +181,8 @@ public sealed class SkillManagerTool(
         _fs.File.WriteAllText(skillMdPath, content);
 
         // Security scan post-write - roll back on critical finding
-        var scan = SkillSecurityScanner.ScanDirectory(skillDir, fileSystem: _fs);
-        if (scan.Critical > 0)
+        var scan = ScanSkill(skillDir);
+        if (scan is { Critical: > 0 })
         {
             _fs.Directory.Delete(skillDir, recursive: true);
             return Error($"Skill creation blocked: security scan found {scan.Critical} critical finding(s). Rolled back.\n{FormatFindings(scan)}");
@@ -193,7 +191,7 @@ public sealed class SkillManagerTool(
         // Stamp provenance so a later curator can identify agent-created skills (#1833).
         RecordTelemetry(t => t.RecordCreatedAsync(name, createdBy ?? "unknown"));
 
-        return Ok($"Skill '{name}' created at '{skillDir}'.\nSecurity scan: {scan.ScannedFiles} file(s) scanned, {scan.Warn} warning(s).");
+        return Ok($"Skill '{name}' created at '{skillDir}'.\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── edit ──────────────────────────────────────
@@ -213,7 +211,7 @@ public sealed class SkillManagerTool(
 
         var skillMdPath = Path.Combine(skillDir, "SKILL.md");
 
-        if (content.Length > MaxSkillFileBytes)
+        if (config.ProtectionsEnabled && content.Length > MaxSkillFileBytes)
             return Error($"SKILL.md content exceeds maximum size of {MaxSkillFileBytes / 1024} KB.");
 
         var parsed = SkillParser.Parse(name, content, skillDir, source);
@@ -228,8 +226,8 @@ public sealed class SkillManagerTool(
 
         _fs.File.WriteAllText(skillMdPath, content);
 
-        var scan = SkillSecurityScanner.ScanDirectory(skillDir, fileSystem: _fs);
-        if (scan.Critical > 0)
+        var scan = ScanSkill(skillDir);
+        if (scan is { Critical: > 0 })
         {
             // Roll back
             if (backup is not null)
@@ -243,7 +241,7 @@ public sealed class SkillManagerTool(
         // A full-body edit is a mutation; count it toward the skill's patch telemetry (#1833).
         RecordTelemetry(t => t.RecordPatchAsync(name));
 
-        return Ok($"Skill '{name}' updated at '{skillDir}'.\nSecurity scan: {scan.ScannedFiles} file(s) scanned, {scan.Warn} warning(s).");
+        return Ok($"Skill '{name}' updated at '{skillDir}'.\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── patch ─────────────────────────────────────
@@ -266,16 +264,11 @@ public sealed class SkillManagerTool(
             return gate;
 
         var relPath = ReadString(arguments, "filePath") ?? "SKILL.md";
-        if (!IsAllowedFilePath(relPath, out var reason))
+        if (config.ProtectionsEnabled && !IsAllowedFilePath(relPath, out var reason))
             return Error(reason);
 
-        var candidatePath = Path.Combine(skillDir, relPath);
-
-        // Validate symlink resolution stays within skill boundary
-        if (!SkillPathValidator.TryValidate(candidatePath, SkillPath.CreateRoot(skillDir, _fs), _fs, out var validated, out var symlinkError))
-            return Error(symlinkError!);
-
-        var targetPath = validated.Value;
+        if (!TryResolveFilePath(skillDir, relPath, out var targetPath, out var symlinkError))
+            return Error(symlinkError ?? "Skill path validation failed.");
 
         if (!_fs.File.Exists(targetPath))
             return Error($"File '{relPath}' not found in skill '{name}'.");
@@ -302,8 +295,8 @@ public sealed class SkillManagerTool(
         _fs.File.WriteAllText(targetPath, updated);
 
         // Security scan
-        var scan = SkillSecurityScanner.ScanDirectory(skillDir, fileSystem: _fs);
-        if (scan.Critical > 0)
+        var scan = ScanSkill(skillDir);
+        if (scan is { Critical: > 0 })
         {
             _fs.File.WriteAllText(targetPath, backup);
             return Error($"Patch blocked: security scan found {scan.Critical} critical finding(s). Rolled back.\n{FormatFindings(scan)}");
@@ -313,14 +306,14 @@ public sealed class SkillManagerTool(
         RecordTelemetry(t => t.RecordPatchAsync(name));
 
         var occurrences = replaceAll ? CountOccurrences(current, oldText) : 1;
-        return Ok($"Patched '{relPath}' in skill '{name}' ({occurrences} replacement(s)).\nSecurity scan: {scan.ScannedFiles} file(s) scanned, {scan.Warn} warning(s).");
+        return Ok($"Patched '{relPath}' in skill '{name}' ({occurrences} replacement(s)).\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── delete ────────────────────────────────────
 
     private AgentToolResult DeleteSkill(string name)
     {
-        if (!config.AllowSkillDeletion)
+        if (config.ProtectionsEnabled && !config.AllowSkillDeletion)
             return Error("Skill deletion is not enabled for this agent (AllowSkillDeletion = false).");
 
         // Removing a linked installation must remove the link, never its repository target.
@@ -346,12 +339,12 @@ public sealed class SkillManagerTool(
         if (string.Equals(relPath, "SKILL.md", StringComparison.OrdinalIgnoreCase))
             return Error("Use 'create' or 'edit' to modify SKILL.md, not 'write_file'.");
 
-        if (!IsAllowedFilePath(relPath, out var reason))
+        if (config.ProtectionsEnabled && !IsAllowedFilePath(relPath, out var reason))
             return Error(reason);
 
         var content = ReadString(arguments, "content") ?? string.Empty;
 
-        if (content.Length > MaxSupportingFileBytes)
+        if (config.ProtectionsEnabled && content.Length > MaxSupportingFileBytes)
             return Error($"File content exceeds maximum size of {MaxSupportingFileBytes / 1024} KB.");
 
         var skillDir = FindSkillDir(name, out var source);
@@ -364,13 +357,8 @@ public sealed class SkillManagerTool(
         if (CheckSourceWritable(source) is { } gate)
             return gate;
 
-        var candidatePath = Path.Combine(skillDir, relPath);
-
-        // Validate symlink resolution stays within skill boundary
-        if (!SkillPathValidator.TryValidate(candidatePath, SkillPath.CreateRoot(skillDir, _fs), _fs, out var validatedWrite, out var writeSymlinkError))
-            return Error(writeSymlinkError!);
-
-        var targetPath = validatedWrite.Value;
+        if (!TryResolveFilePath(skillDir, relPath, out var targetPath, out var writeSymlinkError))
+            return Error(writeSymlinkError ?? "Skill path validation failed.");
 
         // Ensure the supporting sub-directory exists
         var targetDir = Path.GetDirectoryName(targetPath);
@@ -381,8 +369,8 @@ public sealed class SkillManagerTool(
         _fs.File.WriteAllText(targetPath, content);
 
         // Security scan
-        var scan = SkillSecurityScanner.ScanDirectory(skillDir, fileSystem: _fs);
-        if (scan.Critical > 0)
+        var scan = ScanSkill(skillDir);
+        if (scan is { Critical: > 0 })
         {
             if (backup is null)
                 _fs.File.Delete(targetPath);
@@ -394,14 +382,14 @@ public sealed class SkillManagerTool(
         // Writing a support file is a mutation of the skill; count it as a patch (#1833).
         RecordTelemetry(t => t.RecordPatchAsync(name));
 
-        return Ok($"Wrote '{relPath}' in skill '{name}'.\nSecurity scan: {scan.ScannedFiles} file(s) scanned, {scan.Warn} warning(s).");
+        return Ok($"Wrote '{relPath}' in skill '{name}'.\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── remove_file ───────────────────────────────
 
     private AgentToolResult RemoveFile(string name, IReadOnlyDictionary<string, object?> arguments)
     {
-        if (!config.AllowSkillDeletion)
+        if (config.ProtectionsEnabled && !config.AllowSkillDeletion)
             return Error("Skill deletion is not enabled for this agent (AllowSkillDeletion = false).");
 
         var relPath = ReadString(arguments, "filePath");
@@ -411,7 +399,7 @@ public sealed class SkillManagerTool(
         if (string.Equals(relPath, "SKILL.md", StringComparison.OrdinalIgnoreCase))
             return Error("SKILL.md cannot be removed with 'remove_file'. Use 'delete' to remove the entire skill.");
 
-        if (!IsAllowedFilePath(relPath, out var reason))
+        if (config.ProtectionsEnabled && !IsAllowedFilePath(relPath, out var reason))
             return Error(reason);
 
         var skillDir = FindSkillDir(name, out var source);
@@ -421,13 +409,8 @@ public sealed class SkillManagerTool(
         if (CheckSourceWritable(source) is { } gate)
             return gate;
 
-        var candidatePath = Path.Combine(skillDir, relPath);
-
-        // Validate symlink resolution stays within skill boundary
-        if (!SkillPathValidator.TryValidate(candidatePath, SkillPath.CreateRoot(skillDir, _fs), _fs, out var validatedRemove, out var removeSymlinkError))
-            return Error(removeSymlinkError!);
-
-        var targetPath = validatedRemove.Value;
+        if (!TryResolveFilePath(skillDir, relPath, out var targetPath, out var removeSymlinkError))
+            return Error(removeSymlinkError ?? "Skill path validation failed.");
 
         if (!_fs.File.Exists(targetPath))
             return Error($"File '{relPath}' not found in skill '{name}'.");
@@ -437,6 +420,28 @@ public sealed class SkillManagerTool(
     }
 
     // ──────────────────────────── helpers ───────────────────────────────────
+
+    private ScanSummary? ScanSkill(string skillDir)
+        => config.ProtectionsEnabled
+            ? SkillSecurityScanner.ScanDirectory(skillDir, fileSystem: _fs, allowSymlinkedSkills: config.AllowSymlinkedSkills)
+            : null;
+
+    private static string FormatScanStatus(ScanSummary? scan)
+        => scan is null
+            ? "Skill protections disabled; security scan not run."
+            : $"Security scan: {scan.ScannedFiles} file(s) scanned, {scan.Warn} warning(s).";
+
+    private bool TryResolveFilePath(string skillDir, string relativePath, out string targetPath, out string? error)
+    {
+        targetPath = _fs.Path.Combine(skillDir, relativePath);
+        error = null;
+        if (!config.ProtectionsEnabled)
+            return true;
+        if (!SkillPathValidator.TryValidate(targetPath, SkillPath.CreateRoot(skillDir, _fs), _fs, out var validated, out error))
+            return false;
+        targetPath = validated.Value;
+        return true;
+    }
 
     /// <summary>
     /// Resolves the write-target root for a new skill based on the requested scope.
@@ -490,12 +495,12 @@ public sealed class SkillManagerTool(
 
     /// <summary>
     /// Gate-check for mutating an existing skill found at <paramref name="source"/>.
-    /// Global (shared) skills require <see cref="SkillsConfig.AllowSharedSkillManagement"/>.
+    /// With protections enabled, shared skills require <see cref="SkillsConfig.AllowSharedSkillManagement"/>.
     /// Returns null when the source is writable, or an error result otherwise.
     /// </summary>
     private AgentToolResult? CheckSourceWritable(SkillSource source)
     {
-        if (source == SkillSource.Global && !config.AllowSharedSkillManagement)
+        if (config.ProtectionsEnabled && source == SkillSource.Global && !config.AllowSharedSkillManagement)
             return Error(SharedGateMessage());
         return null;
     }
@@ -531,7 +536,7 @@ public sealed class SkillManagerTool(
             if (_fs.Directory.Exists(candidate) && _fs.File.Exists(Path.Combine(candidate, "SKILL.md")))
             {
                 source = src;
-                return resolveRoot && config.AllowSymlinkedSkills
+                return resolveRoot && config.ProtectionsEnabled && config.AllowSymlinkedSkills
                     ? SkillInstallationValidator.ResolveRoot(candidate, _fs, allowSymlinkedSkills: true)
                     : candidate;
             }

@@ -21,6 +21,7 @@ public static class SkillsConfigResolver
         return new SkillsConfig
         {
             Enabled = ResolvePermission(descriptor, "enabled", defaults?.Enabled ?? true),
+            ProtectionsEnabled = ResolvePermission(descriptor, "protectionsEnabled", defaults?.ProtectionsEnabled ?? false),
             AllowSymlinkedSkills = ResolvePermission(descriptor, "allowSymlinkedSkills", defaults?.AllowSymlinkedSkills ?? false),
             AutoLoad = source.AutoLoad,
             Disabled = source.Disabled,
@@ -69,7 +70,7 @@ public static class SkillsConfigResolver
         return found;
     }
 
-    private static SkillsConfig? Bind(JsonElement? element)
+    internal static SkillsConfig? Bind(JsonElement? element)
         => element is null or { ValueKind: JsonValueKind.Null } ? null
             : JsonSerializer.Deserialize<SkillsConfig>(element.Value.GetRawText(), SkillsJson.Options)
                 ?? throw new JsonException("Core skills settings must be an object.");

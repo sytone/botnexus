@@ -39,13 +39,13 @@ public sealed class SkillsCommandContributor : ICommandContributor
                 new SubCommandDescriptor
                 {
                     Name = "create",
-                    Description = "Create a new skill (requires AllowSkillCreation = true).",
+                    Description = "Create a new skill (subject to permission gates when protections are enabled).",
                     Arguments = [new CommandArgumentDescriptor { Name = "name", Description = "Skill name (lowercase, hyphens only).", Required = true }]
                 },
                 new SubCommandDescriptor
                 {
                     Name = "delete",
-                    Description = "Delete an existing skill (requires AllowSkillDeletion = true). Pass --confirm to execute.",
+                    Description = "Delete an existing skill (subject to opted-in protections). Pass --confirm to execute.",
                     Arguments =
                     [
                         new CommandArgumentDescriptor { Name = "name", Description = "Skill name.", Required = true },
@@ -145,7 +145,7 @@ public sealed class SkillsCommandContributor : ICommandContributor
 
                       <skill body>
 
-                    The skill will be validated and security-scanned before being written.
+                    The skill must have valid frontmatter. Security scanning applies only when skill protections are enabled.
                     """,
             IsError = false
         });
@@ -225,8 +225,8 @@ public sealed class SkillsCommandContributor : ICommandContributor
         var state = BuildState(skillTool);
         var config = skillTool.Config ?? new SkillsConfig();
 
-        var maxLoaded = config.MaxLoadedSkills < 0 ? int.MaxValue : config.MaxLoadedSkills;
-        var maxChars = config.MaxSkillContentChars < 0 ? int.MaxValue : config.MaxSkillContentChars;
+        var maxLoaded = !config.ProtectionsEnabled || config.MaxLoadedSkills < 0 ? int.MaxValue : config.MaxLoadedSkills;
+        var maxChars = !config.ProtectionsEnabled || config.MaxSkillContentChars < 0 ? int.MaxValue : config.MaxSkillContentChars;
         var usedTokens = state.Resolution.Loaded.Sum(skill => EstimateTokens(skill.Content));
         var budgetTokens = maxChars == int.MaxValue ? int.MaxValue : TokenEstimator.EstimateTokensFromCharCount(maxChars);
 

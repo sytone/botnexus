@@ -139,7 +139,7 @@ public sealed class SkillAliasToolTests
     [Fact]
     public async Task SkillViewAlias_RejectsPathTraversal()
     {
-        var inner = new SkillTool([MakeSkill("calendar")], config: null);
+        var inner = new SkillTool([MakeSkill("calendar")], new SkillsConfig { ProtectionsEnabled = true });
         var alias = SkillAliasTool.CreateViewAlias(inner);
 
         var result = await alias.ExecuteAsync("call-1", new Dictionary<string, object?>

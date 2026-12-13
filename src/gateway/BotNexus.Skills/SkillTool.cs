@@ -58,13 +58,15 @@ public sealed class SkillTool(
             agentSkillsDir,
             workspaceSkillsDir,
             _fileSystem,
+            trustMode: config?.TrustMode ?? SkillTrustMode.Disabled,
             // Plugin skills join at the global/shared tier (#2684). Resolved on every call for the
             // same reason the directories are re-scanned: a plugin installed mid-session must
             // become visible without a restart.
             pluginSkillsDirs: PluginSkillRootResolver.Resolve(pluginRootDir, _fileSystem),
             // #3355: scoped operator acknowledgements let a skill that legitimately shells out load.
             securityAcknowledgements: config?.SecurityAcknowledgements,
-            allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false);
+            allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false,
+            protectionsEnabled: config?.ProtectionsEnabled ?? false);
 
     public IReadOnlyList<SkillDefinition> GetDiscoveredSkills() => DiscoverSkills();
 
@@ -346,8 +348,7 @@ public sealed class SkillTool(
 
     /// <summary>
     /// Loads a single linked support file from a skill without injecting the entire skill
-    /// directory. The requested path is validated to prevent traversal, must resolve inside
-    /// the skill directory, and honours the existing symlink/trust boundary checks.
+    /// directory. Filesystem and linked-directory restrictions apply only when protections are enabled.
     /// </summary>
     private async Task<AgentToolResult> ViewFileAsync(IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken)
     {
@@ -372,32 +373,35 @@ public sealed class SkillTool(
         if (resolution.Denied.Any(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase)))
             return TextResult($"Skill '{skillName}' is not available for this agent.");
 
-        if (!IsAllowedLinkedPath(relPath, out var reason))
+        if (config?.ProtectionsEnabled is true && !IsAllowedLinkedPath(relPath, out var reason))
             return TextResult($"Error: {reason}");
 
         var candidatePath = Path.Combine(skill.SourcePath, relPath);
 
-        // Static/cached discovery does not authorize a subsequently linked installation.
-        try
+        var targetPath = candidatePath;
+        if (config?.ProtectionsEnabled is true)
         {
-            SkillInstallationValidator.CollectFiles(skill.SourcePath, _fileSystem);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
-        {
-            return TextResult($"Error: skill installation could not be validated: {ex.Message}");
-        }
+            // Static/cached discovery does not authorize a subsequently linked installation.
+            try
+            {
+                SkillInstallationValidator.CollectFiles(skill.SourcePath, _fileSystem);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                return TextResult($"Error: skill installation could not be validated: {ex.Message}");
+            }
 
-        // Reuse the shared symlink/boundary validator: resolved path must stay inside the skill dir.
-        if (!SkillPathValidator.TryValidate(candidatePath, SkillPath.CreateRoot(skill.SourcePath, _fileSystem), _fileSystem, out var validated, out var symlinkError))
-            return TextResult($"Error: {symlinkError}");
+            if (!SkillPathValidator.TryValidate(candidatePath, SkillPath.CreateRoot(skill.SourcePath, _fileSystem), _fileSystem, out var validated, out var symlinkError))
+                return TextResult($"Error: {symlinkError}");
 
-        var targetPath = validated.Value;
+            targetPath = validated.Value;
+        }
 
         if (!_fileSystem.File.Exists(targetPath))
             return TextResult($"Linked file '{relPath}' not found in skill '{skill.Name}'.");
 
         var info = _fileSystem.FileInfo.New(targetPath);
-        if (info.Length > MaxLinkedFileBytes)
+        if (config?.ProtectionsEnabled is true && info.Length > MaxLinkedFileBytes)
             return TextResult($"Linked file '{relPath}' is too large to load ({info.Length} bytes; limit {MaxLinkedFileBytes}).");
 
         var content = _fileSystem.File.ReadAllText(targetPath);
