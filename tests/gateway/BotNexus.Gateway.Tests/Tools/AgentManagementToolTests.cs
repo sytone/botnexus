@@ -60,21 +60,20 @@ public sealed class AgentManagementToolTests
     [InlineData(false, "systemPrompt")]
     [InlineData(true, "systemContext")]
     [InlineData(true, "systemPrompt")]
-    public async Task AgentTools_AcceptCanonicalAndLegacyContextFields(bool update, string field)
+    public async Task AgentTools_RejectRetiredInlineContextFields(bool update, string field)
     {
         var (registry, writer, home, notifier) = MakeDeps(update, "context-agent");
         var arguments = Args(("id", "context-agent"), ("displayName", "Context Agent"),
             ("modelId", "test-model"), ("apiProvider", "test"), (field, "Use these instructions."));
 
-        if (update)
-            _ = await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object])
-                .ExecuteAsync("context", arguments);
-        else
-            _ = await new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home)
-                .ExecuteAsync("context", arguments);
+        var result = update
+            ? await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object]).ExecuteAsync("context", arguments)
+            : await new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home).ExecuteAsync("context", arguments);
 
-        writer.Verify(w => w.SaveAsync(It.Is<AgentDescriptor>(d =>
-            d.SystemContext == "Use these instructions."), It.IsAny<CancellationToken>()), Times.Once);
+        result.Content[0].Value.ShouldContain("workspace");
+        writer.Verify(w => w.SaveAsync(It.IsAny<AgentDescriptor>(), It.IsAny<CancellationToken>()), Times.Never);
+        registry.Verify(r => r.Register(It.IsAny<AgentDescriptor>()), Times.Never);
+        registry.Verify(r => r.Update(It.IsAny<AgentId>(), It.IsAny<AgentDescriptor>()), Times.Never);
     }
 
     [Theory]
@@ -82,22 +81,19 @@ public sealed class AgentManagementToolTests
     [InlineData(true, "canonical")]
     [InlineData(false, null)]
     [InlineData(true, null)]
-    public async Task AgentTools_CanonicalContextTakesPrecedenceIncludingExplicitNull(bool update, string? context)
+    public async Task AgentTools_RetiredAliasCannotHideBehindCanonicalField(bool update, string? context)
     {
         var (registry, writer, home, notifier) = MakeDeps(update, "context-agent");
         var arguments = Args(("id", "context-agent"), ("displayName", "Context Agent"),
             ("modelId", "test-model"), ("apiProvider", "test"),
             ("systemContext", context), ("systemPrompt", "legacy"));
 
-        if (update)
-            _ = await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object])
-                .ExecuteAsync("context", arguments);
-        else
-            _ = await new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home)
-                .ExecuteAsync("context", arguments);
+        var result = update
+            ? await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object]).ExecuteAsync("context", arguments)
+            : await new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home).ExecuteAsync("context", arguments);
 
-        writer.Verify(w => w.SaveAsync(It.Is<AgentDescriptor>(d =>
-            d.SystemContext == context), It.IsAny<CancellationToken>()), Times.Once);
+        result.Content[0].Value.ShouldContain("workspace");
+        writer.Verify(w => w.SaveAsync(It.IsAny<AgentDescriptor>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
