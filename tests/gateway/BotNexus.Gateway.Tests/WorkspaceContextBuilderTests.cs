@@ -197,7 +197,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemContextAsync_WhenPromptFilesEmpty_UsesDefaultOrderAndPrependsInlinePrompt()
+    public async Task BuildSystemContextAsync_WithLegacyInlineInstructions_ExportsWithoutInjectingThem()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "AGENTS"),
@@ -226,6 +226,9 @@ public sealed class WorkspaceContextBuilderTests
             result.ShouldContain("BOOTSTRAP");
             result.ShouldContain("IDENTITY");
             result.ShouldContain("USER");
+            result.ShouldNotContain("INLINE");
+            var exports = _fileSystem.Directory.GetFiles(workspacePath, "legacy-system-context-*.txt");
+            _fileSystem.File.ReadAllText(exports.ShouldHaveSingleItem()).ShouldBe("INLINE");
             _fileSystem.File.Exists(Path.Combine(workspacePath, "BOOTSTRAP.md")).ShouldBeFalse();
         }
         finally
