@@ -21,9 +21,29 @@ internal static class CopilotResponsesRequestBuilder
         IReadOnlyList<Tool>? tools,
         StreamOptions? options,
         Func<IReadOnlyList<Message>, LlmModel, JsonArray> convertMessages,
-        Func<IReadOnlyList<Tool>, JsonArray> convertTools)
+        Func<IReadOnlyList<Tool>, JsonArray> convertTools,
+        bool resetItemIdentities = false)
     {
         var input = convertMessages(messages, model);
+        if (resetItemIdentities)
+        {
+            for (var index = input.Count - 1; index >= 0; index--)
+            {
+                if (input[index] is not JsonObject item)
+                    continue;
+
+                // Unsigned reasoning needs server-side identity to be replayable. Encrypted
+                // reasoning is self-contained; keep it, but never reuse its connection-scoped ID.
+                if (item["type"]?.GetValue<string>() == "reasoning" &&
+                    string.IsNullOrWhiteSpace(item["encrypted_content"]?.GetValue<string>()))
+                {
+                    input.RemoveAt(index);
+                    continue;
+                }
+
+                item.Remove("id");
+            }
+        }
         if (!string.IsNullOrWhiteSpace(systemContext))
         {
             input.Insert(0, new JsonObject

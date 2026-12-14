@@ -101,6 +101,20 @@ For Responses models, discovery also records the endpoints advertised for each m
 
 Transport selection is capability-driven and has no user-facing configuration setting.
 
+### Conversation recovery after reconnecting
+
+If Copilot rejects a Responses request with `input item ID does not belong to this connection`,
+BotNexus retries once over SSE without the saved provider item IDs. This recovery applies only
+before the current response produces text, reasoning or tool-call output.
+
+The retry preserves conversation text and completed tool calls and results, including their
+call/result links. It retains encrypted reasoning but omits reasoning items that require
+server-side identity. Your saved conversation is not modified, and completed tools are not
+executed again. The provider logs the recovery attempt.
+
+If the retry also fails, BotNexus reports the error rather than retrying indefinitely. If output
+has already begun, it retains that output and reports the failure without replaying the request.
+
 ### Messages stream completion
 
 A Messages response completes only when the stream includes `message_stop`. If the connection ends before that event, BotNexus reports `Copilot streaming error: stream ended before message_stop.` instead of successful completion, even if a stop reason has already arrived. Text already received and the response ID are retained; an unfinished text block does not receive a synthetic end event.
