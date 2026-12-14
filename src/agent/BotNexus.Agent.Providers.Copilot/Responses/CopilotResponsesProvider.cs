@@ -85,6 +85,13 @@ public sealed class CopilotResponsesProvider : IApiProvider
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
+        var output = new LlmStream();
+        _ = Task.Run(() => StreamWithItemIdentityRecoveryAsync(output, model, context, options, capture));
+        return output;
+    }
+
+    private LlmStream StreamAttempt(LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
+    {
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
             : CopilotResponsesTransportPreference.Auto;
@@ -97,6 +104,52 @@ public sealed class CopilotResponsesProvider : IApiProvider
         // producer from starting and leave consumers waiting forever for a terminal event.
         _ = Task.Run(() => StreamWebSocketWithSafeFallbackAsync(output, model, context, options, capture));
         return output;
+    }
+
+    private async Task StreamWithItemIdentityRecoveryAsync(
+        LlmStream output, LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
+    {
+        var semanticOutput = false;
+        try
+        {
+            var recover = false;
+            await foreach (var evt in StreamAttempt(model, context, options, capture))
+            {
+                semanticOutput |= IsSemantic(evt);
+                if (!semanticOutput && evt is ErrorEvent { Reason: StopReason.Error } error &&
+                    error.Error.Content.Count == 0 &&
+                    error.Error.ErrorMessage?.Contains(
+                        "input item ID does not belong to this connection", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    recover = true;
+                    continue;
+                }
+
+                output.Push(evt);
+            }
+
+            if (!recover)
+                return;
+
+            (options?.CancellationToken ?? CancellationToken.None).ThrowIfCancellationRequested();
+            _logger.LogWarning(
+                "Copilot Responses rejected connection-scoped item identities for {Model}; "
+                + "retrying once over SSE without replayed item identities",
+                model.Id);
+            // Only the wire representation changes. The saved conversation and tool call/result
+            // correlations remain intact, and this direct SSE attempt cannot recurse into recovery.
+            await ForwardAsync(StreamSse(model, context, options, capture, resetItemIdentities: true),
+                output, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            ResponsesStreamEngine.EmitAborted(output, Api, model);
+        }
+        catch (Exception ex)
+        {
+            // Preserve typed provider failures for the agent loop's existing recovery policy.
+            output.EndFaulted(ex);
+        }
     }
 
     /// <inheritdoc />
@@ -386,15 +439,18 @@ public sealed class CopilotResponsesProvider : IApiProvider
         return headers;
     }
 
-    private LlmStream StreamSse(LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
-        => ResponsesStreamEngine.StreamAsync(BuildProfile(_logger, _secretRedactor, capture), _httpClient, _logger, model, context, options);
+    private LlmStream StreamSse(
+        LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture, bool resetItemIdentities = false)
+        => ResponsesStreamEngine.StreamAsync(BuildProfile(_logger, _secretRedactor, capture, resetItemIdentities),
+            _httpClient, _logger, model, context, options);
 
-    private static ResponsesTransportProfile BuildProfile(ILogger logger, ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
+    private static ResponsesTransportProfile BuildProfile(
+        ILogger logger, ISecretRedactor? secretRedactor, CopilotHeaderCapture capture, bool resetItemIdentities) => new(
         Api: "github-copilot-responses",
         ActivityName: "provider.copilot-responses.stream",
-        BuildPayload: static (model, systemContext, messages, tools, options) =>
+        BuildPayload: (model, systemContext, messages, tools, options) =>
             CopilotResponsesRequestBuilder.Build(model, systemContext, messages, tools, options,
-                ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools),
+                ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools, resetItemIdentities),
         Parse: (stream, reader, model, options, api, emitError, ct) =>
             ResponsesStreamParser.ParseAsync(stream, reader, model, options, api, logger, emitError,
                 static root => Telemetry.CopilotUsageActivity.TryParseAndEmit(root, Activity.Current),

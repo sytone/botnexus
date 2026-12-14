@@ -194,6 +194,32 @@ public class ResponsesInBandRetryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task RunAsync_CompletedToolThenStaleItemIdentity_RecoversWithoutExecutingToolAgain(bool websocket)
+    {
+        var tool = new CountingTool();
+        var fixture = new Fixture(websocket, attempt => attempt switch
+        {
+            1 => ["{\"type\":\"response.output_item.added\",\"item\":{\"id\":\"t\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"echo\",\"arguments\":\"{}\"}}", "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"],
+            2 => [Failure("bad_request", "input item ID does not belong to this connection")],
+            _ => Success()
+        });
+
+        var result = await fixture.RunAsync(tools: [tool]);
+
+        fixture.Attempts.ShouldBe(3);
+        tool.Calls.ShouldBe(1);
+        fixture.Events.OfType<ToolExecutionEndEvent>().ShouldHaveSingleItem();
+        result.OfType<AssistantAgentMessage>().ShouldContain(message => message.Content == "recovered");
+        fixture.ProviderContexts.Count.ShouldBe(2, "identity recovery must not restart the agent loop");
+        fixture.ProviderContexts[1].OfType<ToolResultMessage>().ShouldHaveSingleItem().Content
+            .OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe("completed evidence");
+        fixture.Events.OfType<ProviderRecoveryEvent>()
+            .ShouldNotContain(evt => evt.Observation.Stage == ProviderRecoveryStage.RetryScheduled);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task RunAsync_ErrorDetail_IsBoundedRedactedAndSeparate(bool websocket)
     {
         var fixture = new Fixture(websocket, _ => [Failure("internal_error", "internal server error secret-5014 " + new string('z', 2000))]);

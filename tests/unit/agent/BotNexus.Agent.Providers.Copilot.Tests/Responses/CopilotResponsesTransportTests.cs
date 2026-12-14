@@ -674,7 +674,7 @@ public sealed class CopilotResponsesTransportTests
         var recoveryBody = handler.RequestBodies[^1];
         using var recovery = JsonDocument.Parse(recoveryBody);
         var input = recovery.RootElement.GetProperty("input").EnumerateArray().ToArray();
-        input.ShouldAllBe(item => !item.TryGetProperty("id", out _));
+        input.SelectMany(item => item.EnumerateObject()).Select(property => property.Name).ShouldNotContain("id");
         input.Count(item => item.TryGetProperty("type", out var type) && type.GetString() == "reasoning").ShouldBe(1);
         input.Single(item => item.TryGetProperty("type", out var type) && type.GetString() == "reasoning")
             .GetProperty("encrypted_content").GetString().ShouldBe("opaque");
@@ -703,7 +703,9 @@ public sealed class CopilotResponsesTransportTests
         var events = await CollectAsync(stream).WaitAsync(TimeSpan.FromSeconds(10));
 
         handler.RequestCount.ShouldBe(websocket ? 1 : 2);
-        events.OfType<ErrorEvent>().ShouldHaveSingleItem().Error.ErrorMessage.ShouldContain("input item ID");
+        var errorMessage = events.OfType<ErrorEvent>().ShouldHaveSingleItem().Error.ErrorMessage;
+        errorMessage.ShouldNotBeNull();
+        errorMessage.ShouldContain("input item ID");
         events.OfType<DoneEvent>().ShouldBeEmpty();
         (await stream.GetResultAsync()).StopReason.ShouldBe(StopReason.Error);
     }
@@ -719,7 +721,7 @@ public sealed class CopilotResponsesTransportTests
     {
         var frames = new[]
         {
-            $$"""{"type":"response.output_item.added","item":{"id":"item_1","type":"{{kind}}","call_id":"call_1","name":"echo","arguments":""}}""",
+            $$$"""{"type":"response.output_item.added","item":{"id":"item_1","type":"{{{kind}}}","call_id":"call_1","name":"echo","arguments":""}}""",
             StaleItemFailure()
         };
         var socket = new StubWebSocketTransport(messages: frames);
@@ -761,6 +763,7 @@ public sealed class CopilotResponsesTransportTests
             .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
         handler.RequestCount.ShouldBe(1);
+        result.ErrorMessage.ShouldNotBeNull();
         result.ErrorMessage.ShouldContain("invalid tool schema");
     }
 
