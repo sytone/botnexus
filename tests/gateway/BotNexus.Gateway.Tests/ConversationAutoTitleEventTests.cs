@@ -47,7 +47,7 @@ public sealed class ConversationAutoTitleEventTests
         fact.OccurredAt.ShouldBe(persisted.UpdatedAt);
         fact.Origin.ShouldBe(ConversationEventOrigin.None);
         fact.SessionId.ShouldBeNull();
-        fact.ChangedFields.ShouldBe([nameof(Conversation.Title), "metadata"], ignoreOrder: false);
+        fact.ChangedFields.ShouldBe([nameof(Conversation.Title), "Metadata"], ignoreOrder: false);
         fact.Bindings.ShouldBe(ConversationBindingSnapshot.FromMany(persisted.ChannelBindings), ignoreOrder: false);
         var mutable = saved.ShouldHaveSingleItem();
         mutable.ChannelBindings.ShouldHaveSingleItem().ChannelAddress = ChannelAddress.From("changed");
