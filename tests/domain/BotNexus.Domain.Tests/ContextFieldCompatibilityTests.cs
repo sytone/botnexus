@@ -12,56 +12,37 @@ public sealed class ContextFieldCompatibilityTests
     };
 
     [Fact]
-    public void AgentCustomization_ExposesCanonicalContextOverride()
+    public void AgentCustomization_DoesNotExposeRetiredContextOverride()
     {
-        typeof(EmbodyCustomizations).GetProperty("SystemContextOverride").ShouldNotBeNull();
+        typeof(EmbodyCustomizations).GetProperty("SystemContextOverride").ShouldBeNull();
     }
 
     [Theory]
-    [InlineData("{\"systemPromptOverride\":\"legacy\"}", "legacy")]
-    [InlineData("{\"systemContextOverride\":\"canonical\"}", "canonical")]
-    [InlineData("{\"systemPromptOverride\":\"legacy\",\"systemContextOverride\":\"canonical\"}", "canonical")]
-    [InlineData("{\"systemContextOverride\":\"canonical\",\"systemPromptOverride\":\"legacy\"}", "canonical")]
-    [InlineData("{\"systemPromptOverride\":\"legacy\",\"systemContextOverride\":null}", null)]
-    [InlineData("{\"systemContextOverride\":null,\"systemPromptOverride\":\"legacy\"}", null)]
-    public void Read_AcceptsLegacyFieldsAndCanonicalValuesWinIndependentlyOfOrder(string json, string? expected)
+    [InlineData("{\"systemPromptOverride\":\"legacy\"}")]
+    [InlineData("{\"systemContextOverride\":\"canonical\"}")]
+    [InlineData("{\"systemPromptOverride\":\"legacy\",\"systemContextOverride\":\"canonical\"}")]
+    public void Read_DoesNotRestoreRetiredContextOverride(string json)
     {
         var customization = JsonSerializer.Deserialize<EmbodyCustomizations>(json, Options)
             ?? throw new InvalidOperationException("Customization was not deserialized.");
 
-        customization.SystemContextOverride.ShouldBe(expected);
+        customization.ShouldBe(EmbodyCustomizations.Default);
     }
 
     [Fact]
-    public void Write_UsesCanonicalNamesAndKeepsAliasStateOutOfRecordEquality()
+    public void Write_DoesNotEmitRetiredContextOverride()
     {
-        var legacy = JsonSerializer.Deserialize<EmbodyCustomizations>("{\"systemPromptOverride\":\"same\"}", Options);
-        var canonical = JsonSerializer.Deserialize<EmbodyCustomizations>("{\"systemContextOverride\":\"same\"}", Options);
-        legacy.ShouldBe(canonical);
-
-        using var document = JsonDocument.Parse(JsonSerializer.Serialize(legacy, Options));
-        document.RootElement.GetProperty("systemContextOverride").GetString().ShouldBe("same");
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(EmbodyCustomizations.Default, Options));
+        document.RootElement.TryGetProperty("systemContextOverride", out _).ShouldBeFalse();
         document.RootElement.TryGetProperty("systemPromptOverride", out _).ShouldBeFalse();
     }
 
     [Fact]
-    public void ApiCompatibility_EmitsLegacyFieldsWithoutChangingCanonicalValues()
+    public void Read_IgnoresMalformedRetiredContextOverride()
     {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
-        {
-            TypeInfoResolver = ContextFieldAliases.CreateResolver(includeLegacyOutput: true)
-        };
-        using var document = JsonDocument.Parse(JsonSerializer.Serialize(
-            new EmbodyCustomizations { SystemContextOverride = "same" }, options));
+        var customization = JsonSerializer.Deserialize<EmbodyCustomizations>(
+            "{\"systemPromptOverride\":42}", Options);
 
-        document.RootElement.GetProperty("systemContextOverride").GetString().ShouldBe("same");
-        document.RootElement.GetProperty("systemPromptOverride").GetString().ShouldBe("same");
-    }
-
-    [Fact]
-    public void Read_RejectsMalformedLegacyValuesRatherThanReturningSuccess()
-    {
-        Should.Throw<JsonException>(() =>
-            JsonSerializer.Deserialize<EmbodyCustomizations>("{\"systemPromptOverride\":42}", Options));
+        customization.ShouldBe(EmbodyCustomizations.Default);
     }
 }

@@ -47,8 +47,7 @@ public sealed class DefaultSubAgentManagerPlanTests
                 Name = "code-checker",
                 ModelOverride = "gpt-5-mini",
                 ApiProviderOverride = "openai",
-                ToolIds = ["read", "grep"],
-                SystemContextOverride = "Review only."
+                ToolIds = ["read", "grep"]
             }));
 
         var plan = manager.ResolveSpawnPlan(request, parent, Uid);
@@ -57,7 +56,6 @@ public sealed class DefaultSubAgentManagerPlanTests
         plan.ModelOverride.ShouldBe("gpt-5-mini");
         plan.ApiProviderOverride.ShouldBe("openai");
         plan.ToolIds.ShouldBe(["read", "grep"]);
-        plan.SystemContextOverride.ShouldBe("Review only.");
     }
 
     [Fact]
@@ -152,7 +150,6 @@ public sealed class DefaultSubAgentManagerPlanTests
         plan.ModelOverride.ShouldBeNull();
         plan.ApiProviderOverride.ShouldBeNull();
         plan.ToolIds.ShouldBeNull();
-        plan.SystemContextOverride.ShouldBeNull();
     }
 
     /// <summary>

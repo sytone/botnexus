@@ -37,8 +37,6 @@ public sealed class SubAgentSpawnTool(
                   "items": { "type": "string" },
                   "description": "Optional allowlist of tool names for the sub-agent."
                 },
-                "systemContext": { "type": ["string", "null"], "description": "Optional system context override." },
-                "systemPrompt": { "type": "string", "description": "Legacy alias for systemContext; the canonical field takes precedence." },
                 "maxTurns": { "type": "integer", "minimum": 1, "description": "Optional max turn budget." },
                 "timeoutSeconds": { "type": "integer", "minimum": 1, "description": "Optional timeout in seconds. Omission uses the configured default for the spawning parent. Values above the configured ceiling are clamped down." }
                 ,
@@ -47,7 +45,7 @@ public sealed class SubAgentSpawnTool(
                   "enum": ["researcher", "coder", "planner", "reviewer", "writer", "general"],
                   "description": "Optional behavioral archetype for the sub-agent."
                 },
-                "targetAgentId": { "type": "string", "description": "Optional registered agent ID to use as the sub-agent identity. When set, the sub-agent runs as this agent's descriptor instead of cloning the parent. Descriptor overrides (model, apiProvider, tools, systemContext, archetype) are refused alongside it; the run-scoped name, maxTurns and timeoutSeconds are accepted." },
+                "targetAgentId": { "type": "string", "description": "Optional registered agent ID to use as the sub-agent identity. When set, the sub-agent runs as this agent's descriptor instead of cloning the parent. Descriptor overrides (model, apiProvider, tools, archetype) are refused alongside it; the run-scoped name, maxTurns and timeoutSeconds are accepted." },
                 "shareWorkspace": { "type": "boolean", "description": "When true, grant the sub-agent read/write access to the parent agent's workspace. Default: false (isolated). The archetype must leave the child a write-capable tool (write, edit or exec) or the spawn is rejected." },
                 "grantedPaths": {
                   "type": "array",
@@ -69,6 +67,7 @@ public sealed class SubAgentSpawnTool(
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        RejectRetiredSystemContextArguments(arguments);
         var task = ReadString(arguments, "task");
         if (string.IsNullOrWhiteSpace(task))
             throw new ArgumentException("Missing required argument: task.");
@@ -103,6 +102,8 @@ public sealed class SubAgentSpawnTool(
     private async Task<AgentToolResult> ExecuteCoreAsync(string toolCallId,
         IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken, BotNexus.Domain.Primitives.AgentRunId? agentRunId)
     {
+        RejectRetiredSystemContextArguments(arguments);
+
         var task = ReadString(arguments, "task")
             ?? throw new ArgumentException("Missing required argument: task.");
 
@@ -110,9 +111,6 @@ public sealed class SubAgentSpawnTool(
         var modelOverride = ReadString(arguments, "model");
         var apiProviderOverride = ReadString(arguments, "apiProvider");
         var toolIds = ReadStringArray(arguments, "tools");
-        var systemContextOverride = arguments.ContainsKey("systemContext")
-            ? ReadString(arguments, "systemContext")
-            : ReadString(arguments, "systemPrompt");
         var archetypeRaw = ReadString(arguments, "archetype");
         var targetAgentId = ReadString(arguments, "targetAgentId");
         var shareWorkspace = ReadBool(arguments, "shareWorkspace");
@@ -123,7 +121,7 @@ public sealed class SubAgentSpawnTool(
         // When the caller asks to mirror an existing named agent, none of the
         // embody-only DESCRIPTOR fields may be supplied — Mirror is strict
         // pass-through of the target's full descriptor. Build the Mode union
-        // here so DefaultSubAgentManager can prefer it over the legacy bag.
+        // here as the single representation of spawn intent.
         // #3570: `name` is deliberately NOT in that set — it labels the run, not
         // the descriptor, exactly like maxTurns/timeoutSeconds which were always
         // accepted here.
@@ -133,7 +131,6 @@ public sealed class SubAgentSpawnTool(
             modelOverride: modelOverride,
             apiProviderOverride: apiProviderOverride,
             toolIds: toolIds,
-            systemContextOverride: systemContextOverride,
             archetypeRaw: archetypeRaw);
 
         var request = new SubAgentSpawnRequest
@@ -241,7 +238,6 @@ public sealed class SubAgentSpawnTool(
         string? modelOverride,
         string? apiProviderOverride,
         IReadOnlyList<string>? toolIds,
-        string? systemContextOverride,
         string? archetypeRaw)
     {
         if (!string.IsNullOrWhiteSpace(targetAgentId))
@@ -253,7 +249,6 @@ public sealed class SubAgentSpawnTool(
             if (!string.IsNullOrWhiteSpace(modelOverride)) conflicts.Add("model");
             if (!string.IsNullOrWhiteSpace(apiProviderOverride)) conflicts.Add("apiProvider");
             if (toolIds is { Count: > 0 }) conflicts.Add("tools");
-            if (!string.IsNullOrWhiteSpace(systemContextOverride)) conflicts.Add("systemPrompt");
             if (!string.IsNullOrWhiteSpace(archetypeRaw)) conflicts.Add("archetype");
 
             if (conflicts.Count > 0)
@@ -269,14 +264,13 @@ public sealed class SubAgentSpawnTool(
         }
 
         var archetype = ResolveArchetype(archetypeRaw);
-        var customizations = HasAnyEmbodyCustomization(name, modelOverride, apiProviderOverride, toolIds, systemContextOverride)
+        var customizations = HasAnyEmbodyCustomization(name, modelOverride, apiProviderOverride, toolIds)
             ? new EmbodyCustomizations
             {
                 Name = name,
                 ModelOverride = modelOverride,
                 ApiProviderOverride = apiProviderOverride,
-                ToolIds = toolIds,
-                SystemContextOverride = systemContextOverride
+                ToolIds = toolIds
             }
             : EmbodyCustomizations.Default;
 
@@ -287,13 +281,18 @@ public sealed class SubAgentSpawnTool(
         string? name,
         string? modelOverride,
         string? apiProviderOverride,
-        IReadOnlyList<string>? toolIds,
-        string? systemContextOverride)
+        IReadOnlyList<string>? toolIds)
         => !string.IsNullOrWhiteSpace(name)
         || !string.IsNullOrWhiteSpace(modelOverride)
         || !string.IsNullOrWhiteSpace(apiProviderOverride)
-        || toolIds is { Count: > 0 }
-        || !string.IsNullOrWhiteSpace(systemContextOverride);
+        || toolIds is { Count: > 0 };
+
+    private static void RejectRetiredSystemContextArguments(IReadOnlyDictionary<string, object?> arguments)
+    {
+        if (arguments.ContainsKey("systemContext") || arguments.ContainsKey("systemPrompt"))
+            throw new ArgumentException(
+                "Inline systemContext/systemPrompt inputs are retired. Put agent instructions in the agent workspace instead.");
+    }
 
     private static SubAgentArchetype ResolveArchetype(string? archetypeRaw)
         => string.IsNullOrWhiteSpace(archetypeRaw)

@@ -56,15 +56,19 @@ public sealed class AgentManagementToolTests
     // --- CreateAgentTool Tests ---
 
     [Theory]
-    [InlineData(false, "systemContext")]
-    [InlineData(false, "systemPrompt")]
-    [InlineData(true, "systemContext")]
-    [InlineData(true, "systemPrompt")]
-    public async Task AgentTools_RejectRetiredInlineContextFields(bool update, string field)
+    [InlineData(false, "systemContext", "Use these instructions.")]
+    [InlineData(false, "systemPrompt", "Use these instructions.")]
+    [InlineData(true, "systemContext", "Use these instructions.")]
+    [InlineData(true, "systemPrompt", "Use these instructions.")]
+    [InlineData(false, "systemContext", null)]
+    [InlineData(false, "systemPrompt", null)]
+    [InlineData(true, "systemContext", null)]
+    [InlineData(true, "systemPrompt", null)]
+    public async Task AgentTools_RejectRetiredInlineContextFields(bool update, string field, string? context)
     {
         var (registry, writer, home, notifier) = MakeDeps(update, "context-agent");
         var arguments = Args(("id", "context-agent"), ("displayName", "Context Agent"),
-            ("modelId", "test-model"), ("apiProvider", "test"), (field, "Use these instructions."));
+            ("modelId", "test-model"), ("apiProvider", "test"), (field, context));
 
         var result = update
             ? await new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object]).ExecuteAsync("context", arguments)
@@ -94,6 +98,21 @@ public sealed class AgentManagementToolTests
 
         result.Content[0].Value.ShouldContain("workspace");
         writer.Verify(w => w.SaveAsync(It.IsAny<AgentDescriptor>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void AgentManagementTools_DoNotAdvertiseRetiredInlineContextFields()
+    {
+        var (registry, writer, home, notifier) = MakeDeps();
+        var create = new CreateAgentTool(registry.Object, writer.Object, [notifier.Object], home);
+        var update = new UpdateAgentTool(registry.Object, writer.Object, [notifier.Object]);
+
+        foreach (var parameters in new[] { create.Definition.Parameters, update.Definition.Parameters })
+        {
+            var properties = parameters.GetProperty("properties");
+            properties.TryGetProperty("systemContext", out _).ShouldBeFalse();
+            properties.TryGetProperty("systemPrompt", out _).ShouldBeFalse();
+        }
     }
 
     [Fact]
@@ -220,7 +239,6 @@ public sealed class AgentManagementToolTests
             ("emoji", "robot"),
             ("modelId", "gpt-4o"),
             ("apiProvider", "openai"),
-            ("systemPrompt", "You are helpful."),
             ("toolIds", """["read","write"]""")));
 
         result.Content[0].Value.ShouldNotContain("error");
@@ -228,7 +246,6 @@ public sealed class AgentManagementToolTests
         registry.Verify(r => r.Register(It.Is<AgentDescriptor>(d =>
             d.Description == "Does everything" &&
             d.Emoji == "robot" &&
-            d.SystemContext == "You are helpful." &&
             d.ToolIds.Contains("read") &&
             d.ToolIds.Contains("write"))), Times.Once);
     }

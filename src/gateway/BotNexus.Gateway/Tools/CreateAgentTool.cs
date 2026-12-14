@@ -65,14 +65,6 @@ public sealed class CreateAgentTool(
                   "type": "string",
                   "description": "Provider instance key as registered in the model registry (e.g., 'github-copilot', 'anthropic') - NOT an API contract name such as 'github-copilot-messages'. Saved through the platform configuration writer and resolved with modelId at spawn time."
                 },
-                "systemContext": {
-                  "type": ["string", "null"],
-                  "description": "Optional inline system context for the agent."
-                },
-                "systemPrompt": {
-                  "type": "string",
-                  "description": "Legacy alias for systemContext; the canonical field takes precedence."
-                },
                 "toolIds": {
                   "type": "string",
                   "description": "Optional JSON array string of tool IDs the agent has access to (e.g., '[\"read\",\"write\"]')."
@@ -106,6 +98,9 @@ public sealed class CreateAgentTool(
         AgentToolUpdateCallback? onUpdate = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (arguments.ContainsKey("systemContext") || arguments.ContainsKey("systemPrompt"))
+            return Error("Inline systemContext/systemPrompt inputs are retired. Put agent instructions in the agent workspace instead.");
 
         var id = ReadString(arguments, "id");
         var displayName = ReadString(arguments, "displayName");
@@ -161,9 +156,6 @@ public sealed class CreateAgentTool(
             Emoji = ReadString(arguments, "emoji"),
             ModelId = modelId,
             ApiProvider = apiProvider,
-            SystemContext = arguments.ContainsKey("systemContext")
-                ? ReadString(arguments, "systemContext")
-                : ReadString(arguments, "systemPrompt"),
             ToolIds = toolIds,
             Thinking = thinking,
             ContextWindow = contextWindow,
