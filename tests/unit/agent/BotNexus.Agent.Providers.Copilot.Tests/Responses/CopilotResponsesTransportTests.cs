@@ -626,6 +626,148 @@ public sealed class CopilotResponsesTransportTests
 
     private static CopilotResponsesOptions Options() => new() { ApiKey = "test-token" };
 
+    [Theory]
+    [InlineData(false, "error")]
+    [InlineData(true, "error")]
+    [InlineData(false, "response.failed")]
+    [InlineData(true, "response.failed")]
+    [InlineData(false, "http")]
+    public async Task Stream_StaleItemIdentity_RecoversWithoutChangingSavedHistory(bool websocket, string failureKind)
+    {
+        var model = MapModel(["/responses", "ws:/responses"]);
+        var context = new Context("Be helpful.",
+        [
+            new UserMessage(new UserMessageContent("original question"), 1),
+            new AssistantMessage(
+            [
+                new TextContent("saved answer", "msg_saved"),
+                new ThinkingContent("", """{"type":"reasoning","id":"rs_saved","encrypted_content":"opaque","summary":[]}"""),
+                new ThinkingContent("", """{"type":"reasoning","id":"rs_unsigned","summary":[]}"""),
+                new ToolCallContent("call_saved|fc_saved", "echo", new() { ["value"] = 1 })
+            ], model.Api, model.Provider, model.Id, Usage.Empty(), StopReason.ToolUse, null, null, 2),
+            new ToolResultMessage("call_saved|fc_saved", "echo", [new TextContent("completed evidence")], false, 3),
+            new UserMessage(new UserMessageContent("continue"), 4)
+        ], []);
+        var savedHistory = JsonSerializer.Serialize(context);
+        var attempts = 0;
+        var handler = new RecordingHandler(_ =>
+        {
+            attempts++;
+            if (!websocket && attempts == 1)
+                return failureKind == "http"
+                    ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent(StaleItemFailure()) }
+                    : SseResponse([StaleItemFailure(failureKind)]);
+            return SseResponse(FixtureEvents());
+        });
+        var socket = new StubWebSocketTransport(messages: [StaleItemFailure(failureKind)]);
+        var logger = new CapturingLogger<CopilotResponsesProvider>();
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), logger, socket);
+        var stream = provider.Stream(model, context, websocket ? Options() : SseOptions());
+
+        var events = await CollectAsync(stream).WaitAsync(TimeSpan.FromSeconds(10));
+
+        events.OfType<ErrorEvent>().ShouldBeEmpty();
+        events.OfType<DoneEvent>().ShouldHaveSingleItem();
+        (await stream.GetResultAsync()).Content.OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe("hello\n");
+        handler.RequestCount.ShouldBe(websocket ? 1 : 2);
+        socket.ConnectCount.ShouldBe(websocket ? 1 : 0);
+        var recoveryBody = handler.RequestBodies[^1];
+        using var recovery = JsonDocument.Parse(recoveryBody);
+        var input = recovery.RootElement.GetProperty("input").EnumerateArray().ToArray();
+        input.ShouldAllBe(item => !item.TryGetProperty("id", out _));
+        input.Count(item => item.TryGetProperty("type", out var type) && type.GetString() == "reasoning").ShouldBe(1);
+        input.Single(item => item.TryGetProperty("type", out var type) && type.GetString() == "reasoning")
+            .GetProperty("encrypted_content").GetString().ShouldBe("opaque");
+        input.Single(item => item.TryGetProperty("type", out var type) && type.GetString() == "function_call")
+            .GetProperty("call_id").GetString().ShouldBe("call_saved");
+        input.Single(item => item.TryGetProperty("type", out var type) && type.GetString() == "function_call_output")
+            .GetProperty("output").GetString().ShouldBe("completed evidence");
+        recoveryBody.ShouldContain("saved answer");
+        recoveryBody.ShouldContain("original question");
+        recoveryBody.ShouldContain("continue");
+        JsonSerializer.Serialize(context).ShouldBe(savedHistory);
+        logger.Entries.ShouldContain(entry => entry.Level == LogLevel.Warning &&
+            entry.Message.Contains("item identities", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stream_PersistentStaleItemIdentity_StopsAfterOneRecovery(bool websocket)
+    {
+        var socket = new StubWebSocketTransport(messages: [StaleItemFailure()]);
+        var handler = new RecordingHandler(_ => SseResponse([StaleItemFailure()]));
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance, socket);
+        var stream = provider.Stream(MapModel(["/responses", "ws:/responses"]), BuildContext(), websocket ? Options() : SseOptions());
+
+        var events = await CollectAsync(stream).WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.RequestCount.ShouldBe(websocket ? 1 : 2);
+        events.OfType<ErrorEvent>().ShouldHaveSingleItem().Error.ErrorMessage.ShouldContain("input item ID");
+        events.OfType<DoneEvent>().ShouldBeEmpty();
+        (await stream.GetResultAsync()).StopReason.ShouldBe(StopReason.Error);
+    }
+
+    [Theory]
+    [InlineData(false, "message")]
+    [InlineData(true, "message")]
+    [InlineData(false, "reasoning")]
+    [InlineData(true, "reasoning")]
+    [InlineData(false, "function_call")]
+    [InlineData(true, "function_call")]
+    public async Task Stream_StaleItemIdentityAfterOutput_DoesNotReplay(bool websocket, string kind)
+    {
+        var frames = new[]
+        {
+            $$"""{"type":"response.output_item.added","item":{"id":"item_1","type":"{{kind}}","call_id":"call_1","name":"echo","arguments":""}}""",
+            StaleItemFailure()
+        };
+        var socket = new StubWebSocketTransport(messages: frames);
+        var handler = new RecordingHandler(_ => SseResponse(frames));
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance, socket);
+
+        var result = await provider.Stream(MapModel(["/responses", "ws:/responses"]), BuildContext(), websocket ? Options() : SseOptions())
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.RequestCount.ShouldBe(websocket ? 0 : 1);
+        result.StopReason.ShouldBe(StopReason.Error);
+        result.Content.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task Stream_StaleItemIdentityWhenCancelled_DoesNotRecover()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var socket = new StubWebSocketTransport(messages: [StaleItemFailure()], onReceive: cancellation.Cancel);
+        var handler = new RecordingHandler(_ => SseResponse(FixtureEvents()));
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance, socket);
+
+        var result = await provider.Stream(MapModel(["/responses", "ws:/responses"]), BuildContext(),
+                new CopilotResponsesOptions { ApiKey = "test-token", CancellationToken = cancellation.Token })
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.RequestCount.ShouldBe(0);
+        result.StopReason.ShouldBe(StopReason.Aborted);
+    }
+
+    [Fact]
+    public async Task Stream_UnrelatedBadRequest_DoesNotRecover()
+    {
+        var handler = new RecordingHandler(_ => SseResponse(
+            ["""{"type":"error","error":{"code":"bad_request","message":"invalid tool schema"}}"""]));
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance);
+
+        var result = await provider.Stream(MapModel(["/responses"]), BuildContext(), SseOptions())
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.RequestCount.ShouldBe(1);
+        result.ErrorMessage.ShouldContain("invalid tool schema");
+    }
+
+    private static string StaleItemFailure(string type = "error") => type == "response.failed"
+        ? """{"type":"response.failed","response":{"error":{"code":"bad_request","message":"input item ID does not belong to this connection"}}}"""
+        : """{"type":"error","error":{"code":"bad_request","message":"input item ID does not belong to this connection"}}""";
+
     private static CopilotResponsesOptions SseOptions() => new()
     {
         ApiKey = "test-token",
@@ -741,10 +883,12 @@ public sealed class CopilotResponsesTransportTests
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
     {
         public int RequestCount { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public List<string> RequestBodies { get; } = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             RequestCount++;
-            return Task.FromResult(response(request));
+            RequestBodies.Add(await request.Content.ShouldNotBeNull().ReadAsStringAsync(cancellationToken));
+            return response(request);
         }
     }
 
