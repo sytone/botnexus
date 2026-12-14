@@ -2019,6 +2019,14 @@ botnexus prompt [COMMAND] [OPTIONS]
 - `run` — Render and execute a template against the gateway
 - `create samples` — Copy bundled sample templates into `~/.botnexus/prompts/`
 
+### Audit agent instructions
+
+Use `audit-agent-autonomy` to find duplicated rules, needless waits, and conflicting instructions. The audit starts read-only. It separates problems in instruction files from limits imposed by tools, permissions, or scheduling. It proposes exact edits and waits for approval before changing one file at a time.
+
+1. Run `botnexus prompt create samples` to copy the bundled templates into your BotNexus home. The command replaces existing files with the same sample names. Back up any customized samples first, or use `--target` with a separate home folder to preview the files.
+2. Run `botnexus prompt render audit-agent-autonomy` to preview the prompt without sending it to an agent. Rendering needs an initialized home and an agent. For a separate home, run `botnexus init --target <DIR>` there first and use the same `--target` with both prompt commands. Pass `--agent <ID>` if the home has no default agent.
+3. Paste the rendered prompt into a conversation with the agent you want to audit. In the Portal, you can instead select `audit-agent-autonomy` in the chat prompt picker when the template is installed in that gateway's home. Review the proposed diff before approving any edit.
+
 ### prompt create samples
 
 ```powershell
