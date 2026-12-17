@@ -54,6 +54,39 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 | `sandbox` | Windows Sandbox on Windows with an explicit offline toolchain; only run-owned input/evidence mappings, networking and clipboard disabled; missing qualification/dependencies block execution |
 | `remote-container` | Existing Azure CORE/full protocol; focused filters and build-only contracts are unsupported and blocked |
 
+### Test categories and current gates
+
+`focused`, `core` and `full` are execution scopes, not test categories. Categories
+describe the evidence a test provides; they do not reliably correspond to one project
+or a name pattern. See the [test taxonomy](test-taxonomy.md) for placement rules and
+examples. The table below describes the current test layout and gates, not new
+category-specific CI jobs:
+
+| Evidence category | Existing homes and purpose | Current selection and gate |
+| --- | --- | --- |
+| Unit/component | Project-local suites under `tests/agent`, `domain`, `extensions` and `gateway`; tests isolate a production component from dependencies. | `focused` can select a project and filter. The PR CORE traversal includes these suites; there is no separate all-unit selector. |
+| Architecture and runner contracts | `tests/architecture`, plus offline runner/adapter contract tests under `scripts/repo` and `infra/buildtest`. | Architecture tests are in CORE. The PR `adapter-contracts` job runs the selected offline runner regressions separately. |
+| Integration and persistence seams | `tests/integration` and `tests/persistence`; exercise the real boundary being asserted, such as a disk writer, database store or request pipeline. | Most are in CORE. `focused` selects a project/filter, not a named subsystem; PR CORE runs the complete non-browser set rather than inferring affected areas from a diff. |
+| Deterministic scenarios | `tests/scenarios`; exercise channel-independent user/conversation/session flows through the scenario harness. | Included in CORE; an individual project can be selected with `focused`. |
+| External-provider integration | Provider tests that call real configured services. | May be present but deliberately skipped in ordinary CORE without the required capability. The separate same-candidate `provider` lane must pass those cases for matrix readiness. |
+| Browser or concrete-channel E2E | Playwright/UI and concrete transport end-to-end flows under `tests/e2e` and the quarantined integration E2E projects. | Excluded from CORE. `full` is diagnostic and does not by itself establish browser acceptance or ordinary readiness. Follow the quarantine and evidence rules below. |
+
+`full` is not a synonym for the main-branch `full-tests` workflow job: that job
+currently uses the non-browser CORE filter. The labels describe different things,
+not an additional category of tests. Renaming scopes or CI check identities would
+require a separate policy change, including review of branch-protection check names.
+
+| Development stage | Current validation requirement |
+| --- | --- |
+| Commit or push a development branch | No passing-test gate. Run focused checks for feedback when practical; pending or failing validation does not block development publication. There is deliberately no local pre-commit test gate. |
+| Open or update a draft PR | No passing-test gate. Drafts may record unfinished work; applicable CI checks run for code changes. |
+| Mark ready, declare complete, or merge | All applicable required checks and the session-appropriate authoritative candidate validation must pass. For cloud sessions this includes PR `CI: Build & Test` CORE and the required same-candidate capability matrix. Browser changes additionally need browser acceptance evidence; CORE is not a substitute. |
+
+The current workflow does not select integration suites by changed subsystem:
+its PR gate runs the full non-browser CORE traversal. Area-specific hard gates would
+need explicit, maintained test ownership/selection metadata before CI could select
+them reliably; project names or diff heuristics alone are not evidence of coverage.
+
 ### Adapter implementation
 
 Each target is implemented in `scripts/repo/test-adapters/<target>/Adapter.ps1`.
