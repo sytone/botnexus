@@ -10,6 +10,7 @@ using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Dispatching;
 using BotNexus.Gateway.Webhooks;
+using BotNexus.Testing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
