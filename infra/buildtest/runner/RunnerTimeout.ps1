@@ -63,7 +63,7 @@ function Get-RunnerDeadlineSeconds {
     a partial run would defeat the purpose of collecting it.
 
     BOTH the dll basename AND the owning project directory are recorded, because they are not
-    the same string. Measured on a real green run: `tests/agent/BotNexus.Agent.Core.Tests`
+    the same string. Measured on a real green run: `tests/unit/agent/BotNexus.Agent.Core.Tests`
     sets `<AssemblyName>BotNexus.AgentCore.Tests</AssemblyName>`, so matching on the dll name
     alone reports that project as never having run -- a false accusation against a project that
     passed 438 tests. Two projects in the tree do this today. The directory segment preceding

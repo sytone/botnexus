@@ -87,6 +87,10 @@ jobs:
       - name: Build
         run: dotnet build dirs.proj --no-restore
 
+      - name: Check test scope dispatch
+        shell: pwsh
+        run: ./scripts/repo/test/Invoke-Tests.Tests.ps1
+
       - name: Provision file watcher capacity
         # Match the Azure runner: configuration integration fixtures need more than Linux's
         # 128 per-user inotify instances. This changes runner capacity, not test scope.

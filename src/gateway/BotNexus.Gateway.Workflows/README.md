@@ -113,7 +113,7 @@ coordination in this stage.
 
 ## Verification boundary
 
-`tests/gateway/BotNexus.Gateway.Workflows.Tests` preserves the original catalog tests and adds:
+`tests/unit/gateway/BotNexus.Gateway.Workflows.Tests` preserves the original catalog tests and adds:
 
 - Wire-shape, undefined JSON, size, cancellation, and runtime identity-binding boundary tests.
 - Validated DI scopes with scoped activities, authorizers, and identity resolvers, isolated across

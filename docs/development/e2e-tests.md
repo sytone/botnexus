@@ -66,10 +66,10 @@ Per test-run sandbox under `Path.GetTempPath()/botnexus-e2e/<runId>/`:
 ```pwsh
 # One-time: install Chromium for Playwright.
 dotnet build dirs.proj -c Release
-pwsh tests/integration/BotNexus.Integration.E2E.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
+pwsh tests/browser/BotNexus.Integration.E2E.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
 
 # Run the suite.
-dotnet test tests/integration/BotNexus.Integration.E2E.Tests --nologo --tl:off
+dotnet test tests/browser/BotNexus.Integration.E2E.Tests --nologo --tl:off
 ```
 
 The fixture installs Chromium on first run if it is missing, but a manual

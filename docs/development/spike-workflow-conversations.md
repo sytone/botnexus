@@ -105,7 +105,7 @@ axis is again what actually encodes participation.
 
 **Recommendation: `IsUnattended` is left unchanged when `Workflow` is added.** The test that must
 fail if this is flipped is a new case in
-`tests/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests/ConversationRenderProjectionTests.cs`
+`tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests/ConversationRenderProjectionTests.cs`
 asserting `ShowComposer == true` for `(HumanAgent, Workflow)`; it belongs beside the existing
 `CronReadOnlyRegressionTests.cs` cases, which are the same guard for the neighbouring value.
 

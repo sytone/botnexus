@@ -79,5 +79,5 @@ unknown/extension JSON, `agents.defaults`, collections, and concurrent writers.
 This project replaced `BotNexus.Integration.ConfigSave.Tests`, which described
 itself as a real round trip but ran on `MockFileSystem`. Those tests were not
 deleted: they were migrated to
-`tests/gateway/BotNexus.Gateway.Tests/Configuration/ConfigSaveMergeUnitTests.cs`
+`tests/unit/gateway/BotNexus.Gateway.Tests/Configuration/ConfigSaveMergeUnitTests.cs`
 and relabelled as the unit tests they always were. Do not re-promote them.

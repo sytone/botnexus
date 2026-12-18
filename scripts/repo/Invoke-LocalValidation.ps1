@@ -85,7 +85,7 @@ if (-not $lock.Acquired) {
 }
 
 $testImpacted = Join-Path $PSScriptRoot 'test-impacted.ps1'
-$playwrightProject = Join-Path $repoRoot 'tests/integration/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj'
+$playwrightProject = Join-Path $repoRoot 'tests/browser/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj'
 # The E2E run goes through Invoke-E2ETests.ps1 rather than bare `dotnet test` so a
 # run whose skip count meets or exceeds its passed count is reported as a FAILURE
 # instead of "Passed!" (issue #2739: the fixture prebuild race turned the whole

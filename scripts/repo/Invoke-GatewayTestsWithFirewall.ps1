@@ -8,7 +8,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$projectPath = Join-Path $repoRoot 'tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj'
+$projectPath = Join-Path $repoRoot 'tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj'
 $testRunner = Join-Path $PSScriptRoot 'Invoke-TestWithFirewall.ps1'
 $arguments = @(
     $projectPath,

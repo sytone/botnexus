@@ -23,7 +23,7 @@ Measured before deciding, not taken from the issue text:
 | Scenario test project | `tests/scenarios/BotNexus.Scenarios.Tests` | xUnit, 8 journey files under `Citizens/`, 2 conformance files under `Adapter/` |
 | Container scenario runner | `tests/scenarios/BotNexus.Integration.Tests` | console app, JSON-driven `ScenarioRunner` against a live gateway URL |
 | Container fixtures | `tests/container/` (before this change) | `config.json` + `scenarios/smoke.json`, no project |
-| Fitness functions | `tests/architecture/.../ScenarioSuiteArchitectureTests.cs` | 5 rules that already enforce the conventions |
+| Fitness functions | `tests/unit/architecture/.../ScenarioSuiteArchitectureTests.cs` | 5 rules that already enforce the conventions |
 
 The harness is not a sketch. `VirtualWorld.StartAsync` boots the **production**
 `AddBotNexusGateway()` service graph against an isolated temp `BotNexusHome`, substitutes

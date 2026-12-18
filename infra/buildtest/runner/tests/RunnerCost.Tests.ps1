@@ -66,10 +66,10 @@ $results = Join-Path $root 'test-results'
 New-Item -ItemType Directory -Path $results -Force | Out-Null
 
 New-CostTrx -Path (Join-Path $results 'slow.trx') `
-    -Storage '/work/src/tests/integration/botnexus.integration.e2e.tests/bin/debug/net10.0/botnexus.integration.e2e.tests.dll' `
+    -Storage '/work/src/tests/browser/botnexus.integration.e2e.tests/bin/debug/net10.0/botnexus.integration.e2e.tests.dll' `
     -Start '2026-08-19T03:40:00.0000000+00:00' -Finish '2026-08-19T03:45:00.0000000+00:00' -Total 283 -Passed 281 -Failed 2
 New-CostTrx -Path (Join-Path $results 'fast.trx') `
-    -Storage '/work/src/tests/gateway/botnexus.gateway.tests/bin/debug/net10.0/botnexus.gateway.tests.dll' `
+    -Storage '/work/src/tests/unit/gateway/botnexus.gateway.tests/bin/debug/net10.0/botnexus.gateway.tests.dll' `
     -Start '2026-08-19T03:40:00.0000000+00:00' -Finish '2026-08-19T03:40:10.0000000+00:00' -Total 5587 -Passed 5587
 
 $trx = @(Get-ChildItem -Path $results -Filter '*.trx' -File | Select-Object -ExpandProperty FullName)

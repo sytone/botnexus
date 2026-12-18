@@ -20,9 +20,9 @@ whole tree rather than on the diff:
 
 | Rule | Where |
 | --- | --- |
-| `PrimitiveIdParameterFenceArchitectureTests` | `tests/architecture/BotNexus.Architecture.Tests/` |
-| `ConfigFieldCoverage` | `tests/architecture/BotNexus.Architecture.Tests/` |
-| `CoreTestScopeConsistency` | `tests/architecture/BotNexus.Architecture.Tests/` |
+| `PrimitiveIdParameterFenceArchitectureTests` | `tests/unit/architecture/BotNexus.Architecture.Tests/` |
+| `ConfigFieldCoverage` | `tests/unit/architecture/BotNexus.Architecture.Tests/` |
+| `CoreTestScopeConsistency` | `tests/unit/architecture/BotNexus.Architecture.Tests/` |
 
 Per-file unit tests are **not** vulnerable in this way, because a file and the test that covers
 it move together in the same commit. A tree-wide rule and a violation of it can move separately,

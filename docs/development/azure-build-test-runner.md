@@ -65,7 +65,7 @@ The runner also accepts `diagnostic` for a single named test project. This mode 
 For maintainers investigating a hung test host, use a literal repository-relative project path:
 
 ```powershell
-./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode diagnostic -DiagnosticProject tests/gateway/BotNexus.Gateway.Conversations.Tests/BotNexus.Gateway.Conversations.Tests.csproj -DiagnosticHangSeconds 120
+./scripts/repo/Invoke-AzureBuildTest.ps1 -Mode diagnostic -DiagnosticProject tests/unit/gateway/BotNexus.Gateway.Conversations.Tests/BotNexus.Gateway.Conversations.Tests.csproj -DiagnosticHangSeconds 120
 ```
 
 The source snapshot is verified before building. The sender requires an externally qualified immutable image, matching execution-input digest and requested mode. Diagnostic runs also require `diagnostic-containment-v1` as well as `exact-source-v1`. A source-tag difference is advisory, not automatic grounds for rebuilding or redeploying. Changing a worktree does not deploy its runner image. See the [release contract](runner-release-contract.md) for blockers and separate operator qualification.

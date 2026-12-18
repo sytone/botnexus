@@ -203,7 +203,7 @@ alone:
   `BotNexus.Gateway.Contracts` carries lightweight shared types.
 
 Adding a `<ProjectReference>` that crosses one of these boundaries will fail
-`tests/architecture/BotNexus.Architecture.Tests/`. That failure is the design
+`tests/unit/architecture/BotNexus.Architecture.Tests/`. That failure is the design
 review, not an obstacle to route around.
 
 ---
@@ -227,9 +227,9 @@ change. A refactor that reduces coverage is a regression.
 
 | Suite | Location | Role |
 |---|---|---|
-| Architecture fitness | `tests/architecture/BotNexus.Architecture.Tests/` | Structurally enforces layering, Vogen, and scenario-suite conventions. Always runs. |
+| Architecture fitness | `tests/unit/architecture/BotNexus.Architecture.Tests/` | Structurally enforces layering, Vogen, and scenario-suite conventions. Always runs. |
 | Scenarios | `tests/scenarios/` | Channel-agnostic acceptance tests. Read `tests/scenarios/AGENTS.md` before adding one. Always runs. |
-| Unit / integration | `tests/gateway/`, `tests/agent/`, `tests/domain/`, `tests/extensions/`, `tests/persistence/`, `tests/integration/` | Focused behaviour coverage. |
+| Unit / integration | `tests/unit/gateway/`, `tests/unit/agent/`, `tests/unit/domain/`, `tests/unit/extensions/`, `tests/unit/persistence/`, `tests/integration/` | Focused behaviour coverage. |
 | Component (bUnit) | alongside the Blazor test projects | **Mandatory** for every `.razor` component — default/empty render, render with data, user interaction, and edge cases (loading, error, empty list). |
 | Container / e2e | `tests/scenarios/container/`, `tests/e2e/` | Full-stack verification. |
 

@@ -1,4 +1,33 @@
-# Running Impacted Tests
+# Running tests
+
+## Select a scope and environment
+
+Run the test entry point from the checkout you want to test, or pass `-WorktreePath` to select another checkout:
+
+```powershell
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope core -Environment local-container
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local-container -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj
+```
+
+| Scope | Selection |
+| --- | --- |
+| `focused` | A project, a test filter, or both. A filter without a project searches the test traversal. |
+| `unit` | `tests/unit` |
+| `integration` | `tests/integration` |
+| `e2e` | `tests/e2e`, including the live portal and channel suites. |
+| `browser` | `tests/browser`, the isolated Playwright suite. |
+| `core` | `unit` and `integration` only. Scenarios remain in `tests/scenarios` and can be selected with `focused`. |
+
+The entry point writes `result.json`, logs, and available TRX files to a new run directory under `artifacts/testing/` (or the empty directory passed to `-OutputPath`). A missing or unsupported runner reports an error instead of switching environments or silently changing the scope.
+
+- `local` runs on the host. Do not use it on a shared host or a host with a live BotNexus gateway.
+- `local-container` uses Docker and the current checkout. Browser and live-channel fixtures still need their own prerequisites; selecting a scope does not provision those dependencies.
+- `remote-container` maps unfiltered `browser` to the qualified Azure runner's `playwright` mode. Other facade scopes are not available on that runner. Its existing `core` mode includes scenarios and remains available through the [Azure validation script](azure-build-test-runner.md).
+- `sandbox` requires a Windows Sandbox launcher script configured via `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, runs the selection in the guest, and must return the exit code and write TRX under the supplied output path.
+
+The facade does not replace [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI keeps its existing broader non-browser CORE coverage and result contract.
+
+## Running impacted tests
 
 **Purpose:** How `scripts/repo/test-impacted.ps1` selects and runs tests, and how the
 Windows testhost firewall pre-authorization works.
@@ -9,7 +38,7 @@ Windows testhost firewall pre-authorization works.
 
 `scripts/repo/test-impacted.ps1` runs only the test projects affected by your
 changes (via `dotnet-affected`), plus the `*.Architecture.Tests` and
-`*.Scenarios.Tests` safety-net projects. Run it before every push:
+`*.Scenarios.Tests` safety-net projects. Use it for targeted diagnosis on an isolated test host:
 
 ```powershell
 scripts/repo/test-impacted.ps1
@@ -77,7 +106,7 @@ Windows Defender Firewall shows an interactive *"Allow app through the firewall"
 Because every git worktree lives at a different absolute path, e.g.
 
 ```
-Q:\repos\botnexus-wt\<branch>\tests\gateway\BotNexus.Cli.Tests\bin\Debug\net10.0\testhost.exe
+Q:\repos\botnexus-wt\<branch>\tests\unit\gateway\BotNexus.Cli.Tests\bin\Debug\net10.0\testhost.exe
 ```
 
 a **new popup appears for every worktree**. During unattended or agent-driven runs

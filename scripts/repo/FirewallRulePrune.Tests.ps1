@@ -14,8 +14,8 @@ $roots = @('Q:\repos\botnexus', 'Q:\repos\botnexus-wt')
 
 # Only these paths "exist on disk" for the purposes of these tests.
 $livePaths = @(
-    'Q:\repos\botnexus-wt\live-worktree\tests\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe',
-    'Q:\repos\botnexus\tests\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe'
+    'Q:\repos\botnexus-wt\live-worktree\tests\unit\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe',
+    'Q:\repos\botnexus\tests\unit\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe'
 )
 $pathExists = { param($p) $livePaths -contains $p }
 
@@ -26,9 +26,9 @@ function New-Rule([string]$Name, [string]$Group, [string]$Program) {
 # --- AC3: prompt-created, ungrouped `Query User{GUID}` rules are reclaimable ---
 # Windows names these `TCP Query User{<GUID>}<program path>` and assigns NO group,
 # which is exactly why a group-only prune was a structural no-op against them.
-$deadProgram = 'Q:\repos\botnexus-wt\fix-compaction-summary-converter\tests\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe'
-$promptRule = New-Rule 'TCP Query User{2B4E1B0C-9E4F-4F0B-9A61-2C6D1A3F5E77}Q:\repos\botnexus-wt\fix-compaction-summary-converter\tests\gateway\botnexus.cli.tests\bin\debug\net10.0\testhost.exe' '' $deadProgram
-$udpPromptRule = New-Rule 'UDP Query User{7C0A6E31-1D22-4A7E-8E3A-9B5F2D4C6A18}Q:\repos\botnexus-wt\fix-1709-recover\...\testhost.exe' $null 'Q:\repos\botnexus-wt\fix-1709-recover\tests\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe'
+$deadProgram = 'Q:\repos\botnexus-wt\fix-compaction-summary-converter\tests\unit\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe'
+$promptRule = New-Rule 'TCP Query User{2B4E1B0C-9E4F-4F0B-9A61-2C6D1A3F5E77}Q:\repos\botnexus-wt\fix-compaction-summary-converter\tests\unit\gateway\botnexus.cli.tests\bin\debug\net10.0\testhost.exe' '' $deadProgram
+$udpPromptRule = New-Rule 'UDP Query User{7C0A6E31-1D22-4A7E-8E3A-9B5F2D4C6A18}Q:\repos\botnexus-wt\fix-1709-recover\...\testhost.exe' $null 'Q:\repos\botnexus-wt\fix-1709-recover\tests\unit\gateway\BotNexus.Cli.Tests\bin\debug\net10.0\testhost.exe'
 
 $selected = @(Select-OrphanedFirewallRuleName -Rule @($promptRule, $udpPromptRule) -RepoRoot $roots -PathExists $pathExists)
 Assert-True ($selected -contains $promptRule.Name) 'AC3: ungrouped TCP Query User rule for a nonexistent in-root path must be pruned.'

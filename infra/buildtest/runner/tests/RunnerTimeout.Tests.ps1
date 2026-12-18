@@ -102,7 +102,7 @@ Assert-Equal 0 @(Get-CompletedTestAssemblies -TrxPaths @()).Count '7: empty inpu
 #     that had just passed 438 tests as never having run. The project DIRECTORY must therefore
 #     be recorded too.
 $renamed = Join-Path $results 'renamed.trx'
-Set-Content -Path $renamed -Value '<TestRun><TestDefinitions><UnitTest storage="/work/src/tests/agent/botnexus.agent.core.tests/bin/debug/net10.0/botnexus.agentcore.tests.dll" /></TestDefinitions></TestRun>'
+Set-Content -Path $renamed -Value '<TestRun><TestDefinitions><UnitTest storage="/work/src/tests/unit/agent/botnexus.agent.core.tests/bin/debug/net10.0/botnexus.agentcore.tests.dll" /></TestDefinitions></TestRun>'
 $renamedSet = @(Get-CompletedTestAssemblies -TrxPaths @($renamed))
 Assert-True ($renamedSet -contains 'BotNexus.Agent.Core.Tests') `
     "7b: an AssemblyName-renamed project was not attributed to its directory: $($renamedSet -join ',')"

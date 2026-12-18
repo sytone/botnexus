@@ -258,7 +258,7 @@ under a new name.
 
 ## Architecture fences
 
-`tests/architecture/BotNexus.Architecture.Tests/ConversationSourceArchitectureTests.cs`
+`tests/unit/architecture/BotNexus.Architecture.Tests/ConversationSourceArchitectureTests.cs`
 fails the build on any of:
 
 1. `Conversation.Source` or client `ConversationState.Source`/`.Kind` gaining a public

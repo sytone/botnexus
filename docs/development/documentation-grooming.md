@@ -103,7 +103,7 @@ Keep the three checks distinct:
 the remote core suite. For a focused classifier/workflow check that starts no gateway, run:
 
 ```powershell
-pwsh -NoProfile -File tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1
+pwsh -NoProfile -File tests/unit/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1
 ```
 
 The fixtures cover relevant and unrelated changes, deletion, rename, base drift, empty diffs,

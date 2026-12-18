@@ -10,8 +10,8 @@ $failures = [Collections.Generic.List[string]]::new()
 function Assert-True([bool]$Condition, [string]$Message) { if (-not $Condition) { $failures.Add($Message) } }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
-$cliTestsProject = Join-Path $repoRoot 'tests/gateway/BotNexus.Cli.Tests/BotNexus.Cli.Tests.csproj'
-$cliOutputDirectory = [IO.Path]::GetFullPath((Join-Path $repoRoot 'tests/gateway/BotNexus.Cli.Tests/bin/Debug/net10.0'))
+$cliTestsProject = Join-Path $repoRoot 'tests/unit/gateway/BotNexus.Cli.Tests/BotNexus.Cli.Tests.csproj'
+$cliOutputDirectory = [IO.Path]::GetFullPath((Join-Path $repoRoot 'tests/unit/gateway/BotNexus.Cli.Tests/bin/Debug/net10.0'))
 
 # --- AC4 FIRST (the safety clause): the lease must never widen -------------
 # A lease is a mutation of host firewall state. An enumeration that returns
@@ -28,7 +28,7 @@ $widePredicate = {
         # entirely outside the repo
         'C:\Windows\System32\cmd.exe',
         # a sibling project's output
-        (Join-Path $repoRoot 'tests/gateway/BotNexus.Gateway.Tests/bin/Debug/net10.0/testhost.exe')
+        (Join-Path $repoRoot 'tests/unit/gateway/BotNexus.Gateway.Tests/bin/Debug/net10.0/testhost.exe')
     )
 }
 $narrowed = @(Get-LeasedProgramPath -ProjectPath $cliTestsProject -GetOutputExecutable $widePredicate)
@@ -75,7 +75,7 @@ Assert-True ((Split-Path $fallback[0] -Leaf) -eq 'testhost.exe') 'Fallback: an u
 Assert-True ($fallback[0] -eq (Join-Path $cliOutputDirectory 'testhost.exe')) 'Fallback: the composed path must be the project output testhost.exe.'
 
 # --- multiple projects, de-duplication, and empty/null inputs --------------
-$gatewayTestsProject = Join-Path $repoRoot 'tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj'
+$gatewayTestsProject = Join-Path $repoRoot 'tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj'
 $multi = @(Get-LeasedProgramPath -ProjectPath @($cliTestsProject, $gatewayTestsProject, $cliTestsProject) -GetOutputExecutable $builtOutput)
 Assert-True ($multi.Count -eq 4) 'Two distinct projects with two executables each yield four leases, de-duplicated.'
 $distinct = @($multi | Sort-Object -Unique)

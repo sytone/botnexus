@@ -19,7 +19,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Project = 'tests/integration/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj',
+    [string]$Project = 'tests/browser/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj',
     [string]$Configuration = 'Debug',
     [switch]$NoBuild,
     [string]$Filter

@@ -327,7 +327,7 @@ try {
     $testBudgetSeconds = [int][Math]::Max(30, $runDeadlineSeconds - $runStopwatch.Elapsed.TotalSeconds)
     $testLog = Join-Path $artifactsRoot 'test.log'
     $playwrightLog = Join-Path $artifactsRoot 'playwright.log'
-    $e2eProject = 'tests/integration/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj'
+    $e2eProject = 'tests/browser/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj'
     $testStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $run = switch ($mode) {
         'diagnostic' {

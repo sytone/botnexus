@@ -779,7 +779,7 @@ Use the Blazor portal (`http://localhost:5005`) — it connects through the bund
 
 ### Run Tests
 ```bash
-dotnet test tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
+dotnet test tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
 ```
 
 ## File Structure

@@ -34,7 +34,7 @@ the portal channel once the CI portal harness lands.
 
 ## CI
 
-The existing Playwright suite under `tests/integration/BotNexus.Integration.E2E.Tests`
+The existing Playwright suite under `tests/browser/BotNexus.Integration.E2E.Tests`
 never ran in CI (the `full-tests` job excludes `BotNexus.Integration.` and installs no
 browser). A new **non-blocking** job (`e2e-portal-playwright`, `continue-on-error: true`)
 in `.github/workflows/ci-build-test.yml` installs chromium and runs the `tests/e2e/`
