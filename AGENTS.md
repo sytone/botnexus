@@ -174,7 +174,7 @@ All test warnings will be treated as test failures once warnings-as-errors is en
 
 ## Git Workflow
 
-**All file modifications and commits must happen in a dedicated worktree, never directly on `main`.** This is mandatory for all agents and developers. Local `main` must remain clean and aligned to `origin/main`.
+**Agents must make repository modifications and commits in a dedicated worktree by default. An agent may work directly on `main` only when a human explicitly directs it for that task.** Keep local `main` clean and aligned to `origin/main` except while carrying out that explicitly authorized work.
 
 ### Pre-Push Checklist
 
@@ -187,13 +187,13 @@ Before every `git push` on a PR branch:
 
 ### Worktree Policy
 
-- **Every task requires a dedicated worktree.** Create one at the start of work:
+- **Every agent task requires a dedicated worktree unless a human explicitly directs the agent to work on `main` for that task.** Otherwise, create one at the start of work:
   ```bash
   git worktree add ../botnexus-wt-N -b <type>/N-<short-slug>
   cd ../botnexus-wt-N
   ```
 
-- **Local `main` must always be clean.** After a worktree is merged and the PR closes,
+- **Local `main` must remain clean except while carrying out a human-authorized main-branch task.** After a worktree is merged and the PR closes,
   remove the worktree through the hardened helper - never with a raw `git worktree remove`:
   ```powershell
   pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-N -DeleteBranch
@@ -201,7 +201,7 @@ Before every `git push` on a PR branch:
   ```
   Use the hardened helper `scripts/repo/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded (issue #2104). Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
 
-- **If you find local changes on `main`:** Move them to a worktree immediately before continuing work:
+- **If you find local changes on `main` outside an explicitly authorized main-branch task:** Move them to a worktree immediately before continuing work:
   1. `git worktree add ../botnexus-recover -b <type>/<recovery-slug>`
   2. Cherry-pick or push the changes to the worktree
   3. `git reset --hard origin/main` on the main repo
