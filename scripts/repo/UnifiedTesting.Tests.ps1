@@ -40,6 +40,119 @@ BeforeAll {
 
 . (Join-Path $PSScriptRoot 'test-adapters/remote-container/Receipt.Tests.ps1')
 
+Describe 'Worker build dispatch' {
+    BeforeAll {
+        $tokens = $null; $errors = $null
+        $workerAst = [Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PSScriptRoot 'test-library/Worker.ps1'), [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Worker parser errors.' }
+        $buildIf = $workerAst.Find({
+            param($node)
+            $node -is [Management.Automation.Language.IfStatementAst] -and
+                $node.Extent.Text.StartsWith("if (`$Phase -eq 'build')")
+        }, $true)
+        if ($null -eq $buildIf) { throw 'Worker build dispatch is missing.' }
+        $workerBuildDispatch = [scriptblock]::Create($buildIf.Extent.Text)
+        function Invoke-WorkerCommand {
+            param([string]$Name, [string]$Executable, [string[]]$Arguments)
+            throw 'The worker dispatch fixture must mock process execution.'
+        }
+    }
+
+    BeforeEach {
+        $Phase = 'build'
+        $RestoreConfigPath = 'offline.config'
+        $request = [pscustomobject]@{ scope = 'focused'; project = 'tests/domain/Domain.Tests.csproj'; buildOnly = $false }
+        $result = [pscustomobject]@{ build = $null; completion = [pscustomobject]@{ processExited = $false }; status = ''; exitCode = 1 }
+        Mock Invoke-WorkerCommand {}
+    }
+
+    It 'restores and builds only the selected focused project' {
+        . $workerBuildDispatch
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'restore' -and $Arguments[1] -eq 'tests/domain/Domain.Tests.csproj' -and $Arguments[2] -eq '--configfile'
+        }
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'build' -and $Arguments[1] -eq 'tests/domain/Domain.Tests.csproj' -and $Arguments -contains '--no-restore'
+        }
+        Should -Invoke Invoke-WorkerCommand -Times 0 -Exactly -ParameterFilter { $Name -in @('tool-restore', 'release-build') }
+        $result.build.status | Should -Be 'passed'
+    }
+
+    It 'does not restore repository tools for a focused build-only request' {
+        $request.buildOnly = $true
+        . $workerBuildDispatch
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'restore' }
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'build' }
+        Should -Invoke Invoke-WorkerCommand -Times 0 -Exactly -ParameterFilter { $Name -in @('tool-restore', 'release-build') }
+    }
+
+    It 'uses the default restore configuration when no offline config is supplied' {
+        $RestoreConfigPath = ''
+        . $workerBuildDispatch
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'restore' -and $Arguments.Count -eq 2 -and $Arguments[1] -eq 'tests/domain/Domain.Tests.csproj'
+        }
+    }
+
+    It 'retains the existing <Scope> preparation and release build' -ForEach @(
+        @{ Scope = 'core' }, @{ Scope = 'full' }, @{ Scope = 'unit' }
+    ) {
+        $request.scope = $Scope
+        $request.project = ''
+        . $workerBuildDispatch
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'tool-restore' }
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'restore' -and $Arguments[1] -eq 'dirs.proj' }
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'build' -and $Arguments[1] -eq 'dirs.proj' }
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'release-build' -and $Arguments[1] -eq 'src/dirs.proj' }
+    }
+
+    It 'retains tool restore without a release build for nonfocused build-only requests' {
+        $request.scope = 'core'; $request.project = ''; $request.buildOnly = $true
+        . $workerBuildDispatch
+        Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter { $Name -eq 'tool-restore' }
+        Should -Invoke Invoke-WorkerCommand -Times 0 -Exactly -ParameterFilter { $Name -eq 'release-build' }
+    }
+
+    It 'discovers and runs only the selected focused project and filter' {
+        $Phase = 'test'
+        $OutputPath = Join-Path $TestDrive 'focused-worker'
+        [IO.Directory]::CreateDirectory($OutputPath) | Out-Null
+        $request = [pscustomobject]@{
+            scope = 'focused'; project = 'tests/domain/Domain.Tests.csproj'; filter = 'FullyQualifiedName~Changed'
+            runId = 'worker-test'; candidate = [pscustomobject]@{ fingerprint = 'candidate' }
+        }
+        $result = Get-EmptyUnifiedTestResult ([pscustomobject]@{
+            version = 1; runId = 'worker-test'; candidate = $request.candidate; scope = 'focused'
+            target = 'sandbox'; project = $request.project; filter = $request.filter; buildOnly = $false
+        })
+        $root = $TestDrive; $TimeoutSeconds = 30; $clock = [Diagnostics.Stopwatch]::StartNew()
+        @{ runId = $request.runId; candidate = $request.candidate; build = @{ status = 'passed'; exitCode = 0 }; evidence = @() } |
+            ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputPath 'worker-result.json')
+        Mock Invoke-WorkerCommand {
+            if ($Name -eq 'discovery') {
+                Set-Content -LiteralPath (Join-Path $OutputPath 'discovery.log') -Value @('The following Tests are available:', '    Changed.Test')
+            }
+        }
+        Mock Get-RunnerTestResult { [pscustomobject]@{ isComplete = $true; failureReason = $null } }
+        Mock Get-CompletedTestAssemblies { @('Domain.Tests') }
+        Mock Get-UnfinishedTestProjects { @() }
+        Mock Get-TrxCaseSummary { [pscustomobject]@{ total = 1 } }
+        Mock Assert-UnifiedTestResult {}
+
+        . $workerBuildDispatch
+
+        foreach ($expectedOperation in @('discovery', 'tests')) {
+            Should -Invoke Invoke-WorkerCommand -Times 1 -Exactly -ParameterFilter {
+                $Name -eq $expectedOperation -and $Arguments[1] -eq 'tests/domain/Domain.Tests.csproj' -and
+                    $Arguments -contains '--filter' -and $Arguments -contains 'FullyQualifiedName~Changed'
+            }
+        }
+        $result.completion.expectedCases | Should -Be 1
+        $result.completion.completedCases | Should -Be 1
+    }
+}
+
 Describe 'Test scope project selection' {
     BeforeEach {
         $script:scopeRoot = Join-Path $TestDrive 'scope-tests'

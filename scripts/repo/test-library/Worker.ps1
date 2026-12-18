@@ -58,10 +58,12 @@ try {
         $project = if ($request.project) { $request.project } else { 'dirs.proj' }
         if ($request.project.EndsWith('.ps1')) { throw 'Script fixtures use the source-reviewed local adapter; container script execution is not qualified.' }
         $restoreOptions = if ($RestoreConfigPath) { @('--configfile', $RestoreConfigPath) } else { @() }
-        Invoke-WorkerCommand -Name tool-restore -Executable dotnet -Arguments (@('tool', 'restore') + $restoreOptions)
+        if ($request.scope -cne 'focused') {
+            Invoke-WorkerCommand -Name tool-restore -Executable dotnet -Arguments (@('tool', 'restore') + $restoreOptions)
+        }
         Invoke-WorkerCommand -Name restore -Executable dotnet -Arguments (@('restore', $project) + $restoreOptions)
         Invoke-WorkerCommand -Name build -Executable dotnet -Arguments @('build', $project, '--no-restore', '--nologo', '--tl:off')
-        if (-not $request.buildOnly) {
+        if (-not $request.buildOnly -and $request.scope -cne 'focused') {
             # Existing gateway/browser fixtures consume Release production binaries.
             $releaseOptions = if ($RestoreConfigPath) { @("-p:RestoreConfigFile=$RestoreConfigPath") } else { @() }
             Invoke-WorkerCommand -Name release-build -Executable dotnet -Arguments (@('build', 'src/dirs.proj', '-c', 'Release', '--nologo', '--tl:off') + $releaseOptions)

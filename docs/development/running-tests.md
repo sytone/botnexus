@@ -53,6 +53,9 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 These selections are based on project location, not proof that every case is a
 unit test or is safe to run on the host. Project-local suites can contain real
 I/O and gateway tests. The scope does not relax the target isolation requirements.
+Focused worker builds restore and build the selected project and its dependencies;
+they do not restore unrelated repository tools or prebuild all production projects.
+Tests that need additional builds remain responsible for their own fixtures.
 CORE still runs the existing namespace-filtered traversal. Its expected-project
 attribution uses the shared selector; an E2E project whose name does not match the
 existing CORE filter convention is rejected rather than silently omitted.
