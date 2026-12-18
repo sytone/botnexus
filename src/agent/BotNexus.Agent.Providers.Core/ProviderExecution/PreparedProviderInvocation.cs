@@ -83,6 +83,19 @@ public sealed class PreparedProviderInvocation : IDisposable
     /// <summary>Checks exact run reference and active lifetime without exposing binding internals.</summary>
     public bool BelongsTo(ProviderInvocationRun run) => ReferenceEquals(_run, run) && _run.IsActive && Volatile.Read(ref _disposed) == 0;
 
+    /// <summary>
+    /// Lets the provider that minted the resolution lease read lease-scoped wire state (for example a
+    /// routing session token) while sending under this live binding. Returns false for another lease
+    /// type, a static resolution, or once the binding or its run has ended. Lease types should stay
+    /// internal to their provider assembly so no other code can name them here.
+    /// </summary>
+    public bool TryGetLease<TLease>([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TLease? lease)
+        where TLease : class, IProviderExecutionLease
+    {
+        lease = _run.IsActive && Volatile.Read(ref _disposed) == 0 ? _resolution.Lease as TLease : null;
+        return lease is not null;
+    }
+
     private void ValidateIntent(Context context, GenerationOptions generation)
     {
         if (!_run.IsActive || Volatile.Read(ref _disposed) != 0 || context is null || generation is null

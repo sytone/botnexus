@@ -221,6 +221,35 @@ public sealed class PreparedInvocationLifetimeTests
         fixture.ValidatorCalls.ShouldBe(1);
     }
 
+    [Fact]
+    public void TryGetLease_ExposesTypedLeaseOnlyWhileBindingAndRunAreLive()
+    {
+        var fixture = new Fixture();
+        var run = ProviderInvocationRun.Create();
+        var binding = fixture.Bind(run, fixture.First);
+
+        binding.TryGetLease<CountingLease>(out var lease).ShouldBeTrue();
+        lease.ShouldBeSameAs(fixture.Lease);
+        binding.TryGetLease<OtherLease>(out var other).ShouldBeFalse();
+        other.ShouldBeNull();
+
+        binding.Dispose();
+        binding.TryGetLease<CountingLease>(out _).ShouldBeFalse();
+        var successor = fixture.Bind(run, fixture.Second);
+        run.Dispose();
+        successor.TryGetLease<CountingLease>(out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void TryGetLease_StaticNullLease_ReturnsFalse()
+    {
+        var fixture = new Fixture(leased: false);
+        using var run = ProviderInvocationRun.Create();
+        using var binding = fixture.Bind(run, fixture.First);
+        binding.TryGetLease<CountingLease>(out var lease).ShouldBeFalse();
+        lease.ShouldBeNull();
+    }
+
     private sealed class Fixture
     {
         public LlmClient Client { get; } = new(new ApiProviderRegistry(), new ModelRegistry());
@@ -260,5 +289,11 @@ public sealed class PreparedInvocationLifetimeTests
             return ValueTask.CompletedTask;
         }
         public void Dispose() => DisposeCount++;
+    }
+
+    private sealed class OtherLease : IProviderExecutionLease
+    {
+        public ValueTask ValidateAsync(ProviderExecutionOptions? execution, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public void Dispose() { }
     }
 }
