@@ -56,7 +56,7 @@
         }
         @{
             Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'
-            Sha256 = '81B69EA7BE6D0F4B14A6F1B71BEF36BD8BA87B61003933F233947B1EB6A0359D'
+            Sha256 = 'A455FF10A3406F4E86C9449A30DDAC026BE34047EEDA55A135A09B7377C2F61E'
         }
         @{
             Path = 'scripts/repo/test-library/ResultAcceptance.Tests.ps1'
