@@ -16,17 +16,15 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
 
     private readonly string _home;
     private readonly string _configPath;
-    private readonly string _storePath;
+    private string? _storePath;
+    private bool _homeCreated;
     private readonly IAnsiConsole _originalConsole;
     private readonly StringWriter _output = new();
 
     public ConfigMutationReceiptTests()
     {
         _home = Path.Combine(Path.GetTempPath(), $"botnexus-4194-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_home);
         _configPath = Path.Combine(_home, "config.json");
-        _storePath = ConfigStoreBootstrap.ResolveStorePath(_configPath, new FileSystem());
-        File.WriteAllText(_configPath, "{}");
 
         _originalConsole = AnsiConsole.Console;
         AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
@@ -41,16 +39,29 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     public void Dispose()
     {
         AnsiConsole.Console = _originalConsole;
-        if (File.Exists(_storePath))
-            ConfigStoreBootstrap.ReleaseConnections(_storePath);
+        if (!_homeCreated)
+            return;
+
+        if (File.Exists(StorePath))
+            ConfigStoreBootstrap.ReleaseConnections(StorePath);
 
         try { Directory.Delete(_home, recursive: true); }
         catch (IOException) { /* best effort after pooled SQLite handles */ }
     }
 
+    private string StorePath => _storePath ??= ConfigStoreBootstrap.ResolveStorePath(_configPath, new FileSystem());
+
+    private void PrepareHome()
+    {
+        Directory.CreateDirectory(_home);
+        _homeCreated = true;
+        File.WriteAllText(_configPath, "{}");
+    }
+
     [Fact]
     public async Task ProviderAdd_JsonOnly_PrintsConciseJsonReceiptAndPersists()
     {
+        PrepareHome();
         var exitCode = await AddProviderAsync();
 
         exitCode.ShouldBe(0);
@@ -71,23 +82,25 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     [Fact]
     public async Task ProviderAdd_AbsentStoreProjection_ReportsOnlySqlite()
     {
-        await ConfigStoreBootstrap.PopulateAsync(_storePath, new JsonObject());
+        PrepareHome();
+        await ConfigStoreBootstrap.PopulateAsync(StorePath, new JsonObject());
         File.Delete(_configPath);
         (await AddProviderAsync()).ShouldBe(0);
         var output = Normalize(_output.ToString());
-        output.ShouldContain($"SQLite: {_storePath} (wins on read)");
+        output.ShouldContain($"SQLite: {StorePath} (wins on read)");
         output.ShouldNotContain("JSON:");
         output.ShouldNotContain("Config saved to:");
         output.ShouldNotContain(Secret);
         File.Exists(_configPath).ShouldBeFalse();
-        var entries = await new SqliteConfigStore($"Data Source={_storePath}").ReadEntriesAsync();
+        var entries = await new SqliteConfigStore($"Data Source={StorePath}").ReadEntriesAsync();
         entries["providers.receipt-test.apiKey"].Value.ShouldBe(System.Text.Json.JsonSerializer.Serialize(Secret));
     }
 
     [Fact]
     public async Task RejectedStoreOnlyMutation_DoesNotPrintSuccessReceipt()
     {
-        await ConfigStoreBootstrap.PopulateAsync(_storePath, new JsonObject());
+        PrepareHome();
+        await ConfigStoreBootstrap.PopulateAsync(StorePath, new JsonObject());
         File.Delete(_configPath);
         var result = await CliConfigMutation.ApplyAsync(_configPath, _ => "deliberate rejection",
             "receipt-failure", false, CancellationToken.None);
@@ -103,7 +116,8 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     [Fact]
     public async Task ProviderAdd_WithStore_PrintsEveryBackendAndPersistsToBoth()
     {
-        await ConfigStoreBootstrap.PopulateAsync(_storePath, new JsonObject());
+        PrepareHome();
+        await ConfigStoreBootstrap.PopulateAsync(StorePath, new JsonObject());
 
         var exitCode = await AddProviderAsync();
 
@@ -113,7 +127,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
             $"✓ Provider receipt-test added.{Environment.NewLine}" +
             $"  Updated configuration backends:{Environment.NewLine}" +
             $"    JSON:   {_configPath}{Environment.NewLine}" +
-            $"    SQLite: {_storePath} (wins on read){Environment.NewLine}" +
+            $"    SQLite: {StorePath} (wins on read){Environment.NewLine}" +
             $"  Persistence: succeeded.{Environment.NewLine}" +
             $"  Runtime activation: not validated by this offline command.{Environment.NewLine}" +
             $"  Restart required: no when the running gateway receives the configuration reload; verify the provider appears in its live model catalogue before assigning an agent.");
@@ -122,7 +136,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         var json = JsonNode.Parse(await File.ReadAllTextAsync(_configPath))!.AsObject();
         json["providers"]!["receipt-test"]!["apiKey"]!.GetValue<string>().ShouldBe(Secret);
 
-        var entries = await new SqliteConfigStore($"Data Source={_storePath}").ReadEntriesAsync();
+        var entries = await new SqliteConfigStore($"Data Source={StorePath}").ReadEntriesAsync();
         entries["providers.receipt-test.apiKey"].Value.ShouldBe(System.Text.Json.JsonSerializer.Serialize(Secret));
     }
 
@@ -176,6 +190,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     public async Task ProviderAdd_ExistingEntry_UsesEffectiveTypeNotInstancePrefix(
         string name, string? providerType, bool requiresRestart, bool withStore)
     {
+        PrepareHome();
         var provider = new JsonObject { ["enabled"] = true };
         if (providerType is not null)
             provider["type"] = providerType;
@@ -183,7 +198,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         await File.WriteAllTextAsync(_configPath, seed.ToJsonString());
         if (withStore)
         {
-            await ConfigStoreBootstrap.PopulateAsync(_storePath, seed);
+            await ConfigStoreBootstrap.PopulateAsync(StorePath, seed);
             // The saved effective type comes from SQLite, not this stale JSON entry.
             provider["type"] = "openai";
             await File.WriteAllTextAsync(_configPath, seed.ToJsonString());
@@ -205,9 +220,10 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     [Fact]
     public async Task ProviderRemove_WithStore_PrintsEveryBackendAndRemovesFromBoth()
     {
+        PrepareHome();
         var seed = JsonNode.Parse($$"""{ "providers": { "receipt-test": { "apiKey": "{{Secret}}", "enabled": true } } }""")!.AsObject();
         await File.WriteAllTextAsync(_configPath, seed.ToJsonString());
-        await ConfigStoreBootstrap.PopulateAsync(_storePath, seed);
+        await ConfigStoreBootstrap.PopulateAsync(StorePath, seed);
 
         var exitCode = await new ProviderCommand().ExecuteRemoveAsync(
             _configPath, "receipt-test", verbose: false, CancellationToken.None);
@@ -218,13 +234,13 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
             $"✓ Provider receipt-test removed.{Environment.NewLine}" +
             $"  Updated configuration backends:{Environment.NewLine}" +
             $"    JSON:   {_configPath}{Environment.NewLine}" +
-            $"    SQLite: {_storePath} (wins on read)");
+            $"    SQLite: {StorePath} (wins on read)");
         output.ShouldNotContain(Secret);
 
         var json = JsonNode.Parse(await File.ReadAllTextAsync(_configPath))!.AsObject();
         json["providers"]!.AsObject().ContainsKey("receipt-test").ShouldBeFalse();
 
-        var entries = await new SqliteConfigStore($"Data Source={_storePath}").ReadEntriesAsync();
+        var entries = await new SqliteConfigStore($"Data Source={StorePath}").ReadEntriesAsync();
         entries.Keys.ShouldNotContain(key => key.StartsWith("providers.receipt-test", StringComparison.Ordinal));
     }
 
