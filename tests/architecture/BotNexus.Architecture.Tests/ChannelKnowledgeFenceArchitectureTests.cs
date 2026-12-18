@@ -154,6 +154,13 @@ public sealed class ChannelKnowledgeFenceArchitectureTests : ArchitectureTest
         => AssertRule("R2", FindRule2Violations());
 
     [Fact]
+    public void Rule2_DetectsKeysFromInstalledChannelProjects()
+    {
+        ChannelKeyLiterals("""var channel = "bluebubbles";""").ShouldNotBeEmpty();
+        ChannelKeyLiterals("""var channel = "matrix";""").ShouldNotBeEmpty();
+    }
+
+    [Fact]
     public void Rule3_Orchestration_DoesNotResolveConcreteChannelForObserverFanOut()
         => AssertRule("R3", FindRule3Violations());
 
@@ -530,7 +537,14 @@ public sealed class ChannelKnowledgeFenceArchitectureTests : ArchitectureTest
         => s_channelExtensionRef.IsMatch(projectXml);
 
     private static readonly string[] s_channelKeys =
-        ["signalr", "telegram", "servicebus", "service-bus", "agent365", "tui", "discord", "slack"];
+    [
+        .. new[] { "signalr", "telegram", "servicebus", "service-bus", "agent365", "tui", "discord", "slack" },
+        .. Directory.GetDirectories(Path.Combine(new RepositoryLayout(AppContext.BaseDirectory).SourceRoot, "extensions"),
+                "BotNexus.Extensions.Channels.*")
+            .Select(Path.GetFileName)
+            .OfType<string>()
+            .Select(name => name["BotNexus.Extensions.Channels.".Length..].Split('.')[0])
+    ];
 
     private static readonly Regex s_stringLiteral =
         new("\"((?:[^\"\\\\\\r\\n]|\\\\.)*)\"", RegexOptions.Compiled | RegexOptions.CultureInvariant);
