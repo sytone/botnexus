@@ -6,6 +6,14 @@ branch commits are discarded at merge. This page defines the required format for
 
 Applies to every contributor, human or agent.
 
+## Development commits and remote pickup
+
+Make small, logically related commits and push each promptly to its dedicated
+development branch. Open or update a draft PR while work is unfinished. Follow
+[Final candidate and publishing](running-tests.md#final-candidate-and-publishing)
+for the distinction between development publication and readiness; pending or
+failed validation does not block saving development work to the remote.
+
 For what a good *issue* looks like, see [issue-conventions.md](issue-conventions.md).
 
 ## Why this is stricter than a typical repo
@@ -164,8 +172,9 @@ the observed error. Do not emulate cascading rebases and PR retargeting with ad-
   that this manual review occurred.
 - Prepare and validate each layer with the sanctioned PR helper before linking/submitting the stack. The
   stack client manages topology; it does not replace BotNexus policy checks.
-- Use `gh stack init` / `add` to establish topology, `gh stack rebase` for cascading rebases, and
-  `gh stack push` or `submit` only after every affected layer has current validation evidence.
+- Use `gh stack init` / `add` to establish topology and `gh stack rebase` for cascading rebases.
+  Push small development commits promptly; submitting affected layers as ready requires
+  their current validation evidence.
 - Merge bottom-up. If a lower layer changes, rebase and revalidate every affected upper layer; prior review
   and validation evidence may no longer describe the displayed diff.
 - A whole-stack merge carries the same authorization requirement as merging its individual PRs. Do not use

@@ -44,41 +44,12 @@ The `.Tests` suffix rule above is the exact **source-mirror** mapping, not a bla
 
 ## Build discovery and safe validation
 
-Run commands from your isolated task worktree. You need the repository's .NET SDK for compilation, PowerShell and the configured Azure runner identity/settings for remote tests, and Node/npm dependencies for the documentation build. See [Developer setup](../getting-started-dev.md) and the [Azure runner guide](azure-build-test-runner.md) for setup.
+Use [Running tests](running-tests.md) for testing policy, scope/target selection,
+host-safety review and candidate validation. See [Developer setup](../getting-started-dev.md)
+for tools and the [Azure runner guide](azure-build-test-runner.md) for provider setup.
 
 [Root dirs.proj](https://github.com/sytone/botnexus/blob/main/dirs.proj) composes the production and test traversals plus tooling. [src/dirs.proj](https://github.com/sytone/botnexus/blob/main/src/dirs.proj) and [tests/dirs.proj](https://github.com/sytone/botnexus/blob/main/tests/dirs.proj) discover `.csproj` files recursively and explicitly exclude `bin` and `obj`. A newly placed project is discovered from disk; do not maintain a separate `.slnx` list for this traversal. Discovery also includes support libraries and does not by itself mean every discovered project contains runnable tests.
 
-**Do not execute local tests on a host with a live gateway.** Tests can spawn real gateway children that outlive their parent and interfere with the live gateway's scheduled jobs. Local compilation starts no test host and is permitted:
-
-```powershell
-# Compile only the production traversal
-dotnet build src/dirs.proj
-
-# Compile a specific test project without running its tests
-dotnet build tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
-```
-
-For ordinary code changes, use the strict candidate gate from [root AGENTS.md](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). Remote validation is the default; do not replace it with impacted-only selection:
-
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-To explicitly run remote non-browser CORE for a task worktree, replace `<worktree>` with its path:
-
-```powershell
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-```
-
-The [runner's core selection](https://github.com/sytone/botnexus/blob/main/infra/buildtest/runner/entrypoint.ps1) excludes the `BotNexus.Integration.E2E` and `BotNexus.E2E` fully qualified name families. Browser-emulated E2E is quarantined under #3601. `-Mode full` and `-Mode playwright` are explicit diagnostics, not required normal gates or proof that quarantine re-entry criteria are satisfied. Record actual results and skipped coverage separately; non-browser CORE passing does not establish browser coverage.
-
-`scripts/repo/test-impacted.ps1 -DryRun` is a selection preview only. Do not run local `dotnet test`, `test.ps1`, or executing `test-impacted.ps1` on a live-gateway host. If remote infrastructure is genuinely unavailable, the root instructions define the explicitly selected local strict fallback and its safety restrictions; do not silently switch to it.
-
-For documentation-only changes, the normal required gate is:
-
-```powershell
-npm ci # first time only
-npm run docs:build
-```
-
-That checks documentation rendering and links, not runtime behavior. An explicit task requirement for remote CORE still applies even when the diff is documentation-only. If the remote harness cannot start, preserve the failure evidence and recover the execution environment before publication. A failed execution attempt is not a product blocker and is never evidence of a test pass.
+Project discovery is not evidence that the projects ran. Apply the result acceptance
+and browser quarantine rules in [Running tests](running-tests.md#result-and-acceptance-contract);
+this taxonomy does not qualify execution targets.

@@ -50,8 +50,8 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('strict', 'impacted', 'full', 'core', 'playwright', 'diagnostic')]
-    [string]$Mode = 'strict',
+    [ValidateSet('full', 'core', 'unit', 'e2e', 'browser', 'playwright', 'diagnostic')]
+    [string]$Mode = 'core',
     [string]$DiagnosticProject,
     [ValidateRange(1, 600)][int]$DiagnosticHangSeconds = 120,
 
@@ -120,8 +120,8 @@ elseif ($DiagnosticProject) {
 Import-Module (Join-Path $PSScriptRoot 'AzureBuildTestArtifacts.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AzureBuildTestRecovery.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
-$fingerprintScript = Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1'
-Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
+$fingerprintScript = Join-Path $PSScriptRoot '../../test-library/Get-WorktreeValidationFingerprint.ps1'
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 $runId = "{0}-{1}" -f ([DateTime]::UtcNow.ToString('yyyyMMddHHmmss')), ([Guid]::NewGuid().ToString('N').Substring(0, 8))
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $repoRoot "artifacts/azure-buildtest/$runId"
@@ -197,7 +197,7 @@ try {
 
     # Source drift remains advisory attribution only, never release approval.
     try {
-        . (Join-Path $PSScriptRoot '../../infra/buildtest/RunnerImageProvenance.ps1')
+        . (Join-Path $PSScriptRoot '../../../../infra/buildtest/RunnerImageProvenance.ps1')
         $deployedIdentity = ($immutableImage -split '@', 2)[1]
         $deployedAliases = @()
         $registryName = ($immutableImage -split '[./]')[0]
@@ -206,7 +206,7 @@ try {
         if ($sourceMetadata.PSObject.Properties['tags']) {
             $deployedAliases = @($sourceMetadata.tags)
         }
-        $provenance = Test-RunnerImageMatchesSources -RunnerPath (Join-Path $PSScriptRoot '../../infra/buildtest/runner') -DeployedTag $deployedIdentity -DeployedAliases $deployedAliases
+        $provenance = Test-RunnerImageMatchesSources -RunnerPath (Join-Path $PSScriptRoot '../../../../infra/buildtest/runner') -DeployedTag $deployedIdentity -DeployedAliases $deployedAliases
         if ($provenance.Verdict -eq 'mismatch') {
             Write-Warning 'Runner source tag differs from this checkout; current external execution-contract qualification governs compatibility. This diagnostic does not require automatic rebuild or redeployment.'
         }
@@ -419,7 +419,7 @@ try {
     }
 
     $playwrightArtifact = Get-ChildItem -Path $OutputPath -Filter playwright.log -Recurse | Select-Object -First 1
-    $requiredArtifactsPresent = $Mode -ne 'strict' -or $null -ne $playwrightArtifact
+    $requiredArtifactsPresent = $Mode -ne 'playwright' -or $null -ne $playwrightArtifact
     if ($Mode -eq 'diagnostic') {
         if ($status.name -cne $executionName -or
             $status.id -ine "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.App/jobs/$JobName/executions/$executionName" -or
@@ -479,7 +479,7 @@ try {
             ''
         }
         else {
-            ' The strict Playwright artifact is missing; the deployed runner does not prove strict mode.'
+            ' The Playwright artifact is missing; the deployed runner does not prove browser execution.'
         }
         $timeoutNote = if ($runnerTimeout) {
             (' The runner stopped the test phase at its own {0}s deadline, inside the {1} min replica budget, so artifacts were still uploaded. {2}' -f $runnerTimeout.deadlineSeconds, $budgetMinutes, $runnerTimeout.attribution)

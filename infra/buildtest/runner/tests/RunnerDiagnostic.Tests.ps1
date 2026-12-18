@@ -51,7 +51,7 @@ try {
     Check (($inventory | Where-Object path -eq 'hang.dmp').sha256.Length -eq 64) 'Evidence not content addressed.'
     $collector = Get-Content -LiteralPath (Join-Path $repo 'tools/BotNexus.TestEventCollector/TestEventCollector.cs') -Raw
     Check ($collector.Contains('events.TestCaseStart +=') -and $collector.Contains('events.TestCaseEnd +=')) 'Collector does not subscribe to actual test events.'
-    $sender = Get-Content -LiteralPath (Join-Path $repo 'scripts/repo/Invoke-AzureBuildTest.ps1') -Raw
+    $sender = Get-Content -LiteralPath (Join-Path $repo 'scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1') -Raw
     Check ($sender.Contains("`$Mode -ne 'diagnostic' -and")) 'Diagnostic may write validation receipt.'
     Check ($sender.Contains("name = 'DIAGNOSTIC_PROJECT'") -and $sender.Contains("name = 'RUNNER_IMAGE'")) 'Project/image not forwarded.'
     $entry = Get-Content -LiteralPath (Join-Path $repo 'infra/buildtest/runner/entrypoint.ps1') -Raw

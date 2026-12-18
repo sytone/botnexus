@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot '..' 'RunnerTimeout.ps1')
+. (Join-Path $PSScriptRoot '../../../../scripts/repo/test-library/TestScope.ps1')
 
 $script:failures = @()
 function Assert-True {
@@ -108,7 +109,7 @@ Assert-True ($renamedSet -contains 'BotNexus.Agent.Core.Tests') `
     "7b: an AssemblyName-renamed project was not attributed to its directory: $($renamedSet -join ',')"
 Assert-True ($renamedSet -contains 'BotNexus.AgentCore.Tests') '7b: the dll name itself was dropped'
 
-# --- Get-ExpectedTestProjects --------------------------------------------------------------
+# --- Get-TestScopeProjectPaths -------------------------------------------------------------
 
 $tests = Join-Path $root 'tests'
 foreach ($p in @('gateway/BotNexus.Gateway.Tests', 'e2e/BotNexus.Integration.E2E.Tests', 'gateway/BotNexus.Gateway.Tests/obj/Debug', 'harness/BotNexus.Scenarios.Harness', 'conformance/BotNexus.Providers.Conformance.Tests')) {
@@ -123,7 +124,8 @@ Set-Content -Path (Join-Path $tests 'gateway/BotNexus.Gateway.Tests/obj/Debug/Gh
 Set-Content -Path (Join-Path $tests 'harness/BotNexus.Scenarios.Harness/BotNexus.Scenarios.Harness.csproj') -Value '<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>'
 Set-Content -Path (Join-Path $tests 'conformance/BotNexus.Providers.Conformance.Tests/BotNexus.Providers.Conformance.Tests.csproj') -Value '<Project><PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" /></ItemGroup></Project>'
 
-$expected = @(Get-ExpectedTestProjects -TestsRoot $tests)
+$expected = @(Get-TestScopeProjectPaths -TestsRoot $tests -Scope full |
+    ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
 Assert-Equal 2 $expected.Count "8: expected 2 runnable projects, got $($expected -join ',')"
 # 8. obj/ is excluded, matching tests/dirs.proj. Those directories are being written by the
 #    very run doing the walk (#2666); a generated .csproj under obj is not a test project.
@@ -134,7 +136,7 @@ Assert-True ($expected -notcontains 'BotNexus.Scenarios.Harness') '8b: a project
 Assert-True ($expected -notcontains 'BotNexus.Providers.Conformance.Tests') '8b: IsTestProject=false was ignored'
 
 # 9. A missing root returns empty rather than throwing -- same failure-path rule as 7.
-Assert-Equal 0 @(Get-ExpectedTestProjects -TestsRoot (Join-Path $root 'absent')).Count '9: missing root did not return empty.'
+Assert-Equal 0 @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $root 'absent') -Scope full).Count '9: missing root did not return empty.'
 
 # --- Get-UnfinishedTestProjects ------------------------------------------------------------
 
@@ -161,10 +163,8 @@ Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects @('BotNexus.Gatewa
 # 13b. A single-project mode must name only that project when it has not emitted a TRX. The
 #      playwright lane used the repository-wide expected set and falsely accused every test project
 #      when its one E2E process timed out before closing the TRX.
-$playwrightExpected = @(Get-ExpectedProjectsForMode `
-    -Mode 'playwright' `
-    -ExpectedProjects $expected `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
+$playwrightExpected = @(Get-TestScopeProjectPaths -TestsRoot $tests -Scope playwright |
+    ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
 Assert-Equal 1 $playwrightExpected.Count `
     "13b: playwright expected set is not singular: $($playwrightExpected -join ',')"
 Assert-Equal 'BotNexus.Integration.E2E.Tests' $playwrightExpected[0] `
@@ -172,10 +172,8 @@ Assert-Equal 'BotNexus.Integration.E2E.Tests' $playwrightExpected[0] `
 
 # 13c. Core still expects the non-E2E set. This negative control stops the mode helper from making
 #      every timeout look like playwright merely to satisfy 13b.
-$coreExpected = @(Get-ExpectedProjectsForMode `
-    -Mode 'core' `
-    -ExpectedProjects $expected `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
+$coreExpected = @(Get-TestScopeProjectPaths -TestsRoot $tests -Scope core |
+    ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
 Assert-Equal 1 $coreExpected.Count "13c: core expected set is wrong: $($coreExpected -join ',')"
 Assert-Equal 'BotNexus.Gateway.Tests' $coreExpected[0] '13c: core retained an excluded E2E project.'
 

@@ -11,9 +11,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-. (Join-Path $repoRoot 'infra/buildtest/runner/RunnerTimeout.ps1')
-. (Join-Path $PSScriptRoot 'CoreTestFailureDiagnostics.ps1')
+$repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
+Import-Module (Join-Path $PSScriptRoot 'Testing.psm1') -DisableNameChecking
 
 New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
 $completionParent = Split-Path -Parent $CompletionPath
@@ -36,9 +35,8 @@ $run = Invoke-BoundedProcess -FilePath 'dotnet' -ArgumentList $arguments `
 $trxPaths = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty FullName)
 $completed = @(Get-CompletedTestAssemblies -TrxPaths $trxPaths)
-$expected = @(Get-ExpectedProjectsForMode -Mode 'core' `
-    -ExpectedProjects @(Get-ExpectedTestProjects -TestsRoot (Join-Path $repoRoot 'tests')) `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
+$expected = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $repoRoot 'tests') -Scope core |
+    ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object -Unique)
 $unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies $completed)
 
 $receipt = [ordered]@{

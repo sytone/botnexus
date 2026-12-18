@@ -19,7 +19,7 @@ BeforeAll {
     $script:scratch = Join-Path $taskRoot ('artifacts/source-snapshot-tests-' + [guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($scratch) | Out-Null
     $script:savedEnvironment = @{}
-    Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$)' } | ForEach-Object {
+    Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$|BOTNEXUS_RUNNER_RELEASE_MANIFEST$)' } | ForEach-Object {
         $savedEnvironment[$_.Name] = $_.Value
         Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue
     }
@@ -31,8 +31,8 @@ BeforeAll {
     $env:GIT_ALLOW_PROTOCOL = 'file'
     $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Snapshot Fixture'
     $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'snapshot@example.com'
-    if (Test-Path (Join-Path $PSScriptRoot 'SourceSnapshot.psm1')) {
-        Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
+    if (Test-Path (Join-Path $PSScriptRoot 'test-library/SourceSnapshot.psm1')) {
+        Import-Module (Join-Path $PSScriptRoot 'test-library/SourceSnapshot.psm1') -Force
     }
     function Invoke-GitFixture {
         <#
@@ -109,13 +109,13 @@ BeforeAll {
             payloadArchive = Join-Path $Area 'payload.tar.gz'
             payloadRoot = Join-Path $Area 'payload'
             sourceRoot = Join-Path $Area 'reconstructed'
-            fingerprintScript = Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1'
+            fingerprintScript = Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1'
         }
         [IO.Directory]::CreateDirectory($context.payloadRoot) | Out-Null
-        $senderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'))
+        $senderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'))
         $runner = [IO.File]::ReadAllText((Join-Path $taskRoot 'infra/buildtest/runner/entrypoint.ps1'))
         if ($senderSource.Contains('# BEGIN EXACT SOURCE CAPTURE')) {
-            Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -Force
+            Import-Module (Join-Path $PSScriptRoot 'test-library/SourceSnapshot.psm1') -Force
             Invoke-SourceFragment -Source ([regex]::Match($senderSource, '(?s)# BEGIN EXACT SOURCE CAPTURE(.*?)# END EXACT SOURCE CAPTURE').Groups[1].Value) -Context $context
             Invoke-SourceFragment -Source ([regex]::Match($runner, '(?s)# BEGIN EXACT SOURCE RESTORE(.*?)# END EXACT SOURCE RESTORE').Groups[1].Value) -Context $context
         }
@@ -137,7 +137,7 @@ BeforeAll {
 }
 Describe 'Production source transport regression' {
     It 'does not re-read the captured tree before payload creation' {
-        $senderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'))
+        $senderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'))
         $capture = [regex]::Match($senderSource, '(?s)# BEGIN EXACT SOURCE CAPTURE(.*?)# END EXACT SOURCE CAPTURE').Groups[1].Value
 
         $capture | Should -Not -Match 'Assert-SourceSnapshot\s+-Root\s+\$captureRoot'
@@ -155,7 +155,7 @@ Describe 'Production source transport regression' {
         Invoke-GitFixture @('-C', $repo, 'commit', '-m', 'fixture base') | Out-Null
     }
     AfterAll {
-        Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$)' } | ForEach-Object { Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue }
+        Get-ChildItem Env: | Where-Object { $_.Name -match '^(GIT_|GH_|GITHUB_|HOME$|XDG_CONFIG_HOME$|BOTNEXUS_RUNNER_RELEASE_MANIFEST$)' } | ForEach-Object { Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue }
         foreach ($entry in $savedEnvironment.GetEnumerator()) {
             [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
         }
@@ -209,15 +209,15 @@ Describe 'Production source transport regression' {
         $env:GIT_INDEX_FILE = $index
         try {
             $before = (Get-FileHash -LiteralPath $index).Hash
-            $first = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
+            $first = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
             $env:GIT_INDEX_FILE | Should -Be $index
             (Get-FileHash -LiteralPath $index).Hash | Should -Be $before
             $restored = Invoke-ProductionTransport $repo $area
             [IO.File]::ReadAllText((Join-Path $restored 'forced.md')) | Should -Be 'forced'
             [IO.File]::WriteAllText((Join-Path $repo 'keep.md'), "keep me`r`n")
-            $crlf = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
+            $crlf = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
             [IO.File]::WriteAllText((Join-Path $repo 'keep.md'), "keep me`n")
-            $lf = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
+            $lf = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
             $crlf.fingerprint | Should -Not -Be $lf.fingerprint
             $first.sourceSnapshot.version | Should -Be 1
         }
@@ -234,7 +234,7 @@ Describe 'Production source transport regression' {
         Invoke-GitFixture @('-C', $repo, 'commit', '-am', 'main') | Out-Null
         & git -C $repo merge side 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 1
-        { & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD } | Should -Throw '*unmerged*'
+        { & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD } | Should -Throw '*unmerged*'
         [IO.File]::WriteAllText((Join-Path $repo 'keep.md'), 'resolved')
         Invoke-GitFixture @('-C', $repo, 'add', '--', 'keep.md') | Out-Null
         Invoke-GitFixture @('-C', $repo, 'rm', '--', 'deleted-staged.md') | Out-Null
@@ -273,24 +273,43 @@ Describe 'Production source transport regression' {
         { Assert-SourceSnapshot -Root $restored -Manifest $manifest } | Should -Throw
     }
     It 'requires matching proof and sound test counts at the production receipt boundary' {
-        $senderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'))
+        $senderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'))
         $guard = [regex]::Match($senderSource, '(?s)# BEGIN EXACT SOURCE RECEIPT GUARD(.*?)# END EXACT SOURCE RECEIPT GUARD').Groups[1].Value
         $guard | Should -Not -BeNullOrEmpty
         # Execute the guard AND real receipt writer, ending before Azure cleanup.
         $guard = [regex]::Match($senderSource, '(?s)# BEGIN EXACT SOURCE RECEIPT GUARD(.*?)(?=    if \(-not \$KeepRemoteArtifacts\))').Groups[1].Value
         $guard | Should -Not -BeNullOrEmpty
-        Import-Module (Join-Path $PSScriptRoot 'AzureBuildTestRecovery.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestRecovery.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
+        $runnerPath = Join-Path $repo 'infra/buildtest/runner/entrypoint.ps1'
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $runnerPath)) | Out-Null
+        $runnerContent = '# synthetic source proof runner'
+        [IO.File]::WriteAllText($runnerPath, $runnerContent)
+        $relative = 'infra/buildtest/runner/entrypoint.ps1'
+        $material = "botnexus-qualified-execution-inputs-v1`0" +
+            ('{0}:{1}{2}:{3}' -f [Text.Encoding]::UTF8.GetByteCount($relative), $relative,
+                [Text.Encoding]::UTF8.GetByteCount($runnerContent), $runnerContent)
+        $image = 'fixture.invalid/runner@sha256:' + ('b' * 64)
+        $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST = Join-Path $area 'operator-release.json'
+        @{
+            schemaVersion = 1; releaseId = 'synthetic-source-proof'; image = $image; approved = $true; revoked = $false
+            runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
+            modes = @('core'); payloadVersion = 1; evidenceVersion = 1; capabilities = @('exact-source-v1')
+        } | ConvertTo-Json | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM
         $executionName = 'offline-execution'
         $receiptPath = Join-Path $repo '.git/botnexus-validation/azure-buildtest.json'
         $runId = 'receipt-run'
         $Mode = 'core'
         $status = [pscustomobject]@{ properties = [pscustomobject]@{ status = 'Succeeded'; startTime = '2026-10-28T01:00:00Z'; endTime = '2026-10-28T01:10:00Z' } }
-        $fingerprintScript = Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1'
+        $fingerprintScript = Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1'
         $fingerprint = & $fingerprintScript -WorktreePath $repo -BaseRef HEAD
-        $recoveryContext = [pscustomobject]@{version = 1; runId = $runId; mode = $Mode; executionName = $executionName; jobUrl = 'https://management.azure.com/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.App/jobs/fixture'; subscriptionId = 'fixture'; resourceGroup = 'fixture'; jobName = 'fixture'; expectedPreviousReceipt = 'absent'; fingerprint = $fingerprint }
+        $binding = Assert-RunnerReleaseCompatibility -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -CandidateRoot $repo -DeployedImage $image -Mode core
+        $recoveryContext = [pscustomobject]@{version = 2; runId = $runId; mode = $Mode; executionName = $executionName; jobUrl = 'https://management.azure.com/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.App/jobs/fixture'; subscriptionId = 'fixture'; resourceGroup = 'fixture'; jobName = 'fixture'; expectedPreviousReceipt = 'absent'; fingerprint = $fingerprint; runnerRelease = $binding; executionConfiguration = 'image-entrypoint-v1' }
+        $contextPath = Join-Path $repo '.git/source-recovery-context.json'
+        $recoveryContext | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $contextPath -Encoding utf8NoBOM
         $status | Add-Member name $executionName
         $status | Add-Member id "/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.App/jobs/fixture/executions/$executionName"
-        $status.properties | Add-Member template ([pscustomobject]@{containers = @([pscustomobject]@{env = @([pscustomobject]@{name = 'RUN_ID'; value = $runId }, [pscustomobject]@{name = 'TEST_MODE'; value = $Mode }, [pscustomobject]@{name = 'BASE_REF'; value = 'HEAD' }) }) })
+        $status.properties | Add-Member template ([pscustomobject]@{containers = @([pscustomobject]@{image = $image; env = @([pscustomobject]@{name = 'RUN_ID'; value = $runId }, [pscustomobject]@{name = 'TEST_MODE'; value = $Mode }, [pscustomobject]@{name = 'BASE_REF'; value = 'HEAD' }) }) })
         $result = [pscustomobject]@{completedUtc = [DateTime]::UtcNow.ToString('o'); runId = $runId; mode = $Mode; exitCode = 0; tests = [pscustomobject]@{total = 12000; executed = 12000; passed = 12000; failed = 0; skipped = 0; fixtureFailures = 0; isComplete = $true; failureReason = $null } }
         $guardContext = @{
             Mode = $Mode
@@ -303,6 +322,7 @@ Describe 'Production source transport regression' {
             repoRoot = $repo
             BaseRef = 'HEAD'
             recoveryContext = $recoveryContext
+            contextPath = $contextPath
             OutputPath = $area
         }
         { Invoke-SourceFragment -Source $guard -Context $guardContext } | Should -Throw '*operator*'
@@ -373,12 +393,12 @@ Describe 'Production source transport regression' {
     }
     It 'restores absent index environment after success and failure and invalidates legacy receipts' {
         Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
-        $fp = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
+        $fp = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef HEAD
         Test-Path Env:GIT_INDEX_FILE | Should -BeFalse
         $material = "$($fp.head)`n$($fp.baseCommit)`n$($fp.tree)`n"
         $legacy = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
         $fp.fingerprint | Should -Not -Be $legacy
-        { & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef missing-ref } | Should -Throw
+        { & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $repo -BaseRef missing-ref } | Should -Throw
         Test-Path Env:GIT_INDEX_FILE | Should -BeFalse
     }
     It 'roundtrips a tracked file replaced by an unstaged directory' {

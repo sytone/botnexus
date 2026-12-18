@@ -3,7 +3,7 @@
 Tests reviewed Azure receipt finalization defects without remote execution.
 .DESCRIPTION
 Uses isolated Git and synthetic Azure responses. Tests ARM identity, replacement lifecycle
-and fresh strict artifacts. Never starts Azure, dotnet, gateways or product test hosts.
+and fresh browser artifacts. Never starts Azure, dotnet, gateways or product test hosts.
 .EXAMPLE
 ./Test-AzureBuildTestFinalization.ps1
 Runs offline finalization regressions. Run this explicit path separately on Linux;
@@ -15,8 +15,8 @@ System.String. Regression results.
 param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'AzureBuildTestRecovery.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'AzureBuildTestArtifacts.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestRecovery.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestArtifacts.psm1') -Force
 function Assert-Rejection {
     <#
     .SYNOPSIS
@@ -66,7 +66,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Fixture Git commit failed.'
     }
-    $fingerprint = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
+    $fingerprint = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
     $context = [pscustomobject]@{
         version = 2
         runId = 'review-run'
@@ -112,12 +112,12 @@ try {
         approved = $true
         revoked = $false
         runnerInputDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($material))).ToLowerInvariant()
-        modes = @('core', 'strict')
+        modes = @('core', 'playwright')
         payloadVersion = 1
         evidenceVersion = 1
         capabilities = @('exact-source-v1')
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -Encoding utf8NoBOM
-    Import-Module (Join-Path $PSScriptRoot 'RunnerReleaseCompatibility.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'test-adapters/remote-container/RunnerReleaseCompatibility.psm1') -Force
     $binding = Assert-RunnerReleaseCompatibility -ManifestPath $env:BOTNEXUS_RUNNER_RELEASE_MANIFEST -CandidateRoot $root -DeployedImage $image -Mode core
     $context | Add-Member -NotePropertyName runnerRelease -NotePropertyValue $binding
     $context | Add-Member -NotePropertyName executionConfiguration -NotePropertyValue 'image-entrypoint-v1'
@@ -129,7 +129,7 @@ try {
         sourceSnapshot = [pscustomobject]@{ version = 1; verified = $true; digest = $fingerprint.sourceSnapshot.digest; runId = $context.runId }
         tests = [pscustomobject]@{ total = 12000; executed = 12000; passed = 12000; failed = 0; skipped = 0; fixtureFailures = 0; isComplete = $true; failureReason = $null }
     }
-    $launcher = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-AzureBuildTest.ps1'))
+    $launcher = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-adapters/remote-container/Invoke-AzureBuildTest.ps1'))
     $startPosition = $launcher.IndexOf("$" + "execution = Invoke-AzJson @('rest', '--method', 'post'")
     $persistPosition = $launcher.IndexOf('Write-AzureBuildTestEvidence -Path (Join-Path $gitDirectory "botnexus-validation/runs/$runId-start.json")')
     if ($persistPosition -lt 0 -or $startPosition -lt $persistPosition) {
@@ -186,7 +186,7 @@ try {
     $result = $secondResult | ConvertTo-Json -Depth 20 | ConvertFrom-Json
     $context.expectedPreviousReceipt = Get-AzureBuildTestReceiptToken -Path $receiptPath
     Set-Content -LiteralPath (Join-Path $root 'candidate.txt') -Value 'changed candidate'
-    $context.fingerprint = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
+    $context.fingerprint = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef HEAD
     $result.sourceSnapshot.digest = $context.fingerprint.sourceSnapshot.digest
     $context.runId = 'changed-run'
     $context.executionName = 'changed-execution'
@@ -258,7 +258,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Fixture base ref creation failed.'
     }
-    $context.fingerprint = & (Join-Path $PSScriptRoot 'Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef refs/heads/comparison
+    $context.fingerprint = & (Join-Path $PSScriptRoot 'test-library/Get-WorktreeValidationFingerprint.ps1') -WorktreePath $root -BaseRef refs/heads/comparison
     $tree = (& git -C $root rev-parse 'HEAD^{tree}').Trim()
     $newBase = (& git -C $root -c user.name=Fixture -c user.email=fixture@example.com commit-tree $tree -p $head -m comparison).Trim()
     if ($LASTEXITCODE -ne 0) {
@@ -274,19 +274,19 @@ try {
     'PASS base-only movement rejects unchanged source bytes'
 
     # Exercise actual Resume GET/download with production-shaped ARM response. A stale local
-    # strict artifact must not substitute for evidence omitted from the fresh prefix.
+    # browser artifact must not substitute for evidence omitted from the fresh prefix.
     $context = $goodContext | ConvertFrom-Json
     $provider = $goodProvider | ConvertFrom-Json
     $result = $goodResult | ConvertFrom-Json
-    $context.mode = 'strict'
-    $context.runnerRelease.mode = 'strict'
+    $context.mode = 'playwright'
+    $context.runnerRelease.mode = 'playwright'
     $context.expectedPreviousReceipt = Get-AzureBuildTestReceiptToken -Path $receiptPath
-    $provider.properties.template.containers[0].env[1].value = 'strict'
-    $result.mode = 'strict'
+    $provider.properties.template.containers[0].env[1].value = 'playwright'
+    $result.mode = 'playwright'
     $output = Join-Path $root '.git/download'
     [IO.Directory]::CreateDirectory($output) | Out-Null
     Set-Content -LiteralPath (Join-Path $output 'playwright.log') -Value 'stale'
-    $contextPath = Join-Path $root '.git/strict-context.json'
+    $contextPath = Join-Path $root '.git/playwright-context.json'
     Write-AzureBuildTestEvidence -Path $contextPath -Evidence $context | Out-Null
     $azure = @{ provider = ($provider | ConvertTo-Json -Depth 20); result = ($result | ConvertTo-Json -Depth 20); fresh = $false; runId = $context.runId; getExit = 0; downloadExit = 0; calls = [Collections.Generic.List[string]]::new() }
     Set-Item Function:az -Value ({
@@ -311,34 +311,34 @@ try {
             throw 'OFFLINE FENCE: unexpected Azure operation.'
         }.GetNewClosure())
     try {
-        Assert-Rejection -Pattern '*Strict Playwright artifact is missing from fresh canonical download*' -Action {
-            & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
+        Assert-Rejection -Pattern '*Playwright artifact is missing from fresh canonical download*' -Action {
+            & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
         }
         if ([IO.File]::ReadAllText($receiptPath) -cne $installed) {
-            throw 'Stale strict artifact changed receipt.'
+            throw 'Stale browser artifact changed receipt.'
         }
-        'PASS command rejects stale strict artifact before merge'
+        'PASS command rejects stale browser artifact before merge'
         $azure.getExit = 1
         Assert-Rejection -Pattern '*Could not query the existing Azure execution*' -Action {
-            & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
+            & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
         }
         $azure.getExit = 0
         $azure.downloadExit = 1
         Assert-Rejection -Pattern '*Existing-run artifact download failed*' -Action {
-            & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
+            & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output
         }
         $azure.downloadExit = 0
         $azure.fresh = $true
-        & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output | Out-Null
-        $strictBytes = [IO.File]::ReadAllText($receiptPath)
-        & (Join-Path $PSScriptRoot 'Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output | Out-Null
-        if ([IO.File]::ReadAllText($receiptPath) -cne $strictBytes) {
-            throw 'Repeated strict recovery changed receipt.'
+        & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output | Out-Null
+        $browserBytes = [IO.File]::ReadAllText($receiptPath)
+        & (Join-Path $PSScriptRoot 'test-adapters/remote-container/Resume-AzureBuildTest.ps1') -ContextPath $contextPath -WorktreePath $root -OutputPath $output | Out-Null
+        if ([IO.File]::ReadAllText($receiptPath) -cne $browserBytes) {
+            throw 'Repeated browser recovery changed receipt.'
         }
         if (@($azure.calls | Where-Object { $_ -match 'upload|start|delete' }).Count -ne 0) {
             throw 'Recovery wrote to Azure.'
         }
-        'PASS GET/download errors fail closed and fresh strict recovery replaces old receipt idempotently'
+        'PASS GET/download errors fail closed and fresh browser recovery replaces old receipt idempotently'
     }
     finally {
         Remove-Item Function:az
@@ -347,7 +347,7 @@ try {
     $racePath = Join-Path $root '.git/race.json'
     Set-AzureBuildTestReceipt -Path $racePath -Evidence ([ordered]@{ value = 'prior' }) -ExpectedPrevious absent | Out-Null
     $predecessor = Get-AzureBuildTestReceiptToken -Path $racePath
-    $module = Join-Path $PSScriptRoot 'AzureBuildTestRecovery.psm1'
+    $module = Join-Path $PSScriptRoot 'test-adapters/remote-container/AzureBuildTestRecovery.psm1'
     foreach ($raceKind in @('distinct', 'identical')) {
         $raceValues = if ($raceKind -eq 'distinct') {
             @('alpha', 'beta')

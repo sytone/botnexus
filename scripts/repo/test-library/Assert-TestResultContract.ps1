@@ -52,7 +52,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # The contract itself lives with the runner it was written for. Dot-sourced, never copied.
-$contractScript = Join-Path $PSScriptRoot '../../infra/buildtest/runner/RunnerResult.ps1'
+$contractScript = Join-Path $PSScriptRoot '../../../infra/buildtest/runner/RunnerResult.ps1'
 if (-not (Test-Path -LiteralPath $contractScript -PathType Leaf)) {
     throw "Test-result contract not found at $contractScript. CI cannot validate a run it cannot judge."
 }

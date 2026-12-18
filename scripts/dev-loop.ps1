@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $cliProject = Join-Path $repoRoot "src\gateway\BotNexus.Cli\BotNexus.Cli.csproj"
-$gatewayTestsPath = Join-Path $repoRoot "tests\gateway\BotNexus.Gateway.Tests"
+$gatewayTestsPath = 'tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj'
 
 Push-Location $repoRoot
 try {
@@ -42,7 +42,9 @@ try {
     else {
         Write-Host ""
         Write-Host "🧪 Running Gateway tests..."
-        dotnet test $gatewayTestsPath --nologo --tl:off
+        & (Join-Path $repoRoot 'scripts/repo/test.ps1') -Scope focused -Target local-container `
+            -Project $gatewayTestsPath -ContainerConnection $env:BOTNEXUS_TEST_CONTAINER_CONNECTION `
+            -ContainerImage $env:BOTNEXUS_TEST_CONTAINER_IMAGE
         if ($LASTEXITCODE -ne 0) {
             throw "Gateway tests failed. Not starting Gateway."
         }

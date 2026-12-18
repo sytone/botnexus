@@ -87,7 +87,7 @@ null, or omitted flags. The repository producer rejects these values with a
 candidate-and-flag diagnostic and writes no state file. Neither boundary coerces
 truthy values into trust or decision evidence.
 
-Set `validationMode` to `local` or `remote`. For compatibility, the planner itself defaults omitted values to `local`; this is distinct from the producer and repository validation gate, which default to `remote`. On the workstation hosting the live gateway, always pass `remote` explicitly; the compatibility default is not permission to run local gateway tests. Workers still run `scripts/repo/Invoke-PreCommitValidation.ps1`; the planner records the selected plane but does not replace strict validation. In remote mode, `validationRequired` reserves capacity and `remoteValidation.maxConcurrent`/`maxCost` remain hard ceilings. Local mode is an explicit opt-in that reserves no remote capacity and lets `Invoke-LocalValidation.ps1` globally serialize host work; it must not be selected on a host running a live gateway, because local test hosts outlive their parent and claim the live gateway's scheduled jobs.
+Set `validationMode` to `local` or `remote`. For compatibility, the planner itself defaults omitted values to `local`; this is not permission to run tests on the host. The planner records the selected plane but does not replace the target and isolation requirements in [Running tests](running-tests.md). In remote mode, `validationRequired` reserves capacity and `remoteValidation.maxConcurrent`/`maxCost` remain hard ceilings.
 
 ## Preserved gates
 
@@ -117,12 +117,11 @@ Persist one result per trigger and aggregate by `cycleId`. Report PR repair sepa
 
 ## Tests
 
-Run the focused deterministic script suites on PowerShell 7 (these do not start .NET test hosts or a gateway):
-
-```powershell
-pwsh -NoProfile -File scripts/maintenance/Get-MaintenanceDispatchPlan.Tests.ps1
-pwsh -NoProfile -File scripts/maintenance/New-MaintenanceState.Tests.ps1
-```
+The focused deterministic script suites are
+`scripts/maintenance/Get-MaintenanceDispatchPlan.Tests.ps1` and
+`scripts/maintenance/New-MaintenanceState.Tests.ps1`. The current public test
+entry point does not qualify these script fixtures for local or isolated
+execution; see [Running tests](running-tests.md) for target requirements.
 
 The tests cover independent lanes, push-based refill, every preserved gate, validation ceilings, existing-worktree recovery, and telemetry accumulation. They also cover each missing/null budget key, explicit zero budgets, the complete-input PR-cap verdict, producer schema/source agreement, and producer entry-point rejection. Both suites parameterize real entry-point Boolean flag cases across JSON types. Removing the strict type checks re-admits string-false candidates and fails the named regressions. Both suites report numeric PASS/FAIL tallies for mutation verification.
 
@@ -133,4 +132,5 @@ Issue #2169 adds an executable proof extension under `scripts/maintenance`. `Inv
 
 `Invoke-MaintenancePreProductionE2E.ps1` regenerates the checked-in preproduction/E2E evidence. Negative controls cover the PR cap, file overlap, invalid recovery, duplicate assignment, and a refill blocked by the cycle wave limit. These deterministic artifacts are evidence of mechanics only. `Aggregate-MaintenanceCycleRecords.ps1` requires at least three qualifying records explicitly marked `production`; the checked-in empty production soak has `productionCriterionMet: false`, so generated proof data cannot claim production readiness.
 
-Focused validation: `pwsh -NoProfile -File scripts/maintenance/Invoke-MaintenanceThroughputProof.Tests.ps1`.
+The throughput fixture is `scripts/maintenance/Invoke-MaintenanceThroughputProof.Tests.ps1`;
+it is also not currently qualified by the public test entry point.
