@@ -19,7 +19,7 @@
     Build configuration. Defaults to 'Debug'.
 
 .PARAMETER All
-    If set, skips impact analysis and runs the full test suite (same as test.ps1).
+    If set, skips impact analysis and runs the full test suite.
 
 .PARAMETER NoBuild
     If set, passes --no-build to dotnet test (use when already built).

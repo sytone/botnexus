@@ -163,7 +163,8 @@ Browser-emulated E2E remains quarantined under #3601; `-Mode full` and `-Mode pl
 are explicit diagnostics, not normal gates or proof that the quarantine is cleared.
 Documentation-only changes use documentation validation, not CORE; mixed code and docs
 changes require CORE through the session-appropriate route. Never substitute local
-`dotnet test`, `test.ps1`, or executing `test-impacted.ps1` on a live-gateway host.
+`dotnet test`, `scripts/repo/test/Invoke-Tests.ps1 -Environment local`, or executing
+`test-impacted.ps1` on a live-gateway host.
 Follow the root `AGENTS.md` for the explicitly selected, safe workstation local fallback.
 
 ## Test Conventions
