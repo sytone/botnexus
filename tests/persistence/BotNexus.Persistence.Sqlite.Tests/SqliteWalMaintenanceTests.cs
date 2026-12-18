@@ -120,19 +120,27 @@ public sealed class SqliteWalMaintenanceTests : IDisposable
     }
 
     [Fact]
-    public async Task ApplyJournalMode_InMemoryConnection_ReportsMismatchWarningViaResult()
+    public async Task ApplyJournalMode_NamedInMemoryConnection_RequiresNoFilesystemPath()
     {
-        // A shared in-memory database ignores journal_mode=wal (stays "memory"), exercising the
-        // real effective-mode verification path end-to-end and proving Applied == false.
-        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = "BotNexus_WalMaintenance_" + Guid.NewGuid().ToString("N"),
+            Mode = SqliteOpenMode.Memory,
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false
+        }.ToString();
+        await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync();
         var helper = CreateHelper(isNetwork: false);
 
-        var result = await helper.ApplyJournalModeAsync(connection, "/tmp/in-memory-placeholder.db");
+        var result = await helper.ApplyJournalModeAsync(connection, string.Empty);
 
-        result.RequestedMode.ShouldBe("wal");
+        result.RequestedMode.ShouldBe("memory");
         result.EffectiveMode.ShouldBe("memory");
-        result.Applied.ShouldBeFalse();
+        result.IsNetworkPath.ShouldBeFalse();
+        result.WalAutocheckpoint.ShouldBeNull();
+        result.JournalSizeLimitBytes.ShouldBeNull();
+        result.Applied.ShouldBeTrue();
     }
 
     [Fact]
