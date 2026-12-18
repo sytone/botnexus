@@ -10,10 +10,9 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class SqliteRunCorrelation4796Tests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(SqliteRunCorrelation4796Tests), Guid.NewGuid().ToString("N"));
+    private readonly SqliteMemoryDatabase _database = new(nameof(SqliteRunCorrelation4796Tests));
     private readonly InMemoryConversationStore _conversations = new();
-    private string ConnectionString => $"Data Source={Path.Combine(_directory, "sessions.db")};Pooling=False";
-    public SqliteRunCorrelation4796Tests() => Directory.CreateDirectory(_directory);
+    private string ConnectionString => _database.ConnectionString;
     private SqliteSessionStore Store() => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
 
     [Fact]
@@ -296,5 +295,5 @@ public sealed class SqliteRunCorrelation4796Tests : IDisposable
         Timestamp = DateTimeOffset.Parse("2026-01-01T00:00:00Z")
     };
 
-    public void Dispose() => Directory.Delete(_directory, recursive: true);
+    public void Dispose() => _database.Dispose();
 }

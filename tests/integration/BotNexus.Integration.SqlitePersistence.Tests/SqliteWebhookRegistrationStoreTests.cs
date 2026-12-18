@@ -1,7 +1,7 @@
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Webhooks;
 
-namespace BotNexus.Gateway.Webhooks.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Integration-style tests for <see cref="SqliteWebhookRegistrationStore"/> using

@@ -1,7 +1,7 @@
 using BotNexus.Gateway.Nav;
 using System.IO.Abstractions;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Unit tests for <see cref="SqliteNavOrderStore"/>: the server-side persistence for per-user

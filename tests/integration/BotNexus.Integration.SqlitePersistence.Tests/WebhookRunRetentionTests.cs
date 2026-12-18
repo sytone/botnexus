@@ -2,7 +2,7 @@ using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Webhooks;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace BotNexus.Gateway.Webhooks.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class WebhookRunRetentionTests
 {

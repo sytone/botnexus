@@ -32,7 +32,7 @@ public static class SqliteSchemaMigrator
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentOutOfRangeException.ThrowIfLessThan(codeVersion, 1);
         var path = connection.DataSource;
-        if (string.IsNullOrWhiteSpace(path) || path.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        if (IsInMemory(connection) || string.IsNullOrWhiteSpace(path))
             return;
 
         using var exists = connection.CreateCommand();
@@ -80,8 +80,7 @@ public static class SqliteSchemaMigrator
         // name in a failure message, so there is nothing for a version check to protect. Matches the
         // identity guard's treatment of the same case, and keeps schema-shape assertions elsewhere in
         // the codebase from having to know about a store_meta table they never asked for.
-        if (string.IsNullOrWhiteSpace(path)
-            || path.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        if (IsInMemory(connection) || string.IsNullOrWhiteSpace(path))
         {
             return;
         }
@@ -175,6 +174,13 @@ public static class SqliteSchemaMigrator
         }
 
         return [.. migrations.OrderBy(m => m.TargetVersion)];
+    }
+
+    private static bool IsInMemory(SqliteConnection connection)
+    {
+        var builder = new SqliteConnectionStringBuilder(connection.ConnectionString);
+        return builder.Mode == SqliteOpenMode.Memory
+            || builder.DataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void InTransaction(SqliteConnection connection, Action body)

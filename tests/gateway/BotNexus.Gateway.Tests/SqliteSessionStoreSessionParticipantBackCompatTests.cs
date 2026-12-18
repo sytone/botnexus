@@ -191,32 +191,17 @@ public sealed class SqliteSessionStoreSessionParticipantBackCompatTests
 
     private sealed class StoreFixture : IDisposable
     {
-        public StoreFixture()
-        {
-            DirectoryPath = Path.Combine(
-                AppContext.BaseDirectory,
-                "SqliteSessionStoreSessionParticipantBackCompatTests",
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(DirectoryPath);
-            DatabasePath = Path.Combine(DirectoryPath, "sessions.db");
-            ConnectionString = $"Data Source={DatabasePath};Pooling=False";
-            Conversations = new InMemoryConversationStore();
-        }
+        private readonly SqliteMemoryDatabase _database =
+            new(nameof(SqliteSessionStoreSessionParticipantBackCompatTests));
 
-        public string DirectoryPath { get; }
-        public string DatabasePath { get; }
-        public string ConnectionString { get; }
-        public InMemoryConversationStore Conversations { get; }
+        public string ConnectionString => _database.ConnectionString;
+        public InMemoryConversationStore Conversations { get; } = new();
 
         public SqliteSessionStore CreateStore(IConversationStore? conversationStore = null)
             // P9-I (#674): conversationStore is mandatory on SqliteSessionStore. Default
             // to the fixture's per-test InMemoryConversationStore when not overridden.
             => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore ?? Conversations);
 
-        public void Dispose()
-        {
-            if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
-        }
+        public void Dispose() => _database.Dispose();
     }
 }

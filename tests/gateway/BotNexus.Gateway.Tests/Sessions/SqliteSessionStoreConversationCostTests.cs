@@ -3,6 +3,7 @@ using BotNexus.Gateway.Abstractions.Conversations;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Tests.Sessions;
@@ -181,7 +182,7 @@ public sealed class SqliteSessionStoreConversationCostTests : IDisposable
         var conversation = await SeedConversationAsync();
         await SeedSessionAsync(conversation, "s1", messages: 1);
 
-        await using var connection = new SqliteConnection(_connectionString);
+        await         using var connection = new SqliteConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT name FROM pragma_table_info('sessions')";

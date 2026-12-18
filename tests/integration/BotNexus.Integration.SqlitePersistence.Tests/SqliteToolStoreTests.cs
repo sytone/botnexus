@@ -3,7 +3,7 @@ using BotNexus.Gateway.Tools;
 using Microsoft.Data.Sqlite;
 using System.IO.Abstractions;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class SqliteToolStoreTests : IAsyncDisposable
 {

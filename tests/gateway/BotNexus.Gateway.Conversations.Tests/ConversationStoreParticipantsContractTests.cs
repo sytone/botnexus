@@ -266,21 +266,17 @@ public sealed class ConversationStoreParticipantsContractTests
 
     private sealed class SqliteStoreHarness : IStoreHarness
     {
-        private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"bn-p9f-conv-{Guid.NewGuid():N}.db");
+        private readonly SqliteMemoryDatabase _database = new(nameof(SqliteStoreHarness));
 
         public SqliteStoreHarness()
         {
             Store = new SqliteConversationStore(
-                $"Data Source={_dbPath};Pooling=False",
+                _database.ConnectionString,
                 NullLogger<SqliteConversationStore>.Instance);
         }
 
         public IConversationStore Store { get; }
 
-        public void Dispose()
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
+        public void Dispose() => _database.Dispose();
     }
 }

@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 
-namespace BotNexus.Gateway.Tests.Agents;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class SqliteAgentProposalStoreTests : IDisposable
 {

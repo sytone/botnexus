@@ -18,17 +18,11 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// <summary>Regression coverage for append-oriented aggregate saves (#3907).</summary>
 public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-append-save-{Guid.NewGuid():N}.db");
-    private readonly string _connectionString;
+    private readonly SqliteMemoryDatabase _database = new(nameof(SqliteSessionStoreAppendSaveTests));
     private readonly InMemoryConversationStore _conversations = new();
 
-    public SqliteSessionStoreAppendSaveTests()
-    {
-        _connectionString = new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = false }.ToString();
-    }
-
     private SqliteSessionStore CreateStore()
-        => new(_connectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
+        => new(_database.ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
 
     private async Task<GatewaySession> CreateSavedSessionAsync(SqliteSessionStore store, string id, int entryCount = 1)
     {
@@ -566,7 +560,7 @@ public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
 
     private async Task InsertHistoryRowAsync(SessionId sessionId, SessionEntry entry)
     {
-        await using var connection = new SqliteConnection(_connectionString);
+        await using var connection = new SqliteConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -584,7 +578,7 @@ public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
 
     private async Task InstallHistoryMutationAuditAsync()
     {
-        await using var connection = new SqliteConnection(_connectionString);
+        await using var connection = new SqliteConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -609,7 +603,7 @@ public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
 
     private async Task<(int Inserts, int Updates, int Deletes)> ReadHistoryMutationAuditAsync()
     {
-        await using var connection = new SqliteConnection(_connectionString);
+        await using var connection = new SqliteConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -629,7 +623,7 @@ public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
 
     private async Task<List<(long Id, string Content, bool IsHistory)>> ReadHistoryRowsAsync(SessionId sessionId)
     {
-        await using var connection = new SqliteConnection(_connectionString);
+        await using var connection = new SqliteConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT id, content, is_history FROM session_history WHERE session_id = $sessionId ORDER BY id";
@@ -641,17 +635,5 @@ public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
         return rows;
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort temp cleanup; a locked handle on Windows must not fail the run.
-        }
-    }
+    public void Dispose() => _database.Dispose();
 }

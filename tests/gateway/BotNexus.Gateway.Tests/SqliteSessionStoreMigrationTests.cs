@@ -13,35 +13,23 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class SqliteSessionStoreMigrationTests : IDisposable
 {
-    private readonly string _directoryPath;
-    private readonly string _sessionDbPath;
-    private readonly string _conversationDbPath;
-
-    public SqliteSessionStoreMigrationTests()
-    {
-        _directoryPath = Path.Combine(
-            AppContext.BaseDirectory,
-            "SqliteSessionStoreMigrationTests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_directoryPath);
-        _sessionDbPath = Path.Combine(_directoryPath, "sessions.db");
-        _conversationDbPath = Path.Combine(_directoryPath, "conversations.db");
-    }
+    private readonly SqliteMemoryDatabase _sessionDatabase = new(nameof(SqliteSessionStoreMigrationTests));
+    private readonly SqliteMemoryDatabase _conversationDatabase = new($"{nameof(SqliteSessionStoreMigrationTests)}_conversations");
 
     public void Dispose()
     {
-        if (Directory.Exists(_directoryPath))
-            Directory.Delete(_directoryPath, recursive: true);
+        _sessionDatabase.Dispose();
+        _conversationDatabase.Dispose();
     }
 
     // ─── helpers ─────────────────────────────────────────────────────────────
 
     private SqliteConversationStore CreateConversationStore()
-        => new($"Data Source={_conversationDbPath};Pooling=False",
+        => new(_conversationDatabase.ConnectionString,
                NullLogger<SqliteConversationStore>.Instance);
 
     private SqliteSessionStore CreateSessionStore(SqliteConversationStore conversationStore)
-        => new($"Data Source={_sessionDbPath};Pooling=False",
+        => new(_sessionDatabase.ConnectionString,
                NullLogger<SqliteSessionStore>.Instance,
                conversationStore);
 
@@ -63,7 +51,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
         // P9-I (#674): bootstrap the legacy schema (with agent_id) before inserting.
         // The post-P9-I CREATE TABLE IF NOT EXISTS DDL has no agent_id column, so a
         // fresh table makes this INSERT fail. By creating the legacy shape here we
-        // simulate the pre-P9-I-on-disk state that migration is meant to upgrade.
+        // simulate the pre-P9-I schema that migration is meant to upgrade.
         await using var schemaCmd = conn.CreateCommand();
         schemaCmd.CommandText = """
             CREATE TABLE IF NOT EXISTS sessions (
@@ -147,10 +135,8 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
         // fresh DB, leaving InsertOrphanedSessionAsync unable to write to that column.
         var t1 = DateTimeOffset.UtcNow.AddMinutes(-10);
         var t2 = DateTimeOffset.UtcNow.AddMinutes(-5);
-        await InsertOrphanedSessionAsync(
-            $"Data Source={_sessionDbPath};Pooling=False", "s-orphan-1", agentId.Value, t1);
-        await InsertOrphanedSessionAsync(
-            $"Data Source={_sessionDbPath};Pooling=False", "s-orphan-2", agentId.Value, t2);
+        await InsertOrphanedSessionAsync(_sessionDatabase.ConnectionString, "s-orphan-1", agentId.Value, t1);
+        await InsertOrphanedSessionAsync(_sessionDatabase.ConnectionString, "s-orphan-2", agentId.Value, t2);
 
         // Act: create a store; the migration runs during initialisation, stamps a legacy
         // conversation, then DropLegacyAgentIdColumnAsync removes the column.
@@ -164,8 +150,8 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
         var allConvs = await convStore.ListAsync(agentId);
         var conv = allConvs.FirstOrDefault(c => c.Title == $"legacy:{agentId.Value}");
         conv.ShouldNotBeNull("Migration should have created a legacy conversation for orphaned sessions");
-        var cid1 = await ReadConversationIdAsync($"Data Source={_sessionDbPath};Pooling=False", "s-orphan-1");
-        var cid2 = await ReadConversationIdAsync($"Data Source={_sessionDbPath};Pooling=False", "s-orphan-2");
+        var cid1 = await ReadConversationIdAsync(_sessionDatabase.ConnectionString, "s-orphan-1");
+        var cid2 = await ReadConversationIdAsync(_sessionDatabase.ConnectionString, "s-orphan-2");
 
         cid1.ShouldNotBeNull();
         cid2.ShouldNotBeNull();
@@ -213,7 +199,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
     [Fact]
     public async Task LegacyAgentIdDrop_TwoStoresSerializeAndTreatPeerCompletionAsSuccess()
     {
-        var connectionString = $"Data Source={_sessionDbPath};Pooling=False";
+        var connectionString = _sessionDatabase.ConnectionString;
         await InsertOrphanedSessionAsync(
             connectionString,
             "s-race-1",
@@ -246,7 +232,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
     [Fact]
     public async Task LegacyAgentIdDrop_FailureBeforeColumnDropRollsBackAndRetryCompletes()
     {
-        var connectionString = $"Data Source={_sessionDbPath};Pooling=False";
+        var connectionString = _sessionDatabase.ConnectionString;
         await InsertOrphanedSessionAsync(
             connectionString,
             "s-recovery-1",
@@ -281,7 +267,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
         // P9-I (#674): seed legacy-schema orphan BEFORE opening the store (same reason as
         // Migration_OrphanedSessions_LinkedToDefaultConversation above).
         await InsertOrphanedSessionAsync(
-            $"Data Source={_sessionDbPath};Pooling=False", "s-idem-1", agentId.Value,
+            _sessionDatabase.ConnectionString, "s-idem-1", agentId.Value,
             DateTimeOffset.UtcNow.AddMinutes(-10));
 
         // First migration run.
@@ -290,7 +276,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
         _ = await sessionStore.GetAsync(SessionId.From("probe"), CancellationToken.None);
 
         var cidAfterFirst = await ReadConversationIdAsync(
-            $"Data Source={_sessionDbPath};Pooling=False", "s-idem-1");
+            _sessionDatabase.ConnectionString, "s-idem-1");
         var convsAfterFirst = await convStore.ListAsync(agentId);
 
         // Second migration run (new store instance, _initialized is false again).
@@ -301,7 +287,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
         _ = await sessionStore3.GetAsync(SessionId.From("probe"), CancellationToken.None);
 
         var cidAfterSecond = await ReadConversationIdAsync(
-            $"Data Source={_sessionDbPath};Pooling=False", "s-idem-1");
+            _sessionDatabase.ConnectionString, "s-idem-1");
         var convsAfterSecond = await convStore3.ListAsync(agentId);
 
         // Same conversation id, no duplicate default conversations.
@@ -356,7 +342,7 @@ public sealed class SqliteSessionStoreMigrationTests : IDisposable
     [Fact]
     public async Task ReplayBanner_PreExistingDatabase_GainsColumnAndReadsFalse()
     {
-        var connectionString = $"Data Source={_sessionDbPath};Pooling=False";
+        var connectionString = _sessionDatabase.ConnectionString;
 
         // Bootstrap a pre-#3046 session_history table: same shape, minus is_replay_banner.
         await using (var conn = new SqliteConnection(connectionString))

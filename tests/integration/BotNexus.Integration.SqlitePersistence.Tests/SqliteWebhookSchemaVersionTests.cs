@@ -1,8 +1,9 @@
 using System.Globalization;
+using BotNexus.Gateway.Webhooks;
 using BotNexus.Persistence.Sqlite;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Gateway.Webhooks.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Schema-version contract for the shared webhook SQLite database.

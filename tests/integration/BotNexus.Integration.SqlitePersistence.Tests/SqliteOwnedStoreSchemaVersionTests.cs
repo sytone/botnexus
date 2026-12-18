@@ -5,7 +5,7 @@ using BotNexus.Gateway.Tools;
 using BotNexus.Persistence.Sqlite;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Schema-version contract for independently owned gateway SQLite databases added after #2835.
