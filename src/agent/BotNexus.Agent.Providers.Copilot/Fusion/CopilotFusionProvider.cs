@@ -168,7 +168,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             if (context.Messages[i] is not UserMessage user || user.IsRequestOnlyContext)
                 continue;
             var blocks = user.Content.Blocks ?? [];
-            var text = user.Content.Text ?? string.Join("\n", blocks.OfType<TextContent>().Select(static block => block.Text));
+            var text = user.Content.Text ?? string.Concat(blocks.OfType<TextContent>().Select(static block => block.Text));
             if (string.IsNullOrWhiteSpace(text))
                 return null;
             return (text, blocks.OfType<ImageContent>().Any());

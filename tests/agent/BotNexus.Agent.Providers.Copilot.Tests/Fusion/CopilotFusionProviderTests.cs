@@ -208,7 +208,7 @@ public sealed class CopilotFusionProviderTests
         using var run = ProviderInvocationRun.Create();
         var context = new Context("synthetic prompt", [], []);
         var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
-        var account = new ProviderAccountIdentity("synthetic", new object(), "g", BaseUrl, "synthetic-mode");
+        var account = new ProviderAccountIdentity(model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
         var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
         using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
         var options = new SimpleStreamOptions

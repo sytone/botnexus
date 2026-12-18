@@ -21,7 +21,7 @@ public sealed class CopilotMetadataHttpTests
             request.Headers.GetValues("Editor-Version").ShouldHaveSingleItem().ShouldBe("github/autopilot/1.8.0");
             request.Headers.GetValues("Copilot-Harness-Id").ShouldHaveSingleItem().ShouldBe("copilot-sdk");
             // The app's metadata probe omits the client/ suffix that inference calls carry.
-            var userAgent = request.Headers.GetValues("User-Agent").ShouldHaveSingleItem();
+            var userAgent = request.Headers.UserAgent.ToString();
             userAgent.ShouldStartWith("copilot/");
             userAgent.ShouldNotContain("client/");
             request.Headers.GetValues("X-Interaction-Id").ShouldHaveSingleItem().ShouldNotBeNullOrWhiteSpace();

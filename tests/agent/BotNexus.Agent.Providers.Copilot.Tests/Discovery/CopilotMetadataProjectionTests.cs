@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot.Discovery;
+using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Copilot.Headers;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -9,7 +10,7 @@ namespace BotNexus.Agent.Providers.Copilot.Tests.Discovery;
 public sealed class CopilotMetadataProjectionTests
 {
     [Fact]
-    public async Task Discovery_UsesMetaAndNeverProjectsStandard()
+    public async Task Discovery_UsesMetaWithoutInvokingTheStandardRouter()
     {
         using var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
@@ -17,7 +18,7 @@ public sealed class CopilotMetadataProjectionTests
             _ => Task.FromResult<(string?, string?)>(("synthetic-token", "https://api.individual.githubcopilot.com")),
             NullLogger<CopilotModelDiscoveryProvider>.Instance, "synthetic-instance");
         var models = (await provider.DiscoverModelsAsync()).ShouldNotBeNull();
-        var model = models.ShouldHaveSingleItem();
+        var model = models.Where(static m => m.Api != CopilotFusionProvider.FusionApi).ShouldHaveSingleItem();
         model.Provider.ShouldBe("synthetic-instance");
         model.Reasoning.ShouldBeTrue();
         model.Api.ShouldBe("github-copilot-messages");

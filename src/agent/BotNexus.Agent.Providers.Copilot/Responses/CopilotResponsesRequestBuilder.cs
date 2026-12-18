@@ -25,7 +25,7 @@ internal static class CopilotResponsesRequestBuilder
     {
         var input = convertMessages(messages, model);
         var usesInstructions = BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "mai");
-        var systemPrompt = string.IsNullOrWhiteSpace(systemContext) ? null : systemContext;
+        var systemPrompt = systemContext;
         if (systemPrompt is not null && !usesInstructions)
         {
             if (BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "gpt"))
