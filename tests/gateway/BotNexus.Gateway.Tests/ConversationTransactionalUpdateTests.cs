@@ -6,6 +6,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -24,23 +25,12 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class ConversationTransactionalUpdateTests : IDisposable
 {
-    private readonly string _databasePath;
-    private readonly string _connectionString;
+    private readonly SqliteMemoryDatabase _database = new(nameof(ConversationTransactionalUpdateTests));
 
-    public ConversationTransactionalUpdateTests()
-    {
-        _databasePath = Path.Combine(Path.GetTempPath(), $"botnexus-2139-{Guid.NewGuid():N}.db");
-        _connectionString = $"Data Source={_databasePath};Pooling=False";
-    }
-
-    public void Dispose()
-    {
-        if (File.Exists(_databasePath))
-            File.Delete(_databasePath);
-    }
+    public void Dispose() => _database.Dispose();
 
     private SqliteConversationStore CreateRealStore()
-        => new(_connectionString, NullLogger<SqliteConversationStore>.Instance);
+        => new(_database.ConnectionString, NullLogger<SqliteConversationStore>.Instance);
 
     private static ConversationsController CreateController(IConversationStore store)
         => new(store, new InMemorySessionStore());

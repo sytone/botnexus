@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using BotNexus.Testing;
 using BotNexus.Gateway.Configuration.Store;
 using Shouldly;
 
@@ -16,26 +17,13 @@ namespace BotNexus.Gateway.Configuration.Tests;
 /// </summary>
 public sealed class ConfigStoreReadPathTests : IDisposable
 {
-    private readonly string _dbPath = Path.Combine(
-        Path.GetTempPath(),
-        $"botnexus-config-read-{Guid.NewGuid():N}.db");
+    private readonly SqliteMemoryDatabase _database = new(nameof(ConfigStoreReadPathTests));
 
-    private SqliteConfigStore CreateStore() => new($"Data Source={_dbPath}");
+    private SqliteConfigStore CreateStore() => new(_database.ConnectionString);
 
     private static JsonObject Obj(string raw) => JsonNode.Parse(raw)!.AsObject();
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (File.Exists(path))
-            {
-                try { File.Delete(path); } catch (IOException) { /* best effort in temp */ }
-            }
-        }
-    }
+    public void Dispose() => _database.Dispose();
 
     // ---------------------------------------------------------------------------------------------
     // Rehydration

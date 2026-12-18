@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Gateway.Webhooks.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
   </ItemGroup>
   <PropertyGroup>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

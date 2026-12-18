@@ -11,6 +11,7 @@ using BotNexus.Gateway.Webhooks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -25,7 +26,7 @@ namespace BotNexus.Gateway.Tests.Controllers;
 /// </summary>
 public sealed class WebhookInboundStoreOnlyTests : IAsyncLifetime
 {
-    private string _dbPath = string.Empty;
+    private SqliteMemoryDatabase? _database;
     private SqliteWebhookRegistrationStore _registrations = null!;
     private SqliteWebhookRunStore _runs = null!;
     private InMemoryConversationStore _conversations = null!;
@@ -36,9 +37,9 @@ public sealed class WebhookInboundStoreOnlyTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"webhook-store-only-{Guid.NewGuid():N}.db");
-        _registrations = new SqliteWebhookRegistrationStore(_dbPath);
-        _runs = new SqliteWebhookRunStore(_dbPath);
+        _database = new SqliteMemoryDatabase(nameof(WebhookInboundStoreOnlyTests));
+        _registrations = new SqliteWebhookRegistrationStore(new SqliteConnectionStringBuilder(_database.ConnectionString));
+        _runs = new SqliteWebhookRunStore(new SqliteConnectionStringBuilder(_database.ConnectionString));
         await _registrations.InitializeAsync();
         await _runs.InitializeAsync();
 
@@ -56,15 +57,7 @@ public sealed class WebhookInboundStoreOnlyTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (!File.Exists(path)) continue;
-            try { File.Delete(path); }
-            catch (IOException) { /* parallel suite may briefly retain the handle */ }
-        }
-
+        _database?.Dispose();
         return Task.CompletedTask;
     }
 
