@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 function Get-BotNexusTestArguments {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('focused', 'unit', 'integration', 'e2e', 'browser', 'core')][string]$Scope,
+        [Parameter(Mandatory)][ValidateSet('focused', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')][string]$Scope,
         [string]$Project,
         [string]$Filter,
         [Parameter(Mandatory)][string]$ResultsDirectory,

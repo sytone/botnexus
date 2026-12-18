@@ -3,7 +3,7 @@
 .SYNOPSIS
 Runs BotNexus tests through a scope and environment facade.
 .PARAMETER Scope
-Test scope: focused, unit, integration, e2e, browser, or core (unit and integration).
+Test scope: focused, unit, integration, architecture, e2e, browser, or core (unit, integration, and architecture).
 .PARAMETER Environment
 Execution environment: local, local-container, remote-container, or sandbox.
 .PARAMETER Project
@@ -23,7 +23,7 @@ System.Management.Automation.PSCustomObject. Standard test result with TRX paths
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('focused', 'unit', 'integration', 'e2e', 'browser', 'core')]
+    [ValidateSet('focused', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')]
     [string]$Scope = 'core',
     [Parameter(Mandatory)]
     [ValidateSet('local', 'local-container', 'remote-container', 'sandbox')]

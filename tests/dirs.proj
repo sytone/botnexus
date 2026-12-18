@@ -23,8 +23,8 @@
 
   <PropertyGroup>
     <_TestProjectScope Condition="'$(BotNexusTestScope)' == ''">**\*.csproj</_TestProjectScope>
-    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'core'">unit\**\*.csproj;integration\**\*.csproj</_TestProjectScope>
-    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'unit' Or '$(BotNexusTestScope)' == 'integration' Or '$(BotNexusTestScope)' == 'e2e' Or '$(BotNexusTestScope)' == 'browser'">$(BotNexusTestScope)\**\*.csproj</_TestProjectScope>
+    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'core'">unit\**\*.csproj;integration\**\*.csproj;architecture\**\*.csproj</_TestProjectScope>
+    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'unit' Or '$(BotNexusTestScope)' == 'integration' Or '$(BotNexusTestScope)' == 'architecture' Or '$(BotNexusTestScope)' == 'e2e' Or '$(BotNexusTestScope)' == 'browser'">$(BotNexusTestScope)\**\*.csproj</_TestProjectScope>
   </PropertyGroup>
 
   <ItemGroup>

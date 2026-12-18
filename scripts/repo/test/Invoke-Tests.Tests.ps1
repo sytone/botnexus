@@ -7,9 +7,10 @@ Import-Module (Join-Path $PSScriptRoot 'test-library/Testing.psm1')
 $scopeFolders = [ordered]@{
     unit = @('unit')
     integration = @('integration')
+    architecture = @('architecture')
     e2e = @('e2e')
     browser = @('browser')
-    core = @('unit', 'integration')
+    core = @('unit', 'integration', 'architecture')
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $testsRoot = Join-Path $repoRoot 'tests'
@@ -50,4 +51,4 @@ catch {
 }
 if (-not $rejected) { throw 'A project override must not turn CORE into a focused run.' }
 
-Write-Host 'Invoke-Tests contract: 7 passed / 0 failed.'
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 2) passed / 0 failed."
