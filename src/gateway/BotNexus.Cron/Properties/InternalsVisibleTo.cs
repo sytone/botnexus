@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("BotNexus.Cron.Tests")]
 [assembly: InternalsVisibleTo("BotNexus.Integration.SqlitePersistence.Tests")]
+[assembly: InternalsVisibleTo("BotNexus.Gateway.Tests")]
 
 // #2810: the REST controller's definition-update path recomputes NextRunAt, so it must use the
 // same timezone resolver (#2748) and the same DST-transition policy as the scheduler that will

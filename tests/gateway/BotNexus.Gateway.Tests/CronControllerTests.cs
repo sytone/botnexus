@@ -3,7 +3,9 @@ using BotNexus.Cron;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Api.Models;
+using BotNexus.Testing;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -220,56 +222,44 @@ public sealed partial class CronControllerTests
     [Fact]
     public async Task Update_RacingSchedulerRuntimeWrites_PreservesRuntimeAndConversation()
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cron-ctrl-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDir, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem());
-        try
+        using var database = new SqliteMemoryDatabase(nameof(Update_RacingSchedulerRuntimeWrites_PreservesRuntimeAndConversation));
+        var store = new SqliteCronStore(new SqliteConnectionStringBuilder(database.ConnectionString), new FileSystem());
+        await store.InitializeAsync();
+        await store.CreateAsync(CreateJob("job-1") with { Schedule = "*/5 * * * *" });
+        var jobId = JobId.From("job-1");
+
+        var scheduler = new CronScheduler(
+            store,
+            [new RecordingAction()],
+            new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            new StaticOptionsMonitor<CronOptions>(new CronOptions()),
+            NullLogger<CronScheduler>.Instance);
+        var controller = new CronController(
+            store, scheduler, new StaticOptionsMonitor<CronOptions>(new CronOptions()), NullLogger<CronController>.Instance);
+
+        var runAt = DateTimeOffset.UtcNow;
+        var nextRun = runAt.AddMinutes(5);
+
+        var controllerUpdate = Task.Run(async () =>
+            await controller.Update("job-1", CronJobUpdateRequest.FromCronJob(CreateJob("job-1") with { Schedule = "*/5 * * * *", Name = "Edited", Enabled = false }), CancellationToken.None));
+
+        var runtimeWrites = Task.Run(async () =>
         {
-            await store.InitializeAsync();
-            await store.CreateAsync(CreateJob("job-1") with { Schedule = "*/5 * * * *" });
-            var jobId = JobId.From("job-1");
+            await store.RecordRunFinalizationAsync(jobId, runAt, "ok", null);
+            await store.SetNextRunAtAsync(jobId, nextRun);
+            await store.TrySetConversationIdAsync(jobId, ConversationId.From("conv-1"));
+        });
 
-            var scheduler = new CronScheduler(
-                store,
-                [new RecordingAction()],
-                new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-                new StaticOptionsMonitor<CronOptions>(new CronOptions()),
-                NullLogger<CronScheduler>.Instance);
-            var controller = new CronController(
-                store, scheduler, new StaticOptionsMonitor<CronOptions>(new CronOptions()), NullLogger<CronController>.Instance);
+        await Task.WhenAll(controllerUpdate, runtimeWrites);
 
-            var runAt = DateTimeOffset.UtcNow;
-            var nextRun = runAt.AddMinutes(5);
-
-            var controllerUpdate = Task.Run(async () =>
-                await controller.Update("job-1", CronJobUpdateRequest.FromCronJob(CreateJob("job-1") with { Schedule = "*/5 * * * *", Name = "Edited", Enabled = false }), CancellationToken.None));
-
-            var runtimeWrites = Task.Run(async () =>
-            {
-                await store.RecordRunFinalizationAsync(jobId, runAt, "ok", null);
-                await store.SetNextRunAtAsync(jobId, nextRun);
-                await store.TrySetConversationIdAsync(jobId, ConversationId.From("conv-1"));
-            });
-
-            await Task.WhenAll(controllerUpdate, runtimeWrites);
-
-            var loaded = await store.GetAsync(jobId);
-            loaded.ShouldNotBeNull();
-            loaded!.Name.ShouldBe("Edited");
-            loaded.Enabled.ShouldBeFalse();
-            loaded.LastRunStatus.ShouldBe("ok");
-            loaded.NextRunAt.ShouldNotBeNull();
-            loaded.NextRunAt!.Value.ShouldBe(nextRun, TimeSpan.FromSeconds(1));
-            loaded.ConversationId!.Value.Value.ShouldBe("conv-1");
-        }
-        finally
-        {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
-            }
-        }
+        var loaded = await store.GetAsync(jobId);
+        loaded.ShouldNotBeNull();
+        loaded!.Name.ShouldBe("Edited");
+        loaded.Enabled.ShouldBeFalse();
+        loaded.LastRunStatus.ShouldBe("ok");
+        loaded.NextRunAt.ShouldNotBeNull();
+        loaded.NextRunAt!.Value.ShouldBe(nextRun, TimeSpan.FromSeconds(1));
+        loaded.ConversationId!.Value.Value.ShouldBe("conv-1");
     }
 
     // #2389: creating a resource must not force the caller to invent the server's identifier.

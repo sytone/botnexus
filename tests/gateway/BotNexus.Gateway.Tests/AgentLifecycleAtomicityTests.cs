@@ -7,7 +7,9 @@ using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Cron;
 using BotNexus.Gateway.Webhooks;
+using BotNexus.Testing;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -267,48 +269,35 @@ public sealed class AgentLifecycleAtomicityTests
         // End-to-end over the REAL SQLite cron store: the mock-based tests above prove the call
         // site exists; this proves the store is actually empty afterwards, which is the defect
         // the issue reports.
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-3524", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem());
+        using var database = new SqliteMemoryDatabase(nameof(RegisterThenUnregister_WithRealProvisioners_LeavesNoCronJobBehind));
+        var store = new SqliteCronStore(new SqliteConnectionStringBuilder(database.ConnectionString), new FileSystem());
         await store.InitializeAsync();
 
-        try
+        var registry = new DefaultAgentRegistry(NullLogger<DefaultAgentRegistry>.Instance);
+        var heartbeat = new HeartbeatCronProvisioner(registry, store, NullLogger<HeartbeatCronProvisioner>.Instance);
+        var skillReview = new SkillReviewCronProvisioner(registry, store, NullLogger<SkillReviewCronProvisioner>.Instance);
+        var writer = new Mock<IAgentConfigurationWriter>();
+        writer.Setup(w => w.SaveAsync(It.IsAny<AgentDescriptor>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        writer.Setup(w => w.DeleteAsync(It.IsAny<AgentId>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        var controller = new AgentsController(
+            registry, Mock.Of<IAgentSupervisor>(), writer.Object, [Notifier().Object], heartbeat, skillReview);
+
+        var descriptor = Descriptor("agent-e2e") with
         {
-            var registry = new DefaultAgentRegistry(NullLogger<DefaultAgentRegistry>.Instance);
-            var heartbeat = new HeartbeatCronProvisioner(registry, store, NullLogger<HeartbeatCronProvisioner>.Instance);
-            var skillReview = new SkillReviewCronProvisioner(registry, store, NullLogger<SkillReviewCronProvisioner>.Instance);
-            var writer = new Mock<IAgentConfigurationWriter>();
-            writer.Setup(w => w.SaveAsync(It.IsAny<AgentDescriptor>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-            writer.Setup(w => w.DeleteAsync(It.IsAny<AgentId>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-            var controller = new AgentsController(
-                registry, Mock.Of<IAgentSupervisor>(), writer.Object, [Notifier().Object], heartbeat, skillReview);
+            Heartbeat = new HeartbeatAgentConfig { Enabled = true, IntervalMinutes = 30 }
+        };
+        (await controller.Register(descriptor, CancellationToken.None)).ShouldBeOfType<CreatedAtActionResult>();
+        (await store.GetAsync(JobId.From("heartbeat:agent-e2e"))).ShouldNotBeNull(
+            "Registering must provision the heartbeat job, otherwise the delete assertion is vacuous.");
+        (await store.GetAsync(JobId.From("skill-review:agent-e2e"))).ShouldNotBeNull(
+            "Registering must provision the skill-review job, otherwise the delete assertion is vacuous.");
 
-            var descriptor = Descriptor("agent-e2e") with
-            {
-                Heartbeat = new HeartbeatAgentConfig { Enabled = true, IntervalMinutes = 30 }
-            };
-            (await controller.Register(descriptor, CancellationToken.None)).ShouldBeOfType<CreatedAtActionResult>();
-            (await store.GetAsync(JobId.From("heartbeat:agent-e2e"))).ShouldNotBeNull(
-                "Registering must provision the heartbeat job, otherwise the delete assertion is vacuous.");
-            (await store.GetAsync(JobId.From("skill-review:agent-e2e"))).ShouldNotBeNull(
-                "Registering must provision the skill-review job, otherwise the delete assertion is vacuous.");
+        (await controller.Unregister("agent-e2e", CancellationToken.None)).ShouldBeOfType<NoContentResult>();
 
-            (await controller.Unregister("agent-e2e", CancellationToken.None)).ShouldBeOfType<NoContentResult>();
-
-            (await store.GetAsync(JobId.From("heartbeat:agent-e2e"))).ShouldBeNull(
-                "Orphaned heartbeat job survived agent deletion - this is the #3524 defect.");
-            (await store.GetAsync(JobId.From("skill-review:agent-e2e"))).ShouldBeNull(
-                "Orphaned skill-review job survived agent deletion - this is the #3524 defect.");
-        }
-        finally
-        {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            if (Directory.Exists(tempDirectory))
-            {
-                try { Directory.Delete(tempDirectory, recursive: true); }
-                catch (IOException) { /* best-effort temp cleanup */ }
-            }
-        }
+        (await store.GetAsync(JobId.From("heartbeat:agent-e2e"))).ShouldBeNull(
+            "Orphaned heartbeat job survived agent deletion - this is the #3524 defect.");
+        (await store.GetAsync(JobId.From("skill-review:agent-e2e"))).ShouldBeNull(
+            "Orphaned skill-review job survived agent deletion - this is the #3524 defect.");
     }
 
     // ── Webhook provisioner call sites (#3523) ────────────────────────────────
