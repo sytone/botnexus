@@ -11,7 +11,7 @@ public sealed class RepositoryLayoutArchitectureTests : ArchitectureTest
     [Fact]
     public void ArchitectureTests_DoNotImplementRepositoryRootDiscovery()
     {
-        var projectRoot = Repository.Path("tests", "unit", "architecture", "BotNexus.Architecture.Tests");
+        var projectRoot = Repository.Path("tests", "architecture", "BotNexus.Architecture.Tests");
         var violations = Directory.EnumerateFiles(projectRoot, "*.cs", SearchOption.AllDirectories)
             .Where(file => !InfrastructureFiles.Contains(Path.GetFileName(file)))
             .Where(file => RepositoryLocatorPattern.IsMatch(File.ReadAllText(file)))

@@ -9,7 +9,7 @@ worse than no fence.
 
 ## What is enforced automatically
 
-`ChannelKnowledgeFenceArchitectureTests` (tests/unit/architecture/BotNexus.Architecture.Tests):
+`ChannelKnowledgeFenceArchitectureTests` (tests/architecture/BotNexus.Architecture.Tests):
 
 - **Rule 7** asserts every host-side `BotNexus.Extensions.Channels.*` project can reach the
   generic `IConversationEventSink` seam (#2085) via `BotNexus.Gateway.Contracts` or

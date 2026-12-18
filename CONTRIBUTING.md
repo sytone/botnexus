@@ -220,7 +220,7 @@ This uses `dotnet-affected` to select affected test projects and always adds the
 testhost firewall pre-authorization details.
 
 Architecture fitness functions live in
-`tests/unit/architecture/BotNexus.Architecture.Tests/` and structurally enforce the
+`tests/architecture/BotNexus.Architecture.Tests/` and structurally enforce the
 Vogen and scenario-suite conventions. Channel-agnostic acceptance tests live under
 `tests/scenarios/` — read `tests/scenarios/AGENTS.md` before adding one. Every
 Blazor `.razor` component requires a corresponding bUnit component test.

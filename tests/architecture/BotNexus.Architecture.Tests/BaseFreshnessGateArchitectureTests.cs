@@ -201,7 +201,7 @@ public sealed class BaseFreshnessGateArchitectureTests : ArchitectureTest
                 steps:
                   - uses: actions/checkout@v4
                   - run: git fetch origin main && git merge --no-edit origin/main
-                  - run: dotnet test tests/unit/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj
+                  - run: dotnet test tests/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj
                   - run: echo "INHERITED or INTRODUCED verdict"
             """;
 

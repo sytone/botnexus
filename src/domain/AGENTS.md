@@ -54,4 +54,4 @@ public readonly partial struct AgentId
 - Sum types (e.g. `CitizenId` carrying `UserId | AgentId`) stay hand-written record structs —
   Vogen targets single-value wrappers — but the inner case types are still Vogen.
 - Hand-rolled value-object structs added after this convention shipped will fail the
-  architecture fitness functions in `tests/unit/architecture/BotNexus.Architecture.Tests/`.
+  architecture fitness functions in `tests/architecture/BotNexus.Architecture.Tests/`.

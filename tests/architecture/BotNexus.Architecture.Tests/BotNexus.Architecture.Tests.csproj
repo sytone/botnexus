@@ -33,47 +33,47 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../../../tools/BotNexus.TestEventCollector/BotNexus.TestEventCollector.csproj" />
-    <ProjectReference Include="..\..\..\..\src\domain\BotNexus.Domain\BotNexus.Domain.csproj" />
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway\BotNexus.Gateway.csproj" />
+    <ProjectReference Include="../../../tools/BotNexus.TestEventCollector/BotNexus.TestEventCollector.csproj" />
+    <ProjectReference Include="..\..\..\src\domain\BotNexus.Domain\BotNexus.Domain.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway\BotNexus.Gateway.csproj" />
     <!-- #2616: controllers and triggers are execution call sites, so their assembly must be scanned. -->
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Api\BotNexus.Gateway.Api.csproj" />
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Contracts\BotNexus.Gateway.Contracts.csproj" />
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Abstractions\BotNexus.Gateway.Abstractions.csproj" />
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Channels\BotNexus.Gateway.Channels.csproj" />
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
-    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Conversations\BotNexus.Gateway.Conversations.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Api\BotNexus.Gateway.Api.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Contracts\BotNexus.Gateway.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Abstractions\BotNexus.Gateway.Abstractions.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Channels\BotNexus.Gateway.Channels.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Conversations\BotNexus.Gateway.Conversations.csproj" />
     <!--
       #2685: the plugin agent privilege fence is a structural property of
       PluginAgentDescriptorFence's classification of AgentDescriptor's member set, so the fence
       test must read that classification off the real type. Reflecting it out of a loose DLL in
       the output directory would go vacuously green the day the file moved.
     -->
-    <ProjectReference Include="..\..\..\..\src\extensions\BotNexus.Extensions.Plugins\BotNexus.Extensions.Plugins.csproj" />
-    <ProjectReference Include="..\..\..\..\src\extensions\BotNexus.Extensions.Channels.SignalR\BotNexus.Extensions.Channels.SignalR.csproj" />
-    <ProjectReference Include="..\..\..\..\src\extensions\BotNexus.Extensions.Channels.Tui\BotNexus.Extensions.Channels.Tui.csproj" />
-    <ProjectReference Include="..\..\..\scenarios\BotNexus.Scenarios.Harness\BotNexus.Scenarios.Harness.csproj" />
-    <ProjectReference Include="..\..\..\scenarios\BotNexus.Scenarios.Tests\BotNexus.Scenarios.Tests.csproj" />
+    <ProjectReference Include="..\..\..\src\extensions\BotNexus.Extensions.Plugins\BotNexus.Extensions.Plugins.csproj" />
+    <ProjectReference Include="..\..\..\src\extensions\BotNexus.Extensions.Channels.SignalR\BotNexus.Extensions.Channels.SignalR.csproj" />
+    <ProjectReference Include="..\..\..\src\extensions\BotNexus.Extensions.Channels.Tui\BotNexus.Extensions.Channels.Tui.csproj" />
+    <ProjectReference Include="..\..\scenarios\BotNexus.Scenarios.Harness\BotNexus.Scenarios.Harness.csproj" />
+    <ProjectReference Include="..\..\scenarios\BotNexus.Scenarios.Tests\BotNexus.Scenarios.Tests.csproj" />
   </ItemGroup>
 
   <!-- #4778: build deployable extensions without importing their NuGet closure into testhost.
        GetTargetPath records the production outputs for this configuration/TFM; no Release/Debug
        guessing and no probing AppContext.BaseDirectory for the host's dependency versions. -->
   <ItemGroup>
-    <ExtensionArtifactCandidate Include="$(MSBuildThisFileDirectory)../../../../src/extensions/**/*.csproj"
-                                Exclude="$(MSBuildThisFileDirectory)../../../../src/extensions/**/bin/**;$(MSBuildThisFileDirectory)../../../../src/extensions/**/obj/**">
+    <ExtensionArtifactCandidate Include="$(MSBuildThisFileDirectory)../../../src/extensions/**/*.csproj"
+                                Exclude="$(MSBuildThisFileDirectory)../../../src/extensions/**/bin/**;$(MSBuildThisFileDirectory)../../../src/extensions/**/obj/**">
       <Deployable Condition="Exists('%(RootDir)%(Directory)botnexus-extension.json')">true</Deployable>
     </ExtensionArtifactCandidate>
     <ExtensionArtifactProject Include="@(ExtensionArtifactCandidate->WithMetadataValue('Deployable', 'true'))" />
     <ProjectReference Include="@(ExtensionArtifactProject)" Exclude="@(ProjectReference)"
                       ReferenceOutputAssembly="false" PrivateAssets="all" ExcludeAssets="all" />
-    <ProjectReference Include="../../../../tools/BotNexus.ExtensionDependencyProbe/BotNexus.ExtensionDependencyProbe.csproj"
+    <ProjectReference Include="../../../tools/BotNexus.ExtensionDependencyProbe/BotNexus.ExtensionDependencyProbe.csproj"
                       ReferenceOutputAssembly="false" PrivateAssets="all" ExcludeAssets="all" />
-    <ProjectReference Include="../../../../tools/BotNexus.ExtensionCompatibilityProbe/BotNexus.ExtensionCompatibilityProbe.csproj"
+    <ProjectReference Include="../../../tools/BotNexus.ExtensionCompatibilityProbe/BotNexus.ExtensionCompatibilityProbe.csproj"
                       ReferenceOutputAssembly="false" PrivateAssets="all" ExcludeAssets="all" />
   </ItemGroup>
   <Target Name="RecordExtensionCompatibilityArtifacts" AfterTargets="Build" Condition="'$(SkipTests)' != 'true'">
-    <MSBuild Projects="$(MSBuildThisFileDirectory)../../../../src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj"
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../../../src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj"
              Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)">
       <Output TaskParameter="TargetOutputs" ItemName="CompatibilityHostArtifact" />
     </MSBuild>
@@ -81,11 +81,11 @@
              Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)">
       <Output TaskParameter="TargetOutputs" ItemName="CompatibilityExtensionArtifact" />
     </MSBuild>
-    <MSBuild Projects="$(MSBuildThisFileDirectory)../../../../tools/BotNexus.ExtensionDependencyProbe/BotNexus.ExtensionDependencyProbe.csproj"
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../../../tools/BotNexus.ExtensionDependencyProbe/BotNexus.ExtensionDependencyProbe.csproj"
              Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)">
       <Output TaskParameter="TargetOutputs" ItemName="CompatibilityProbeArtifact" />
     </MSBuild>
-    <MSBuild Projects="$(MSBuildThisFileDirectory)../../../../tools/BotNexus.ExtensionCompatibilityProbe/BotNexus.ExtensionCompatibilityProbe.csproj"
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../../../tools/BotNexus.ExtensionCompatibilityProbe/BotNexus.ExtensionCompatibilityProbe.csproj"
              Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)">
       <Output TaskParameter="TargetOutputs" ItemName="Agent365CompatibilityProbeArtifact" />
     </MSBuild>
@@ -107,7 +107,7 @@
   </Target>
 
   <ItemGroup>
-    <Compile Include="..\..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
+    <Compile Include="..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
     <Using Include="BotNexus.Testing" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>

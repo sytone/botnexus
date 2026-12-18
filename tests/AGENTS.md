@@ -4,7 +4,7 @@
 
 Production projects under `src/` require an exact test mirror: `src/<category>/<Name>/<Name>.csproj` maps to `tests/unit/<category>/<Name>.Tests/<Name>.Tests.csproj`, preserving any intermediate folders. `SrcTestsMirrorArchitectureTests` enforces this mapping, eight explicit justified source-project exemptions, and placement under a known category. Do not infer an exemption from a project's name or purpose.
 
-No project may be added at the `tests/` root: the root-project exemption list is empty and closed. Top-level test categories are `unit`, `integration`, `e2e`, `browser`, and `scenarios`. Cross-cutting tests belong in the appropriate category, not at the root. Provider conformance lives under `unit/agent`; `unit/tools` covers non-`src` tooling.
+No project may be added at the `tests/` root: the root-project exemption list is empty and closed. Top-level test categories are `unit`, `architecture`, `integration`, `e2e`, `browser`, and `scenarios`. Cross-cutting tests belong in the appropriate category, not at the root. Provider conformance lives under `unit/agent`; `unit/tools` covers non-`src` tooling.
 
 The `.Tests` folder/project suffix is required for source mirrors, not a blanket description of every project under `tests/`: the existing `BotNexus.Integration.ProviderTests` name is legacy, and `BotNexus.Scenarios.Harness` is a reusable class library. These are not naming templates for new source mirrors.
 

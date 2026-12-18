@@ -37,8 +37,8 @@ try {
         'package.json', 'package-lock.json',
         '.github/workflows/docs-site.yml', '.github/workflows/deploy-docs.yml',
         'scripts/repo/Get-DocsSiteImpact.ps1',
-        'tests/unit/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1',
-        'tests/unit/architecture/BotNexus.Architecture.Tests/DocsSiteWorkflowArchitectureTests.cs'
+        'tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1',
+        'tests/architecture/BotNexus.Architecture.Tests/DocsSiteWorkflowArchitectureTests.cs'
     )
     $relevant = $false
     foreach ($path in $diff.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {

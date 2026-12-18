@@ -16,7 +16,7 @@ pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environ
 | `integration` | `tests/integration` |
 | `e2e` | `tests/e2e`, including the live portal and channel suites. |
 | `browser` | `tests/browser`, the isolated Playwright suite. |
-| `core` | `unit` and `integration` only. Scenarios remain in `tests/scenarios` and can be selected with `focused`. |
+| `core` | `unit` and `integration` only. Use `focused` to select an architecture or scenario project. |
 
 The entry point writes `result.json`, logs, and available TRX files to a new run directory under `artifacts/testing/` (or the empty directory passed to `-OutputPath`). A missing or unsupported runner reports an error instead of switching environments or silently changing the scope.
 
@@ -25,7 +25,7 @@ The entry point writes `result.json`, logs, and available TRX files to a new run
 - `remote-container` maps unfiltered `browser` to the qualified Azure runner's `playwright` mode. Other facade scopes are not available on that runner. Its existing `core` mode includes scenarios and remains available through the [Azure validation script](azure-build-test-runner.md).
 - `sandbox` requires a Windows Sandbox launcher script configured via `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, runs the selection in the guest, and must return the exit code and write TRX under the supplied output path.
 
-The facade does not replace [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI keeps its existing broader non-browser CORE coverage and result contract.
+The facade does not replace [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI's broader non-browser CORE gate still includes `tests/architecture` and `tests/scenarios` and uses the same result contract.
 
 ## Running impacted tests
 

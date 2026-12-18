@@ -75,7 +75,7 @@ public sealed class LegacyTelemetryScopeFenceArchitectureTests : ArchitectureTes
     /// stops being present.
     /// </remarks>
     private const string FenceSource =
-        "tests/unit/architecture/BotNexus.Architecture.Tests/LegacyTelemetryScopeFenceArchitectureTests.cs";
+        "tests/architecture/BotNexus.Architecture.Tests/LegacyTelemetryScopeFenceArchitectureTests.cs";
 
     /// <summary>
     /// Test files permitted to subtract one static telemetry snapshot from another, each with

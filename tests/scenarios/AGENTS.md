@@ -79,7 +79,7 @@ flows with its own adapter substituted in.
 ## Conventions
 
 These conventions are **structurally enforced** by four architecture fitness functions
-in `tests/unit/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs`.
+in `tests/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs`.
 Violations fail the build.
 
 1. **Every scenario is a `[Fact]` with a prose-shaped name.**
@@ -143,7 +143,7 @@ behaviour" within the same PR — see `plan.md §9.5` for the per-phase TDD outl
 4. Use `ScenarioFakeApiProvider` and `VirtualChannelAdapter` (once `VirtualWorld` is
    in place, prefer the world-level DSL).
 5. Run the architecture fitness functions:
-   `dotnet test tests/unit/architecture/BotNexus.Architecture.Tests/ --filter ScenarioSuiteArchitectureTests`.
+   `dotnet test tests/architecture/BotNexus.Architecture.Tests/ --filter ScenarioSuiteArchitectureTests`.
 
 ## Running
 
@@ -155,13 +155,13 @@ dotnet test tests/scenarios/BotNexus.Scenarios.Tests/BotNexus.Scenarios.Tests.cs
 dotnet test tests/scenarios/BotNexus.Scenarios.Tests/BotNexus.Scenarios.Tests.csproj --nologo --tl:off --filter "FullyQualifiedName~Adapter"
 
 # Architecture rules for the suite
-dotnet test tests/unit/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj --nologo --tl:off --filter "FullyQualifiedName~ScenarioSuiteArchitectureTests"
+dotnet test tests/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj --nologo --tl:off --filter "FullyQualifiedName~ScenarioSuiteArchitectureTests"
 ```
 
 ## Related docs
 
 - `plan.md §10` — the full scenario-suite design and scenario inventory.
 - `plan.md §9` — the broader TDD strategy these scenarios sit inside.
-- `tests/unit/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs` —
+- `tests/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs` —
   the four fitness functions that keep the suite honest.
 - Root `AGENTS.md` (Test Enforcement, Value Objects Use Vogen) — global conventions.

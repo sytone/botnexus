@@ -20,7 +20,7 @@ public sealed class DocsSiteWorkflowArchitectureTests : ArchitectureTest
         };
         start.ArgumentList.Add("-NoProfile");
         start.ArgumentList.Add("-File");
-        start.ArgumentList.Add(Repository.Path("tests", "unit", "architecture", "BotNexus.Architecture.Tests", "DocsSiteFocusedTests.ps1"));
+        start.ArgumentList.Add(Repository.Path("tests", "architecture", "BotNexus.Architecture.Tests", "DocsSiteFocusedTests.ps1"));
         using var process = Process.Start(start);
         process.ShouldNotBeNull("PowerShell must be available to run docs-site contract tests.");
         var stdout = process.StandardOutput.ReadToEndAsync();

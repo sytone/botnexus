@@ -58,7 +58,7 @@ reference any channel extension, and `VirtualChannelAdapter` implements the same
 
 - `src/extensions/BotNexus.Extensions.Channels.*`
 - `src/gateway/BotNexus.Gateway.{Dispatching,Conversations,Sessions}`
-- `tests/scenarios/` and `tests/unit/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs`
+- `tests/scenarios/` and `tests/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs`
 - [arc42-lite overview](../README.md) — §4 Solution Strategy, §6 Runtime View
 - [Runtime view](../runtime-view.md) — Scenario 1
 - Issue [#220](https://github.com/Sytone/botnexus/issues/220)

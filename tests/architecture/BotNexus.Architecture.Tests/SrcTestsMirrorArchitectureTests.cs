@@ -39,6 +39,7 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
     private static readonly HashSet<string> KnownCategoryFolders = new(System.StringComparer.OrdinalIgnoreCase)
     {
         "unit",
+        "architecture",
         "integration",
         "e2e",
         "browser",
