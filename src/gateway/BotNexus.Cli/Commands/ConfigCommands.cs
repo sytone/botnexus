@@ -10,7 +10,11 @@ namespace BotNexus.Cli.Commands;
 
 internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 {
-    public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
+    public Command Build(
+        Option<bool> verboseOption,
+        Option<string?> targetOption,
+        Option<string>? outputFormatOption = null,
+        ISet<Command>? jsonCommands = null)
     {
         var command = new Command("config", "Read and update BotNexus configuration.");
 
@@ -26,8 +30,10 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var target = context.ParseResult.GetValueForOption(targetOption);
             var home = CliPaths.ResolveTarget(target);
             var configPath = Path.Combine(home, "config.json");
-            context.ExitCode = await ExecuteGetAsync(key, configPath, verbose, CancellationToken.None);
+            context.ExitCode = await ExecuteGetAsync(key, configPath, verbose, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(getCommand);
 
         var valueArgument = new Argument<string>("value", "Value to set.");
         var setCommand = new Command("set", "Set a config value by dotted key.")
@@ -43,8 +49,10 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var target = context.ParseResult.GetValueForOption(targetOption);
             var home = CliPaths.ResolveTarget(target);
             var configPath = Path.Combine(home, "config.json");
-            context.ExitCode = await ExecuteSetAsync(key, value, configPath, verbose, CancellationToken.None);
+            context.ExitCode = await ExecuteSetAsync(key, value, configPath, verbose, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(setCommand);
 
         // Path.Combine, not a backslash literal: off Windows the literal is not a separator, so
         // the documented bare `botnexus config schema` wrote a file actually *named*
@@ -60,15 +68,17 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             var outputPath = context.ParseResult.GetValueForOption(schemaOutputOption) ?? defaultSchemaOutput;
             var verbose = context.ParseResult.GetValueForOption(verboseOption);
-            context.ExitCode = await ExecuteSchemaAsync(outputPath, verbose, CancellationToken.None);
+            context.ExitCode = await ExecuteSchemaAsync(outputPath, verbose, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(schemaCommand);
 
         command.AddCommand(getCommand);
         command.AddCommand(setCommand);
         command.AddCommand(schemaCommand);
-        command.AddCommand(BuildBackupsCommand(verboseOption, targetOption));
-        command.AddCommand(BuildRestoreCommand(verboseOption, targetOption));
-        command.AddCommand(BuildStoreCommand(targetOption));
+        command.AddCommand(BuildBackupsCommand(verboseOption, targetOption, outputFormatOption, jsonCommands));
+        command.AddCommand(BuildRestoreCommand(verboseOption, targetOption, outputFormatOption, jsonCommands));
+        command.AddCommand(BuildStoreCommand(targetOption, outputFormatOption, jsonCommands));
         return command;
     }
 
@@ -77,7 +87,8 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// were write-only before this - 50 files an operator could see but had no supported way to
     /// evaluate or use.
     /// </summary>
-    private Command BuildBackupsCommand(Option<bool> verboseOption, Option<string?> targetOption)
+    private Command BuildBackupsCommand(Option<bool> verboseOption, Option<string?> targetOption,
+        Option<string>? outputFormatOption, ISet<Command>? jsonCommands)
     {
         var backupsCommand = new Command("backups", "Inspect retained config.json backups.");
         var listCommand = new Command("list", "List retained config.json backups with a validity verdict.");
@@ -85,9 +96,11 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var configPath = Path.Combine(CliPaths.ResolveTarget(target), "config.json");
-            context.ExitCode = await Task.FromResult(ExecuteBackupsList(configPath));
+            context.ExitCode = await Task.FromResult(ExecuteBackupsList(configPath,
+                CliOutput.IsJson(context, outputFormatOption)));
         });
 
+        jsonCommands?.Add(listCommand);
         backupsCommand.AddCommand(listCommand);
         return backupsCommand;
     }
@@ -102,7 +115,8 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// provider registration is gated on it existing. The store was unreachable by any supported
     /// action. This command is that action.
     /// </remarks>
-    private static Command BuildStoreCommand(Option<string?> targetOption)
+    private static Command BuildStoreCommand(Option<string?> targetOption, Option<string>? outputFormatOption,
+        ISet<Command>? jsonCommands)
     {
         var storeCommand = new Command("store", "Manage the SQLite configuration store.");
         static string ResolveConfigPath(string? target) => Path.Combine(CliPaths.ResolveTarget(target), "config.json");
@@ -114,16 +128,20 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var configPath = ResolveConfigPath(target);
-            context.ExitCode = await ExecuteStoreEnableAsync(configPath, CancellationToken.None);
+            context.ExitCode = await ExecuteStoreEnableAsync(configPath, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(enableCommand);
 
         var statusCommand = new Command("status", "Report whether the configuration store exists and how many entries it holds.");
         statusCommand.SetHandler(async context =>
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var configPath = ResolveConfigPath(target);
-            context.ExitCode = await ExecuteStoreStatusAsync(configPath, CancellationToken.None);
+            context.ExitCode = await ExecuteStoreStatusAsync(configPath, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(statusCommand);
 
         var disableCommand = new Command(
             "disable",
@@ -132,16 +150,19 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var configPath = ResolveConfigPath(target);
-            context.ExitCode = ExecuteStoreDisable(configPath);
+            context.ExitCode = ExecuteStoreDisable(configPath, CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(disableCommand);
 
         var parityCommand = new Command("parity", "Compare complete SQL and compatibility documents without changing configuration. Reports counts only, never keys or values.");
         parityCommand.SetHandler(async context =>
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var configPath = ResolveConfigPath(target);
-            context.ExitCode = await ExecuteStoreParityAsync(configPath, CancellationToken.None);
+            context.ExitCode = await ExecuteStoreParityAsync(configPath, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(parityCommand);
 
         var applyOption = new Option<bool>("--apply", "Persist the validated complete union. Without this option, only preview.");
         var reconcileCommand = new Command("reconcile", "Preview a complete SQL-first union with compatibility-only fields preserved; use --apply to persist.")
@@ -152,8 +173,10 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             var configPath = ResolveConfigPath(context.ParseResult.GetValueForOption(targetOption));
             context.ExitCode = await ExecuteStoreReconcileAsync(configPath,
-                context.ParseResult.GetValueForOption(applyOption), CancellationToken.None);
+                context.ParseResult.GetValueForOption(applyOption), CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
+        jsonCommands?.Add(reconcileCommand);
 
         storeCommand.AddCommand(reconcileCommand);
         storeCommand.AddCommand(enableCommand);
@@ -168,17 +191,24 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// Diagnostics omit configuration data and exception payloads, including in verbose mode.
     /// Preview permits SQLite WAL/SHM coordination, not configuration/schema/revision/permission/migration writes.
     /// </summary>
-    public static async Task<int> ExecuteStoreReconcileAsync(string configPath, bool apply, CancellationToken cancellationToken)
+    public static async Task<int> ExecuteStoreReconcileAsync(string configPath, bool apply,
+        CancellationToken cancellationToken, bool asJson = false)
     {
+        var diagnostics = CliOutput.Diagnostics(asJson);
         var preview = await PlatformConfigWriter.PreviewReconciliationAsync(configPath, cancellationToken);
         if (!preview.CanApply)
         {
-            AnsiConsole.WriteLine("Reconciliation: refused");
-            AnsiConsole.WriteLine(preview.Outcome);
+            diagnostics.WriteLine("Reconciliation: refused");
+            diagnostics.WriteLine(preview.Outcome);
             return 1;
         }
         if (!apply)
         {
+            if (asJson)
+            {
+                CliOutput.WriteJson(new { status = "preview", applied = false });
+                return 0;
+            }
             AnsiConsole.WriteLine("Reconciliation: preview");
             AnsiConsole.WriteLine("Complete SQL-first union validated. No configuration was changed; use --apply to persist.");
             AnsiConsole.WriteLine("SQLite may update WAL/SHM coordination files; preview does not change configuration values, schema, revision, permissions or migration state.");
@@ -190,9 +220,14 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var errors = await writer.ApplyReconciliationAsync(preview, cancellationToken);
             if (errors.Count > 0)
             {
-                AnsiConsole.WriteLine("Reconciliation: refused");
-                AnsiConsole.WriteLine("State changed or safety validation failed. No configuration was written; preview again.");
+                diagnostics.WriteLine("Reconciliation: refused");
+                diagnostics.WriteLine("State changed or safety validation failed. No configuration was written; preview again.");
                 return 1;
+            }
+            if (asJson)
+            {
+                CliOutput.WriteJson(new { status = "applied", applied = true });
+                return 0;
             }
             AnsiConsole.WriteLine("Reconciliation: applied");
             AnsiConsole.WriteLine("The complete union was persisted to both backends. Keys and values are omitted.");
@@ -200,14 +235,14 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         }
         catch (OperationCanceledException)
         {
-            AnsiConsole.WriteLine("Reconciliation: interrupted");
-            AnsiConsole.WriteLine("Persistence may be partial. Inspect parity before retrying; no cross-store atomicity is guaranteed.");
+            diagnostics.WriteLine("Reconciliation: interrupted");
+            diagnostics.WriteLine("Persistence may be partial. Inspect parity before retrying; no cross-store atomicity is guaranteed.");
             throw;
         }
         catch (Exception)
         {
-            AnsiConsole.WriteLine("Reconciliation: failed");
-            AnsiConsole.WriteLine("Persistence may be partial. Inspect parity before retrying; no cross-store atomicity is guaranteed.");
+            diagnostics.WriteLine("Reconciliation: failed");
+            diagnostics.WriteLine("Persistence may be partial. Inspect parity before retrying; no cross-store atomicity is guaranteed.");
             return 1;
         }
     }
@@ -217,7 +252,8 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// 1 unreadable. No output path, key, value, or exception payload is emitted, even in verbose mode.
     /// SQLite WAL/SHM bookkeeping is permitted, never application configuration mutations.
     /// </summary>
-    public static async Task<int> ExecuteStoreParityAsync(string configPath, CancellationToken cancellationToken)
+    public static async Task<int> ExecuteStoreParityAsync(string configPath, CancellationToken cancellationToken,
+        bool asJson = false)
     {
         var report = await ConfigStoreParityDiagnostic.InspectAsync(configPath, cancellationToken);
         var status = report.Status switch
@@ -229,6 +265,28 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             ConfigStoreParityStatus.SqlOnly => "sql-only",
             _ => "unreadable"
         };
+        var exitCode = report.Status switch
+        {
+            ConfigStoreParityStatus.Clean => 0,
+            ConfigStoreParityStatus.Drift => 2,
+            ConfigStoreParityStatus.Unreadable => 1,
+            _ => 3
+        };
+        if (asJson)
+        {
+            var compared = report.Status is ConfigStoreParityStatus.Clean or ConfigStoreParityStatus.Drift;
+            CliOutput.WriteJson(new
+            {
+                status,
+                sql = report.SqlBackend.ToString().ToLowerInvariant(),
+                compatibility = report.CompatibilityBackend.ToString().ToLowerInvariant(),
+                compared,
+                sqlOnlyCount = compared ? (int?)report.SqlOnlyCount : null,
+                compatibilityOnlyCount = compared ? (int?)report.CompatibilityOnlyCount : null,
+                changedCount = compared ? (int?)report.ChangedCount : null
+            });
+            return exitCode;
+        }
         AnsiConsole.WriteLine($"Parity: {status}");
         AnsiConsole.WriteLine($"SQL: {report.SqlBackend.ToString().ToLowerInvariant()}");
         AnsiConsole.WriteLine($"Compatibility: {report.CompatibilityBackend.ToString().ToLowerInvariant()}");
@@ -244,13 +302,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         }
         AnsiConsole.WriteLine("Read-only inspection; no configuration was changed. Keys and values are omitted.");
         AnsiConsole.WriteLine("SQLite may update WAL/SHM coordination files; configuration values, schema, revision, permissions and migration state are unchanged.");
-        return report.Status switch
-        {
-            ConfigStoreParityStatus.Clean => 0,
-            ConfigStoreParityStatus.Drift => 2,
-            ConfigStoreParityStatus.Unreadable => 1,
-            _ => 3
-        };
+        return exitCode;
     }
 
     /// <summary>
@@ -262,13 +314,15 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// distinctly by design. Populating from a bound object would silently rewrite every deliberate
     /// null as an absence.
     /// </remarks>
-    public static async Task<int> ExecuteStoreEnableAsync(string configPath, CancellationToken cancellationToken)
+    public static async Task<int> ExecuteStoreEnableAsync(string configPath, CancellationToken cancellationToken,
+        bool asJson = false)
     {
         var fileSystem = new System.IO.Abstractions.FileSystem();
+        var diagnostics = CliOutput.Diagnostics(asJson);
 
         if (!fileSystem.File.Exists(configPath))
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] Config file not found at [dim]{CliText.SafeDisplay(configPath)}[/]. Run [green]botnexus init[/] first.");
+            diagnostics.MarkupLine($"[red]Error:[/] Config file not found at [dim]{CliText.SafeDisplay(configPath)}[/]. Run [green]botnexus init[/] first.");
             return 1;
         }
 
@@ -280,13 +334,18 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var document = System.Text.Json.Nodes.JsonNode.Parse(raw)?.AsObject();
             if (document is null)
             {
-                AnsiConsole.MarkupLine("[red]Error:[/] config.json is not a JSON object.");
+                diagnostics.MarkupLine("[red]Error:[/] config.json is not a JSON object.");
                 return 1;
             }
 
             await ConfigStoreBootstrap.PopulateAsync(storePath, document, cancellationToken);
 
             var count = await ConfigStoreBootstrap.CountEntriesAsync(storePath, fileSystem, cancellationToken);
+            if (asJson)
+            {
+                CliOutput.WriteJson(new { enabled = true, path = storePath, entries = count, restartRequired = true });
+                return 0;
+            }
             AnsiConsole.MarkupLine($"[green]Configuration store enabled.[/] [dim]{CliText.SafeDisplay(storePath)}[/]");
             AnsiConsole.MarkupLine($"  {count ?? 0} entries imported from config.json.");
             AnsiConsole.MarkupLine("  Restart the gateway for the store to take effect.");
@@ -294,21 +353,28 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         }
         catch (Exception ex)
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] Unable to create the configuration store: {CliText.SafeDisplay(ex.Message)}");
+            diagnostics.MarkupLine($"[red]Error:[/] Unable to create the configuration store: {CliText.SafeDisplay(ex.Message)}");
             return 1;
         }
     }
 
     /// <summary>Reports whether the store exists and how many entries it holds.</summary>
-    public static async Task<int> ExecuteStoreStatusAsync(string configPath, CancellationToken cancellationToken)
+    public static async Task<int> ExecuteStoreStatusAsync(string configPath, CancellationToken cancellationToken,
+        bool asJson = false)
     {
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath, fileSystem);
+        var diagnostics = CliOutput.Diagnostics(asJson);
 
         try
         {
             var count = await ConfigStoreBootstrap.CountEntriesAsync(storePath, fileSystem, cancellationToken);
 
+            if (asJson)
+            {
+                CliOutput.WriteJson(new { enabled = count is not null, path = storePath, entries = count });
+                return 0;
+            }
             if (count is null)
             {
                 AnsiConsole.MarkupLine("[yellow]Configuration store not enabled.[/] Configuration comes from config.json only.");
@@ -322,7 +388,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         }
         catch (Exception ex)
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] Unable to read the configuration store: {CliText.SafeDisplay(ex.Message)}");
+            diagnostics.MarkupLine($"[red]Error:[/] Unable to read the configuration store: {CliText.SafeDisplay(ex.Message)}");
             return 1;
         }
     }
@@ -334,14 +400,18 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// deliberately unlike <c>config restore</c>, which overwrites the source document and therefore
     /// requires <c>--commit</c>.
     /// </remarks>
-    public static int ExecuteStoreDisable(string configPath)
+    public static int ExecuteStoreDisable(string configPath, bool asJson = false)
     {
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath, fileSystem);
+        var diagnostics = CliOutput.Diagnostics(asJson);
 
         if (!fileSystem.File.Exists(storePath))
         {
-            AnsiConsole.MarkupLine("[yellow]Configuration store is not enabled.[/] Nothing to do.");
+            if (asJson)
+                CliOutput.WriteJson(new { enabled = false, changed = false });
+            else
+                AnsiConsole.MarkupLine("[yellow]Configuration store is not enabled.[/] Nothing to do.");
             return 0;
         }
 
@@ -351,12 +421,17 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             // the file open, and the delete would fail with "used by another process".
             ConfigStoreBootstrap.ReleaseConnections(storePath);
             fileSystem.File.Delete(storePath);
+            if (asJson)
+            {
+                CliOutput.WriteJson(new { enabled = false, changed = true });
+                return 0;
+            }
             AnsiConsole.MarkupLine("[green]Configuration store disabled.[/] config.json serves configuration from the next start.");
             return 0;
         }
         catch (Exception ex)
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] Unable to delete the configuration store: {CliText.SafeDisplay(ex.Message)}");
+            diagnostics.MarkupLine($"[red]Error:[/] Unable to delete the configuration store: {CliText.SafeDisplay(ex.Message)}");
             return 1;
         }
     }
@@ -370,7 +445,8 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// mistypes an id under an opt-out design overwrites their config; under this design they get a
     /// preview.
     /// </remarks>
-    private Command BuildRestoreCommand(Option<bool> verboseOption, Option<string?> targetOption)
+    private Command BuildRestoreCommand(Option<bool> verboseOption, Option<string?> targetOption,
+        Option<string>? outputFormatOption, ISet<Command>? jsonCommands)
     {
         var idArgument = new Argument<string>("id", "Backup id from 'botnexus config backups list'.");
         var commitOption = new Option<bool>("--commit", "Actually perform the restore. Without this the restore is previewed and nothing is written.");
@@ -386,9 +462,11 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var verbose = context.ParseResult.GetValueForOption(verboseOption);
             var target = context.ParseResult.GetValueForOption(targetOption);
             var configPath = Path.Combine(CliPaths.ResolveTarget(target), "config.json");
-            context.ExitCode = await ExecuteRestoreAsync(id, configPath, commit, verbose, CancellationToken.None);
+            context.ExitCode = await ExecuteRestoreAsync(id, configPath, commit, verbose, CancellationToken.None,
+                CliOutput.IsJson(context, outputFormatOption));
         });
 
+        jsonCommands?.Add(restoreCommand);
         return restoreCommand;
     }
 
@@ -397,10 +475,23 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// (#2884 AC1). Exits 0 even when the directory is empty: "no backups yet" is a normal state,
     /// not a command failure.
     /// </summary>
-    public int ExecuteBackupsList(string configPath)
+    public int ExecuteBackupsList(string configPath, bool asJson = false)
     {
         var service = CliConfigMutation.CreateRestoreService(configPath);
         var inspections = service.ListWithVerdicts();
+
+        if (asJson)
+        {
+            CliOutput.WriteJson(inspections.Select(inspection => new
+            {
+                inspection.Backup.Id,
+                inspection.Backup.Timestamp,
+                inspection.Backup.Reason,
+                inspection.Backup.SizeBytes,
+                verdict = VerdictName(inspection.Verdict)
+            }));
+            return 0;
+        }
 
         if (inspections.Count == 0)
         {
@@ -439,9 +530,11 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         string configPath,
         bool commit,
         bool verbose,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool asJson = false)
     {
         var service = CliConfigMutation.CreateRestoreService(configPath);
+        var diagnostics = CliOutput.Diagnostics(asJson);
 
         ConfigRestoreResult result;
         try
@@ -452,16 +545,22 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             // Same posture as every other CLI write path (#2134): another process holds the config
             // critical section, so refuse rather than writing without the lock.
-            AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(ex.Message)}");
+            diagnostics.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(ex.Message)}");
             return 1;
         }
 
         if (result.Errors.Count > 0)
         {
-            AnsiConsole.MarkupLine("[red]Restore refused; the existing config was not modified:[/]");
+            diagnostics.MarkupLine("[red]Restore refused; the existing config was not modified:[/]");
             foreach (var error in result.Errors)
-                AnsiConsole.MarkupLine($"  [red]\u2022[/] {CliText.SafeDisplay(error)}");
+                diagnostics.MarkupLine($"  [red]\u2022[/] {CliText.SafeDisplay(error)}");
             return 1;
+        }
+
+        if (asJson)
+        {
+            CliOutput.WriteJson(new { id, result.Restored, result.DryRun, verdict = VerdictName(result.Verdict) });
+            return 0;
         }
 
         if (result.DryRun)
@@ -486,19 +585,34 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         _ => "[red]unloadable[/]",
     };
 
+    private static string VerdictName(ConfigBackupVerdict verdict) => verdict switch
+    {
+        ConfigBackupVerdict.Valid => "valid",
+        ConfigBackupVerdict.NeedsMigration => "needs-migration",
+        _ => "unloadable",
+    };
+
     public async Task<int> ExecuteGetAsync(string keyPath, bool verbose, CancellationToken cancellationToken)
         => await ExecuteGetAsync(keyPath, PlatformConfigLoader.DefaultConfigPath, verbose, cancellationToken);
 
-    public async Task<int> ExecuteGetAsync(string keyPath, string configPath, bool verbose, CancellationToken cancellationToken)
+    public async Task<int> ExecuteGetAsync(string keyPath, string configPath, bool verbose,
+        CancellationToken cancellationToken, bool asJson = false)
     {
-        var config = await LoadConfigRequiredAsync(configPath, cancellationToken);
+        var diagnostics = CliOutput.Diagnostics(asJson);
+        var config = await LoadConfigRequiredAsync(configPath, cancellationToken, diagnostics);
         if (config is null)
             return 1;
 
         if (!configPathResolver.TryGetValue(config, keyPath, out var value, out var error))
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(error)}");
+            diagnostics.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(error)}");
             return 1;
+        }
+
+        if (asJson)
+        {
+            CliOutput.WriteJson(value);
+            return 0;
         }
 
         PrintValue(value);
@@ -511,9 +625,11 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     public async Task<int> ExecuteSetAsync(string keyPath, string rawValue, bool verbose, CancellationToken cancellationToken)
         => await ExecuteSetAsync(keyPath, rawValue, PlatformConfigLoader.DefaultConfigPath, verbose, cancellationToken);
 
-    public async Task<int> ExecuteSetAsync(string keyPath, string rawValue, string configPath, bool verbose, CancellationToken cancellationToken)
+    public async Task<int> ExecuteSetAsync(string keyPath, string rawValue, string configPath, bool verbose,
+        CancellationToken cancellationToken, bool asJson = false)
     {
-        var config = await LoadConfigRequiredAsync(configPath, cancellationToken);
+        var diagnostics = CliOutput.Diagnostics(asJson);
+        var config = await LoadConfigRequiredAsync(configPath, cancellationToken, diagnostics);
         if (config is null)
             return 1;
 
@@ -528,7 +644,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var document = await CliConfigMutation.ReadAsync(configPath, cancellationToken);
             if (CheckAgentExistence(document, keyPath, agentIds) is { } existenceError)
             {
-                AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(existenceError)}");
+                diagnostics.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(existenceError)}");
                 return 1;
             }
         }
@@ -538,13 +654,13 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         // object would drop everything the graph does not model (#2057).
         if (!configPathResolver.TrySetValue(config, keyPath, rawValue, out var error))
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(error)}");
+            diagnostics.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(error)}");
             return 1;
         }
 
         if (!configPathResolver.TryGetValue(config, keyPath, out var coerced, out var readBackError))
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(readBackError)}");
+            diagnostics.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(readBackError)}");
             return 1;
         }
 
@@ -554,9 +670,16 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
                 ?? (document.TrySetFrom(keyPath, coerced, out var setError) ? null : setError),
             "before-config-set",
             verbose,
-            cancellationToken);
+            cancellationToken,
+            diagnostics: diagnostics);
         if (saveCode != 0)
             return saveCode;
+
+        if (asJson)
+        {
+            CliOutput.WriteJson(new { key = keyPath, backends = saveCode.Backends });
+            return 0;
+        }
 
         AnsiConsole.MarkupLine($"[green]\u2713[/] Set [green]{CliText.SafeDisplay(keyPath)}[/].");
         saveCode.PrintReceipt();
@@ -603,11 +726,12 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         return null;
     }
 
-    public Task<int> ExecuteSchemaAsync(string outputPath, bool verbose, CancellationToken cancellationToken)
+    public Task<int> ExecuteSchemaAsync(string outputPath, bool verbose, CancellationToken cancellationToken,
+        bool asJson = false)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
         {
-            AnsiConsole.MarkupLine("[red]Error:[/] Output path is required.");
+            CliOutput.Diagnostics(asJson).MarkupLine("[red]Error:[/] Output path is required.");
             return Task.FromResult(1);
         }
 
@@ -616,6 +740,12 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
         if (cancellationToken.IsCancellationRequested)
             return Task.FromResult(1);
+
+        if (asJson)
+        {
+            CliOutput.WriteJson(new { path = resolvedPath });
+            return Task.FromResult(0);
+        }
 
         AnsiConsole.MarkupLine($"[green]\u2713[/] Generated schema: [dim]{CliText.SafeDisplay(resolvedPath)}[/]");
         if (verbose)
@@ -630,11 +760,13 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     private static async Task<PlatformConfig?> LoadConfigRequiredAsync(CancellationToken cancellationToken)
         => await LoadConfigRequiredAsync(PlatformConfigLoader.DefaultConfigPath, cancellationToken);
 
-    private static async Task<PlatformConfig?> LoadConfigRequiredAsync(string configPath, CancellationToken cancellationToken)
+    private static async Task<PlatformConfig?> LoadConfigRequiredAsync(string configPath,
+        CancellationToken cancellationToken, IAnsiConsole? diagnostics = null)
     {
+        diagnostics ??= AnsiConsole.Console;
         if (!ConfigPresence.Exists(configPath))
         {
-            AnsiConsole.MarkupLine(configPath.NotFoundMessage());
+            diagnostics.MarkupLine(configPath.NotFoundMessage());
             return null;
         }
 
@@ -644,7 +776,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         }
         catch (Exception ex)
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] Unable to load config: {CliText.SafeDisplay(ex.Message)}");
+            diagnostics.MarkupLine($"[red]Error:[/] Unable to load config: {CliText.SafeDisplay(ex.Message)}");
             return null;
         }
     }

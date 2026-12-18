@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Text;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Services;
@@ -6,6 +7,7 @@ using BotNexus.Gateway.Abstractions.Configuration;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Spectre.Console;
 
 namespace BotNexus.Cli;
 
@@ -13,10 +15,31 @@ internal static class CliApp
 {
     internal static async Task<int> RunAsync(string[] args, TextWriter bannerWriter)
     {
-        CliBanner.WriteTo(bannerWriter);
-
         using var serviceProvider = BuildServiceProvider();
-        var root = BuildRootCommand(serviceProvider);
+        var root = BuildRootCommand(serviceProvider, out var outputFormatOption, out var jsonCommands);
+        var parseResult = root.Parse(args);
+        var asJson = parseResult.GetValueForOption(outputFormatOption) == "json";
+
+        if (!asJson)
+            CliBanner.WriteTo(bannerWriter);
+        else
+        {
+            if (parseResult.Errors.Count > 0)
+            {
+                var diagnostics = CliOutput.Diagnostics(true);
+                foreach (var error in parseResult.Errors)
+                    diagnostics.MarkupLine("{0}", CliText.SafeDisplay(error.Message));
+                return 1;
+            }
+
+            if (parseResult.Tokens.Any(token => token.Type == TokenType.Option
+                    && token.Value is "--help" or "-h" or "-?" or "/?")
+                || !jsonCommands.Contains(parseResult.CommandResult.Command))
+            {
+                await Console.Error.WriteLineAsync("JSON output is not supported for this command.");
+                return 1;
+            }
+        }
 
         // Intercept the noun-first/verb-first inversion (e.g. `botnexus list agents`) before the
         // default pipeline emits its self-referential "did you mean 'list'?" noise, replacing it
@@ -81,7 +104,7 @@ internal static class CliApp
     internal static RootCommand CreateRootCommandForTesting()
     {
         var serviceProvider = BuildServiceProvider();
-        return BuildRootCommand(serviceProvider);
+        return BuildRootCommand(serviceProvider, out _, out _);
     }
 
     /// <summary>
@@ -179,19 +202,27 @@ internal static class CliApp
             .BuildServiceProvider();
     }
 
-    private static RootCommand BuildRootCommand(IServiceProvider serviceProvider)
+    private static RootCommand BuildRootCommand(
+        IServiceProvider serviceProvider,
+        out Option<string> outputFormatOption,
+        out HashSet<Command> jsonCommands)
     {
         var verboseOption = new Option<bool>("--verbose", "Show additional command output.");
         var targetOption = new Option<string?>("--target", () => null, "BotNexus home directory (config, workspace, extensions). Defaults to ~/.botnexus or BOTNEXUS_HOME.");
+        outputFormatOption = new Option<string>("--output-format", () => "text", "Output format: text or json (supported commands only).")
+            .FromAmong("text", "json");
+        jsonCommands = [];
         var root = new RootCommand("BotNexus platform CLI");
 
         root.AddGlobalOption(verboseOption);
         root.AddGlobalOption(targetOption);
+        root.AddGlobalOption(outputFormatOption);
         root.AddCommand(serviceProvider.GetRequiredService<ValidateCommand>().Build(verboseOption, targetOption));
         root.AddCommand(serviceProvider.GetRequiredService<InitCommand>().Build(verboseOption, targetOption));
         root.AddCommand(serviceProvider.GetRequiredService<AgentCommands>().Build(verboseOption, targetOption));
         root.AddCommand(serviceProvider.GetRequiredService<MemoryCommands>().Build(verboseOption, targetOption));
-        root.AddCommand(serviceProvider.GetRequiredService<ConfigCommands>().Build(verboseOption, targetOption));
+        root.AddCommand(serviceProvider.GetRequiredService<ConfigCommands>().Build(
+            verboseOption, targetOption, outputFormatOption, jsonCommands));
         root.AddCommand(serviceProvider.GetRequiredService<LocationsCommand>().Build(verboseOption, targetOption));
         root.AddCommand(serviceProvider.GetRequiredService<SecretCommand>().Build(verboseOption, targetOption));
         root.AddCommand(serviceProvider.GetRequiredService<DoctorCommand>().Build(verboseOption, targetOption));
