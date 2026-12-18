@@ -5,6 +5,7 @@ BeforeAll {
     Set-Item Function:Invoke-LocalTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
     . (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1')
     Set-Item Function:Invoke-LocalContainerTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
+    Set-Item Function:Get-LocalContainerExecutionId (Get-Command Get-TestAdapterExecutionId).ScriptBlock
     . (Join-Path $PSScriptRoot 'test-adapters/remote-container/Adapter.ps1')
     Set-Item Function:Invoke-AzureContainerTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
     . (Join-Path $PSScriptRoot 'test-adapters/sandbox/Adapter.ps1')
@@ -238,6 +239,22 @@ Describe 'Target adapter boundaries' {
         $adapterResult.completion.expectedCases | Should -Be 1
     }
 
+    It 'rejects standalone timeout results without the underlying fixture log' {
+        $adapterRequest.buildOnly = $false
+        $adapterRequest.scope = 'focused'
+        $adapterRequest.project = 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1'
+        $adapterResult = Get-EmptyUnifiedTestResult $adapterRequest
+        Mock Assert-LocalTestSafety {}
+        Mock Invoke-BoundedProcess {
+            Set-Content -LiteralPath (Join-Path $adapterOutput 'focused.xml') -Value '<test-results total="1"><test-case result="Success"/></test-results>'
+            [pscustomobject]@{ version = 1; runId = $adapterRequest.runId; candidateFingerprint = $adapterRequest.candidate.fingerprint; expectedCases = 1 } |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $adapterOutput 'focused-discovery.json')
+            [pscustomobject]@{ ExitCode = 0; TimedOut = $false }
+        }
+        { Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30 } |
+            Should -Throw '*fixture evidence*'
+    }
+
     It 'blocks Windows Sandbox without claiming container equivalence' {
         { Invoke-WindowsSandboxTestAdapter -Result $adapterResult -Options @{} } | Should -Throw '*Windows Sandbox*'
         $adapterResult.status | Should -Be 'blocked'
@@ -281,6 +298,22 @@ Describe 'Target adapter boundaries' {
     It 'does not select the implicit container engine connection' {
         { Invoke-LocalContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
             -TimeoutSeconds 30 -Options @{ ContainerEngine = 'podman'; ContainerConnection = ''; ContainerImage = 'test-image' } } | Should -Throw '*explicit*'
+    }
+
+    It 'blocks a configured container before any engine command without actual mount provenance' {
+        Mock Invoke-TestEngine { throw 'Engine must not be invoked.' }
+        Mock Get-SourceSnapshotManifest { throw 'Source capture must not start.' }
+        { Invoke-LocalContainerTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput `
+            -TimeoutSeconds 30 -Options @{ ContainerEngine = 'docker'; ContainerConnection = 'dedicated'; ContainerImage = 'image' } } |
+            Should -Throw '*mount*'
+        Should -Invoke Invoke-TestEngine -Times 0
+    }
+
+    It 'rejects local-container capability evidence when actual mounts are unverified' {
+        $adapterRequest | Add-Member -NotePropertyName coreLane -NotePropertyValue 'linux'
+        $adapterRequest | Add-Member -NotePropertyName execution -NotePropertyValue ([pscustomobject]@{ operatingSystem = 'linux' })
+        { Get-LocalContainerExecutionId -Request $adapterRequest -Files @{} -Root $TestDrive -Tests $null } |
+            Should -Throw '*mount*'
     }
 
     It 'does not downgrade an unsupported Azure focused selection to CORE' {
@@ -571,6 +604,13 @@ Describe 'Unified testing safety' {
 
     It 'rejects unqualified local script content' {
         { Assert-LocalTestSafety -Root $PSScriptRoot -Project 'not-reviewed.Tests.ps1' } | Should -Throw
+    }
+
+    It 'allows only the reviewed standalone timeout fixture through local focused policy' {
+        { Assert-TestRequest -Scope focused -Target local -Project 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1' -Filter '' } |
+            Should -Not -Throw
+        { Assert-TestRequest -Scope focused -Target local -Project 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1' -Filter 'anything' } |
+            Should -Throw '*filter*'
     }
 
     It 'rejects an empty local safety qualification rather than accepting unchecked code' {

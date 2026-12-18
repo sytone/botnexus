@@ -57,7 +57,10 @@ Describe 'Target folder dispatch' {
             $errors | Should -BeNullOrEmpty
             $source = $ast.Extent.Text
             $source | Should -Match 'test-library/Testing.psm1'
-            $source | Should -Not -Match ("Join-Path\s+\`$Root\s+'scripts/repo/(?!test-adapters/" + [regex]::Escape($target) + "/)")
+            $outsideAdapterOrLibrary = "Join-Path\s+\`$Root\s+'scripts/repo/(?!test-library/|test-adapters/" + [regex]::Escape($target) + "/)"
+            $source | Should -Not -Match $outsideAdapterOrLibrary
+            "Join-Path `$Root 'scripts/repo/loose.ps1'" | Should -Match $outsideAdapterOrLibrary
+            "Join-Path `$Root 'scripts/repo/test-library/helper.ps1'" | Should -Not -Match $outsideAdapterOrLibrary
             $ast.FindAll({
                 param($node)
                 $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-TestAdapter'

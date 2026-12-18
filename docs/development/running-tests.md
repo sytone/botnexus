@@ -26,12 +26,12 @@ The public entry point is [`test.ps1`](../../scripts/repo/test.ps1):
 # Cheapest compiler feedback; no test host.
 pwsh -File scripts/repo/test.ps1 -Scope core -Target local -BuildOnly
 
-# Complete non-browser suite on a dedicated engine connection/context.
+# Intended isolated CORE invocation; currently blocked pending mount proof.
 pwsh -File scripts/repo/test.ps1 -Scope core -Target local-container `
   -ContainerEngine podman -ContainerConnection '<dedicated-connection>' `
   -ContainerImage '<toolchain-image>'
 
-# Changed cases; isolation is required even if only one case matches.
+# Intended isolated focused invocation; currently blocked pending mount proof.
 pwsh -File scripts/repo/test.ps1 -Scope focused -Target local-container `
   -Project 'tests/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj' `
   -Filter 'FullyQualifiedName~ChangedTests' `
@@ -59,8 +59,8 @@ existing CORE filter convention is rejected rather than silently omitted.
 
 | Target | Adapter and current support |
 | --- | --- |
-| `local` | Build-only or the hash-qualified synthetic `UnifiedTesting.Tests.ps1` fixture; arbitrary .NET tests are not yet qualified |
-| `local-container` | Docker/Podman, explicit dedicated context/connection and toolchain image; source is copied, never mounted |
+| `local` | Build-only or the hash-qualified `UnifiedTesting.Tests.ps1` and `RunnerTimeout.Tests.ps1` script fixtures; arbitrary .NET tests are not yet qualified |
+| `local-container` | Blocked: Docker/Podman inspection alone does not prove actual mount provenance |
 | `sandbox` | Windows Sandbox on Windows with an explicit offline toolchain; only run-owned input/evidence mappings, networking and clipboard disabled; missing qualification/dependencies block execution |
 | `remote-container` | Azure runner modes require a separately qualified deployed runner image; focused filters and build-only contracts are unsupported and blocked |
 
@@ -139,13 +139,11 @@ qualified execution-input digest remain distinct. The shared worker owns applica
 build/test commands; adapters own isolation, transport and cleanup. Do not add adapter
 dependencies on loose scripts in `scripts/repo/` or retain superseded public entry points.
 
-The local-container adapter builds in a mount-free container with package-network
-access, then runs tests in a second container with **network disabled** and zero
-mounts. It uses a standalone clone with a real `.git` directory, restores the exact
-source snapshot, and retains partial evidence before removing only its own
-containers/image. Missing toolchain dependencies or test-required external network
-access are failures, not permission to connect a test container to the host.
-It never selects an implicit engine connection or provisions infrastructure.
+The local-container adapter is blocked before container creation and cannot certify
+capability evidence: engine inspection can miss runtime-injected mounts. A future
+qualified adapter must prove actual mount provenance for both build and test
+containers, keep test networking disabled, and reject host state exposure. Engine
+inspection or trust-material names alone do not establish that proof.
 
 Windows Sandbox is separate from Docker/Podman. Its only mappings are read-only
 run-owned inputs and a separate writable evidence directory under the worktree's
@@ -166,7 +164,7 @@ back to host networking or host tests. A custom Sandbox `OutputPath` must also b
 under `artifacts/testing/`.
 
 [`local/Safety.psd1`](../../scripts/repo/test-adapters/local/Safety.psd1) records
-the reviewed synthetic fixture closure hashes. Changed
+the reviewed fixture closure hashes. Changed
 bytes invalidate local eligibility. Renew that review only after inspecting the
 entire execution closure, not merely updating hashes to make a failing run pass.
 
@@ -224,7 +222,7 @@ executions on the same HEAD, base, tree, fingerprint and source digest:
 | `-CoreLane` | Qualified execution | Required evidence |
 | --- | --- | --- |
 | `windows` | Offline Windows Sandbox | Guest/source/network proof and passing Windows-specific cases |
-| `linux` | Mount-free, network-disabled local container, or existing qualified Azure adapter | Linux/source/isolation proof |
+| `linux` | Existing qualified Azure adapter; local-container is currently blocked | Linux/source/isolation proof |
 | `provider` | Existing independently qualified Azure adapter | Real provider/auto-title cases must pass in this lane |
 
 No cases are filtered out for a lane. The provider lane uses only already
@@ -237,6 +235,7 @@ coverage. Current Azure qualification must still be valid during matrix assembly
 # Each command creates a noncertifying lane result; capture its reported evidence path.
 pwsh -File scripts/repo/test.ps1 -Scope core -Target sandbox -CoreLane windows `
   -SandboxToolchainPath '<worktree>/artifacts/test-toolchains/<prepared-toolchain>'
+# Currently blocked pending local-container mount provenance.
 pwsh -File scripts/repo/test.ps1 -Scope core -Target local-container -CoreLane linux `
   -ContainerConnection '<dedicated-connection>' -ContainerImage '<toolchain-image>'
 pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container -CoreLane provider

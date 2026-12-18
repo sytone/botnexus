@@ -2,10 +2,13 @@ Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -Disab
 
 function Assert-LocalTestSafety {
     param([string]$Root, [string]$Project)
-    if ($Project -cne 'scripts/repo/UnifiedTesting.Tests.ps1') { throw 'No source-reviewed local test qualification for this project.' }
+    if ($Project -cnotin @('scripts/repo/UnifiedTesting.Tests.ps1', 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1')) {
+        throw 'No source-reviewed local test qualification for this project.'
+    }
     $qualification = Import-PowerShellDataFile (Join-Path $Root 'scripts/repo/test-adapters/local/Safety.psd1')
     $closure = @(
         'scripts/repo/test-library/Policy.ps1', 'scripts/repo/UnifiedTesting.Tests.ps1',
+        'scripts/repo/test-library/RunnerTimeout.Local.Tests.ps1', 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1',
         'scripts/repo/test-adapters/local/Adapter.ps1', 'scripts/repo/test-adapters/local-container/Adapter.ps1',
         'scripts/repo/test-adapters/remote-container/Adapter.ps1', 'scripts/repo/test-adapters/sandbox/Adapter.ps1',
         'scripts/repo/test-library/SourceSnapshot.psm1', 'infra/buildtest/runner/RunnerTimeout.ps1',
@@ -48,12 +51,21 @@ function Invoke-TestAdapter {
         return
     }
     Assert-LocalTestSafety -Root $Root -Project $Request.project
-    $testPath = Join-Path $Root $Request.project
+    $testPath = if ($Request.project -ceq 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1') {
+        Join-Path $Root 'scripts/repo/test-library/RunnerTimeout.Local.Tests.ps1'
+    }
+    else { Join-Path $Root $Request.project }
     $xmlPath = Join-Path $OutputPath 'focused.xml'
     $discoveryPath = Join-Path $OutputPath 'focused-discovery.json'
     $log = Join-Path $OutputPath 'focused.log'
-    # Only the hash-qualified synthetic fixture closure executes here, never product code.
+    $scratch = Join-Path $OutputPath 'local-scratch'
+    # Only the hash-qualified fixture closures execute here, never product code.
     $command = @'
+$env:TMPDIR = '__SCRATCH__'
+$env:TMP = '__SCRATCH__'
+$env:TEMP = '__SCRATCH__'
+$env:BOTNEXUS_LOCAL_SCRATCH = '__SCRATCH__'
+[IO.Directory]::CreateDirectory($env:BOTNEXUS_LOCAL_SCRATCH) | Out-Null
 Import-Module Pester -MinimumVersion 5.4 -MaximumVersion 5.999
 $configuration = New-PesterConfiguration
 $configuration.Run.Path = '__TEST_PATH__'
@@ -70,6 +82,7 @@ $configuration.TestResult.Enabled = $true
 $configuration.TestResult.OutputPath = '__RESULT_PATH__'
 Invoke-Pester -Configuration $configuration
 '@
+    $command = $command.Replace('__SCRATCH__', $scratch.Replace("'", "''"))
     $command = $command.Replace('__TEST_PATH__', $testPath.Replace("'", "''")).Replace('__RESULT_PATH__', $xmlPath.Replace("'", "''"))
     $command = $command.Replace('__RUN_ID__', $Request.runId).Replace('__FINGERPRINT__', $Request.candidate.fingerprint).Replace('__DISCOVERY_PATH__', $discoveryPath.Replace("'", "''"))
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
@@ -80,6 +93,11 @@ Invoke-Pester -Configuration $configuration
     $Result.exitCode = if ($run.TimedOut) { 124 } else { $run.ExitCode }
     $Result.status = if ($run.TimedOut) { 'timed-out' } else { 'failed' }
     if (-not (Test-Path -LiteralPath $xmlPath -PathType Leaf)) { throw 'Focused test evidence is missing.' }
+    if ($Request.project -ceq 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1') {
+        $fixtureLog = Join-Path $scratch 'runner-timeout.log'
+        if (-not (Test-Path -LiteralPath $fixtureLog -PathType Leaf)) { throw 'Standalone timeout fixture evidence is missing.' }
+        $Result.evidence += $fixtureLog
+    }
     $discovery = Get-Content -LiteralPath $discoveryPath -Raw | ConvertFrom-Json
     if ($discovery.version -ne 1 -or $discovery.runId -cne $Request.runId -or
         $discovery.candidateFingerprint -cne $Request.candidate.fingerprint -or

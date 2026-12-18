@@ -23,7 +23,7 @@ function Assert-TestRequest {
     if ($BuildOnly) { return }
     if ($Target -eq 'local') {
         if ($Scope -ne 'focused') { throw 'Platform suites require isolation.' }
-        if ($Project -cne 'scripts/repo/UnifiedTesting.Tests.ps1') {
+        if ($Project -cnotin @('scripts/repo/UnifiedTesting.Tests.ps1', 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1')) {
             throw 'Local focused execution requires source-reviewed host safety, not a project name or filter.'
         }
         if ($Filter) { throw 'The source-reviewed local script does not support a filter.' }

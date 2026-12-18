@@ -1,7 +1,12 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
 
+function Assert-LocalContainerMountProof {
+    throw 'Local-container actual mount provenance is unverified; execution and capability evidence are blocked.'
+}
+
 function Get-TestAdapterExecutionId {
     param($Request, $Files, [string]$Root, $Tests)
+    Assert-LocalContainerMountProof
     $execution = $Request.execution
     if ($Request.coreLane -cne 'linux' -or $execution.operatingSystem -cne 'linux') { throw 'Local-container capability evidence requires the Linux lane.' }
     foreach ($name in @($execution.inspectionPath, $execution.proofPath, 'worker-result.json')) {
@@ -25,6 +30,7 @@ function Invoke-TestAdapter {
     $Connection = $Options['ContainerConnection']
     $Image = $Options['ContainerImage']
     if (-not $Connection -or -not $Image) { throw 'An explicit dedicated container connection/context and toolchain image are required. No implicit engine or host fallback.' }
+    Assert-LocalContainerMountProof
     $prefix = if ($Engine -eq 'podman') { @('--connection', $Connection) } else { @('--context', $Connection) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $engineState = @{ sequence = 0 }

@@ -1,6 +1,6 @@
 @{
     Version = 1
-    # Source-reviewed closure: synthetic fixtures; process calls are mocked or rejected.
+    # Source-reviewed closure: synthetic fixtures and bounded PowerShell-only timeout probes.
     Files = @(
         @{
             Path = 'scripts/repo/test-library/FacadeDispatch.Tests.ps1'
@@ -28,19 +28,27 @@
         }
         @{
             Path = 'scripts/repo/test-library/Policy.ps1'
-            Sha256 = 'C360EB4DBE30F5BC6F7C160B18A60F5073F8E1EA35356B4C78CF63DAB4C0B2FA'
+            Sha256 = '4900B8A9964D892932A3D5E33C8DF3DBF55B92FFC26BB1B2423EF286CCBE6F4B'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '4570DF057471D09D4708C644C28B8AA42DA763C024786A627902BB5DE8D1E4ED'
+            Sha256 = '98AAD47A927F31741A7E5264E584A473EB0FDBC24B3C29A6C1A00C32EE4C65BE'
+        }
+        @{
+            Path = 'scripts/repo/test-library/RunnerTimeout.Local.Tests.ps1'
+            Sha256 = '4739583A4E0B285107124484F45408466359FE3A03E26691FEC37FE23C314CF5'
+        }
+        @{
+            Path = 'infra/buildtest/runner/tests/RunnerTimeout.Tests.ps1'
+            Sha256 = '0853B6F6A8DB9D3A9CEEAF1DE9B2F5C994C09B43585BC02AE023CA2905603E49'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
-            Sha256 = 'E7DA5DF6EB26EA67E70105A36102A13683A125E9EC084FB563F1FB079EE83EEB'
+            Sha256 = '8BE6F5BB3EA4CAB0F26E133C06B8D05982C7D8BF43E1C01CCCAEAFA46791D6AE'
         }
         @{
             Path = 'scripts/repo/test-adapters/local-container/Adapter.ps1'
-            Sha256 = '6E2519411F347E2811B8CC4B3DDADE66D3DF70EB205B7E7BD064344490827F40'
+            Sha256 = 'E93EA77F9A477BB4CE0E7E5C9C4491EAA6F77A5612E9A120FFBD19B10E47D407'
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/Adapter.ps1'
@@ -60,7 +68,7 @@
         }
         @{
             Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'
-            Sha256 = 'A455FF10A3406F4E86C9449A30DDAC026BE34047EEDA55A135A09B7377C2F61E'
+            Sha256 = '488E05E8FB6C12B180934F34584B7CBCC74D5F0AE82B3BCB0254465A66EC1F85'
         }
         @{
             Path = 'scripts/repo/test-library/ResultAcceptance.Tests.ps1'
