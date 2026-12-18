@@ -139,7 +139,7 @@ public sealed class PreparedTimelineTests
                 run = request.Run;
                 var lease = new CountingLease(); leases.Add(lease);
                 var resolution = new ProviderModelResolution(selected, lease);
-                var binding = client.BindPreparedInvocation(resolution, request.Run, new Context(request.Context.SystemPrompt, [], []), request.Generation, execution, (_, _) => ValueTask.CompletedTask);
+                var binding = client.BindPreparedInvocation(resolution, request.Run, new Context(request.Context.SystemContext, [], []), request.Generation, execution, (_, _) => ValueTask.CompletedTask);
                 return Task.FromResult(new PreparedProviderExecution(resolution.Model, request.Context, request.Generation, execution, binding));
             },
             RunCompletionPolicy = _ => Task.FromResult(++evaluations == 1
@@ -173,7 +173,7 @@ public sealed class PreparedTimelineTests
             {
                 if (++preparationCalls > 1 && !validator) throw new ProviderPreparationException();
                 var binding = request.Previous?.Invocation ?? client.BindPreparedInvocation(resolution, request.Run,
-                    new Context(request.Context.SystemPrompt, [], []), request.Generation, execution, (_, _) =>
+                    new Context(request.Context.SystemContext, [], []), request.Generation, execution, (_, _) =>
                     { if (++validationCalls > 1) throw new ProviderPreparationException(); return ValueTask.CompletedTask; });
                 return Task.FromResult(new PreparedProviderExecution(resolution.Model, request.Context, request.Generation, execution, binding));
             }

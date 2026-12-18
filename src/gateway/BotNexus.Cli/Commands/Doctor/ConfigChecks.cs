@@ -30,17 +30,17 @@ public sealed class ExtensionsBlockCheck : IConfigCheck
 }
 
 /// <summary>
-/// Checks that <c>agents.defaults.extensions["botnexus-skills"]</c> records the Skills defaults explicitly.
+/// Checks that <c>agents.defaults.skills</c> records the core skills defaults explicitly.
 /// </summary>
 [DoctorCheck(Id = "skills-world-default", Suite = DoctorSuite.Config, Order = 1)]
 public sealed class SkillsWorldDefaultCheck : IConfigCheck
 {
-    private const string SkillsEntryPath = "agents.defaults.extensions.botnexus-skills";
-    private const string SkillsEnabledPath = "agents.defaults.extensions.botnexus-skills.enabled";
-    private const string SharedManagementPath = "agents.defaults.extensions.botnexus-skills.allowSharedSkillManagement";
+    private const string SkillsEntryPath = "agents.defaults.skills";
+    private const string SkillsEnabledPath = "agents.defaults.skills.enabled";
+    private const string SharedManagementPath = "agents.defaults.skills.allowSharedSkillManagement";
 
     public string Id => "skills-world-default";
-    public string Description => "Skills extension defaults are absent or do not record the all-agent shared-management decision.";
+    public string Description => "Core skills defaults are absent or do not record the all-agent shared-management decision.";
     public string FixDescription => "Enable Skills and, only when absent, record allowSharedSkillManagement = true for all agents";
 
     public bool IsApplicable(ConfigDocument config)

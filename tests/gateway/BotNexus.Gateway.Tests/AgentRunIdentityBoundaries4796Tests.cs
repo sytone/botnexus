@@ -21,7 +21,7 @@ public sealed class AgentRunIdentityBoundaries4796Tests
         {
             if (call == 2)
             {
-                context.SystemPrompt.ShouldBe("compacted-system");
+                context.SystemContext.ShouldBe("compacted-system");
                 replacementObserved = true;
             }
             return call == 1 ? Calls(1) : TextResponse();

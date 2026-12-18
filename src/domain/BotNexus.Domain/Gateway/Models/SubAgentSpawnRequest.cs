@@ -71,7 +71,7 @@ public sealed record SubAgentSpawnRequest
     /// The spawn mode: <see cref="Embody"/> a role with optional customisations, or
     /// <see cref="Mirror"/> a registered named agent. Introduced in Phase 5 / F-6
     /// (#562) to replace the bag of optional top-level fields (TargetAgentId /
-    /// SystemPromptOverride / etc.) with an explicit discriminated union.
+    /// SystemContextOverride / etc.) with an explicit discriminated union.
     /// Required: every spawn must pick a mode at construction time.
     /// </summary>
     public required SubAgentSpawnMode Mode { get; init; }

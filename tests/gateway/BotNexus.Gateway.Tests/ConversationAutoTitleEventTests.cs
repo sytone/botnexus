@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -285,8 +286,8 @@ public sealed class ConversationAutoTitleEventTests
     private sealed class Provider(string title, bool throws) : IApiProvider
     {
         public string Api => "title-api";
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null) => throw new NotSupportedException();
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null) => throw new NotSupportedException();
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             if (throws) throw new InvalidOperationException("model failed");
             var stream = new LlmStream();

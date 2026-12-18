@@ -253,7 +253,7 @@ public sealed class ConversationsControllerContextTests
         var diagnostics = (IAgentHandleInspector)handle;
         diagnostics.GetContextDiagnostics().Returns(new ContextDiagnostics
         {
-            TotalEstimatedTokens = tokens, SystemPrompt = "SECRET prompt",
+            TotalEstimatedTokens = tokens, SystemContext = "SECRET prompt",
             Tools = [new ToolDiagInfo("SECRET tool", "SECRET description", 10)]
         });
         diagnostics.GetContextWindowTokens().Returns(1000);

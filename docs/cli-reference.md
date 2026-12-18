@@ -669,7 +669,7 @@ botnexus agent wizard
 
 ## agent export
 
-Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs.
+Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs. The v1 template retains `systemPrompt` as a legacy wire name; the owned descriptor member is `SystemContext`.
 
 Instead of secrets, the template carries a `requiredSecrets` manifest enumerating the provider credential keys the importing environment must supply (for example the provider's `apiKey`).
 
@@ -739,7 +739,7 @@ botnexus agent import <FILE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--id <ID>` | Target agent id. Defaults to the `--set id=` override, then the template file name (`<id>.agent.json` -> `<id>`). |
-| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemPrompt`, `thinking`, `contextWindow`. |
+| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemContext`, `thinking`, `contextWindow`. `systemPrompt` remains a legacy alias. |
 | `--overwrite` | Replace an existing agent with the resolved id. Without this flag an id collision is refused (no silent overwrite). |
 | `--target <DIR>` | BotNexus home directory. Defaults to `~/.botnexus`. |
 | `--verbose` | Show the schema and applied-override count after import. |
@@ -1930,7 +1930,7 @@ botnexus provider copilot test --model gpt-5-mini --prompt "Respond with the sin
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--model <ID>` | `gpt-5-mini` | Copilot model id to round-trip |
+| `--model <ID>` | first invokable discovered model | Copilot model id to round-trip |
 | `--prompt <TEXT>` | `Respond with the single word: ok.` | Prompt to send |
 
 See [GitHub Copilot Provider](providers/github-copilot.md) for full setup and configuration details.
@@ -2018,6 +2018,14 @@ botnexus prompt [COMMAND] [OPTIONS]
 - `render` — Render a template to stdout (substitute parameters)
 - `run` — Render and execute a template against the gateway
 - `create samples` — Copy bundled sample templates into `~/.botnexus/prompts/`
+
+### Audit agent instructions
+
+Use `audit-agent-autonomy` to find duplicated rules, needless waits, and conflicting instructions. The audit starts read-only. It separates problems in instruction files from limits imposed by tools, permissions, or scheduling. It proposes exact edits and waits for approval before changing one file at a time.
+
+1. Run `botnexus prompt create samples` to copy the bundled templates into your BotNexus home. The command replaces existing files with the same sample names. Back up any customized samples first, or use `--target` with a separate home folder to preview the files.
+2. Run `botnexus prompt render audit-agent-autonomy` to preview the prompt without sending it to an agent. Rendering needs an initialized home and an agent. For a separate home, run `botnexus init --target <DIR>` there first and use the same `--target` with both prompt commands. Pass `--agent <ID>` if the home has no default agent.
+3. Paste the rendered prompt into a conversation with the agent you want to audit. In the Portal, you can instead select `audit-agent-autonomy` in the chat prompt picker when the template is installed in that gateway's home. Review the proposed diff before approving any edit.
 
 ### prompt create samples
 
@@ -2397,7 +2405,7 @@ Current checks are:
 |---|---|---|
 | Legacy gateway extensions | `legacy-gateway-extensions` | Loader settings still use `gateway.extensions.path`/`enabled`, or shared agent defaults still use `gateway.extensions.defaults`. The fix moves them to `gateway.extensionLoader` and `agents.defaults.extensions` without overwriting canonical values. |
 | Extensions block | `extensions-block` | The `gateway.extensionLoader` block is absent or has extensions disabled. |
-| Skills agent default | `skills-world-default` | The Skills extension has no shared agent default in `agents.defaults.extensions`. |
+| Skills agent default | `skills-world-default` | Core skills have no explicit shared agent settings under `agents.defaults.skills`. |
 | Cron configuration | `cron-enabled` | The cron scheduler block is absent from config. |
 | Memory agent default | `memory-agent-default` | The `agents.defaults.memory` block is absent, so memory indexing is not enabled by default. |
 | Compaction model | `compaction-model` | `gateway.compaction.summarizationModel` names an expensive reasoning model, which may fail or waste tokens on a summarization call. |

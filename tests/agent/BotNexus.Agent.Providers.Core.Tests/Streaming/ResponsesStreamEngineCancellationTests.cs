@@ -159,7 +159,7 @@ public class ResponsesStreamEngineCancellationTests
                     return Task.FromResult<object?>(payload);
                 }
             };
-            var context = new Context(SystemPrompt: null, Messages: []);
+            var context = new Context(SystemContext: null, Messages: []);
             return scheduler is null
                 ? ResponsesStreamEngine.StreamAsync(_profile, _client, NullLogger.Instance, Model, context, options)
                 : ResponsesStreamEngine.StreamAsync(_profile, _client, NullLogger.Instance, Model, context, options, scheduler);

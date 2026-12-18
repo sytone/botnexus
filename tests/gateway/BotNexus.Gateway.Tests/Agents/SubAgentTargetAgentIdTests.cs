@@ -33,7 +33,7 @@ public sealed class SubAgentTargetAgentIdTests
                 DisplayName = "Nova",
                 ModelId = "gpt-4o",
                 ApiProvider = "openai",
-                SystemPrompt = "You are Nova."
+                SystemContext = "You are Nova."
             });
         registry
             .Setup(r => r.Get(AgentId.From("farnsworth")))
@@ -43,7 +43,7 @@ public sealed class SubAgentTargetAgentIdTests
                 DisplayName = "Farnsworth",
                 ModelId = "claude-sonnet-4",
                 ApiProvider = "anthropic",
-                SystemPrompt = "You are Farnsworth, a coding assistant."
+                SystemContext = "You are Farnsworth, a coding assistant."
             });
         registry.Setup(r => r.Contains(It.IsAny<AgentId>())).Returns(false);
         registry
@@ -68,7 +68,7 @@ public sealed class SubAgentTargetAgentIdTests
         result.Status.ShouldBe(SubAgentStatus.Running);
         registeredDescriptor.ShouldNotBeNull();
         registeredDescriptor!.ModelId.ShouldBe("claude-sonnet-4");
-        registeredDescriptor.SystemPrompt.ShouldBe("You are Farnsworth, a coding assistant.");
+        registeredDescriptor.SystemContext.ShouldBe("You are Farnsworth, a coding assistant.");
         // #3570 clause 4: targetAgentId alone still reports no run label.
         result.Name.ShouldBeNull();
     }
@@ -98,7 +98,7 @@ public sealed class SubAgentTargetAgentIdTests
                 DisplayName = "Nova",
                 ModelId = "gpt-4o",
                 ApiProvider = "openai",
-                SystemPrompt = "You are Nova."
+                SystemContext = "You are Nova."
             });
         registry
             .Setup(r => r.Get(AgentId.From("farnsworth")))
@@ -108,7 +108,7 @@ public sealed class SubAgentTargetAgentIdTests
                 DisplayName = "Farnsworth",
                 ModelId = "claude-sonnet-4",
                 ApiProvider = "anthropic",
-                SystemPrompt = "You are Farnsworth, a coding assistant."
+                SystemContext = "You are Farnsworth, a coding assistant."
             });
         registry.Setup(r => r.Contains(It.IsAny<AgentId>())).Returns(false);
         registry
@@ -135,7 +135,7 @@ public sealed class SubAgentTargetAgentIdTests
         registeredDescriptor.ShouldNotBeNull();
         registeredDescriptor!.ModelId.ShouldBe("claude-sonnet-4");
         registeredDescriptor.ApiProvider.ShouldBe("anthropic");
-        registeredDescriptor.SystemPrompt.ShouldBe("You are Farnsworth, a coding assistant.");
+        registeredDescriptor.SystemContext.ShouldBe("You are Farnsworth, a coding assistant.");
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public sealed class SubAgentTargetAgentIdTests
                 DisplayName = "Nova",
                 ModelId = "gpt-4o",
                 ApiProvider = "openai",
-                SystemPrompt = "You are Nova."
+                SystemContext = "You are Nova."
             });
         registry.Setup(r => r.Contains(It.IsAny<AgentId>())).Returns(false);
         registry
@@ -219,7 +219,7 @@ public sealed class SubAgentTargetAgentIdTests
 
         registeredDescriptor.ShouldNotBeNull();
         registeredDescriptor!.ModelId.ShouldBe("gpt-4o");
-        registeredDescriptor.SystemPrompt.ShouldBe("You are Nova.");
+        registeredDescriptor.SystemContext.ShouldBe("You are Nova.");
     }
 
     [Fact]

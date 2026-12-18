@@ -485,13 +485,10 @@ public sealed class ConfigDocument
             {
                 ["defaults"] = new JsonObject
                 {
-                    ["extensions"] = new JsonObject
+                    ["skills"] = new JsonObject
                     {
-                        ["botnexus-skills"] = new JsonObject
-                        {
-                            ["enabled"] = true,
-                            ["allowSharedSkillManagement"] = true
-                        }
+                        ["enabled"] = true,
+                        ["allowSharedSkillManagement"] = true
                     },
                     ["memory"] = new JsonObject
                     {

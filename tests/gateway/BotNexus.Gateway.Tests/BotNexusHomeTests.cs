@@ -1,6 +1,6 @@
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Gateway.Configuration;
-using BotNexus.Extensions.Skills;
+using BotNexus.Skills;
 
 namespace BotNexus.Gateway.Tests;
 

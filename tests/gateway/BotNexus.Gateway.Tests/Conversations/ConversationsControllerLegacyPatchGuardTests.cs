@@ -15,7 +15,7 @@ namespace BotNexus.Gateway.Tests.Conversations;
 /// Without this guard, an attacker who can hit the public REST surface could
 /// overwrite a legacy conversation's <c>Instructions</c> with prompt-injection
 /// payloads — and since legacy conversations are stamped onto every orphan
-/// session via <see cref="LegacyConversationResolver"/>, <c>SystemPromptBuilder</c>
+/// session via <see cref="LegacyConversationResolver"/>, <c>SystemContextBuilder</c>
 /// would inject that attacker text into the agent's trusted system prompt (XPIA).
 ///
 /// The identifying signature for a resolver-owned legacy conversation is:

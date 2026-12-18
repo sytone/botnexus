@@ -1,5 +1,5 @@
 using BotNexus.Extensions.Plugins.Lifecycle;
-using BotNexus.Extensions.Plugins.Security;
+using BotNexus.Skills.Security;
 using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Extensions.Plugins.Tests;

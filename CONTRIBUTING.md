@@ -75,8 +75,11 @@ pwsh scripts/repo/install-hooks.ps1
 
 ### Worktrees and Branches
 
-**All file modifications and commits happen in a dedicated worktree — never
-directly on `main`.** Local `main` stays clean and aligned to `origin/main`.
+**AI agents must make file modifications and commits in a dedicated worktree by
+default. An agent may work directly on `main` only when a human explicitly
+directs it for that task.** This agent-specific rule does not prescribe the
+workflow for human contributors. Keep local `main` clean and aligned to
+`origin/main` except while carrying out explicitly authorized main-branch work.
 
 ```bash
 # Create a worktree + branch off up-to-date main

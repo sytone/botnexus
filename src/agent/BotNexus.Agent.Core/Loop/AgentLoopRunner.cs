@@ -74,7 +74,7 @@ public static class AgentLoopRunner
         }
 
         await RunLoopAsync(
-                new AgentContext(context.SystemPrompt, timeline, context.Tools),
+                new AgentContext(context.SystemContext, timeline, context.Tools),
                 newMessages,
                 config,
                 emit,
@@ -130,14 +130,14 @@ public static class AgentLoopRunner
             config.ToolProgressPolicy ?? DefaultToolProgressPolicy.EvaluateAsync, config.GuardEvidenceObserver,
             config.MaxToolResults, config.AgentRunId, config.ToolCapacityObserver);
         var singleGeneration = config.GenerationSettings with { CancellationToken = cancellationToken, ToolChoiceMode = ToolChoice.None };
-        var singlePrepared = await PrepareExecutionAsync(config, new AgentContext(context.SystemPrompt, messages, []), singleGeneration, cancellationToken).ConfigureAwait(false);
+        var singlePrepared = await PrepareExecutionAsync(config, new AgentContext(context.SystemContext, messages, []), singleGeneration, cancellationToken).ConfigureAwait(false);
         config = singlePrepared.Config;
         context = singlePrepared.Context;
         var transformed = config.AgentContextTransformer is null
             ? messages
             : (await config.AgentContextTransformer(messages, cancellationToken).ConfigureAwait(false)).ToList();
         var providerContext = await ContextConverter.ToProviderContext(
-                new AgentContext(context.SystemPrompt, transformed, []),
+                new AgentContext(context.SystemContext, transformed, []),
                 config.ProviderMessageTransformer,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -359,7 +359,7 @@ public static class AgentLoopRunner
                     }
                     pendingMessages.Clear();
                 }
-                var admittedInput = new AgentContext(currentContext.SystemPrompt, [.. messages, .. pendingMessages], currentContext.Tools);
+                var admittedInput = new AgentContext(currentContext.SystemContext, [.. messages, .. pendingMessages], currentContext.Tools);
                 var prepared = await PrepareExecutionAsync(config, admittedInput,
                     config.GenerationSettings with { CancellationToken = cancellationToken }, cancellationToken).ConfigureAwait(false);
                 config = prepared.Config;
@@ -406,6 +406,15 @@ public static class AgentLoopRunner
                         "Proactive durable compaction applied before the next provider turn; live context resynchronized.");
                 }
 
+                if (config.PromptContextProvider is { } refreshPrompt)
+                {
+                    var boundary = firstTurn || pendingMessages.Count > 0 || (!hasMoreToolCalls && deferredMessages.Count > 0)
+                        ? ContextRefreshBoundary.Interaction
+                        : ContextRefreshBoundary.ToolBatch;
+                    var promptContext = await refreshPrompt(boundary, cancellationToken).ConfigureAwait(false);
+                    currentContext = new AgentContext(promptContext.SystemContext, currentContext.Messages, promptContext.Tools);
+                }
+
                 // Release deferred (defer-while-busy) messages only once the original run is idle:
                 // no more tool calls in flight and nothing else already queued for this turn.
                 if (!hasMoreToolCalls && pendingMessages.Count == 0 && deferredMessages.Count > 0)
@@ -440,7 +449,7 @@ public static class AgentLoopRunner
                 var messageCountBeforeAssistant = messages.Count;
                 var assistantMessage = await ExecuteWithRetryAsync(
                         messages,
-                        currentContext.SystemPrompt,
+                        currentContext.SystemContext,
                         currentContext.Tools,
                         config,
                         generationOptions,
@@ -533,7 +542,7 @@ public static class AgentLoopRunner
                 hasMoreToolCalls = assistantMessage.FinishReason == StopReason.ToolUse
                     && assistantMessage.ToolCalls is { Count: > 0 };
                 var executionContext = new AgentContext(
-                    currentContext.SystemPrompt,
+                    currentContext.SystemContext,
                     messages,
                     currentContext.Tools);
 
@@ -803,7 +812,7 @@ public static class AgentLoopRunner
                 CancellationToken = summaryToken, MaxTokens = Math.Clamp(config.GenerationSettings.MaxTokens ?? 1024, 1, 1024),
                 ToolChoiceMode = ToolChoice.None, Reasoning = null, ThinkingBudgets = null
             };
-            var summaryPrepared = await PrepareExecutionAsync(config, new AgentContext(context.SystemPrompt, messages, []), summaryGeneration, summaryToken).ConfigureAwait(false);
+            var summaryPrepared = await PrepareExecutionAsync(config, new AgentContext(context.SystemContext, messages, []), summaryGeneration, summaryToken).ConfigureAwait(false);
             config = summaryPrepared.Config;
             context = summaryPrepared.Context;
             var prompt = new BotNexus.Agent.Core.Types.UserMessage(
@@ -819,7 +828,7 @@ public static class AgentLoopRunner
             var transformed = config.AgentContextTransformer is null ? isolatedContext
                 : (await config.AgentContextTransformer(isolatedContext, summaryToken).WaitAsync(summaryToken).ConfigureAwait(false)).ToList();
             var providerContext = await ContextConverter.ToProviderContext(
-                new AgentContext(context.SystemPrompt, transformed, []), config.ProviderMessageTransformer, summaryToken)
+                new AgentContext(context.SystemContext, transformed, []), config.ProviderMessageTransformer, summaryToken)
                 .WaitAsync(summaryToken).ConfigureAwait(false);
             providerContext = await ProjectRequestContextAsync(providerContext, capacity, config, summaryToken)
                 .WaitAsync(summaryToken).ConfigureAwait(false);
@@ -1197,7 +1206,7 @@ public static class AgentLoopRunner
                 state.ValidatePriorHistory(prepared.Context.Messages);
             }
             else if (!prepared.Context.Messages.SequenceEqual(transition.Context.Messages)
-                || prepared.Context.SystemPrompt != transition.Context.SystemPrompt
+                || prepared.Context.SystemContext != transition.Context.SystemContext
                 || !prepared.Context.Tools.SequenceEqual(transition.Context.Tools))
             {
                 throw new ProviderPreparationException();
@@ -1207,7 +1216,7 @@ public static class AgentLoopRunner
             {
                 // Validate the new binding's exact semantic intent and live account/run before
                 // committing the history baseline. Provider projection still runs once at send.
-                var bindingContext = new Context(activeContext.SystemPrompt, [], activeContext.Tools.Select(tool => tool.Definition).ToArray());
+                var bindingContext = new Context(activeContext.SystemContext, [], activeContext.Tools.Select(tool => tool.Definition).ToArray());
                 var bindingRequest = transitionBinding.CreateRequest(bindingContext, bounded);
                 await transitionBinding.ValidateAsync(prepared.Model, bindingContext, bounded, prepared.Execution,
                     bindingRequest, cancellationToken).ConfigureAwait(false);
@@ -1248,7 +1257,7 @@ public static class AgentLoopRunner
 
     private static async Task<AssistantAgentMessage> ExecuteWithRetryAsync(
         List<AgentMessage> messages,
-        string? systemPrompt,
+        string? systemContext,
         IReadOnlyList<IAgentTool> tools,
         AgentLoopConfig config,
         GenerationOptions generationOptions,
@@ -1307,9 +1316,9 @@ public static class AgentLoopRunner
 
             if (config.ProviderExecutionPreparer is not null && (attempt > 0 || overflowRecovered || authenticationRecovered))
             {
-                var revalidated = await PrepareExecutionAsync(config, new AgentContext(systemPrompt, messages, tools), generationOptions, cancellationToken).ConfigureAwait(false);
+                var revalidated = await PrepareExecutionAsync(config, new AgentContext(systemContext, messages, tools), generationOptions, cancellationToken).ConfigureAwait(false);
                 config = revalidated.Config;
-                systemPrompt = revalidated.Context.SystemPrompt;
+                systemContext = revalidated.Context.SystemContext;
                 tools = revalidated.Context.Tools;
                 generationOptions = revalidated.Generation;
                 executionOptions = revalidated.Execution;
@@ -1322,7 +1331,7 @@ public static class AgentLoopRunner
             var transformedMessages = config.AgentContextTransformer is null
                 ? toolResultProjection.Messages
                 : await config.AgentContextTransformer(toolResultProjection.Messages, cancellationToken).ConfigureAwait(false);
-            var transformedContext = new AgentContext(systemPrompt, transformedMessages, tools);
+            var transformedContext = new AgentContext(systemContext, transformedMessages, tools);
             var providerContext = await ContextConverter.ToProviderContext(
                     transformedContext,
                     config.ProviderMessageTransformer,

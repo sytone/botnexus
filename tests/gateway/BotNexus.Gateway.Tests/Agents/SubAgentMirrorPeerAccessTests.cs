@@ -52,7 +52,7 @@ public sealed class SubAgentMirrorPeerAccessTests
         var info = await fixture.SpawnAsync(new Mirror(SpawnFixture.TargetId));
 
         await fixture.AssertAdmittedAsync(info, expectedModel: "target-model");
-        fixture.ChildDescriptor.ShouldNotBeNull().SystemPrompt.ShouldBe("target-prompt");
+        fixture.ChildDescriptor.ShouldNotBeNull().SystemContext.ShouldBe("target-prompt");
     }
 
     [Theory]
@@ -136,7 +136,7 @@ public sealed class SubAgentMirrorPeerAccessTests
         var info = await fixture.SpawnAsync(new Embody(SubAgentArchetype.General));
 
         await fixture.AssertAdmittedAsync(info, expectedModel: "parent-model");
-        fixture.ChildDescriptor.ShouldNotBeNull().SystemPrompt.ShouldBe("parent-prompt");
+        fixture.ChildDescriptor.ShouldNotBeNull().SystemContext.ShouldBe("parent-prompt");
     }
 
     [Fact]
@@ -165,13 +165,13 @@ public sealed class SubAgentMirrorPeerAccessTests
     private static AgentDescriptor Parent() => new()
     {
         AgentId = SpawnFixture.ParentId, DisplayName = "Parent", ModelId = "parent-model",
-        ApiProvider = "test", SystemPrompt = "parent-prompt"
+        ApiProvider = "test", SystemContext = "parent-prompt"
     };
 
     private static AgentDescriptor Target(object? role = null) => new()
     {
         AgentId = SpawnFixture.TargetId, DisplayName = "Target", ModelId = "target-model",
-        ApiProvider = "test", SystemPrompt = "target-prompt",
+        ApiProvider = "test", SystemContext = "target-prompt",
         Metadata = role is null ? new Dictionary<string, object?>() : new Dictionary<string, object?> { ["role"] = role }
     };
 

@@ -33,7 +33,6 @@ public sealed class ProbeRound2ComponentTests : IDisposable
         _ctx.Services.AddSingleton(Substitute.For<IChannelErrorReporter>());
         var http = new HttpClient();
         _ctx.Services.AddSingleton(http);
-        _ctx.Services.AddSingleton(new ExtensionFeatureService(restClient));
         _ctx.Services.AddSingleton(new CronApiClient(http));
         _ctx.Services.AddSingleton(new SectionsApiClient(http));
         _ctx.Services.AddSingleton(sp => new ConversationSectionsState(sp.GetRequiredService<SectionsApiClient>()));
@@ -222,7 +221,6 @@ public sealed class ProbeRound2ComponentTests : IDisposable
         ctx.Services.AddSingleton(restClient);
         ctx.Services.AddSingleton(Substitute.For<IChannelErrorReporter>());
         ctx.Services.AddSingleton(http);
-        ctx.Services.AddSingleton(new ExtensionFeatureService(restClient));
         ctx.Services.AddSingleton(new CronApiClient(http));
         ctx.Services.AddSingleton(new SectionsApiClient(http));
         ctx.Services.AddSingleton(sp => new ConversationSectionsState(sp.GetRequiredService<SectionsApiClient>()));
@@ -267,7 +265,6 @@ public sealed class ProbeRound2ComponentTests : IDisposable
         _ctx.Services.AddSingleton(portalLoad);
         _ctx.Services.AddSingleton(hub);
         _ctx.Services.AddSingleton(gatewayInfo);
-        _ctx.Services.AddSingleton(new ExtensionFeatureService(restClient));
         _ctx.Services.AddSingleton(new CronApiClient(http));
         _ctx.Services.AddSingleton(new SectionsApiClient(http));
         _ctx.Services.AddSingleton(sp => new ConversationSectionsState(sp.GetRequiredService<SectionsApiClient>()));

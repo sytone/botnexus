@@ -67,11 +67,11 @@ public sealed class CopilotProviderCapabilitiesTests
     /// the question without diffing request payloads.
     /// </summary>
     [Fact]
-    public void SystemPromptPlacement_MatchesEachTransportsWireShape()
+    public void SystemContextPlacement_MatchesEachTransportsWireShape()
     {
-        CreateMessages().Capabilities.SystemPromptPlacement.ShouldBe(SystemPromptPlacement.DedicatedField);
-        CreateCompletions().Capabilities.SystemPromptPlacement.ShouldBe(SystemPromptPlacement.FirstMessage);
-        CreateResponses().Capabilities.SystemPromptPlacement.ShouldBe(SystemPromptPlacement.FirstMessage);
+        CreateMessages().Capabilities.SystemContextPlacement.ShouldBe(SystemContextPlacement.DedicatedField);
+        CreateCompletions().Capabilities.SystemContextPlacement.ShouldBe(SystemContextPlacement.FirstMessage);
+        CreateResponses().Capabilities.SystemContextPlacement.ShouldBe(SystemContextPlacement.FirstMessage);
     }
 
     /// <summary>
@@ -97,7 +97,7 @@ public sealed class CopilotProviderCapabilitiesTests
         // Non-vacuity: the record must still carry its OTHER declared capabilities, otherwise this
         // assertion would pass against an empty or renamed type.
         capabilityNames.ShouldContain("RecoversLeakedToolCallMarkup");
-        capabilityNames.ShouldContain("SystemPromptPlacement");
+        capabilityNames.ShouldContain("SystemContextPlacement");
     }
 
     /// <summary>

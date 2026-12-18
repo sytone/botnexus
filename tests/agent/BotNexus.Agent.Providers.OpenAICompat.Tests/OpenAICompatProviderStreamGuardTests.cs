@@ -95,7 +95,7 @@ public class OpenAICompatProviderStreamGuardTests
             ContextWindow: 8192,
             MaxTokens: 2048);
         var context = new Context(
-            SystemPrompt: "guard",
+            SystemContext: "guard",
             Messages: [new UserMessage(new UserMessageContent("guard"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
         var stream = provider.Stream(model, context, new Core.SimpleStreamOptions { ApiKey = "test-key" });
         return await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(30));

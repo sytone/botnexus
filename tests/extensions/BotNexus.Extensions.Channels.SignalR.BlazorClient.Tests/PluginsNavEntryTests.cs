@@ -21,7 +21,6 @@ namespace BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests;
 public sealed class PluginsNavEntryTests : IDisposable
 {
     private readonly BunitContext _ctx = new();
-    private readonly ExtensionFeatureService _features;
 
     /// <summary>
     /// Nav order the fake <c>GET /api/nav-order</c> returns. Each test sets this BEFORE rendering,
@@ -56,15 +55,8 @@ public sealed class PluginsNavEntryTests : IDisposable
         var hub = new GatewayHubConnection();
         var restClient = Substitute.For<IGatewayRestClient>();
         restClient.ApiBaseUrl.Returns("");
-        restClient.GetExtensionDetailsAsync(Arg.Any<CancellationToken>())
-            .Returns(new List<ExtensionDetailDto>
-            {
-                new("botnexus-skills", "Skills", "1.0.0", true, null, null, null)
-            });
-
         var http = new HttpClient { BaseAddress = new Uri("http://localhost/") };
         var gatewayInfo = new GatewayInfoService(http, restClient);
-        _features = new ExtensionFeatureService(restClient);
 
         _ctx.Services.AddSingleton<IClientStateStore>(store);
         _ctx.Services.AddSingleton(interaction);
@@ -79,7 +71,6 @@ public sealed class PluginsNavEntryTests : IDisposable
         _ctx.Services.AddSingleton(restClient);
         _ctx.Services.AddSingleton(Substitute.For<IChannelErrorReporter>());
         _ctx.Services.AddSingleton(http);
-        _ctx.Services.AddSingleton(_features);
         _ctx.Services.AddSingleton(new CronApiClient(http));
         _ctx.Services.AddSingleton(new SectionsApiClient(http));
         _ctx.Services.AddSingleton(sp => new ConversationSectionsState(sp.GetRequiredService<SectionsApiClient>()));
@@ -93,7 +84,6 @@ public sealed class PluginsNavEntryTests : IDisposable
 
     private IRenderedComponent<MainLayout> RenderLayout()
     {
-        _features.LoadAsync().GetAwaiter().GetResult();
         return _ctx.Render<MainLayout>(p => p
             .Add(c => c.Body, (Microsoft.AspNetCore.Components.RenderFragment)(_ => { })));
     }

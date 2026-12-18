@@ -180,7 +180,7 @@ public sealed class AgentConfigurationPatchTests
     public async Task Patch_RejectsUnknownFieldsAndConflictingInherit_AndNormalizesAgentIdCasing()
     {
         var requestType = typeof(AgentsController).GetMethod("PatchConfiguration")?.GetParameters()[1].ParameterType ?? throw new InvalidOperationException();
-        foreach (var json in new[] { """{"metadata":{"unknown":"overwrite"}}""", """{"toolPolicy":{"unknown":[]}}""", """{"toolTimeoutSeconds":"91"}""", """{"enabled":"false"}""", """{"systemPrompt":"retired"}""", """{"memory":{"search":{"defaultTopK":"10"}}}""" })
+        foreach (var json in new[] { """{"metadata":{"unknown":"overwrite"}}""", """{"toolPolicy":{"unknown":[]}}""", """{"toolTimeoutSeconds":"91"}""", """{"enabled":"false"}""", """{"systemContext":"retired"}""", """{"memory":{"search":{"defaultTopK":"10"}}}""" })
             Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, requestType, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         await WithConfig(async (writer, path) =>
         {

@@ -85,7 +85,7 @@ internal static class AgentDescriptorFingerprint
         builder.Append(d.Order).Append('\u001f');
         builder.Append(d.ModelId).Append('\u001f');
         builder.Append(d.ApiProvider).Append('\u001f');
-        builder.Append(d.SystemPrompt).Append('\u001f');
+        builder.Append(d.SystemContext).Append('\u001f');
         builder.Append(d.IsolationStrategy).Append('\u001f');
         builder.Append(d.CacheRetentionMode).Append('\u001f');
         builder.Append(d.Thinking).Append('\u001f');
@@ -107,6 +107,8 @@ internal static class AgentDescriptorFingerprint
         builder.Append(SerializeStable(d.IsolationOptions)).Append('\u001f');
         builder.Append(SerializeExtensions(d.DefaultExtensionConfig)).Append('\u001f');
         builder.Append(SerializeExtensions(d.ExtensionConfig)).Append('\u001f');
+        builder.Append(SerializeStable(d.Skills)).Append('\u001f');
+        builder.Append(SerializeStable(d.DefaultSkills)).Append('\u001f');
         builder.Append(SerializeStable(d.Memory)).Append('\u001f');
         builder.Append(SerializeStable(d.Soul)).Append('\u001f');
         builder.Append(SerializeStable(d.Heartbeat)).Append('\u001f');

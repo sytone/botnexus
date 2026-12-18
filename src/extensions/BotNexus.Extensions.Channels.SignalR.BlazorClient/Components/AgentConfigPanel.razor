@@ -349,9 +349,9 @@
             {
                 try
                 {
-                    // #2795 defect 2: tokens arrive NESTED as sections.systemPrompt.tokens.
+                    // #2795 defect 2: tokens arrive NESTED as sections.systemContext.tokens.
                     context = await Http.GetFromJsonAsync<ContextInfoDto>($"{apiBase}agents/{AgentId}/sessions/{sessionId}/context");
-                    if (context?.Sections?.SystemPrompt?.Tokens is null)
+                    if (context?.Sections?.SystemContext?.Tokens is null)
                         contextUnavailable = AgentConfigField.Unavailable;
                 }
                 catch

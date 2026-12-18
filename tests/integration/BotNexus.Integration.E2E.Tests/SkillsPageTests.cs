@@ -115,20 +115,13 @@ public sealed class SkillsPageTests : IAsyncLifetime
         var (page, portal) = await PortalTestHelpers.NewPortalPageAsync(_browser, _fx.GatewayBaseUrl);
         await portal.EnsureSidebarOpenAsync();
 
-        // The skills nav item only renders when ExtensionFeatures.SkillsEnabled
         var skillsLink = page.Locator(".sidebar-nav-item", new() { HasText = "Skills" });
         var count = await skillsLink.CountAsync();
         _out.WriteLine($"Skills nav items found: {count}");
 
-        if (count > 0)
-        {
-            var visible = await skillsLink.First.IsVisibleAsync();
-            Assert.True(visible, "Skills nav item should be visible when feature is enabled.");
-        }
-        else
-        {
-            _out.WriteLine("Skills nav item not present — feature disabled in this gateway config.");
-        }
+        Assert.Equal(1, count);
+        var visible = await skillsLink.First.IsVisibleAsync();
+        Assert.True(visible, "Core skills navigation should be visible independently of extension loading.");
     }
 
     // -------------------------------------------------------------------------
@@ -141,12 +134,6 @@ public sealed class SkillsPageTests : IAsyncLifetime
         await portal.EnsureSidebarOpenAsync();
 
         var skillsLink = page.Locator(".sidebar-nav-item", new() { HasText = "Skills" });
-        if (await skillsLink.CountAsync() == 0)
-        {
-            _out.WriteLine("Skills nav not available — skipping click test.");
-            return;
-        }
-
         await skillsLink.First.ClickAsync();
         await page.WaitForURLAsync("**/skills**", new() { Timeout = 10_000 });
 

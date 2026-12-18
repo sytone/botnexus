@@ -133,11 +133,11 @@ public sealed class AgentDescriptorValidatorTests
     }
 
     [Fact]
-    public void Validate_WithSystemPrompt_ReturnsNoPromptErrors()
+    public void Validate_WithSystemContext_ReturnsNoPromptErrors()
     {
         var descriptor = CreateValidDescriptor() with
         {
-            SystemPrompt = "Prompt",
+            SystemContext = "Prompt",
         };
 
         var errors = AgentDescriptorValidator.Validate(descriptor);
@@ -146,11 +146,11 @@ public sealed class AgentDescriptorValidatorTests
     }
 
     [Fact]
-    public void Validate_WithoutSystemPrompt_ReturnsNoPromptErrors()
+    public void Validate_WithoutSystemContext_ReturnsNoPromptErrors()
     {
         var descriptor = CreateValidDescriptor() with
         {
-            SystemPrompt = null,
+            SystemContext = null,
         };
 
         var errors = AgentDescriptorValidator.Validate(descriptor);
@@ -362,7 +362,7 @@ public sealed class AgentDescriptorValidatorTests
             DisplayName = "Agent A",
             ModelId = "model",
             ApiProvider = "provider",
-            SystemPrompt = "Prompt",
+            SystemContext = "Prompt",
             MaxConcurrentSessions = 1
         };
 }

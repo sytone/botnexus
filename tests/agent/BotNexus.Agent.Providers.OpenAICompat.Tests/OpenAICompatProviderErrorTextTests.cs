@@ -131,7 +131,7 @@ public class OpenAICompatProviderErrorTextTests
         var handler = new FixedResponseHandler(status, body);
         var provider = new OpenAICompatProvider(new HttpClient(handler));
         var context = new Context(
-            SystemPrompt: "error-text",
+            SystemContext: "error-text",
             Messages: [new UserMessage(new UserMessageContent("hi"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         var stream = provider.Stream(TestModel(), context, new Core.SimpleStreamOptions { ApiKey = "test-key" });

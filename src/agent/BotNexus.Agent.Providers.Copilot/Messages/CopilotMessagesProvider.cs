@@ -55,7 +55,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: true,
-        SystemPromptPlacement: SystemPromptPlacement.DedicatedField);
+        SystemContextPlacement: SystemContextPlacement.DedicatedField);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {

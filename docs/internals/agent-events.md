@@ -51,7 +51,7 @@ var agent = new Agent(new AgentOptions
     },
     InitialState = new AgentInitialState
     {
-        SystemPrompt = "You are a helpful assistant.",
+        SystemContext = "You are a helpful assistant.",
         Tools = [new MyCustomTool()]
     }
 });
@@ -524,7 +524,7 @@ public record AgentOptions(
 ```csharp
 AgentState state = agent.State;
 
-state.SystemPrompt       // Active system prompt
+state.SystemContext       // Active system prompt
 state.Model              // Active LlmModel
 state.ThinkingLevel      // Extended reasoning level (if set)
 state.Tools              // Currently registered tools
@@ -536,7 +536,7 @@ state.PendingToolCalls   // Set of tool call IDs currently executing
 state.ErrorMessage       // Latest runtime error
 ```
 
-You can mutate `Tools`, `Model`, `SystemPrompt`, and `ThinkingLevel` between runs. Changes take effect on the next `PromptAsync` call.
+You can mutate `Tools`, `Model`, `SystemContext`, and `ThinkingLevel` between runs. Changes take effect on the next `PromptAsync` call.
 
 ---
 

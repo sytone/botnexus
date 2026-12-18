@@ -67,11 +67,11 @@ The C# port covers the **core coding-agent workflow** — tools, sessions, exten
 
 | # | Category | Severity | Description | TS Reference | C# Reference | Recommended Fix |
 |---|----------|----------|-------------|--------------|--------------|-----------------|
-| P1 | **DIVERGENT** | 🟡 MAJOR | **Role statement differs.** TS: "expert coding assistant operating inside pi"; C#: "coding assistant with access to tools". The TS phrasing gives stronger identity. | `system-prompt.ts:~L20` | `SystemPromptBuilder.cs:~L34` | Update C# to match TS branding (adapt to BotNexus) |
-| P2 | **DIVERGENT** | 🟡 MAJOR | **Guidelines are static in C#.** TS dynamically generates guidelines based on available tools (e.g., "prefer grep/find over bash for search"). C# has 4 fixed guidelines. | `system-prompt.ts:L91-119` | `SystemPromptBuilder.cs:L118-134` | Add tool-aware guideline generation |
-| P3 | **ENHANCED** | 🟢 MINOR | **C# adds Environment section.** C# includes OS, git branch, git status, package manager. TS only appends date + cwd. | `system-prompt.ts` (no env section) | `SystemPromptBuilder.cs:L88-99` | Keep — this is an improvement |
+| P1 | **DIVERGENT** | 🟡 MAJOR | **Role statement differs.** TS: "expert coding assistant operating inside pi"; C#: "coding assistant with access to tools". The TS phrasing gives stronger identity. | `system-prompt.ts:~L20` | `SystemContextBuilder.cs:~L34` | Update C# to match TS branding (adapt to BotNexus) |
+| P2 | **DIVERGENT** | 🟡 MAJOR | **Guidelines are static in C#.** TS dynamically generates guidelines based on available tools (e.g., "prefer grep/find over bash for search"). C# has 4 fixed guidelines. | `system-prompt.ts:L91-119` | `SystemContextBuilder.cs:L118-134` | Add tool-aware guideline generation |
+| P3 | **ENHANCED** | 🟢 MINOR | **C# adds Environment section.** C# includes OS, git branch, git status, package manager. TS only appends date + cwd. | `system-prompt.ts` (no env section) | `SystemContextBuilder.cs:L88-99` | Keep — this is an improvement |
 | P4 | **MISSING** | 🟡 MAJOR | **No pi documentation section.** TS includes extensive documentation guidance for the agent. C# has none. | `system-prompt.ts:L127-143` | N/A | Add BotNexus-specific documentation guidance |
-| P5 | **DIVERGENT** | 🟢 MINOR | **Tool visibility.** TS only shows tools with provided snippets. C# always shows tools with default descriptions. | `system-prompt.ts:L86` | `SystemPromptBuilder.cs:L104` | Acceptable — C# approach is simpler |
+| P5 | **DIVERGENT** | 🟢 MINOR | **Tool visibility.** TS only shows tools with provided snippets. C# always shows tools with default descriptions. | `system-prompt.ts:L86` | `SystemContextBuilder.cs:L104` | Acceptable — C# approach is simpler |
 
 ---
 

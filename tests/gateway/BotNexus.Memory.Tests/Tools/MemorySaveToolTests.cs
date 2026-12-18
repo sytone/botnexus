@@ -131,7 +131,7 @@ public sealed class MemorySaveToolTests
     {
         public List<AgentMemorySaveRequest> SaveCalls { get; } = [];
 
-        public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryPromptRequest request, CancellationToken ct = default)
+        public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryContextRequest request, CancellationToken ct = default)
             => Task.FromResult(AgentMemoryContext.Empty);
 
         public Task SaveAsync(AgentMemorySaveRequest request, CancellationToken ct = default)

@@ -118,7 +118,7 @@ public sealed class DefaultCitizenRegistryTests
             DisplayName = id,
             ModelId = "model",
             ApiProvider = "provider",
-            SystemPrompt = "p",
+            SystemContext = "p",
             MaxConcurrentSessions = 1,
         };
 }

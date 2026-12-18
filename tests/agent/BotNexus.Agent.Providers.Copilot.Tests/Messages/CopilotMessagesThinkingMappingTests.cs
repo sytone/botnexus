@@ -31,7 +31,7 @@ public class CopilotMessagesThinkingMappingTests
         SupportsExtraHighThinking: supportsExtraHigh);
 
     private static Context BuildContext() => new(
-        SystemPrompt: "test",
+        SystemContext: "test",
         Messages: [new UserMessage(new UserMessageContent("hi"), 1_700_000_000_000L)],
         Tools: []);
 

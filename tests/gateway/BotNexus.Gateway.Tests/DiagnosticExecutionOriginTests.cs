@@ -51,7 +51,7 @@ public sealed class DiagnosticExecutionOriginTests
         var descriptor = CreateDescriptor(agentId);
         using var activity = new System.Diagnostics.Activity("origin-test").Start();
 
-        await builder.BuildSystemPromptAsync(
+        await builder.BuildSystemContextAsync(
             descriptor,
             new AgentExecutionContext
             {
@@ -90,7 +90,7 @@ public sealed class DiagnosticExecutionOriginTests
             new CapturePromptHook(evt => captured = evt));
         var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspace), fileSystem, dispatcher);
 
-        await builder.BuildSystemPromptAsync(CreateDescriptor(agentId));
+        await builder.BuildSystemContextAsync(CreateDescriptor(agentId));
 
         captured.ShouldNotBeNull();
         captured!.Origin.Kind.ShouldBe(DiagnosticOriginKind.DescriptorOnly);

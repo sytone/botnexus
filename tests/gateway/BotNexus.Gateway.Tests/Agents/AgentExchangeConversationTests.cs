@@ -84,7 +84,7 @@ public sealed class AgentExchangeConversationTests
     [Fact]
     public async Task ConverseAsync_DoesNotPromote_CallerObjective_IntoConversationPurpose()
     {
-        // Security regression: SystemPromptBuilder.BuildConversationContextSection injects
+        // Security regression: SystemContextBuilder.BuildConversationContextSection injects
         // Conversation.Purpose into the target agent's system prompt as a trusted
         // "## Conversation Context" instruction. The objective is caller-controlled (it comes
         // straight from AgentConverseTool's arguments), so writing it into Purpose would let an

@@ -1,5 +1,5 @@
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 using BotNexus.Gateway.Tools;
 
 namespace BotNexus.Gateway.Tests.Tools;
@@ -32,7 +32,7 @@ public class ModelProfileToolTests
     [Fact]
     public void VersionIsAnchoredOnTheFamilyTokenExactlyAsTheVariantLadderAnchorsIt()
     {
-        // claude-opus-4-8 hangs its version off "opus", not off "claude". PromptVariantRegistry.Resolve
+        // claude-opus-4-8 hangs its version off "opus", not off "claude". ContextVariantRegistry.Resolve
         // reads the version against the FAMILY token, so under family `claude` this id carries no
         // version and the family+version rung is unreachable. The tool must report the same reading
         // the prompt path uses: a tool that claimed 4.8 here would tell an agent a rung applied that
@@ -59,7 +59,7 @@ public class ModelProfileToolTests
     {
         var declared = new ProviderCapabilities(
             RecoversLeakedToolCallMarkup: true,
-            SystemPromptPlacement: SystemPromptPlacement.DedicatedField);
+            SystemContextPlacement: SystemContextPlacement.DedicatedField);
 
         var report = Create(capabilities: declared).BuildReport(null);
 
@@ -149,7 +149,7 @@ public class ModelProfileToolTests
     [InlineData("gpt-6.1-astra", "gpt@6.1")]
     public void ReportsMajorThenExactInRegistryResolutionOrder(string modelId, string exact)
     {
-        var registry = PromptVariantRegistry.FreezeTypes([typeof(MajorExactProbe)]);
+        var registry = ContextVariantRegistry.FreezeTypes([typeof(MajorExactProbe)]);
         var tool = new ModelProfileTool(modelId, "openai", registry: registry);
         var rungs = registry.ResolveDeclarations("profile-probe", "gpt", modelId);
 
@@ -161,7 +161,7 @@ public class ModelProfileToolTests
     [Fact]
     public void ReportsOnlyDefaultWhenVersionRungsHaveNoFamilyPrerequisite()
     {
-        var registry = PromptVariantRegistry.FreezeTypes([typeof(NoFamilyProbe)]);
+        var registry = ContextVariantRegistry.FreezeTypes([typeof(NoFamilyProbe)]);
         registry.ResolveDeclarations("no-family-probe", "gpt", "gpt-6.1").ShouldHaveSingleItem().IsDefault.ShouldBeTrue();
         var report = new ModelProfileTool("gpt-6.1", "openai", registry: registry).BuildReport(null);
         report.ShouldContain("`no-family-probe`: default");
@@ -171,26 +171,26 @@ public class ModelProfileToolTests
     internal static class MajorExactProbe
     {
         // Intentionally most-specific first to catch accidental discovery-order diagnostics.
-        [PromptVariant("profile-probe", Family = "gpt", Version = "6-1")]
-        internal static IReadOnlyList<PromptRule> One() => [new("exact", "gpt@6.1")];
-        [PromptVariant("profile-probe", Family = "gpt", Version = "6")]
-        internal static IReadOnlyList<PromptRule> Zero() => [new("exact", "gpt@6.0")];
-        [PromptVariant("profile-probe", Family = "gpt", Version = "6", MatchMajorVersion = true)]
-        internal static IReadOnlyList<PromptRule> Major() => [new("major", "major")];
-        [PromptVariant("profile-probe", Family = "gpt")]
-        internal static IReadOnlyList<PromptRule> Family() => [new("family", "family")];
-        [PromptVariant("profile-probe")]
-        internal static IReadOnlyList<PromptRule> Default() => [new("default", "default")];
+        [ContextVariant("profile-probe", Family = "gpt", Version = "6-1")]
+        internal static IReadOnlyList<ContextRule> One() => [new("exact", "gpt@6.1")];
+        [ContextVariant("profile-probe", Family = "gpt", Version = "6")]
+        internal static IReadOnlyList<ContextRule> Zero() => [new("exact", "gpt@6.0")];
+        [ContextVariant("profile-probe", Family = "gpt", Version = "6", MatchMajorVersion = true)]
+        internal static IReadOnlyList<ContextRule> Major() => [new("major", "major")];
+        [ContextVariant("profile-probe", Family = "gpt")]
+        internal static IReadOnlyList<ContextRule> Family() => [new("family", "family")];
+        [ContextVariant("profile-probe")]
+        internal static IReadOnlyList<ContextRule> Default() => [new("default", "default")];
     }
 
     internal static class NoFamilyProbe
     {
-        [PromptVariant("no-family-probe")]
-        internal static IReadOnlyList<PromptRule> Default() => [new("default", "default")];
-        [PromptVariant("no-family-probe", Family = "gpt", Version = "6", MatchMajorVersion = true)]
-        internal static IReadOnlyList<PromptRule> Major() => [new("major", "major")];
-        [PromptVariant("no-family-probe", Family = "gpt", Version = "6-1")]
-        internal static IReadOnlyList<PromptRule> Exact() => [new("exact", "exact")];
+        [ContextVariant("no-family-probe")]
+        internal static IReadOnlyList<ContextRule> Default() => [new("default", "default")];
+        [ContextVariant("no-family-probe", Family = "gpt", Version = "6", MatchMajorVersion = true)]
+        internal static IReadOnlyList<ContextRule> Major() => [new("major", "major")];
+        [ContextVariant("no-family-probe", Family = "gpt", Version = "6-1")]
+        internal static IReadOnlyList<ContextRule> Exact() => [new("exact", "exact")];
     }
 
     [Fact]

@@ -6,7 +6,7 @@ namespace BotNexus.Agent.Providers.IntegrationMock.Tests;
 public class IntegrationMockProviderTests
 {
     private static Context UserContext(string text) => new(
-        SystemPrompt: null,
+        SystemContext: null,
         Messages: new[] { new UserMessage(new UserMessageContent(text), 0L) });
 
     private static LlmModel Model(string baseUrl = "") => new(
@@ -203,7 +203,7 @@ public class IntegrationMockProviderTests
     public void ExtractKey_TrimmedLastUserMessageWins()
     {
         var context = new Context(
-            SystemPrompt: null,
+            SystemContext: null,
             Messages: new Message[]
             {
                 new UserMessage(new UserMessageContent("FIRST"), 0L),

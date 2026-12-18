@@ -1,6 +1,6 @@
 using System.Text.Json;
-using BotNexus.Extensions.Skills;
-using BotNexus.Extensions.Skills.Security;
+using BotNexus.Skills;
+using BotNexus.Skills.Security;
 using BotNexus.Extensions.Plugins.Agents;
 using NSubstitute;
 using BotNexus.Extensions.Plugins.Lifecycle;
@@ -168,15 +168,15 @@ public sealed class PartialSupportCorrectionTests : IDisposable
         files["skills/helper/scripts/run.sh"] = "echo harmless";
         _fetcher.Enqueue("v1", files);
         (await Manager().InstallAsync(Request(false))).IsSuccess.ShouldBeTrue();
-        var roots = PluginSkillRootResolver.Resolve(new PluginStateStore(_root));
+        var roots = PluginSkillRootResolver.Resolve(_root);
         var skillDirectory = Path.Combine(_root, "sample", "skills", "helper");
         var bytes = System.Text.Encoding.UTF8.GetBytes("echo harmless");
         var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
         File.WriteAllText(Path.Combine(skillDirectory, SkillTrustVerifier.CatalogFileName), $$"""{"version":1,"generatedAt":"2026-01-01T00:00:00Z","entries":[{"path":"scripts/run.sh","sha256":"{{digest}}","updatedAt":"2026-01-01T00:00:00Z"}]}""");
-        SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: roots, trustMode: SkillTrustMode.Enforce)
+        SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: roots, trustMode: SkillTrustMode.Enforce, protectionsEnabled: true)
             .ShouldHaveSingleItem().Source.ShouldBe(SkillSource.Plugin);
         File.WriteAllText(Path.Combine(skillDirectory, "scripts", "run.sh"), "echo modified");
-        SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: roots, trustMode: SkillTrustMode.Enforce).ShouldBeEmpty();
+        SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: roots, trustMode: SkillTrustMode.Enforce, protectionsEnabled: true).ShouldBeEmpty();
         var global = Path.Combine(_root, "global");
         Directory.CreateDirectory(Path.Combine(global, "helper"));
         File.WriteAllText(Path.Combine(global, "helper", "SKILL.md"), "---\nname: helper\ndescription: Operator override.\n---\nOverride.");

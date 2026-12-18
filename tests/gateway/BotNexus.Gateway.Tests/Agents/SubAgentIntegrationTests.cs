@@ -315,7 +315,7 @@ public sealed class SubAgentIntegrationTests
             DisplayName = "Parent Agent",
             ModelId = "test-model",
             ApiProvider = "test-provider",
-            SystemPrompt = "You are a test agent.",
+            SystemContext = "You are a test agent.",
             ToolIds = ["spawn_subagent", "list_subagents", "manage_subagent"]
         };
 
@@ -429,12 +429,12 @@ public sealed class SubAgentIntegrationTests
 
     private sealed class PassthroughContextBuilder : IContextBuilder
     {
-        public Task<string> BuildSystemPromptAsync(
+        public Task<string> BuildSystemContextAsync(
             AgentDescriptor descriptor,
             AgentExecutionContext? executionContext,
             EffectiveExecutionSettings? effectiveSettings = null,
             CancellationToken ct = default)
-            => Task.FromResult(descriptor.SystemPrompt ?? string.Empty);
+            => Task.FromResult(descriptor.SystemContext ?? string.Empty);
     }
 
     private sealed class EmptyToolFactory : IAgentToolFactory

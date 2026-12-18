@@ -396,9 +396,9 @@ public sealed class AgentConfigurationHostedServiceTests
     }
 
     [Fact]
-    public async Task OnSourceChange_SystemPromptChanged_ReRegistersAgent()
+    public async Task OnSourceChange_SystemContextChanged_ReRegistersAgent()
     {
-        await AssertReRegistersOnChangeAsync(d => d with { SystemPrompt = "you are new" });
+        await AssertReRegistersOnChangeAsync(d => d with { SystemContext = "you are new" });
     }
 
     private static AgentDescriptor CreateDescriptor(string agentId, string? displayName = null)

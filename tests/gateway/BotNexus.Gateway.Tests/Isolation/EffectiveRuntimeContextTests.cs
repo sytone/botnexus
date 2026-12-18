@@ -34,7 +34,7 @@ namespace BotNexus.Gateway.Tests.Isolation;
 /// <remarks>
 /// These tests deliberately drive the <em>real</em> <see cref="WorkspaceContextBuilder"/> through
 /// the <em>real</em> <see cref="InProcessIsolationStrategy"/> and assert on the rendered prompt
-/// text carried by <see cref="InProcessAgentHandle.RenderedSystemPrompt"/>. Issue #2796 AC5 is
+/// text carried by <see cref="InProcessAgentHandle.RenderedSystemContext"/>. Issue #2796 AC5 is
 /// explicit that a test exercising only <c>ModelOverrideResolver</c> is insufficient: the defect
 /// lived entirely in the seam between the resolver's output and prompt construction, so the
 /// assertion has to start at a persisted conversation override and end at rendered text.
@@ -53,7 +53,7 @@ public sealed class EffectiveRuntimeContextTests
             SessionId = sessionId,
             Parameters = new Dictionary<string, object?> { ["cronModelOverride"] = $"github-copilot/{AgentDefaultModel}" }
         });
-        var prompt = handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldNotBeNull();
+        var prompt = handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldNotBeNull();
         prompt.ShouldContain($"| model={AgentDefaultModel}");
         prompt.ShouldNotContain($"| model={ConversationOverrideModel}");
     }
@@ -100,7 +100,7 @@ public sealed class EffectiveRuntimeContextTests
         var handle = await strategy.CreateAsync(
             CreateDescriptor() with { AllowedModelIds = [AgentDefaultModel] },
             new AgentExecutionContext { SessionId = sessionId });
-        var prompt = handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldNotBeNull();
+        var prompt = handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldNotBeNull();
 
         prompt.ShouldContain($"| model={AgentDefaultModel}");
         prompt.ShouldNotContain($"| model={ConversationOverrideModel}");
@@ -151,7 +151,7 @@ public sealed class EffectiveRuntimeContextTests
         settings.Reasoning.ShouldBe(ThinkingLevel.Medium);
         settings.ContextWindow.ShouldBe(250_000);
 
-        var prompt = inProcessHandle.RenderedSystemPrompt.ShouldNotBeNull();
+        var prompt = inProcessHandle.RenderedSystemContext.ShouldNotBeNull();
         prompt.ShouldContain("Reasoning: thinking level medium");
         prompt.ShouldContain($"context_window={settings.ContextWindow}");
         prompt.ShouldContain($"| model={ConversationOverrideModel}");
@@ -181,7 +181,7 @@ public sealed class EffectiveRuntimeContextTests
     private static async Task<string> RenderPromptAsync(InProcessIsolationStrategy strategy, SessionId sessionId)
     {
         var handle = await strategy.CreateAsync(CreateDescriptor(), new AgentExecutionContext { SessionId = sessionId });
-        return handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemPrompt.ShouldNotBeNull();
+        return handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldNotBeNull();
     }
 
     private static GenerationOptions GetGenerationSettings(IAgentHandle handle)
@@ -284,7 +284,7 @@ public sealed class EffectiveRuntimeContextTests
         ModelId = AgentDefaultModel,
         ApiProvider = "github-copilot",
         IsolationStrategy = "in-process",
-        SystemPrompt = "base prompt",
+        SystemContext = "base prompt",
         ToolIds = []
     };
 

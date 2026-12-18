@@ -94,7 +94,7 @@ All three `PromptAsync` overloads acquire `_runLock`, set status to `Running`, e
 ```csharp
 public class AgentState
 {
-    public string? SystemPrompt { get; set; }
+    public string? SystemContext { get; set; }
     public required LlmModel Model { get; set; }
     public ThinkingLevel? ThinkingLevel { get; set; }
     public IReadOnlyList<IAgentTool> Tools { get; set; }
@@ -108,7 +108,7 @@ public class AgentState
 
 | Property | Writable? | When it changes |
 |----------|-----------|-----------------|
-| `SystemPrompt` | Yes | Set before next `PromptAsync` |
+| `SystemContext` | Yes | Set before next `PromptAsync` |
 | `Model` | Yes | Set before next `PromptAsync` — hot-swap models between runs |
 | `ThinkingLevel` | Yes | Set before next `PromptAsync` — controls extended reasoning |
 | `Tools` | Yes | Setter copies internally to prevent external mutation |
@@ -713,7 +713,7 @@ var model = new LlmModel(
 
 var options = new AgentOptions(
     InitialState: new AgentInitialState(
-        SystemPrompt: "You are a helpful math assistant. Use the calculator tool for computations.",
+        SystemContext: "You are a helpful math assistant. Use the calculator tool for computations.",
         Tools: [new CalculatorTool()]),
     Model: model,
     LlmClient: llmClient,

@@ -135,7 +135,7 @@ With the default BotNexus home, each regular agent gets a workspace at `~/.botne
 | `USER.md` | User preferences |
 | `MEMORY.md` | Long-term distilled knowledge |
 
-Edit these files to shape agent behavior. In the current in-process implementation, configured workspace prompt files are read by `WorkspaceContextBuilder.BuildSystemPromptAsync` when `InProcessIsolationStrategy.CreateAsync` creates an agent handle. Subsequent messages reuse that handle's assembled prompt; a file edit alone does not make its contents appear on the next message. The updated files are read when a new handle is created. Do not confuse configuration hot reload with workspace prompt-file refresh.
+Edit these files to shape agent behavior. In the current in-process implementation, configured workspace prompt files are read by `WorkspaceContextBuilder.BuildSystemContextAsync` when `InProcessIsolationStrategy.CreateAsync` creates an agent handle. Subsequent messages reuse that handle's assembled prompt; a file edit alone does not make its contents appear on the next message. The updated files are read when a new handle is created. Do not confuse configuration hot reload with workspace prompt-file refresh.
 
 ### Add more agents
 

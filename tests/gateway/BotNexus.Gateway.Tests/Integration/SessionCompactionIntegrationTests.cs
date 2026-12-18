@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
@@ -524,7 +525,7 @@ public sealed class SessionCompactionIntegrationTests : IDisposable
         provider.SetupGet(item => item.Api).Returns(TestModel.Api);
         provider.Setup(item => item.StreamSimple(
                 It.IsAny<LlmModel>(),
-                It.IsAny<Context>(),
+                It.IsAny<ProviderContext>(),
                 It.IsAny<SimpleStreamOptions?>()))
             .Returns(() => CreateStream(summary));
 

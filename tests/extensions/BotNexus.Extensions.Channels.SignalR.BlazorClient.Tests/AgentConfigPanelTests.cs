@@ -57,7 +57,7 @@ public sealed class AgentConfigPanelTests : IDisposable
         totalEstimatedTokens = 20000,
         sections = new
         {
-            systemPrompt = new { tokens = 12345, chars = 50000 },
+            systemContext = new { tokens = 12345, chars = 50000 },
             toolDefinitions = new { tokens = 900, toolCount = 3 },
             conversationHistory = new { tokens = 400, entryCount = 5 },
         },

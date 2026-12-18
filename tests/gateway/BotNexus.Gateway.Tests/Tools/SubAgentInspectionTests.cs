@@ -229,10 +229,10 @@ public sealed class SubAgentInspectionTests
     [Fact]
     public void PromptGuidance_UsesCurrentAwaitBackgroundWaitAndRetainedInspection()
     {
-        foreach (var mode in new[] { PromptMode.Full, PromptMode.Minimal })
+        foreach (var mode in new[] { SystemContextMode.Full, SystemContextMode.Minimal })
         {
-            var prompt = SystemPromptBuilder.Build(new SystemPromptParams { WorkspaceDir = Path.GetTempPath(),
-                PromptMode = mode, ToolNames = ["spawn_subagent", "manage_subagent", "list_subagents"] });
+            var prompt = SystemContextBuilder.Build(new SystemContextParams { WorkspaceDir = Path.GetTempPath(),
+                SystemContextMode = mode, ToolNames = ["spawn_subagent", "manage_subagent", "list_subagents"] });
             prompt.ShouldContain("background=true");
             prompt.ShouldContain("action=wait");
             prompt.ShouldContain("action=result/history");

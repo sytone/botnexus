@@ -49,7 +49,7 @@ public sealed class AgentDescriptorCitizenTests
             DisplayName = "Agent A",
             ModelId = "model",
             ApiProvider = "provider",
-            SystemPrompt = "Prompt",
+            SystemContext = "Prompt",
             MaxConcurrentSessions = 1,
         };
 }

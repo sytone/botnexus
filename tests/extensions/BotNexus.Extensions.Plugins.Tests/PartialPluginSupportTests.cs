@@ -2,7 +2,7 @@ using System.Text.Json;
 using BotNexus.Extensions.Plugins.Agents;
 using BotNexus.Extensions.Plugins.Lifecycle;
 using BotNexus.Extensions.Plugins.Portal;
-using BotNexus.Extensions.Skills;
+using BotNexus.Skills;
 
 namespace BotNexus.Extensions.Plugins.Tests;
 
@@ -50,7 +50,7 @@ public sealed class PartialPluginSupportTests : IDisposable
         };
         fetcher.Enqueue("learn-v1", learning);
         (await manager.InstallAsync(new PluginInstallRequest { Source = "https://example.invalid/learning.git" })).IsSuccess.ShouldBeTrue();
-        SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: PluginSkillRootResolver.Resolve(store))
+        SkillDiscovery.Discover(null, null, null, pluginSkillsDirs: PluginSkillRootResolver.Resolve(store.PluginRoot))
             .Select(skill => skill.Name).Order().ShouldBe(["learn", "prerequisite"]);
         fetcher.Enqueue("v1", files);
         (await manager.UpdateAsync("common")).Outcome.ShouldBe(PluginOperationOutcome.AlreadyCurrent);

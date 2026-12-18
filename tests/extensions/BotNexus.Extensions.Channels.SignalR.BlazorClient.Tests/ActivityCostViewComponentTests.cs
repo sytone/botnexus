@@ -117,6 +117,24 @@ public sealed class ActivityCostViewComponentTests : IDisposable
         cut.FindAll("[data-testid='activity-cost']").ShouldBeEmpty();
     }
 
+    [Fact]
+    public void Today_filter_includes_activity_before_midnight()
+    {
+        var now = new DateTimeOffset(new DateTime(2026, 1, 2, 0, 4, 0, DateTimeKind.Local));
+        Seed(
+            [Conv("before-midnight") with { UpdatedAt = now.AddMinutes(-5) },
+             Conv("old") with { UpdatedAt = now.AddHours(-24).AddTicks(-1) }],
+            [new ConversationCostDto("before-midnight", 1, 1, 0),
+             new ConversationCostDto("old", 1, 1, 0)]);
+
+        var cut = _ctx.Render<ActivityCostView>(p => p.Add(c => c.Now, now));
+        cut.Find("[data-testid='activity-cost-filter-recency']").Change("Today");
+
+        cut.FindAll("[data-testid='activity-cost-row']")
+            .Select(row => row.GetAttribute("data-conversation-id"))
+            .ShouldBe(new[] { "before-midnight" });
+    }
+
     /// <summary>
     /// AC1: rows render ranked by total, most-accumulated first.
     /// </summary>

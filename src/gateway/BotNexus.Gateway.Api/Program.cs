@@ -77,6 +77,9 @@ var resolvedConfigPath = string.IsNullOrWhiteSpace(platformConfigPath)
     ? PlatformConfigLoader.GetDefaultConfigPath(new System.IO.Abstractions.FileSystem())
     : Path.GetFullPath(platformConfigPath);
 
+await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(),
+    (exception, path) => Log.Warning(exception, "Ignoring invalid extension manifest during skills upgrade: {ManifestPath}", path));
+
 // Add config.json to the IConfiguration pipeline so IOptionsMonitor<T> gets reload and extension
 // assemblies can bind their own config sections without a separate file-reading path.
 // Pre-validate the JSON: a malformed config.json must not prevent startup. ConfigurationManager

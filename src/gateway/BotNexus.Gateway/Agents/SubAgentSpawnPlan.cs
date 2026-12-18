@@ -23,7 +23,7 @@ namespace BotNexus.Gateway.Agents;
 /// <param name="ModelOverride">Optional model override (Embody customisation only).</param>
 /// <param name="ApiProviderOverride">Optional API provider override (Embody customisation only).</param>
 /// <param name="ToolIds">Optional explicit tool grant (Embody customisation only).</param>
-/// <param name="SystemPromptOverride">Optional system prompt override (Embody customisation only).</param>
+/// <param name="SystemContextOverride">Optional system prompt override (Embody customisation only).</param>
 internal sealed record SubAgentSpawnPlan(
     SubAgentArchetype Archetype,
     AgentDescriptor BaseDescriptor,
@@ -32,4 +32,4 @@ internal sealed record SubAgentSpawnPlan(
     string? ModelOverride,
     string? ApiProviderOverride,
     IReadOnlyList<string>? ToolIds,
-    string? SystemPromptOverride);
+    string? SystemContextOverride);

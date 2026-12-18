@@ -1,10 +1,11 @@
+using BotNexus.Domain.Plugins;
 using System.Text.Json;
 #if !MARKETPLACE_NOHOST
 using Shouldly;
 #endif
 using BotNexus.Extensions.Plugins.Lifecycle;
-using BotNexus.Extensions.Plugins.Security;
-using BotNexus.Extensions.Skills;
+using BotNexus.Skills.Security;
+using BotNexus.Skills;
 
 namespace BotNexus.Extensions.Plugins.Tests;
 
@@ -461,7 +462,7 @@ public sealed class ClaudeMarketplaceSelectionTests
     private static void Discover(Fixture fixture, params string[] expected)
     {
         var skills = SkillDiscovery.Discover(null, null, null,
-            pluginSkillsDirs: PluginSkillRootResolver.Resolve(new PluginStateStore(fixture.Root)));
+            pluginSkillsDirs: PluginSkillRootResolver.Resolve(fixture.Root));
         Check(skills.Select(skill => skill.Name).Order().SequenceEqual(expected.Order()), "discovery: " + string.Join(",", skills.Select(skill => skill.Name)));
         foreach (var skill in skills)
         {

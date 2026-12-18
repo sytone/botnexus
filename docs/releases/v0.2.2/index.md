@@ -19,11 +19,11 @@ date: "2026-06-09"
 - **portal:** Group conversations in sidebar with collapsible scheduled section (#987)
 - **portal:** Add descriptive tool call summaries with emoji and context in chat panel (#992)
 - **portal:** Add ARIA dialog attributes and Escape key handling to overlay panels (#994)
-- **prompts:** Add SectionId to IPromptSection and register tool-enforcement section (#1007)
+- **prompts:** Add SectionId to IContextSection and register tool-enforcement section (#1007)
 - **e2e:** Add TCP-level readiness probe to E2E test harness (#961)
 - **prompts:** Add shell-efficiency and skills-guidance prompt sections (#1009)
 - **prompts:** Add model-guidance prompt section with per-family detection (#1010)
-- **prompts:** Add IPromptOverrideResolver and FilePromptOverrideResolver for section overrides (#1012)
+- **prompts:** Add IContextOverrideResolver and FileContextOverrideResolver for section overrides (#1012)
 - **portal:** Render compaction boundaries as styled separators in conversation history (#1016)
 - **tools:** Add platform debug tool for read-only session and runtime inspection (#1018)
 - **portal:** Add PWA support with manifest, service worker, and offline caching (#1021)
@@ -76,4 +76,3 @@ date: "2026-06-09"
 - **gateway:** Remove dead session metadata conversationStatus shadow writes (#1020)
 
 [0.2.2]: https://github.com/sytone/botnexus/compare/v0.2.1...v0.2.2
-

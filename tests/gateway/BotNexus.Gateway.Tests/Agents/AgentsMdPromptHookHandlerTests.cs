@@ -43,7 +43,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         var fs = new MockFileSystem();
         fs.AddDirectory("/workspace");
         // No .git anywhere
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/workspace"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/workspace"), fs);
 
         var result = handler.CollectAgentsMdFiles("/workspace");
 
@@ -57,7 +57,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         fs.AddDirectory("/repo/.git");
         fs.AddDirectory("/repo/workspace");
         // .git exists but no AGENTS.md anywhere
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/repo/workspace"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/repo/workspace"), fs);
 
         var result = handler.CollectAgentsMdFiles("/repo/workspace");
 
@@ -72,7 +72,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         fs.AddFile("/repo/AGENTS.md", new MockFileData("# Repo AGENTS"));
         fs.AddDirectory("/repo/workspace");
 
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/repo/workspace"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/repo/workspace"), fs);
         var result = handler.CollectAgentsMdFiles("/repo/workspace");
 
         result.ShouldHaveSingleItem();
@@ -89,7 +89,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         fs.AddFile("/repo/src/AGENTS.md", new MockFileData("src instructions"));
         fs.AddDirectory("/repo/src/gateway");
 
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/repo/src/gateway"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/repo/src/gateway"), fs);
         var result = handler.CollectAgentsMdFiles("/repo/src/gateway");
 
         result.Count.ShouldBe(2);
@@ -104,7 +104,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         // Workspace is at /standalone, no .git anywhere in the tree
         fs.AddDirectory("/standalone");
 
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/standalone"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/standalone"), fs);
         var result = handler.CollectAgentsMdFiles("/standalone");
 
         result.ShouldBeEmpty();
@@ -118,7 +118,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         fs.AddFile("/repo/AGENTS.md", new MockFileData("   ")); // whitespace only
         fs.AddDirectory("/repo/workspace");
 
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/repo/workspace"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/repo/workspace"), fs);
         var result = handler.CollectAgentsMdFiles("/repo/workspace");
 
         result.ShouldBeEmpty();
@@ -132,7 +132,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         var fs = new MockFileSystem();
         fs.AddDirectory("/workspace");
 
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/workspace"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/workspace"), fs);
         var result = await handler.HandleAsync(MakeEvent(), CancellationToken.None);
 
         result.ShouldNotBeNull();
@@ -150,7 +150,7 @@ public sealed class AgentsMdPromptHookHandlerTests
         fs.AddFile("/repo/AGENTS.md", new MockFileData("# Global Rules from a discoverable file"));
         fs.AddDirectory("/repo/workspace");
 
-        var handler = new AgentsMdPromptHookHandler(MakeManager("/repo/workspace"), fs);
+        var handler = new AgentsMdContextHookHandler(MakeManager("/repo/workspace"), fs);
         var result = await handler.HandleAsync(MakeEvent(), CancellationToken.None);
 
         result.ShouldNotBeNull();

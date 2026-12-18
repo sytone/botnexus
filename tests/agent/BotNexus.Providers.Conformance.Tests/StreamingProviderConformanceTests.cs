@@ -492,7 +492,7 @@ public abstract class StreamingProviderConformanceTests
         ["start", "text_start", "text_delta", "text_end", "done"];
 
     protected virtual Context CreateContext() => new(
-        SystemPrompt: "You are helpful",
+        SystemContext: "You are helpful",
         Messages: [new UserMessage(new UserMessageContent("hello"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
     protected virtual StreamOptions CreateOptions() => new() { ApiKey = "test-key" };

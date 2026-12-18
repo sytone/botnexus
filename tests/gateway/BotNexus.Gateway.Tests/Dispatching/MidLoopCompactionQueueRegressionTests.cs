@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -101,7 +102,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
             ModelId = CapturingProvider.Model.Id,
             ApiProvider = CapturingProvider.Model.Provider,
             IsolationStrategy = "in-process",
-            SystemPrompt = "base prompt"
+            SystemContext = "base prompt"
         });
 
         var supervisorHolder = new SupervisorHolder();
@@ -127,7 +128,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
 
         var contextBuilder = new Mock<IContextBuilder>();
         contextBuilder
-            .Setup(value => value.BuildSystemPromptAsync(
+            .Setup(value => value.BuildSystemContextAsync(
                 It.IsAny<AgentDescriptor>(),
                 It.IsAny<AgentExecutionContext?>(),
                 It.IsAny<EffectiveExecutionSettings?>(),
@@ -185,7 +186,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
         persisted!.History.Count(entry => entry.IsCompactionSummary).ShouldBe(1);
         persisted.History.Count(entry => entry.Content == "queued during compaction").ShouldBe(1);
         provider.Contexts.ShouldNotBeEmpty();
-        var compactedPrompt = provider.Contexts[0].SystemPrompt;
+        var compactedPrompt = provider.Contexts[0].SystemContext;
         compactedPrompt.ShouldNotBeNull();
         compactedPrompt.ShouldContain("summary visible to the next provider turn");
 
@@ -275,19 +276,19 @@ public sealed class MidLoopCompactionQueueRegressionTests
             ContextWindow: 32_000,
             MaxTokens: 1_024);
 
-        private readonly List<Context> _contexts = [];
+        private readonly List<ProviderContext> _contexts = [];
 
         public string Api => Model.Api;
 
-        public IReadOnlyList<Context> Contexts
+        public IReadOnlyList<ProviderContext> Contexts
         {
             get { lock (_contexts) { return _contexts.ToArray(); } }
         }
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context, null);
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             lock (_contexts) { _contexts.Add(context); }
             var stream = new LlmStream();

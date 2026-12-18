@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
@@ -127,8 +128,8 @@ public sealed class LlmSessionCompactorStreamIdleCapTests
         var provider = new Mock<IApiProvider>();
         provider.SetupGet(p => p.Api).Returns(registeredModel.Api);
         provider.Setup(p => p.StreamSimple(
-                It.IsAny<LlmModel>(), It.IsAny<Context>(), It.IsAny<SimpleStreamOptions?>()))
-            .Returns((LlmModel _, Context _, SimpleStreamOptions? o) =>
+                It.IsAny<LlmModel>(), It.IsAny<ProviderContext>(), It.IsAny<SimpleStreamOptions?>()))
+            .Returns((LlmModel _, ProviderContext _, SimpleStreamOptions? o) =>
             {
                 captureOptions(o);
                 return SuccessStream(summary);

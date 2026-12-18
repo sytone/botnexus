@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Threading.Channels;
 using BotNexus.Agent.Core;
 using BotNexus.Agent.Core.Configuration;
@@ -93,7 +94,7 @@ public sealed class InProcessAgentHandleFailedCompletionTests
         var providers = new ApiProviderRegistry();
         providers.Register(provider);
         var agent = new BotNexus.Agent.Core.Agent(new AgentOptions(
-            InitialState: new AgentInitialState(SystemPrompt: "test", Model: model),
+            InitialState: new AgentInitialState(SystemContext: "test", Model: model),
             Model: model,
             LlmClient: new LlmClient(providers, models),
             ProviderMessageTransformer: null,
@@ -173,9 +174,9 @@ public sealed class InProcessAgentHandleFailedCompletionTests
     {
         public string Api => "failed-compaction-api";
         public int Calls { get; private set; }
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => StreamSimple(model, context);
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             Calls++;
             throw new InvalidOperationException("Provider must not be invoked after required compaction failure.");

@@ -67,7 +67,7 @@ public class CopilotWireReplayTests
             MaxTokens: 16384);
 
         var context = new Context(
-            SystemPrompt: "replay",
+            SystemContext: "replay",
             Messages: [new UserMessage(new UserMessageContent("replay"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });

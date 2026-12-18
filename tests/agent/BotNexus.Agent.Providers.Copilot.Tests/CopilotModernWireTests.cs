@@ -179,7 +179,7 @@ public sealed class CopilotModernWireTests
         using var handler = new Handler(messages: false);
         using var http = new HttpClient(handler);
         var provider = new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance);
-        _ = await provider.Stream(model, Context() with { SystemPrompt = "  \r\n" },
+        _ = await provider.Stream(model, Context() with { SystemContext = "  \r\n" },
             new CopilotResponsesOptions { ApiKey = "synthetic-token", MaxTokens = 3072 })
             .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
         handler.Body.ShouldNotBeNull()["input"].ShouldBeOfType<JsonArray>()[0].ShouldBeOfType<JsonObject>()["content"]

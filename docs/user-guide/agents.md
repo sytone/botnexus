@@ -185,7 +185,7 @@ For short configuration-owned instructions, use an inline system prompt:
 
 ```json
 {
-  "systemPrompt": "You are a helpful assistant. Be concise and accurate."
+  "systemContext": "You are a helpful assistant. Be concise and accurate."
 }
 ```
 
@@ -626,7 +626,7 @@ The entry the gateway inserts is deliberately minimal. It carries only:
 | `provider`, `model` | adopted from your configuration — see below |
 | `enabled` | `true` for a newly inserted complete entry; existing values are preserved |
 | `definitionVersion` | stamped by the reconciler |
-| `extensions.botnexus-skills` | enables and auto-loads the two bundled Trailguide skills |
+| `skills` | enables and auto-loads the two bundled Trailguide skills |
 
 The shipped template declares no `toolIds`. If you want Trailguide constrained, set `toolIds`
 on it yourself — it is your entry to edit. Omission does not merge `agents.defaults` into
@@ -802,7 +802,7 @@ changed; everything omitted is preserved.
 | `emoji` | string | New emoji. |
 | `modelId` | string | Persisted as `model`. Must be registered for the agent's provider. |
 | `apiProvider` | string | Provider **instance key** (`github-copilot`, `anthropic`), not an API contract name. Persisted as `provider`. |
-| `systemPrompt` | string | New system prompt. |
+| `systemContext` | string | New system prompt. |
 | `toolIds` | string | A JSON array string; **replaces** the existing list rather than merging into it. |
 | `thinking` | string | `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or an empty string to clear. |
 | `contextWindow` | int | New default window in tokens, or `0` to clear. |
@@ -898,10 +898,6 @@ Each extension reads its config from `extensions`:
 ```json
 {
   "extensions": {
-    "botnexus-skills": {
-      "enabled": true,
-      "autoLoad": ["git-workflow"]
-    },
     "botnexus-mcp": {
       "toolPrefix": true,
       "servers": {

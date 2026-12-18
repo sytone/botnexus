@@ -67,8 +67,8 @@ public class CopilotResponsesProviderParityTests
         openAiSystem["role"].ShouldNotBeNull().GetValue<string>().ShouldBe("developer");
         var copilotText = copilotSystem["content"].ShouldBeOfType<System.Text.Json.Nodes.JsonArray>()[0].ShouldBeOfType<System.Text.Json.Nodes.JsonObject>();
         copilotText["type"].ShouldNotBeNull().GetValue<string>().ShouldBe("input_text");
-        copilotText["text"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemPrompt);
-        openAiSystem["content"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemPrompt);
+        copilotText["text"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemContext);
+        openAiSystem["content"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemContext);
         copilotText["prompt_cache_breakpoint"].ShouldNotBeNull().GetValue<bool>().ShouldBeTrue();
         copilotInput.RemoveAt(0);
         openAiInput.RemoveAt(0);
@@ -281,7 +281,7 @@ public class CopilotResponsesProviderParityTests
     {
         const long fixedTimestamp = 1_700_000_000_000L;
         return new Context(
-            SystemPrompt: "You are a helpful assistant operating inside BotNexus tests. " +
+            SystemContext: "You are a helpful assistant operating inside BotNexus tests. " +
                           "Reply concisely and use tools when asked.",
             Messages:
             [

@@ -6,7 +6,7 @@ namespace BotNexus.Domain.Text;
 /// <remarks>
 /// <para>
 /// <b>Why this type exists.</b> The estimate was previously a bare <c>chars / 4</c> written out
-/// four separate times - in the compaction estimator, in <c>MemoryPromptBudget</c>, in the
+/// four separate times - in the compaction estimator, in <c>MemoryContextBudget</c>, in the
 /// <c>/context</c> report and in the skills report. Four independent copies of a heuristic is four
 /// places to fix when the heuristic is wrong, and it was wrong: <c>chars / 4</c> encodes an
 /// English-text assumption. Under a BPE tokenizer Latin text averages roughly four characters per

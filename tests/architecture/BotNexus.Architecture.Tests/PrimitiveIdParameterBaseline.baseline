@@ -20,7 +20,6 @@
 src/domain/BotNexus.Domain.Wire/AskUserPromptNormalizer.cs|1
 src/domain/BotNexus.Domain/Gateway/Models/InboundMessageRoutingHints.cs|2
 src/extensions/BotNexus.Extensions.DebugTool/DebugTool.cs|3
-src/extensions/BotNexus.Extensions.Skills/SkillsCommandContributor.cs|1
 src/gateway/BotNexus.Cron/Actions/MemoryDreamingCronAction.cs|1
 src/gateway/BotNexus.Gateway.Abstractions/Diagnostics/IActiveLoopTracker.cs|3
 src/gateway/BotNexus.Gateway.Contracts/Agents/IAgentCanvasNotifier.cs|3
@@ -65,3 +64,4 @@ src/gateway/BotNexus.Memory/SharedMemoryPromoter.cs|1
 src/gateway/BotNexus.Memory/SharedMemoryStoreRegistry.cs|5
 src/gateway/BotNexus.Memory/Tools/MemorySaveTool.cs|1
 src/gateway/BotNexus.Memory/Tools/MemorySearchTool.cs|1
+src/gateway/BotNexus.Skills/SkillsCommandContributor.cs|1

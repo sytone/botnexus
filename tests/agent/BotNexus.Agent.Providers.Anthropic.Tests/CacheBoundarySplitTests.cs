@@ -16,14 +16,14 @@ public class CacheBoundarySplitTests
     private const string Marker = "<!-- BOTNEXUS_CACHE_BOUNDARY -->";
 
     [Fact]
-    public void SystemPrompt_WithBoundary_SplitsIntoTwoBlocks()
+    public void SystemContext_WithBoundary_SplitsIntoTwoBlocks()
     {
         var stable = "You are helpful.\nFollow instructions.";
         var dynamic = "## Memory\nToday is Monday.";
-        var systemPrompt = $"{stable}\n{Marker}\n{dynamic}";
+        var systemContext = $"{stable}\n{Marker}\n{dynamic}";
 
         var model = TestHelpers.MakeModel();
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-test", CacheRetention = CacheRetention.Short };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(
@@ -46,12 +46,12 @@ public class CacheBoundarySplitTests
     }
 
     [Fact]
-    public void SystemPrompt_WithoutBoundary_SingleBlockWithCacheControl()
+    public void SystemContext_WithoutBoundary_SingleBlockWithCacheControl()
     {
-        var systemPrompt = "You are a helpful assistant.";
+        var systemContext = "You are a helpful assistant.";
 
         var model = TestHelpers.MakeModel();
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-test", CacheRetention = CacheRetention.Short };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(
@@ -62,17 +62,17 @@ public class CacheBoundarySplitTests
 
         var block = system[0]!.AsObject();
         block["type"]!.GetValue<string>().ShouldBe("text");
-        block["text"]!.GetValue<string>().ShouldBe(systemPrompt);
+        block["text"]!.GetValue<string>().ShouldBe(systemContext);
         block.ContainsKey("cache_control").ShouldBeTrue();
     }
 
     [Fact]
-    public void SystemPrompt_WithBoundary_CacheRetentionNone_NoBlocks()
+    public void SystemContext_WithBoundary_CacheRetentionNone_NoBlocks()
     {
-        var systemPrompt = $"Stable\n{Marker}\nDynamic";
+        var systemContext = $"Stable\n{Marker}\nDynamic";
 
         var model = TestHelpers.MakeModel();
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-test", CacheRetention = CacheRetention.None };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(
@@ -90,14 +90,14 @@ public class CacheBoundarySplitTests
     }
 
     [Fact]
-    public void SystemPrompt_WithBoundary_LongRetention_HasTtl()
+    public void SystemContext_WithBoundary_LongRetention_HasTtl()
     {
         var stable = "Stable prefix";
         var dynamic = "Dynamic tail";
-        var systemPrompt = $"{stable}\n{Marker}\n{dynamic}";
+        var systemContext = $"{stable}\n{Marker}\n{dynamic}";
 
         var model = TestHelpers.MakeModel(); // Uses api.anthropic.com base URL
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-test", CacheRetention = CacheRetention.Long };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(
@@ -116,15 +116,15 @@ public class CacheBoundarySplitTests
     }
 
     [Fact]
-    public void SystemPrompt_WithBoundary_OAuth_SplitsIntoThreeBlocks()
+    public void SystemContext_WithBoundary_OAuth_SplitsIntoThreeBlocks()
     {
         // OAuth adds a Claude Code system block first, then splits user system prompt
         var stable = "Stable prefix";
         var dynamic = "Dynamic tail";
-        var systemPrompt = $"{stable}\n{Marker}\n{dynamic}";
+        var systemContext = $"{stable}\n{Marker}\n{dynamic}";
 
         var model = TestHelpers.MakeModel();
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-oat01-test", CacheRetention = CacheRetention.Short };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(
@@ -151,14 +151,14 @@ public class CacheBoundarySplitTests
     }
 
     [Fact]
-    public void SystemPrompt_WithBoundary_EmptyDynamic_SingleBlock()
+    public void SystemContext_WithBoundary_EmptyDynamic_SingleBlock()
     {
         // If boundary is at the end with no dynamic content, treat as single block
         var stable = "Stable prefix";
-        var systemPrompt = $"{stable}\n{Marker}\n";
+        var systemContext = $"{stable}\n{Marker}\n";
 
         var model = TestHelpers.MakeModel();
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-test", CacheRetention = CacheRetention.Short };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(
@@ -173,14 +173,14 @@ public class CacheBoundarySplitTests
     }
 
     [Fact]
-    public void SystemPrompt_WithBoundary_EmptyStable_SingleDynamicBlock()
+    public void SystemContext_WithBoundary_EmptyStable_SingleDynamicBlock()
     {
         // If boundary is at the start with no stable prefix, emit dynamic only without cache
         var dynamic = "Dynamic content only";
-        var systemPrompt = $"\n{Marker}\n{dynamic}";
+        var systemContext = $"\n{Marker}\n{dynamic}";
 
         var model = TestHelpers.MakeModel();
-        var context = new Context(SystemPrompt: systemPrompt, Messages: [MakeUserMessage()]);
+        var context = new Context(SystemContext: systemContext, Messages: [MakeUserMessage()]);
         var options = new StreamOptions { ApiKey = "sk-ant-test", CacheRetention = CacheRetention.Short };
 
         var body = AnthropicRequestBuilder.BuildRequestBody(

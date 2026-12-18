@@ -28,7 +28,7 @@ public sealed class SubAgentSpawnModeRoutingTests
                 DisplayName = "Nova",
                 ModelId = "gpt-4o",
                 ApiProvider = "openai",
-                SystemPrompt = "You are Nova."
+                SystemContext = "You are Nova."
             });
 
         var request = new SubAgentSpawnRequest
@@ -48,7 +48,7 @@ public sealed class SubAgentSpawnModeRoutingTests
         result.Archetype.ShouldBe(SubAgentArchetype.Coder);
         registeredDescriptor.Value.ShouldNotBeNull();
         registeredDescriptor.Value!.ModelId.ShouldBe("gpt-4o");
-        registeredDescriptor.Value.SystemPrompt.ShouldBe("You are Nova.");
+        registeredDescriptor.Value.SystemContext.ShouldBe("You are Nova.");
         registeredDescriptor.Value.Kind.ShouldBe(AgentKind.SubAgent);
         registeredDescriptor.Value.DisplayName.ShouldContain("(coder)");
         registeredAgentId.Value.ShouldNotBeNull();
@@ -100,7 +100,7 @@ public sealed class SubAgentSpawnModeRoutingTests
                 DisplayName = "Nova",
                 ModelId = "gpt-4o",
                 ApiProvider = "openai",
-                SystemPrompt = "You are Nova."
+                SystemContext = "You are Nova."
             },
             extra: new AgentDescriptor
             {
@@ -108,7 +108,7 @@ public sealed class SubAgentSpawnModeRoutingTests
                 DisplayName = "Farnsworth",
                 ModelId = "claude-sonnet-4",
                 ApiProvider = "anthropic",
-                SystemPrompt = "You are Farnsworth, a coding assistant."
+                SystemContext = "You are Farnsworth, a coding assistant."
             });
 
         var request = new SubAgentSpawnRequest
@@ -134,7 +134,7 @@ public sealed class SubAgentSpawnModeRoutingTests
         result.Model.ShouldBe("claude-sonnet-4");
         registeredDescriptor.Value.ShouldNotBeNull();
         registeredDescriptor.Value!.ModelId.ShouldBe("claude-sonnet-4");
-        registeredDescriptor.Value.SystemPrompt.ShouldBe("You are Farnsworth, a coding assistant.");
+        registeredDescriptor.Value.SystemContext.ShouldBe("You are Farnsworth, a coding assistant.");
         registeredDescriptor.Value.Kind.ShouldBe(AgentKind.SubAgent);
         registeredAgentId.Value.ShouldNotBeNull();
         // Mirror child id encodes the target agent id in the role slot

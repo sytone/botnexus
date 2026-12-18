@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using BotNexus.Extensions.Channels.SignalR;
 using BotNexus.Gateway.Abstractions.Events;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Abstractions.Activity;
 using BotNexus.Domain.Primitives;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -11,6 +12,61 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class SignalRChannelAdapterTests
 {
+    [Fact]
+    public async Task GatewayHost_ColdResumeFailure_DeliversTerminalErrorToExistingConversation()
+    {
+        var received = new List<AgentStreamEvent>();
+        var client = new Mock<IGatewayHubClient>(MockBehavior.Strict);
+        client.Setup(value => value.Error(It.IsAny<AgentStreamEvent>()))
+            .Callback<AgentStreamEvent>(received.Add).Returns(Task.CompletedTask);
+        var clients = new Mock<IHubClients<IGatewayHubClient>>(MockBehavior.Strict);
+        clients.Setup(value => value.Group("conversation:existing-conversation")).Returns(client.Object);
+        var context = new Mock<IHubContext<GatewayHub, IGatewayHubClient>>();
+        context.SetupGet(value => value.Clients).Returns(clients.Object);
+        var adapter = new SignalRChannelAdapter(NullLogger<SignalRChannelAdapter>.Instance, context.Object);
+        var manager = new Mock<BotNexus.Gateway.Abstractions.Channels.IChannelManager>();
+        manager.SetupGet(value => value.Adapters).Returns([adapter]);
+        manager.Setup(value => value.Get(ChannelKey.From("signalr"), It.IsAny<string?>())).Returns(adapter);
+        var router = new Mock<BotNexus.Gateway.Abstractions.Routing.IMessageRouter>();
+        router.Setup(value => value.ResolveAsync(It.IsAny<InboundMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["agent-a"]);
+        var sessions = new BotNexus.Gateway.Sessions.InMemorySessionStore();
+        var session = await sessions.GetOrCreateAsync(SessionId.From("existing-session"), AgentId.From("agent-a"));
+        session.ConversationId = ConversationId.From("existing-conversation");
+        var supervisor = new Mock<BotNexus.Gateway.Abstractions.Agents.IAgentSupervisor>();
+        supervisor.Setup(value => value.GetOrCreateAsync(session.AgentId, session.SessionId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Retained tool evidence contains an unfinished or orphaned call."));
+        var activity = new Mock<IActivityBroadcaster>();
+        activity.Setup(value => value.PublishAsync(It.IsAny<GatewayActivity>(), It.IsAny<CancellationToken>()))
+            .Returns(ValueTask.CompletedTask);
+        await using var host = new BotNexus.Gateway.GatewayHost(
+            supervisor.Object, router.Object, sessions, activity.Object,
+            manager.Object, Mock.Of<BotNexus.Gateway.Abstractions.Sessions.ISessionCompactor>(),
+            new TestOptionsMonitor<BotNexus.Gateway.Abstractions.Sessions.CompactionOptions>(
+                new BotNexus.Gateway.Abstractions.Sessions.CompactionOptions()),
+            NullLogger<BotNexus.Gateway.GatewayHost>.Instance);
+        var message = new InboundMessage
+        {
+            ChannelType = ChannelKey.From("signalr"), ChannelAddress = ChannelAddress.From("connection-id"),
+            SenderId = "sender-1", Sender = BotNexus.Domain.World.CitizenId.Of(UserId.From("sender-1")),
+            Content = "Continue.", RoutingHints = InboundMessageRoutingHints.LiftFromStrings(null, session.SessionId.Value, null),
+            ChannelRequestId = "request-id"
+        };
+
+        await host.ProcessAsync(message, CancellationToken.None);
+
+        var error = received.ShouldHaveSingleItem();
+        error.Type.ShouldBe(AgentStreamEventType.Error);
+        error.AgentId.ShouldBe(session.AgentId);
+        error.SessionId.ShouldBe(session.SessionId);
+        error.ConversationId.ShouldBe(session.ConversationId);
+        error.ErrorMessage.ShouldNotBeNull().ShouldContain("Retained tool evidence");
+        clients.Verify(value => value.Group("conversation:existing-conversation"), Times.Once);
+        client.Verify(value => value.Error(It.IsAny<AgentStreamEvent>()), Times.Once);
+        client.VerifyNoOtherCalls();
+        session.History.ShouldContain(entry => entry.Role == MessageRole.User && entry.Content == "Continue.");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("different-session")]

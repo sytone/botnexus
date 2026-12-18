@@ -40,16 +40,16 @@ public class CopilotMessageConverterTests
     }
 
     [Fact]
-    public void SystemPrompt_PlacedCorrectly()
+    public void SystemContext_PlacedCorrectly()
     {
         // The CopilotProvider uses "system" or "developer" role based on compat
         // Default model has no Compat set, so it falls back to "system"
         var context = new Context(
-            SystemPrompt: "You are a helpful assistant.",
+            SystemContext: "You are a helpful assistant.",
             Messages: [new UserMessage("Hi", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]
         );
 
-        context.SystemPrompt.ShouldBe("You are a helpful assistant.");
+        context.SystemContext.ShouldBe("You are a helpful assistant.");
         // With no compat or compat.SupportsDeveloperRole=false, system role is "system"
         var role = TestModel.Compat?.SupportsDeveloperRole is true ? "developer" : "system";
         role.ShouldBe("system");

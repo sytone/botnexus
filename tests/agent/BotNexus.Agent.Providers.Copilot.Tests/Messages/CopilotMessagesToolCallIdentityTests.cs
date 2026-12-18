@@ -86,7 +86,7 @@ public class CopilotMessagesToolCallIdentityTests
             MaxTokens: 16384);
 
         var context = new Context(
-            SystemPrompt: "identity",
+            SystemContext: "identity",
             Messages: [new UserMessage(new UserMessageContent("identity"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });

@@ -124,7 +124,7 @@ public sealed class ToolCapacityProviderIdentityTests
         IReadOnlyList<AgentMessage> messages;
         if (throughAgent)
         {
-            var agent = new BotNexus.Agent.Core.Agent(TestHelpers.CreateTestOptions(new AgentInitialState(SystemPrompt: "stable", Model: model, Messages: [], Tools: [new ReceiptTool()]), model) with
+            var agent = new BotNexus.Agent.Core.Agent(TestHelpers.CreateTestOptions(new AgentInitialState(SystemContext: "stable", Model: model, Messages: [], Tools: [new ReceiptTool()]), model) with
             { MaxToolResults = 1, ProviderRequestContextProvider = renderer, ToolCapacityObserver = observations.Add });
             messages = await agent.PromptWithoutToolsAsync("real input");
             agent.State.Messages.OfType<AgentUserMessage>().Select(m => m.Content).ShouldBe(new[] { "real input" });
@@ -138,7 +138,7 @@ public sealed class ToolCapacityProviderIdentityTests
         snapshot.Phase.ShouldBe(ToolCapacityPhase.Executing);
         observations.ShouldHaveSingleItem().Stage.ShouldBe(ToolCapacityStage.Start);
         var request = requests.ShouldHaveSingleItem();
-        request.SystemPrompt.ShouldBe("stable");
+        request.SystemContext.ShouldBe("stable");
         request.Messages.Where(m => m.IsRequestOnlyContext).ShouldHaveSingleItem().ShouldBeOfType<ProviderUserMessage>().Content.Text.ShouldBe("single host advisory");
         (request.Tools?.Count ?? 0).ShouldBe(0);
         request.Messages.OfType<ProviderUserMessage>().Select(m => m.Content.Text).ShouldBe(new[] { "real input", "single host advisory" });
@@ -233,7 +233,7 @@ public sealed class ToolCapacityProviderIdentityTests
         for (var i = 0; i < provider.Requests.Count; i++)
         {
             var request = provider.Requests[i];
-            request.SystemPrompt.ShouldBe("stable");
+            request.SystemContext.ShouldBe("stable");
             var section = request.Messages.Where(m => m.IsRequestOnlyContext).ShouldHaveSingleItem().ShouldBeOfType<ProviderUserMessage>();
             section.Content.Text.ShouldBe($"arbitrary chain advisory used={i}");
         }

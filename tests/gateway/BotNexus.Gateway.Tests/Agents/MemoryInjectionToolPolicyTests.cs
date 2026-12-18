@@ -217,7 +217,7 @@ public sealed class MemoryInjectionToolPolicyTests
             new MarkdownAgentMemoryFactory(workspaceManager, fileSystem),
             policyProvider);
 
-        return await builder.BuildSystemPromptAsync(descriptor, executionContext: null);
+        return await builder.BuildSystemContextAsync(descriptor, executionContext: null);
     }
 
     private static IAgentHandle CreateHangingHandle()

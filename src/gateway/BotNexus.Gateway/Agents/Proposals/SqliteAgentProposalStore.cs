@@ -36,7 +36,10 @@ public sealed class SqliteAgentProposalStore : IAgentProposalStore, IDisposable,
             command.ExecuteNonQuery();
         }),
     ];
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = BotNexus.Domain.Serialization.ContextFieldAliases.CreateResolver()
+    };
 
     private readonly string _connectionString;
     private readonly IFileSystem _fileSystem;

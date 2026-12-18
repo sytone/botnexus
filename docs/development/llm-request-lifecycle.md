@@ -40,7 +40,7 @@ User Message (e.g., SignalR)
           ▼
 ┌─────────────────────────┐
 │  5. Context Conversion   │  Converts agent timeline → provider Context
-│     ContextConverter     │  AgentMessage[] → Message[] + Tool[] + SystemPrompt
+│     ContextConverter     │  AgentMessage[] → Message[] + Tool[] + SystemContext
 └─────────┬───────────────┘
           │
           ▼
@@ -69,7 +69,7 @@ Every LLM call is a single HTTP POST containing:
 
 | Component        | Source                       | Description                                                                                                                            |
 |------------------|------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| **System Prompt** | `SystemPromptBuilder.Build()` | Agent identity, workspace files (AGENTS.md, SOUL.md, USER.md, TOOLS.md), skills, runtime info, behavioral rules                       |
+| **System Prompt** | `SystemContextBuilder.Build()` | Agent identity, workspace files (AGENTS.md, SOUL.md, USER.md, TOOLS.md), skills, runtime info, behavioral rules                       |
 | **Messages**     | In-memory timeline           | The **entire conversation history** — every user message, assistant response, and tool result, converted to provider format             |
 | **Tools**        | Tool registry                | JSON schemas for all available tools                                                                                                   |
 | **Model ID**     | Agent config                 | Which model to use (e.g., `claude-opus-4.6`)                                                                                           |
@@ -167,7 +167,7 @@ On the next compaction cycle the previous `summary` entry is itself folded into 
 
 The summary call can fail transiently (e.g. an intermittent HTTP 421 from the Copilot endpoint, or a timeout). Two mechanisms keep a single failure from permanently wedging a session:
 
-- **Model fallback** — the compactor tries the configured/primary summary model first, then falls through the cheaper default summary models (`gpt-4.1-mini`, `gpt-5-mini`, `claude-haiku-4.5`, `gpt-4.1`) in order, stopping at the first that returns a usable summary. A transient outage on one model therefore does not abort the whole compaction. (The transport layer also retries 421 on a fresh connection first — see [Retry and Error Handling](#retry-and-error-handling).)
+- **Model fallback** — the compactor tries the configured/primary summary model first, then falls through the remaining eligible models currently registered at runtime (provider-discovered + configured), stopping at the first that returns a usable summary. A transient outage or model retirement therefore does not abort the whole compaction. (The transport layer also retries 421 on a fresh connection first — see [Retry and Error Handling](#retry-and-error-handling).)
 - **Time-based circuit breaker** — after `MaxConsecutiveFailures` (3) consecutive failures the breaker opens for that session, but **only for a cooldown window** (`gateway:compaction:circuitBreakerCooldownSeconds`, default 600s) rather than until the gateway restarts. Once the cooldown elapses the breaker auto-resets and compaction is attempted again, so a session recovers on its own when the provider issue clears. A successful compaction resets the breaker immediately.
 
 When the LLM ultimately returns no usable summary, compaction **aborts without mutating history** — the session is left intact and retried later rather than corrupted.
@@ -229,7 +229,7 @@ An architecture fitness function — `NoDirect_ISessionEndMemoryFlusher_FlushAsy
 
 ## System Prompt Assembly
 
-The system prompt is the largest fixed cost per LLM call. `SystemPromptBuilder.Build()` assembles it from:
+The system prompt is the largest fixed cost per LLM call. `SystemContextBuilder.Build()` assembles it from:
 
 1. **Base instructions** — tooling guidance, execution bias, safety rules, CLI reference
 2. **Workspace context files** — AGENTS.md, SOUL.md, IDENTITY.md, USER.md, TOOLS.md (ordered by priority)
@@ -242,7 +242,7 @@ A **cache boundary marker** (`<!-- BOTNEXUS_CACHE_BOUNDARY -->`) separates stabl
 
 ### When the system prompt is (re)loaded
 
-`GatewayHost.ShouldInitializeSystemPrompt(session)` returns true exactly when `session.History.Count == 0`. That's the only signal needed — and it's safe because:
+`GatewayHost.ShouldInitializeSystemContext(session)` returns true exactly when `session.History.Count == 0`. That's the only signal needed — and it's safe because:
 
 - **In-session compaction** marks older entries as `IsHistory = true` rather than deleting them, so a compacted session still has `History.Count > 0` and the prompt is *not* re-initialised mid-conversation.
 - **Conversation reset** (see above) creates a brand-new session in the same conversation with empty `History`, so the prompt *is* re-loaded on the next dispatch, picking up any changes to workspace files (AGENTS.md, SOUL.md, etc.).

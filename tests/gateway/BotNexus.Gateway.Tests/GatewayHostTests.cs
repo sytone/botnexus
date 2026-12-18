@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Domain.World;
 using ChannelAddress = BotNexus.Domain.Primitives.ChannelAddress;
@@ -29,6 +30,259 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed partial class GatewayHostTests
 {
+    [Fact]
+    public async Task ProcessAsync_UnpairedRetainedResult_ContinuesSameConversationWithDurableRecovery()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5200-host", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var conversations = new InMemoryConversationStore();
+            var sessions = new SqliteSessionStore(
+                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
+                NullLogger<SqliteSessionStore>.Instance, conversations);
+            var sessionId = SessionId.From("existing-session");
+            var agentId = AgentId.From("agent-a");
+            var conversationId = ConversationId.From("existing-conversation");
+            var session = await sessions.GetOrCreateAsync(sessionId, agentId);
+            session.ConversationId = conversationId;
+            await conversations.CreateAsync(new Conversation
+            {
+                ConversationId = conversationId, AgentId = agentId, ActiveSessionId = sessionId
+            });
+            session.ReplaceHistory([
+                new SessionEntry { Role = MessageRole.System, Content = "Earlier work.", IsCompactionSummary = true },
+                new SessionEntry { Role = MessageRole.User, Content = "Write report." },
+                new SessionEntry
+                {
+                    Role = MessageRole.Tool, Kind = MessageKind.ToolStart, ToolName = "write",
+                    ToolCallId = "saved-write", ToolArgs = "{\"path\":\"report.txt\"}", Content = "", IsHistory = true
+                },
+                new SessionEntry
+                {
+                    Role = MessageRole.Tool, Kind = MessageKind.ToolResult, ToolName = "write",
+                    ToolCallId = "saved-write", ToolArgs = "{\"path\":\"report.txt\"}", Content = "Saved report."
+                }
+            ]);
+            await sessions.SaveAsync(session);
+            var router = new Mock<IMessageRouter>();
+            router.Setup(value => value.ResolveAsync(It.IsAny<InboundMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([agentId.Value]);
+            var handle = CreatePromptHandle(agentId.Value, sessionId.Value, "Continuing safely.");
+            var supervisor = new Mock<IAgentSupervisor>();
+            supervisor.Setup(value => value.GetOrCreateAsync(agentId, sessionId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(handle.Object);
+            var compactor = new Mock<ISessionCompactor>();
+            compactor.Setup(value => value.ShouldCompact(It.IsAny<Session>(), It.IsAny<CompactionOptions>()))
+                .Callback<Session, CompactionOptions>((current, _) =>
+                {
+                    SessionContextProjector.GetToolCallSpans(current.History)
+                        .ShouldAllBe(span => !span.Ambiguous && span.StartIndex != null && span.ResultIndex != null);
+                    current.History.ShouldContain(entry =>
+                        entry.Role == MessageRole.Assistant && entry.Content.Contains("Saved report.", StringComparison.Ordinal));
+                }).Returns(false);
+            var activity = new RecordingActivityBroadcaster();
+            var channel = CreateChannelAdapter("web", supportsStreaming: false);
+            await using var host = CreateHost(supervisor.Object, router.Object, sessions, activity,
+                CreateChannelManager(channel.Object), compactor: compactor.Object);
+
+            await host.ProcessAsync(CreateMessage("Continue.", sessionId: sessionId.Value), CancellationToken.None);
+            await host.ProcessAsync(CreateMessage("Continue again.", sessionId: sessionId.Value), CancellationToken.None);
+
+            var saved = (await sessions.GetAsync(sessionId)).ShouldNotBeNull();
+            saved.ConversationId.ShouldBe(conversationId);
+            var result = saved.History.Single(entry => entry.Kind == MessageKind.ToolResult);
+            result.IsHistory.ShouldBeTrue();
+            result.Content.ShouldBe("Saved report.");
+            result.ToolArgs.ShouldBe("{\"path\":\"report.txt\"}");
+            saved.History.Count(entry => entry.Role == MessageRole.Assistant &&
+                entry.Content.Contains("unpaired", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
+            saved.History.Count(entry => entry.Content == "Continuing safely.").ShouldBe(2);
+            supervisor.Verify(value => value.StopAsync(agentId, sessionId, It.IsAny<CancellationToken>()), Times.Once);
+            handle.Verify(value => value.PromptAsync(It.IsAny<AgentUserMessage>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+            activity.Activities.ShouldNotContain(value => value.Type == GatewayActivityType.Error);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ProcessAsync_DuplicateRetainedStarts_ContinuesSameConversationWithDurableIdempotentRecovery(int resultCount)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5206-host", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var conversations = new InMemoryConversationStore();
+            var connection = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            var sessions = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
+            var sessionId = SessionId.From("duplicate-start-session");
+            var agentId = AgentId.From("agent-a");
+            var conversationId = ConversationId.From("duplicate-start-conversation");
+            var runId = BotNexus.Domain.Primitives.AgentRunId.From("interrupted-run");
+            var session = await sessions.GetOrCreateAsync(sessionId, agentId);
+            session.ConversationId = conversationId;
+            await conversations.CreateAsync(new Conversation
+            {
+                ConversationId = conversationId, AgentId = agentId, ActiveSessionId = sessionId
+            });
+            var originalRows = Enumerable.Range(1, 2).Select(number => new SessionEntry
+            {
+                Role = MessageRole.Tool, Kind = MessageKind.ToolStart, ToolName = "write",
+                ToolCallId = "duplicate-write", AgentRunId = runId,
+                ToolArgs = $"{{\"path\":\"report-{number}.txt\"}}", Content = $"Original start {number}."
+            }).Concat(Enumerable.Range(1, resultCount).Select(number => new SessionEntry
+            {
+                Role = MessageRole.Tool, Kind = MessageKind.ToolResult, ToolName = "write",
+                ToolCallId = "duplicate-write", AgentRunId = runId,
+                ToolArgs = $"{{\"path\":\"result-{number}.txt\"}}", Content = $"Original result {number}.",
+                ToolIsError = true
+            })).ToArray();
+            session.ReplaceHistory([
+                new SessionEntry { Role = MessageRole.System, Content = "Earlier work.", IsCompactionSummary = true },
+                new SessionEntry { Role = MessageRole.User, Content = "Write reports." }
+            ]);
+            await sessions.SaveAsync(session);
+
+            // Model legacy persisted history verbatim: SaveAsync deduplicates same-run starts
+            // and normalizes tool payloads into a shared invocation, destroying this ambiguity.
+            await using (var legacyConnection = new Microsoft.Data.Sqlite.SqliteConnection(connection))
+            {
+                await legacyConnection.OpenAsync();
+                using var transaction = legacyConnection.BeginTransaction();
+                foreach (var original in originalRows)
+                {
+                    await using var insert = legacyConnection.CreateCommand();
+                    insert.Transaction = transaction;
+                    insert.CommandText = """
+                        INSERT INTO session_history
+                            (session_id, role, content, timestamp, tool_name, tool_call_id,
+                             message_kind, agent_run_id, tool_args, tool_is_error, tool_is_incomplete)
+                        VALUES
+                            ($sessionId, $role, $content, $timestamp, $toolName, $toolCallId,
+                             $kind, $runId, $args, $isError, $isIncomplete)
+                        """;
+                    insert.Parameters.AddWithValue("$sessionId", sessionId.Value);
+                    insert.Parameters.AddWithValue("$role", original.Role.Value);
+                    insert.Parameters.AddWithValue("$content", original.Content);
+                    insert.Parameters.AddWithValue("$timestamp", original.Timestamp.ToString("O"));
+                    insert.Parameters.AddWithValue("$toolName", (object?)original.ToolName ?? DBNull.Value);
+                    insert.Parameters.AddWithValue("$toolCallId", (object?)original.ToolCallId ?? DBNull.Value);
+                    insert.Parameters.AddWithValue("$kind", (object?)original.Kind?.Value ?? DBNull.Value);
+                    insert.Parameters.AddWithValue("$runId", (object?)original.AgentRunId?.Value ?? DBNull.Value);
+                    insert.Parameters.AddWithValue("$args", (object?)original.ToolArgs ?? DBNull.Value);
+                    insert.Parameters.AddWithValue("$isError", original.ToolIsError ? 1 : 0);
+                    insert.Parameters.AddWithValue("$isIncomplete", original.ToolIsIncomplete ? 1 : 0);
+                    (await insert.ExecuteNonQueryAsync()).ShouldBe(1);
+                }
+                await transaction.CommitAsync();
+            }
+
+            // Discard the seed store's cached aggregate and hydrate the legacy rows from SQLite.
+            sessions = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
+            session = (await sessions.GetAsync(sessionId)).ShouldNotBeNull();
+            session.History.Count(entry => entry.Role == MessageRole.Tool).ShouldBe(originalRows.Length);
+
+            SessionEntry[] AssertRecovered(IReadOnlyList<SessionEntry> history)
+            {
+                var auditRows = history.Where(entry => entry.Role == MessageRole.Tool).ToArray();
+                auditRows.Length.ShouldBe(originalRows.Length);
+                for (var index = 0; index < originalRows.Length; index++)
+                {
+                    var original = originalRows[index];
+                    var audit = auditRows[index];
+                    audit.IsHistory.ShouldBeTrue();
+                    audit.Kind.ShouldBe(original.Kind);
+                    audit.ToolName.ShouldBe(original.ToolName);
+                    audit.ToolCallId.ShouldBe(original.ToolCallId);
+                    audit.AgentRunId.ShouldBe(original.AgentRunId);
+                    audit.ToolArgs.ShouldBe(original.ToolArgs);
+                    audit.Content.ShouldBe(original.Content);
+                    audit.ToolIsError.ShouldBe(original.ToolIsError);
+                    audit.ToolIsIncomplete.ShouldBe(original.ToolIsIncomplete);
+                }
+                var notes = history.Where(entry =>
+                    entry.SenderId == "gateway:interrupted-tool-recovery").ToArray();
+                notes.Length.ShouldBe(originalRows.Length);
+                notes.ShouldAllBe(entry => entry.Role == MessageRole.Assistant && entry.ToolIsIncomplete
+                    && entry.ToolCallId == null && entry.ToolArgs == null && entry.Kind != MessageKind.ToolResult
+                    && entry.Kind != MessageKind.ToolStart);
+                for (var index = 0; index < originalRows.Length; index++)
+                {
+                    notes[index].Content.ShouldContain("ambiguous", Case.Insensitive);
+                    notes[index].Content.ShouldContain("untrusted", Case.Insensitive);
+                    notes[index].Content.ShouldContain(originalRows[index].ToolArgs ?? "missing arguments");
+                    notes[index].Content.ShouldContain(originalRows[index].Content);
+                    notes[index].Content.ShouldNotContain("no result was recorded", Case.Insensitive);
+                    notes[index].Content.ShouldNotContain("No matching start exists", Case.Insensitive);
+                }
+                SessionContextProjector.GetToolCallSpans(history).ShouldBeEmpty();
+                SessionContextProjector.ProjectForLiveContext(history)
+                    .ShouldNotContain(entry => entry.Role == MessageRole.Tool);
+                var resumed = SessionContextProjector.ProjectForResume(history);
+                resumed.ShouldNotContain(entry => entry.Role == MessageRole.Tool);
+                resumed.Where(entry => entry.SenderId == "gateway:interrupted-tool-recovery").ShouldBe(notes);
+                SessionContextProjector.RecoverAbandonedToolCalls(history).RecoveredCount.ShouldBe(0);
+                return notes;
+            }
+
+            var router = new Mock<IMessageRouter>();
+            router.Setup(value => value.ResolveAsync(It.IsAny<InboundMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([agentId.Value]);
+            var handle = CreatePromptHandle(agentId.Value, sessionId.Value, "Continuing safely.");
+            var supervisor = new Mock<IAgentSupervisor>();
+            supervisor.Setup(value => value.StopAsync(agentId, sessionId, It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            supervisor.Setup(value => value.GetOrCreateAsync(agentId, sessionId, It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    // A separate store proves recovery is durable before a handle can hydrate or run.
+                    var coldStore = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
+                    var durable = (await coldStore.GetAsync(sessionId)).ShouldNotBeNull();
+                    _ = AssertRecovered(durable.History);
+                    return handle.Object;
+                });
+            var compactor = new Mock<ISessionCompactor>();
+            compactor.Setup(value => value.ShouldCompact(It.IsAny<Session>(), It.IsAny<CompactionOptions>()))
+                .Callback<Session, CompactionOptions>((current, options) => { _ = AssertRecovered(current.History); })
+                .Returns(false);
+            var activity = new RecordingActivityBroadcaster();
+            var channel = CreateChannelAdapter("web", supportsStreaming: false);
+            await using var host = CreateHost(supervisor.Object, router.Object, sessions, activity,
+                CreateChannelManager(channel.Object), compactor: compactor.Object);
+
+            await host.ProcessAsync(CreateMessage("Continue.", sessionId: sessionId.Value), CancellationToken.None);
+            var afterFirst = (await sessions.GetAsync(sessionId)).ShouldNotBeNull();
+            var firstNotes = AssertRecovered(afterFirst.History);
+            afterFirst.History.Count(entry => entry.Content == "Continuing safely.").ShouldBe(1);
+
+            await host.ProcessAsync(CreateMessage("Continue again.", sessionId: sessionId.Value), CancellationToken.None);
+            var reloadedStore = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
+            var saved = (await reloadedStore.GetAsync(sessionId)).ShouldNotBeNull();
+            AssertRecovered(saved.History).ShouldBe(firstNotes);
+            saved.History.Count(entry => entry.Role == MessageRole.User && entry.Content == "Continue.").ShouldBe(1);
+            saved.History.Count(entry => entry.Role == MessageRole.User && entry.Content == "Continue again.").ShouldBe(1);
+            saved.History.Count(entry => entry.Content == "Continuing safely.").ShouldBe(2);
+            (await conversations.GetAsync(conversationId)).ShouldNotBeNull().ActiveSessionId.ShouldBe(sessionId);
+            supervisor.Verify(value => value.StopAsync(agentId, sessionId, It.IsAny<CancellationToken>()), Times.Once);
+            supervisor.Verify(value => value.GetOrCreateAsync(agentId, sessionId, It.IsAny<CancellationToken>()), Times.Exactly(2));
+            handle.Verify(value => value.PromptAsync(It.IsAny<AgentUserMessage>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+            channel.Verify(value => value.SendAsync(It.Is<OutboundMessage>(message =>
+                message.Content == "Continuing safely." && message.SessionId == sessionId.Value),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
+            activity.Activities.ShouldNotContain(value => value.Type == GatewayActivityType.Error);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task DispatchAsync_RoutesMessageToResolvedAgent()
     {
@@ -222,10 +476,10 @@ public sealed partial class GatewayHostTests
         public FakeTitleApiProvider(string responseText) => _responseText = responseText;
         public string Api => "fake-api";
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
             => throw new NotImplementedException("FakeTitleApiProvider only supports StreamSimple");
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null)
         {
             var msg = new AssistantMessage(
                 Content: [new TextContent(_responseText)],
@@ -2171,8 +2425,10 @@ public sealed partial class GatewayHostTests
             "crash sentinel must be removed from session history on clean turn completion (#363)");
     }
 
-    [Fact]
-    public async Task DispatchAsync_WhenPreviousTurnAbandonedMidTool_StopsHandleAndNotifiesUser()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchAsync_WhenPreviousTurnAbandonedMidTool_StopsHandleAndNotifiesUser(bool completesWhileStopping)
     {
         // Arrange: a session whose history ends with a dangling ToolStart (no matching ToolEnd)
         // from a prior user turn. When the new inbound message arrives, PrepareTurnAsync's
@@ -2198,6 +2454,16 @@ public sealed partial class GatewayHostTests
         // ToolStart (ToolArgs set) with no matching ToolEnd.
         session.AddEntry(new SessionEntry { Role = MessageRole.User, Content = "do the thing" });
         session.AddEntry(new SessionEntry { Role = MessageRole.Tool, Content = "some_tool", ToolCallId = "call-1", ToolArgs = "{}" });
+        supervisor.Setup(value => value.StopAsync(session.AgentId, session.SessionId, It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                if (completesWhileStopping)
+                    session.AddEntry(new SessionEntry
+                    {
+                        Role = MessageRole.Tool, ToolCallId = "call-1",
+                        Kind = MessageKind.ToolResult, Content = "Observed completion."
+                    });
+            }).Returns(Task.CompletedTask);
 
         var sessions = new Mock<ISessionStore>();
         sessions.Setup(s => s.GetOrCreateAsync(
@@ -2206,9 +2472,15 @@ public sealed partial class GatewayHostTests
             It.IsAny<CancellationToken>())).ReturnsAsync(session);
         sessions.Setup(s => s.SaveAsync(session, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
+        var compactor = new Mock<ISessionCompactor>();
+        compactor.Setup(value => value.ShouldCompact(session.Session, It.IsAny<CompactionOptions>()))
+            .Callback(() => session.History.Single(entry => entry.IsToolStartRow()).IsHistory
+                .ShouldBe(!completesWhileStopping, "recovery must finish before compaction plans its mandatory tail"))
+            .Returns(false);
 
         var channel = CreateChannelAdapter("web", supportsStreaming: false);
-        await using var host = CreateHost(supervisor.Object, router.Object, sessions.Object, new RecordingActivityBroadcaster(), CreateChannelManager(channel.Object));
+        await using var host = CreateHost(supervisor.Object, router.Object, sessions.Object,
+            new RecordingActivityBroadcaster(), CreateChannelManager(channel.Object), compactor: compactor.Object);
 
         // Act
         await host.DispatchAsync(CreateMessage("second message", sessionId: "session-abandon"));
@@ -2219,9 +2491,68 @@ public sealed partial class GatewayHostTests
             BotNexus.Domain.Primitives.AgentId.From("agent-abandon"),
             BotNexus.Domain.Primitives.SessionId.From("session-abandon"),
             It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        compactor.Verify(value => value.ShouldCompact(session.Session, It.IsAny<CompactionOptions>()), Times.Once);
+        if (completesWhileStopping)
+        {
+            session.History.ShouldNotContain(entry => entry.ToolIsIncomplete);
+            session.History.Single(entry => entry.Kind == MessageKind.ToolResult).Content.ShouldBe("Observed completion.");
+            return;
+        }
         session.History.ShouldContain(
             e => e.Role.Equals(MessageRole.Notification) && e.Content != null && e.Content.Contains("did not complete"),
             "abandoned-turn detection must add a notification entry when a prior turn stalled mid-tool (#790)");
+        session.History.Single(e => e.ToolCallId == "call-1").IsHistory.ShouldBeTrue(
+            "an interrupted call must not pin every subsequent turn in the working context");
+        session.History.ShouldContain(e => e.Role == MessageRole.Assistant
+            && e.Content != null && e.Content.Contains("call-1") && e.Content.Contains("unknown")
+            && e.Content.Contains("{}"));
+        session.History.ShouldNotContain(e => e.Kind == MessageKind.ToolResult,
+            "host recovery must not invent a tool result");
+    }
+
+    [Fact]
+    public async Task DispatchAsync_AmbiguousToolEvidence_DoesNotRecoverAnInventedPairing()
+    {
+        var session = new GatewaySession
+        {
+            SessionId = SessionId.From("ambiguous-recovery"), AgentId = AgentId.From("agent-a")
+        };
+        session.AddEntry(new SessionEntry { Role = MessageRole.User, Content = "Inspect the files." });
+        foreach (var path in new[] { "a.cs", "b.cs" })
+            session.AddEntry(new SessionEntry
+            {
+                Role = MessageRole.Tool, Content = "", ToolName = "read",
+                ToolCallId = "ambiguous", ToolArgs = $"{{\"path\":\"{path}\"}}", Kind = MessageKind.ToolStart
+            });
+        session.AddEntry(new SessionEntry
+        {
+            Role = MessageRole.Tool, Content = "source of unknown invocation",
+            ToolName = "read", ToolCallId = "ambiguous", Kind = MessageKind.ToolResult
+        });
+        var router = new Mock<IMessageRouter>();
+        router.Setup(value => value.ResolveAsync(It.IsAny<InboundMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["agent-a"]);
+        var sessions = new Mock<ISessionStore>();
+        sessions.Setup(value => value.GetOrCreateAsync(session.SessionId, session.AgentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session);
+        var supervisor = new Mock<IAgentSupervisor>();
+        supervisor.Setup(value => value.GetOrCreateAsync(session.AgentId, session.SessionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreatePromptHandle("agent-a", "ambiguous-recovery", "response").Object);
+        await using var host = CreateHost(supervisor.Object, router.Object, sessions.Object,
+            new RecordingActivityBroadcaster(), CreateChannelManager());
+
+        await host.DispatchAsync(CreateMessage("Continue.", sessionId: "ambiguous-recovery"));
+
+        session.History.Where(entry => entry.Role == MessageRole.Tool).ShouldAllBe(entry => entry.IsHistory);
+        session.History.Count(entry => entry.SenderId == "gateway:interrupted-tool-recovery").ShouldBe(3);
+        session.History.Where(entry => entry.SenderId == "gateway:interrupted-tool-recovery")
+            .ShouldAllBe(entry => entry.ToolCallId == null && entry.ToolIsIncomplete
+                && entry.Content.Contains("ambiguous", StringComparison.OrdinalIgnoreCase));
+        session.History.Single(entry => entry.Kind == MessageKind.ToolResult).Content
+            .ShouldBe("source of unknown invocation");
+        SessionContextProjector.GetToolCallSpans(session.History).ShouldBeEmpty();
+        supervisor.Verify(value => value.GetOrCreateAsync(session.AgentId, session.SessionId,
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

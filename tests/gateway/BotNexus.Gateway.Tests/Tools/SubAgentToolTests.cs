@@ -54,7 +54,7 @@ public sealed class SubAgentToolTests
         embody.Role.ShouldBe(SubAgentArchetype.General);
         embody.Customizations.ModelOverride.ShouldBeNull();
         embody.Customizations.ToolIds.ShouldBeNull();
-        embody.Customizations.SystemPromptOverride.ShouldBeNull();
+        embody.Customizations.SystemContextOverride.ShouldBeNull();
     }
 
     [Fact]
@@ -85,7 +85,30 @@ public sealed class SubAgentToolTests
         embody.Role.ShouldBe(SubAgentArchetype.Reviewer);
         embody.Customizations.ModelOverride.ShouldBe("gpt-5-mini");
         embody.Customizations.ToolIds.ShouldBe(new[] { "read", "write" });
-        embody.Customizations.SystemPromptOverride.ShouldBe("Focus on failures");
+        embody.Customizations.SystemContextOverride.ShouldBe("Focus on failures");
+    }
+
+    [Theory]
+    [InlineData("canonical")]
+    [InlineData(null)]
+    public async Task SpawnTool_CanonicalContextWinsOverLegacyOverride(string? context)
+    {
+        SubAgentSpawnRequest? captured = null;
+        var manager = new Mock<ISubAgentManager>();
+        manager.Setup(m => m.SpawnAsync(It.IsAny<SubAgentSpawnRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<SubAgentSpawnRequest, CancellationToken>((request, _) => captured = request)
+            .ReturnsAsync(CreateSubAgentInfo());
+        var tool = new SubAgentSpawnTool(manager.Object, AgentId.From("parent-agent"),
+            SessionId.From("parent-session"), ConversationId.From("conv-1"));
+
+        _ = await tool.ExecuteAsync("context", new Dictionary<string, object?>
+        {
+            ["background"] = true, ["task"] = "Investigate issue",
+            ["systemContext"] = context, ["systemPrompt"] = "legacy"
+        });
+
+        captured.ShouldNotBeNull().Mode.ShouldBeOfType<Embody>()
+            .Customizations.SystemContextOverride.ShouldBe(context);
     }
 
     [Fact]
@@ -158,7 +181,7 @@ public sealed class SubAgentToolTests
         embody.Customizations.ModelOverride.ShouldBe("gpt-5-mini");
         embody.Customizations.ApiProviderOverride.ShouldBe("openai");
         embody.Customizations.ToolIds.ShouldBe(new[] { "read", "write" });
-        embody.Customizations.SystemPromptOverride.ShouldBe("Focus on tests");
+        embody.Customizations.SystemContextOverride.ShouldBe("Focus on tests");
     }
 
     [Fact]

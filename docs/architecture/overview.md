@@ -182,7 +182,7 @@ Agents reference Locations by name (`@repo-botnexus`) rather than raw paths. Thi
 | **Isolation Strategies** | `IIsolationStrategy` | Security boundary between agent and user — controls agent blast radius (in-process, sandbox, container, remote) |
 | **Tools** | `IAgentTool` | Agent capabilities (file ops, web, MCP, skills, memory) |
 | **Hooks** | `IHookHandler` | Intercept tool execution (validation, audit, policy) |
-| **Prompt Sections** | `IPromptSection` | Customize system prompts |
+| **Prompt Sections** | `IContextSection` | Customize system prompts |
 | **Session Stores** | `ISessionStore` | Persistence backends (InMemory, SQLite) |
 | **Internal Triggers** | `IInternalTrigger` | Non-channel session creation (Cron, Soul) |
 

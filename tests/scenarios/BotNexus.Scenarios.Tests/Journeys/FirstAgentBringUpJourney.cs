@@ -38,7 +38,7 @@ public sealed class FirstAgentBringUpJourney
         // When the operator brings up their first agent.
         var agent = await world.GivenAgentAsync(
             "first-agent",
-            systemPrompt: "You are the first agent on this platform.");
+            systemContext: "You are the first agent on this platform.");
 
         // Then exactly that one agent is registered, under the id the operator chose.
         agent.AgentId.ShouldBe("first-agent");
@@ -57,7 +57,7 @@ public sealed class FirstAgentBringUpJourney
         // And the operator has brought up their first agent.
         await world.GivenAgentAsync(
             "first-agent",
-            systemPrompt: "You are the first agent on this platform.");
+            systemContext: "You are the first agent on this platform.");
 
         // And no conversation exists for it yet — bring-up registers the agent, it does not
         // manufacture conversations.

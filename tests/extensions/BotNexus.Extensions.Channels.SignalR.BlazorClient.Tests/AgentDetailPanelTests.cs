@@ -32,7 +32,7 @@ public sealed class AgentDetailPanelTests : IDisposable
             enabled = true,
             apiProvider = "openai",
             modelId = "gpt-4",
-            systemPrompt = "You are helpful"
+            systemContext = "You are helpful"
         });
 
     [Fact]

@@ -23,7 +23,7 @@ public sealed class ProviderPreparationTests
         {
             calls.Add("inference");
             model.Id.ShouldBe("concrete");
-            context.SystemPrompt.ShouldBe("concrete host prompt");
+            context.SystemContext.ShouldBe("concrete host prompt");
             options.ShouldNotBeNull().MaxTokens.ShouldNotBeNull().ShouldBeLessThanOrEqualTo(1024);
             return TestStreamFactory.CreateTextResponse("done");
         });
@@ -37,7 +37,7 @@ public sealed class ProviderPreparationTests
                 request.ConfiguredModel.Id.ShouldBe("configured");
                 request.RoutingPrompt.ShouldBe("real user");
                 return Task.FromResult(new PreparedProviderExecution(concrete,
-                    request.Context with { SystemPrompt = "concrete host prompt" }, request.Generation, request.Execution));
+                    request.Context with { SystemContext = "concrete host prompt" }, request.Generation, request.Execution));
             },
             AgentContextTransformer = (messages, _) =>
             {

@@ -135,6 +135,127 @@ public sealed class AbandonedTurnDetectionTests
     }
 
     [Fact]
+    public void AmbiguousOverlappingStarts_CannotBeRecoveredByDiscardingOneStart()
+    {
+        var history = new List<SessionEntry>
+        {
+            User("request"), ToolStart(), ToolStart(), ToolEnd(), User("continue")
+        };
+
+        var detection = SessionContextProjector.DetectAbandonedTurn(history);
+        detection.HasAbandonedTurn.ShouldBeTrue();
+        detection.AbandonedEntryCount.ShouldBe(3);
+        var (recovered, count) = SessionContextProjector.RecoverAbandonedToolCalls(history);
+        count.ShouldBe(3);
+        recovered.Where(entry => entry.Role == MessageRole.Tool).ShouldAllBe(entry => entry.IsHistory);
+        SessionContextProjector.GetToolCallSpans(recovered).ShouldBeEmpty();
+        history.Where(entry => entry.IsToolStartRow()).ShouldAllBe(entry => !entry.IsHistory);
+    }
+
+    [Fact]
+    public void SameCallIdentityInDifferentExecutions_DoesNotMakeTheEvidenceAmbiguous()
+    {
+        var firstRun = AgentRunId.From("first-run");
+        var secondRun = AgentRunId.From("second-run");
+        var history = new List<SessionEntry>
+        {
+            User("request"),
+            ToolStart() with { AgentRunId = firstRun },
+            ToolStart() with { AgentRunId = secondRun },
+            ToolEnd() with { AgentRunId = firstRun },
+            ToolEnd() with { AgentRunId = secondRun },
+            User("continue")
+        };
+
+        SessionContextProjector.DetectAbandonedTurn(history).HasAbandonedTurn.ShouldBeFalse();
+        SessionContextProjector.GetToolCallSpans(history)
+            .ShouldBe(new (int? StartIndex, int? ResultIndex, bool Ambiguous)[] { (1, 3, false), (2, 4, false) });
+    }
+
+    [Fact]
+    public void OlderDanglingToolCall_RemainsRecoverableAfterAdditionalTurns()
+    {
+        var history = new List<SessionEntry>
+        {
+            User("original request"),
+            ToolStart(),
+            User("first resumed request"),
+            Assistant(),
+            User("continue"),
+        };
+
+        var result = SessionContextProjector.DetectAbandonedTurn(history);
+
+        result.HasAbandonedTurn.ShouldBeTrue();
+        result.AbandonedEntryCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public void CurrentTurnPendingToolCall_IsNotAbandoned()
+    {
+        var history = new List<SessionEntry> { User("request"), ToolStart() };
+
+        SessionContextProjector.DetectAbandonedTurn(history).HasAbandonedTurn.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EarlierUnpairedResult_RecoveryPreservesPayloadWithoutInventingAStart(bool historicalStart)
+    {
+        var result = ToolEnd() with { Kind = MessageKind.ToolResult, ToolArgs = "{\"command\":\"saved\"}", ToolIsError = true };
+        var history = new List<SessionEntry> { User("original request") };
+        if (historicalStart)
+            history.Add(ToolStart() with { Kind = MessageKind.ToolStart, IsHistory = true });
+        history.Add(result);
+        history.Add(User("continue"));
+
+        SessionContextProjector.DetectAbandonedTurn(history).HasAbandonedTurn.ShouldBeTrue();
+        var (recovered, count) = SessionContextProjector.RecoverAbandonedToolCalls(history);
+
+        count.ShouldBe(1);
+        var original = recovered.Single(entry => entry.Kind == MessageKind.ToolResult);
+        original.IsHistory.ShouldBeTrue();
+        original.Content.ShouldBe(result.Content);
+        original.ToolArgs.ShouldBe(result.ToolArgs);
+        original.ToolIsError.ShouldBeTrue();
+        var note = recovered.Single(entry => entry.Role == MessageRole.Assistant);
+        note.Content.ShouldContain("unpaired", Case.Insensitive);
+        note.Content.ShouldContain(result.Content);
+        note.Content.ShouldContain("saved");
+        note.SenderId.ShouldBe("gateway:interrupted-tool-recovery");
+        SessionContextProjector.GetToolCallSpans(recovered).ShouldBeEmpty();
+        var (again, repeatedCount) = SessionContextProjector.RecoverAbandonedToolCalls(recovered);
+        repeatedCount.ShouldBe(0);
+        again.ShouldBeSameAs(recovered);
+        result.IsHistory.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void CurrentTurnUnpairedResult_IsNotArchivedByRecovery()
+    {
+        var history = new List<SessionEntry> { User("request"), ToolEnd() with { Kind = MessageKind.ToolResult } };
+
+        SessionContextProjector.DetectAbandonedTurn(history).HasAbandonedTurn.ShouldBeFalse();
+        var (recovered, count) = SessionContextProjector.RecoverAbandonedToolCalls(history);
+
+        count.ShouldBe(0);
+        recovered.ShouldBeSameAs(history);
+        history.Last().IsHistory.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void ToolCompletedAfterTheNewUserMessage_IsNotAbandoned()
+    {
+        var history = new List<SessionEntry>
+        {
+            User("request"), ToolStart(), User("continue"), ToolEnd()
+        };
+
+        SessionContextProjector.DetectAbandonedTurn(history).HasAbandonedTurn.ShouldBeFalse();
+    }
+
+    [Fact]
     public void EmptyHistory_NoAbandonedTurn()
     {
         var history = new List<SessionEntry>();

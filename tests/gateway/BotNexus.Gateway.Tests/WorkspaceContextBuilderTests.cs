@@ -16,7 +16,58 @@ public sealed class WorkspaceContextBuilderTests
     private readonly MockFileSystem _fileSystem = new();
 
     [Fact]
-    public async Task BuildSystemPromptAsync_StandardPromptFiles_LoadInOrderAndDeleteBootstrap()
+    public async Task PromptSession_UsesEffectiveToolsAndRefreshesChangedFiles()
+    {
+        var workspacePath = CreateWorkspace(("SOUL.md", "PERSONA_BEFORE"));
+        var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
+        var session = builder.CreatePromptSession(new AgentDescriptor
+        {
+            AgentId = BotNexus.Domain.Primitives.AgentId.From("refresh-test"),
+            DisplayName = "Refresh test",
+            ModelId = "test",
+            ApiProvider = "test"
+        }, null, null);
+        var first = await session.BuildAsync(["read"], newInteraction: true);
+        first.ShouldNotContain("<conversations>");
+
+        var path = Path.Combine(workspacePath, "SOUL.md");
+        _fileSystem.File.WriteAllText(path, "PERSONA_AFTER");
+        var second = await session.BuildAsync(["read", "conversation"], newInteraction: false);
+        second.ShouldContain("PERSONA_AFTER");
+        second.ShouldNotContain("PERSONA_BEFORE");
+        second.ShouldContain("<conversations>");
+
+        var stamp = _fileSystem.File.GetLastWriteTimeUtc(path);
+        _fileSystem.File.WriteAllText(path, "PERSONA_OTHER");
+        _fileSystem.File.SetLastWriteTimeUtc(path, stamp);
+        var third = await session.BuildAsync(["read"], newInteraction: true);
+        third.ShouldContain("PERSONA_OTHER");
+        third.ShouldNotContain("<conversations>");
+    }
+
+    [Fact]
+    public async Task PromptSession_RetainsConsumedBootstrapUntilTheNextInteraction()
+    {
+        var workspacePath = CreateWorkspace(("BOOTSTRAP.md", "FIRST_RUN_BOOTSTRAP"));
+        var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem);
+        var session = builder.CreatePromptSession(new AgentDescriptor
+        {
+            AgentId = BotNexus.Domain.Primitives.AgentId.From("bootstrap-session"),
+            DisplayName = "Bootstrap",
+            ModelId = "test",
+            ApiProvider = "test"
+        }, null, null);
+
+        _ = await session.BuildAsync(["read"], newInteraction: true);
+        _fileSystem.File.Exists(Path.Combine(workspacePath, "BOOTSTRAP.md")).ShouldBeTrue();
+        (await session.BuildAsync(["read"], newInteraction: true)).ShouldContain("FIRST_RUN_BOOTSTRAP");
+        _fileSystem.File.Exists(Path.Combine(workspacePath, "BOOTSTRAP.md")).ShouldBeFalse();
+        (await session.BuildAsync(["read"], newInteraction: false)).ShouldContain("FIRST_RUN_BOOTSTRAP");
+        (await session.BuildAsync(["read"], newInteraction: true)).ShouldNotContain("FIRST_RUN_BOOTSTRAP");
+    }
+
+    [Fact]
+    public async Task BuildSystemContextAsync_StandardPromptFiles_LoadInOrderAndDeleteBootstrap()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "AGENTS"),
@@ -28,7 +79,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -49,7 +100,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithDeniedStandardPromptPath_ExcludesExactMatchAndKeepsNeighbor()
+    public async Task BuildSystemContextAsync_WithDeniedStandardPromptPath_ExcludesExactMatchAndKeepsNeighbor()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "ALLOWED NEIGHBOR SENTINEL"),
@@ -69,7 +120,7 @@ public sealed class WorkspaceContextBuilderTests
             };
 
             var result = await new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem)
-                .BuildSystemPromptAsync(descriptor);
+                .BuildSystemContextAsync(descriptor);
 
             result.ShouldContain("ALLOWED NEIGHBOR SENTINEL");
             result.ShouldNotContain("EXACT DENIED SENTINEL");
@@ -81,7 +132,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenResolvedVariantIsDenied_DoesNotFallBackToBaseFile()
+    public async Task BuildSystemContextAsync_WhenResolvedVariantIsDenied_DoesNotFallBackToBaseFile()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "BASE SENTINEL"),
@@ -102,7 +153,7 @@ public sealed class WorkspaceContextBuilderTests
             };
 
             var result = await new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem)
-                .BuildSystemPromptAsync(descriptor);
+                .BuildSystemContextAsync(descriptor);
 
             result.ShouldContain("ALLOWED VARIANT NEIGHBOR");
             result.ShouldNotContain("DENIED VARIANT SENTINEL");
@@ -115,7 +166,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenResolvedBootstrapVariantIsDenied_DoesNotReadOrDeleteIt()
+    public async Task BuildSystemContextAsync_WhenResolvedBootstrapVariantIsDenied_DoesNotReadOrDeleteIt()
     {
         var workspacePath = CreateWorkspace(("BOOTSTRAP.gpt-5.md", "DENIED BOOTSTRAP SENTINEL"));
         var bootstrapPath = Path.Combine(workspacePath, "BOOTSTRAP.gpt-5.md");
@@ -134,7 +185,7 @@ public sealed class WorkspaceContextBuilderTests
             };
 
             var result = await new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), _fileSystem)
-                .BuildSystemPromptAsync(descriptor);
+                .BuildSystemContextAsync(descriptor);
 
             result.ShouldNotContain("DENIED BOOTSTRAP SENTINEL");
             _fileSystem.File.Exists(bootstrapPath).ShouldBeTrue();
@@ -146,7 +197,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenPromptFilesEmpty_UsesDefaultOrderAndPrependsInlinePrompt()
+    public async Task BuildSystemContextAsync_WhenPromptFilesEmpty_UsesDefaultOrderAndPrependsInlinePrompt()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "AGENTS"),
@@ -160,13 +211,13 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
                 ModelId = "test-model",
                 ApiProvider = "test-provider",
-                SystemPrompt = "INLINE"
+                SystemContext = "INLINE"
             });
 
             result.ShouldContain("AGENTS");
@@ -184,7 +235,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_TrailguideIncludesUserOwnedCustomOverlay()
+    public async Task BuildSystemContextAsync_TrailguideIncludesUserOwnedCustomOverlay()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "CANONICAL AGENTS"),
@@ -195,7 +246,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("nexus-trailguide"),
                 DisplayName = "Nexus Trailguide",
@@ -214,7 +265,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_OrdinaryAgentDoesNotLoadTrailguideCustomOverlay()
+    public async Task BuildSystemContextAsync_OrdinaryAgentDoesNotLoadTrailguideCustomOverlay()
     {
         var workspacePath = CreateWorkspace(
             ("AGENTS.md", "AGENTS"),
@@ -224,7 +275,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("ordinary-agent"),
                 DisplayName = "Ordinary",
@@ -242,7 +293,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithAgentRootPath_ResolvesWorkspaceSubdirectory()
+    public async Task BuildSystemContextAsync_WithAgentRootPath_ResolvesWorkspaceSubdirectory()
     {
         var workspacePath = CreateWorkspace(("AGENTS.md", "AGENTS"));
         var agentRootPath = Path.GetDirectoryName(workspacePath)!;
@@ -251,7 +302,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(agentRootPath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -269,7 +320,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPrompt_IncludesMemorySummaryAndRecentDailyMemoryFiles()
+    public async Task BuildSystemContextAsync_DefaultPrompt_IncludesMemorySummaryAndRecentDailyMemoryFiles()
     {
         var todayFileName = $"{DateTime.Now:yyyy-MM-dd}.md";
         var yesterdayFileName = $"{DateTime.Now.AddDays(-1):yyyy-MM-dd}.md";
@@ -288,7 +339,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -307,7 +358,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPrompt_IncludesRecentDailyMemoryFiles()
+    public async Task BuildSystemContextAsync_DefaultPrompt_IncludesRecentDailyMemoryFiles()
     {
         var today = DateTime.Now.Date;
         var workspacePath = CreateWorkspace(
@@ -320,7 +371,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -339,7 +390,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPromptWithMemoryFactory_IncludesDailyNotes()
+    public async Task BuildSystemContextAsync_DefaultPromptWithMemoryFactory_IncludesDailyNotes()
     {
         var workspacePath = CreateWorkspace(("AGENTS.md", "AGENTS"));
         try
@@ -358,7 +409,7 @@ public sealed class WorkspaceContextBuilderTests
                 Substitute.For<IConversationStore>(), Substitute.For<ISessionStore>(),
                 new StubAgentMemoryFactory(memoryContext));
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -376,7 +427,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DailyMemoryPass_EmitsEachNoteOnce()
+    public async Task BuildSystemContextAsync_DailyMemoryPass_EmitsEachNoteOnce()
     {
         var today = DateTime.Now.Date;
         var yesterday = today.AddDays(-1);
@@ -389,7 +440,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -408,7 +459,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithPromptInjectionNone_SkipsRecentDailyMemoryFiles()
+    public async Task BuildSystemContextAsync_WithPromptInjectionNone_SkipsRecentDailyMemoryFiles()
     {
         var today = DateTime.Now.Date;
         var workspacePath = CreateWorkspace(
@@ -430,10 +481,10 @@ public sealed class WorkspaceContextBuilderTests
                 ApiProvider = "test-provider",
                 Memory = memoryConfig
             };
-            (await builder.BuildSystemPromptAsync(descriptor)).ShouldContain("TODAY MEMORY ENTRY");
+            (await builder.BuildSystemContextAsync(descriptor)).ShouldContain("TODAY MEMORY ENTRY");
 
             SetPromptInjection(memoryConfig, "none");
-            var result = await builder.BuildSystemPromptAsync(descriptor);
+            var result = await builder.BuildSystemContextAsync(descriptor);
 
             result.ShouldContain("AGENTS");
             result.ShouldNotContain("TODAY MEMORY ENTRY");
@@ -445,7 +496,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithPromptInjectionNone_DoesNotLoadDailyNotes()
+    public async Task BuildSystemContextAsync_WithPromptInjectionNone_DoesNotLoadDailyNotes()
     {
         var today = DateTime.Now.Date;
         var yesterday = today.AddDays(-1);
@@ -460,7 +511,7 @@ public sealed class WorkspaceContextBuilderTests
             var memoryConfig = new MemoryAgentConfig { Enabled = true };
             SetPromptInjection(memoryConfig, "none");
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -493,7 +544,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPrompt_WithMemoryPromptInjectionNone_SkipsMemorySummaryAndRecentDailyFiles()
+    public async Task BuildSystemContextAsync_DefaultPrompt_WithMemoryPromptInjectionNone_SkipsMemorySummaryAndRecentDailyFiles()
     {
         var todayFileName = $"{DateTime.Now:yyyy-MM-dd}.md";
         var yesterdayFileName = $"{DateTime.Now.AddDays(-1):yyyy-MM-dd}.md";
@@ -514,7 +565,7 @@ public sealed class WorkspaceContextBuilderTests
             var memoryConfig = new MemoryAgentConfig { Enabled = true };
             SetPromptInjection(memoryConfig, "none");
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -535,7 +586,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPrompt_WithMemoryEnabledAndPromptInjectionOmitted_PreservesFullMemoryBehavior()
+    public async Task BuildSystemContextAsync_DefaultPrompt_WithMemoryEnabledAndPromptInjectionOmitted_PreservesFullMemoryBehavior()
     {
         var todayFileName = $"{DateTime.Now:yyyy-MM-dd}.md";
         var yesterdayFileName = $"{DateTime.Now.AddDays(-1):yyyy-MM-dd}.md";
@@ -554,7 +605,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -574,7 +625,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPrompt_LoadsRecentDailyMemoryFilesFromOverridePathInDeterministicOrder()
+    public async Task BuildSystemContextAsync_DefaultPrompt_LoadsRecentDailyMemoryFilesFromOverridePathInDeterministicOrder()
     {
         var todayFileName = $"{DateTime.Now:yyyy-MM-dd}.md";
         var yesterdayFileName = $"{DateTime.Now.AddDays(-1):yyyy-MM-dd}.md";
@@ -594,7 +645,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -622,7 +673,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_DefaultPrompt_WithFileOverride_UsesOverrideDirectoryForRecentDailyFiles()
+    public async Task BuildSystemContextAsync_DefaultPrompt_WithFileOverride_UsesOverrideDirectoryForRecentDailyFiles()
     {
         var todayFileName = $"{DateTime.Now:yyyy-MM-dd}.md";
         var workspacePath = CreateWorkspace(
@@ -639,7 +690,7 @@ public sealed class WorkspaceContextBuilderTests
             var manager = new StubWorkspaceManager(workspacePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -659,7 +710,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithWorldMd_InjectsWorldContentBeforeAgents()
+    public async Task BuildSystemContextAsync_WithWorldMd_InjectsWorldContentBeforeAgents()
     {
         var homePath = Path.Combine(Path.GetTempPath(), "botnexus-home-world-test-" + Guid.NewGuid().ToString("N"));
         _fileSystem.Directory.CreateDirectory(homePath);
@@ -672,7 +723,7 @@ public sealed class WorkspaceContextBuilderTests
             var home = new BotNexusHome(_fileSystem, homePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem, home);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -696,7 +747,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithoutWorldMd_SkipsSilently()
+    public async Task BuildSystemContextAsync_WithoutWorldMd_SkipsSilently()
     {
         var homePath = Path.Combine(Path.GetTempPath(), "botnexus-home-no-world-" + Guid.NewGuid().ToString("N"));
         _fileSystem.Directory.CreateDirectory(homePath);
@@ -709,7 +760,7 @@ public sealed class WorkspaceContextBuilderTests
             var home = new BotNexusHome(_fileSystem, homePath);
             var builder = new WorkspaceContextBuilder(manager, _fileSystem, home);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("farnsworth"),
                 DisplayName = "Farnsworth",
@@ -785,7 +836,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithAgentMemoryFactory_DelegatesToGetPromptContextAsync()
+    public async Task BuildSystemContextAsync_WithAgentMemoryFactory_DelegatesToGetPromptContextAsync()
     {
         var workspacePath = CreateWorkspace(("AGENTS.md", "AGENTS"));
         try
@@ -805,7 +856,7 @@ public sealed class WorkspaceContextBuilderTests
                 Substitute.For<IConversationStore>(), Substitute.For<ISessionStore>(),
                 mockFactory);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("test-agent"),
                 DisplayName = "Test",
@@ -822,7 +873,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WhenMemoryFactoryThrowsNotSupported_FallsBackToFileLoading()
+    public async Task BuildSystemContextAsync_WhenMemoryFactoryThrowsNotSupported_FallsBackToFileLoading()
     {
         var today = DateTime.Now.Date;
         var todayFileName = $"memory/{today:yyyy-MM-dd}.md";
@@ -842,7 +893,7 @@ public sealed class WorkspaceContextBuilderTests
                 Substitute.For<IConversationStore>(), Substitute.For<ISessionStore>(),
                 mockFactory);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("test-agent"),
                 DisplayName = "Test",
@@ -859,7 +910,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithMemoryFactoryAndPromptInjectionNone_SkipsMemoryLoading()
+    public async Task BuildSystemContextAsync_WithMemoryFactoryAndPromptInjectionNone_SkipsMemoryLoading()
     {
         var workspacePath = CreateWorkspace(("AGENTS.md", "AGENTS"));
         try
@@ -881,7 +932,7 @@ public sealed class WorkspaceContextBuilderTests
 
             var memory = new MemoryAgentConfig();
             SetPromptInjection(memory, "none");
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("test-agent"),
                 DisplayName = "Test",
@@ -899,7 +950,7 @@ public sealed class WorkspaceContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildSystemPromptAsync_WithMemoryFactory_MapsMultipleDailyNotesInOrder()
+    public async Task BuildSystemContextAsync_WithMemoryFactory_MapsMultipleDailyNotesInOrder()
     {
         var workspacePath = CreateWorkspace(("AGENTS.md", "AGENTS"));
         try
@@ -924,7 +975,7 @@ public sealed class WorkspaceContextBuilderTests
                 Substitute.For<IConversationStore>(), Substitute.For<ISessionStore>(),
                 mockFactory);
 
-            var result = await builder.BuildSystemPromptAsync(new AgentDescriptor
+            var result = await builder.BuildSystemContextAsync(new AgentDescriptor
             {
                 AgentId = BotNexus.Domain.Primitives.AgentId.From("test-agent"),
                 DisplayName = "Test",
@@ -969,7 +1020,7 @@ public sealed class WorkspaceContextBuilderTests
         public StubAgentMemory(AgentMemoryContext context) => _context = context;
 
         public Task<AgentMemoryContext> GetPromptContextAsync(
-            AgentMemoryPromptRequest request, CancellationToken ct = default)
+            AgentMemoryContextRequest request, CancellationToken ct = default)
             => Task.FromResult(_context);
 
         public Task SaveAsync(AgentMemorySaveRequest request, CancellationToken ct = default)

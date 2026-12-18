@@ -57,7 +57,7 @@ public class CopilotRequestSnapshotTests
 
         const long fixedTimestamp = 1_700_000_000_000L;
         var context = new Context(
-            SystemPrompt: "You are a helpful assistant operating inside BotNexus tests. " +
+            SystemContext: "You are a helpful assistant operating inside BotNexus tests. " +
                           "Reply concisely and use tools when asked.",
             Messages:
             [

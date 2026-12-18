@@ -63,7 +63,7 @@ public sealed class PreparedBindingSafetyTests
         using var invocation = TestHelpers.CreateLlmClient().BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
         var altered = change switch { "output" => generation with { MaxTokens = 513 }, "temperature" => generation with { Temperature = 0.9f },
             "context" => generation with { ContextWindow = 2049 }, _ => generation };
-        var input = change == "system" ? context with { SystemPrompt = "other" } : context;
+        var input = change == "system" ? context with { SystemContext = "other" } : context;
         if (change == "tools") input = context with { Tools = [new Tool("forged", "forged", System.Text.Json.JsonSerializer.SerializeToElement(new { type = "object" }))] };
         Should.Throw<ProviderPreparationException>(() => invocation.CreateRequest(input, altered));
     }
@@ -160,7 +160,7 @@ public sealed class PreparedBindingSafetyTests
         using var registration = TestHelpers.RegisterProvider(new TestApiProvider(selected.Api, simpleStreamFactory: (model, context, _) =>
         {
             model.Id.ShouldBe("concrete");
-            context.SystemPrompt.ShouldBe("prepared-concrete");
+            context.SystemContext.ShouldBe("prepared-concrete");
             calls.Add("inference");
             return TestStreamFactory.CreateTextResponse("done");
         }));
@@ -170,7 +170,7 @@ public sealed class PreparedBindingSafetyTests
             {
                 calls.Add("prepare");
                 return Task.FromResult(new BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution(selected with { Id = "concrete" },
-                    request.Context with { SystemPrompt = "prepared-concrete" }, request.Generation, request.Execution));
+                    request.Context with { SystemContext = "prepared-concrete" }, request.Generation, request.Execution));
             },
             ContextCompactionService = _ =>
             {
@@ -212,7 +212,7 @@ public sealed class PreparedBindingSafetyTests
                 var execution = request.Execution.ShouldNotBeNull();
                 var invocation = client.BindPreparedInvocation(resolution, request.Run, new Context("prepared", [], []), generation, execution, (_, _) => ValueTask.CompletedTask);
                 return Task.FromResult(new BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution(resolution.Model,
-                    request.Context with { SystemPrompt = "prepared", Tools = [] }, generation, execution, invocation));
+                    request.Context with { SystemContext = "prepared", Tools = [] }, generation, execution, invocation));
             }
         };
         _ = await AgentLoopRunner.RunAsync([new BotNexus.Agent.Core.Types.UserMessage("real user")], TestHelpers.CreateEmptyContext(), config, _ => Task.CompletedTask, CancellationToken.None);

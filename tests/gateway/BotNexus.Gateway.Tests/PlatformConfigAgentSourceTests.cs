@@ -116,7 +116,7 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
         descriptor.Metadata["owner"].ShouldBe("team-gateway");
         descriptor.IsolationOptions.ShouldContainKey("timeoutMs");
         descriptor.IsolationOptions["timeoutMs"].ShouldBe(1000L);
-        descriptor.SystemPrompt.ShouldBeNull();
+        descriptor.SystemContext.ShouldBeNull();
         descriptor.Memory.ShouldNotBeNull();
         descriptor.Memory!.Enabled.ShouldBeTrue();
         descriptor.Memory.Indexing.ShouldBe("auto");
@@ -654,12 +654,12 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
 
     private sealed class PassthroughContextBuilder : IContextBuilder
     {
-        public Task<string> BuildSystemPromptAsync(
+        public Task<string> BuildSystemContextAsync(
             AgentDescriptor descriptor,
             AgentExecutionContext? executionContext,
             EffectiveExecutionSettings? effectiveSettings = null,
             CancellationToken ct = default)
-            => Task.FromResult(descriptor.SystemPrompt ?? string.Empty);
+            => Task.FromResult(descriptor.SystemContext ?? string.Empty);
     }
 
     private sealed class StaticAgentToolFactory : IAgentToolFactory

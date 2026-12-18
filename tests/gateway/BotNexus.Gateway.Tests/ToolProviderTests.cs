@@ -31,7 +31,7 @@ public class ToolProviderTests
             DisplayName = "Agent A",
             ModelId = "test-model",
             ApiProvider = "test-provider",
-            SystemPrompt = "sp",
+            SystemContext = "sp",
             ToolIds = toolIds ?? []
         };
 

@@ -278,6 +278,6 @@ public sealed class SubAgentEagerConversationPinTests
         DisplayName = "Parent",
         ModelId = "test-model",
         ApiProvider = "test-provider",
-        SystemPrompt = "You are a test agent."
+        SystemContext = "You are a test agent."
     };
 }

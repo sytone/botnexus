@@ -145,7 +145,7 @@ public class CopilotMessagesRedactedThinkingTests
             ContextWindow: 200000,
             MaxTokens: 16384);
         var context = new Context(
-            SystemPrompt: "redact",
+            SystemContext: "redact",
             Messages: [new UserMessage(new UserMessageContent("redact"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
         return await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(30));

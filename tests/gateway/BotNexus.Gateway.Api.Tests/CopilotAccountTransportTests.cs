@@ -1,3 +1,4 @@
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot.Completions;
@@ -71,7 +72,7 @@ public sealed partial class CopilotQuotaControllerTests
             var execution = await auth.CreateExecutionOptionsAsync(instance);
             (execution.Metadata ?? throw new InvalidOperationException("Gateway omitted attribution metadata")).ShouldContainKey(CopilotHeaderScope.MetadataKey);
             var model = new LlmModel("test", "test", "github-copilot-" + api, instance, "https://api.githubcopilot.com", false, ["text"], new ModelCost(0, 0, 0, 0), 8192, 1024);
-            var result = await llm.StreamSimple(model, new Context("test", [new UserMessage("hello", 1)]), new GenerationOptions(), execution)
+            var result = await llm.StreamSimple(model, new ProviderContext("test", [new UserMessage("hello", 1)]), new GenerationOptions(), execution)
                 .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
             result.StopReason.ShouldBe(StopReason.Stop, JsonSerializer.Serialize(result));
         }

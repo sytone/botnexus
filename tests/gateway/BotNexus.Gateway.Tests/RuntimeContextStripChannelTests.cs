@@ -36,8 +36,8 @@ public sealed class RuntimeContextStripChannelTests
     {
         // The channel layer duplicates the literals rather than depending on the prompt-building
         // project; this pin fails loudly if the two ever drift apart.
-        Assert.Equal(BotNexus.Gateway.Prompts.RuntimeLineFormatter.RuntimeContextBeginDelimiter, Begin);
-        Assert.Equal(BotNexus.Gateway.Prompts.RuntimeLineFormatter.RuntimeContextEndDelimiter, End);
+        Assert.Equal(BotNexus.Gateway.Context.RuntimeLineFormatter.RuntimeContextBeginDelimiter, Begin);
+        Assert.Equal(BotNexus.Gateway.Context.RuntimeLineFormatter.RuntimeContextEndDelimiter, End);
     }
 
     [Fact]

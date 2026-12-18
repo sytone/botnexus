@@ -49,7 +49,7 @@ public sealed class CopilotCompletionsProvider(
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: true,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
@@ -94,9 +94,9 @@ public sealed class CopilotCompletionsProvider(
     private static CompletionsTransportProfile BuildProfile(ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
         Api: "github-copilot-completions",
         ActivityName: "provider.copilot-completions.stream",
-        BuildPayload: static (model, systemPrompt, messages, tools, opts, compat) =>
+        BuildPayload: static (model, systemContext, messages, tools, opts, compat) =>
             CopilotCompletionsRequestBuilder.Build(
-                model, systemPrompt, messages, tools, opts, compat,
+                model, systemContext, messages, tools, opts, compat,
                 CompletionsMessageConverter.Convert, CompletionsStreamEngine.ConvertTools),
         DecorateHeaders: static (request, _, messages, opts) =>
         {

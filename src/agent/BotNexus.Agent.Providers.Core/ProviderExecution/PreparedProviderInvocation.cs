@@ -22,7 +22,7 @@ public sealed class PreparedProviderInvocation : IDisposable
         _execution = execution with { Headers = execution.Headers is null ? null : new(execution.Headers),
             Metadata = execution.Metadata is null ? null : new(execution.Metadata) };
         _generation = generation with { };
-        _systemPrompt = context.SystemPrompt;
+        _systemPrompt = context.SystemContext;
         _tools = JsonSerializer.Serialize(context.Tools);
         if (_identity.Instance != resolution.Model.Provider || _identity.Endpoint != resolution.Model.BaseUrl.TrimEnd('/')
             || generation.MaxTokens is not > 0 || generation.MaxTokens > resolution.Model.MaxTokens
@@ -86,7 +86,7 @@ public sealed class PreparedProviderInvocation : IDisposable
     private void ValidateIntent(Context context, GenerationOptions generation)
     {
         if (!_run.IsActive || Volatile.Read(ref _disposed) != 0 || context is null || generation is null
-            || generation.CancellationToken.IsCancellationRequested || context.SystemPrompt != _systemPrompt
+            || generation.CancellationToken.IsCancellationRequested || context.SystemContext != _systemPrompt
             || (JsonSerializer.Serialize(context.Tools) != _tools && !(generation.ToolChoiceMode == ToolChoice.None && context.Tools is not { Count: > 0 }))
             || generation.MaxTokens is not > 0 || generation.MaxTokens > _generation.MaxTokens
             || generation.ContextWindow is <= 0 || (generation.ContextWindow ?? _resolution.Model.ContextWindow) > (_generation.ContextWindow ?? _resolution.Model.ContextWindow)

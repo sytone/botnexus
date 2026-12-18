@@ -232,7 +232,7 @@ GET /api/agents?includeSubAgents=true&includeBuiltin=true
 **Response:** 200 OK
 
 A **lean list projection** (`AgentListItem`), not the full `AgentDescriptor` (#2755). Fields
-such as `systemPrompt`, `fileAccess`, `toolPolicy`, and `extensionConfig` are deliberately **not**
+such as `systemContext`, `fileAccess`, `toolPolicy`, and `extensionConfig` are deliberately **not**
 returned here - this call is unauthenticated by default and the portal reads at most seven
 fields. Use `GET /api/agents/{agentId}` for the full descriptor.
 
@@ -283,7 +283,7 @@ X-Api-Key: your-api-key
   "displayName": "My Agent",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "You are helpful",
+  "systemContext": "You are helpful",
   "isolationStrategy": "in-process",
   "toolIds": [],
   "subAgentIds": [],
@@ -309,7 +309,7 @@ X-Api-Key: your-api-key
   "displayName": "My Agent",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "You are a helpful assistant",
+  "systemContext": "You are a helpful assistant",
   "isolationStrategy": "in-process"
 }
 ```
@@ -319,7 +319,7 @@ X-Api-Key: your-api-key
 - `displayName` (string, required) — Human-readable display name
 - `modelId` (string, required) — Model identifier (e.g., "gpt-4.1", "claude-sonnet-4-5")
 - `apiProvider` (string, required) — Provider name (e.g., "copilot", "openai", "anthropic")
-- `systemPrompt` (string, optional) — System instruction for the agent
+- `systemContext` (string, optional) — System instruction for the agent
 - `isolationStrategy` (string, optional) — Execution strategy (default: "in-process")
 - `toolIds` (array of strings, optional) — Tool identifiers the agent can access
 - `subAgentIds` (array of strings, optional) — Agent IDs this agent can call as sub-agents
@@ -336,7 +336,7 @@ Content-Type: application/json
   "displayName": "Analyzer",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "Analyze data professionally",
+  "systemContext": "Analyze data professionally",
   "isolationStrategy": "in-process"
 }
 ```
@@ -348,7 +348,7 @@ Content-Type: application/json
   "displayName": "Analyzer",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "Analyze data professionally",
+  "systemContext": "Analyze data professionally",
   "isolationStrategy": "in-process",
   "toolIds": [],
   "subAgentIds": [],
@@ -389,7 +389,7 @@ Content-Type: application/json
   "displayName": "My Updated Agent",
   "modelId": "claude-sonnet-4-5",
   "apiProvider": "anthropic",
-  "systemPrompt": "You are a refined assistant"
+  "systemContext": "You are a refined assistant"
 }
 ```
 
@@ -400,7 +400,7 @@ Content-Type: application/json
   "displayName": "My Updated Agent",
   "modelId": "claude-sonnet-4-5",
   "apiProvider": "anthropic",
-  "systemPrompt": "You are a refined assistant",
+  "systemContext": "You are a refined assistant",
   "isolationStrategy": "in-process",
   "toolIds": [],
   "subAgentIds": [],
