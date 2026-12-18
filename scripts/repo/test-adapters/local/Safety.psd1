@@ -28,7 +28,7 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '1B290D21235D2E11CB248E5B9CA5D281767941E76243DCC1F7364F9D381EFEFE'
+            Sha256 = '28A99915225D2E3B65887C61D28233F414719E4B0A51C86EA453053E236F0260'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
@@ -52,7 +52,7 @@
         }
         @{
             Path = 'infra/buildtest/runner/RunnerTimeout.ps1'
-            Sha256 = '0815027FC3D94D2C6193B5D91C35DBCD94D52B6BAB49DAB0F3ED4251AC9DB487'
+            Sha256 = 'A98B681B06E6CE946176188CCC964415D726D1FB69C4573A6F407A7E17633ABA'
         }
         @{
             Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'

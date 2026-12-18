@@ -153,10 +153,10 @@ function Get-TestScopeProjectPaths {
         Where-Object {
             $relative = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
             $isBrowser = $_.BaseName -in $browserProjects
-            $isProjectLocalUnit = $relative -match '^(agent|domain|extensions|gateway)/'
+            $isIntegration = $relative.StartsWith('integration/', [StringComparison]::OrdinalIgnoreCase)
             $isE2E = $relative.StartsWith('e2e/', [StringComparison]::OrdinalIgnoreCase)
             switch ($Scope) {
-                'unit' { $isProjectLocalUnit -and -not $isBrowser }
+                'unit' { -not ($isIntegration -or $isE2E -or $isBrowser) }
                 'core' { -not ($isE2E -or $isBrowser) }
                 'e2e' { -not $isBrowser }
                 'browser' { $isBrowser }

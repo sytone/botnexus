@@ -52,6 +52,7 @@ Describe 'Test scope project selection' {
             'integration/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj',
             'persistence/Persistence.Tests/Persistence.Tests.csproj',
             'scenarios/Scenarios.Tests/Scenarios.Tests.csproj',
+            'other/Other.Tests/Other.Tests.csproj',
             'e2e/ServiceBus.Tests/ServiceBus.Tests.csproj',
             'e2e/BotNexus.E2E.PortalDesktop.Tests/BotNexus.E2E.PortalDesktop.Tests.csproj',
             'e2e/BotNexus.E2E.PortalMobile.Tests/BotNexus.E2E.PortalMobile.Tests.csproj'
@@ -65,24 +66,25 @@ Describe 'Test scope project selection' {
         Set-Content -LiteralPath $support -Value '<Project />'
     }
 
-    It 'selects project-local suites from unit/component categories only' {
+    It 'selects all test projects except integration, end-to-end, and browser projects' {
         $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope unit)
-        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) |
-            Should -Be @('Agent.Tests', 'Domain.Tests', 'Extension.Tests', 'Gateway.Tests')
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
+            Should -Be @('Agent.Tests', 'Architecture.Tests', 'Domain.Tests', 'Extension.Tests', 'Gateway.Tests',
+                'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests')
     }
 
     It 'retains non-browser core categories while including unit and integration projects' {
         $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope core)
         @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
             Should -Be @('Agent.Tests', 'Architecture.Tests', 'Config.Tests', 'Domain.Tests', 'Extension.Tests',
-                'Gateway.Tests', 'Persistence.Tests', 'Scenarios.Tests')
+                'Gateway.Tests', 'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests')
     }
 
     It 'adds non-browser end-to-end projects to core' {
         $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope e2e)
         @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
             Should -Be @('Agent.Tests', 'Architecture.Tests', 'Config.Tests', 'Domain.Tests', 'Extension.Tests',
-                'Gateway.Tests', 'Persistence.Tests', 'Scenarios.Tests', 'ServiceBus.Tests')
+                'Gateway.Tests', 'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests', 'ServiceBus.Tests')
     }
 
     It 'selects browser projects independently' {
@@ -100,8 +102,9 @@ Describe 'Test scope project selection' {
         Set-Content -LiteralPath (Join-Path $scopeRoot 'gateway/Support/Support.csproj') `
             -Value '<Project><IsTestProject>false</IsTestProject><PackageReference Include="Microsoft.NET.Test.Sdk" /></Project>'
         $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope unit)
-        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) |
-            Should -Be @('Agent.Tests', 'Domain.Tests', 'Extension.Tests', 'Gateway.Tests')
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
+            Should -Be @('Agent.Tests', 'Architecture.Tests', 'Domain.Tests', 'Extension.Tests', 'Gateway.Tests',
+                'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests')
     }
 
     It 'returns no projects for a missing test root' {

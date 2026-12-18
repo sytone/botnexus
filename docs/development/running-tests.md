@@ -44,7 +44,7 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 | Scope | Meaning |
 | --- | --- |
 | `focused` | Explicit project and optional filter; does not replace CORE |
-| `unit` | Project-local unit/component projects under `tests/agent`, `domain`, `extensions`, and `gateway` |
+| `unit` | All test projects except those under `tests/integration`, `tests/e2e`, and the browser quarantine |
 | `core` | Existing complete non-browser traversal, including unit, integration, architecture, persistence, and scenario projects, with the existing 12,000-test minimum |
 | `e2e` | CORE plus non-browser projects under `tests/e2e` |
 | `browser` | The three quarantined SignalR and Portal browser projects, independently of other scopes |
@@ -93,10 +93,10 @@ category-specific CI jobs:
 
 | Evidence category | Existing homes and purpose | Current selection and gate |
 | --- | --- | --- |
-| Unit/component | Project-local suites under `tests/agent`, `domain`, `extensions` and `gateway`; tests isolate a production component from dependencies. | `unit` selects project-local suites; `focused` selects a project and filter. The PR CORE traversal also includes these suites. |
-| Architecture and runner contracts | `tests/architecture`, plus offline runner/adapter contract tests under `scripts/repo` and `infra/buildtest`. | Architecture tests are in CORE. The PR `adapter-contracts` job runs the selected offline runner regressions separately. |
-| Integration and persistence seams | `tests/integration` and `tests/persistence`; exercise the real boundary being asserted, such as a disk writer, database store or request pipeline. | Most are in CORE. `focused` selects a project/filter, not a named subsystem; PR CORE runs the complete non-browser set rather than inferring affected areas from a diff. |
-| Deterministic scenarios | `tests/scenarios`; exercise channel-independent user/conversation/session flows through the scenario harness. | Included in CORE; an individual project can be selected with `focused`. |
+| Unit/component | Project-local suites under `tests/agent`, `domain`, `extensions` and `gateway`; tests isolate a production component from dependencies. | `unit` includes these suites; `focused` selects a project and filter. The PR CORE traversal also includes these suites. |
+| Architecture and runner contracts | `tests/architecture`, plus offline runner/adapter contract tests under `scripts/repo` and `infra/buildtest`. | Architecture tests are in `unit` and CORE. The PR `adapter-contracts` job runs the selected offline runner regressions separately. |
+| Integration and persistence seams | `tests/integration` and `tests/persistence`; exercise the real boundary being asserted, such as a disk writer, database store or request pipeline. | Persistence projects are in `unit`; integration projects are not. Most are in CORE. `focused` selects a project/filter, not a named subsystem; PR CORE runs the complete non-browser set rather than inferring affected areas from a diff. |
+| Deterministic scenarios | `tests/scenarios`; exercise channel-independent user/conversation/session flows through the scenario harness. | Included in `unit` and CORE; an individual project can be selected with `focused`. |
 | External-provider integration | Provider tests that call real configured services. | May be present but deliberately skipped in ordinary CORE without the required capability. The separate same-candidate `provider` lane must pass those cases for matrix readiness. |
 | Browser or concrete-channel E2E | Playwright/UI and concrete transport end-to-end flows under `tests/e2e` and the quarantined integration E2E projects. | Excluded from CORE. `full` is diagnostic and does not by itself establish browser acceptance or ordinary readiness. Follow the quarantine and evidence rules below. |
 
