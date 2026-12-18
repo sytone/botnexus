@@ -1,43 +1,52 @@
 using BotNexus.Domain.Primitives;
+using BotNexus.Testing;
+using Microsoft.Data.Sqlite;
 using System.IO.Abstractions;
 
 namespace BotNexus.Cron.Tests.TestInfrastructure;
 
 internal sealed class CronStoreTestContext : IAsyncDisposable
 {
-    private CronStoreTestContext(string tempDirectory, string dbPath, SqliteCronStore store)
+    private readonly SqliteMemoryDatabase _database;
+
+    private CronStoreTestContext(SqliteMemoryDatabase database, SqliteCronStore store)
     {
-        TempDirectory = tempDirectory;
-        DbPath = dbPath;
+        _database = database;
+        DbPath = database.DataSource;
+        ConnectionString = database.ConnectionString;
         Store = store;
     }
 
-    public string TempDirectory { get; }
     public string DbPath { get; }
+    public string ConnectionString { get; }
     public SqliteCronStore Store { get; }
 
     public static async Task<CronStoreTestContext> CreateAsync()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-cron-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem());
+        var database = new SqliteMemoryDatabase(nameof(CronStoreTestContext));
+        var store = new SqliteCronStore(new SqliteConnectionStringBuilder(database.ConnectionString), new FileSystem());
         await store.InitializeAsync();
-        return new CronStoreTestContext(tempDirectory, dbPath, store);
+        return new CronStoreTestContext(database, store);
     }
 
     /// <summary>
-    /// Creates a context whose store clamps the #2641 cost-rollup window to
-    /// <paramref name="retentionDays"/>, so the retention-reconciliation criterion (AC6) can be
-    /// exercised without waiting on the real retention service.
+    /// Creates a context whose store uses the requested retention window for deterministic rollup tests.
     /// </summary>
     public static async Task<CronStoreTestContext> CreateAsync(int retentionDays)
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-cron-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem(), logger: null, retentionDaysAccessor: () => retentionDays);
+        var database = new SqliteMemoryDatabase(nameof(CronStoreTestContext));
+        var store = new SqliteCronStore(
+            new SqliteConnectionStringBuilder(database.ConnectionString),
+            new FileSystem(),
+            retentionDaysAccessor: () => retentionDays);
         await store.InitializeAsync();
-        return new CronStoreTestContext(tempDirectory, dbPath, store);
+        return new CronStoreTestContext(database, store);
     }
+
+    public SqliteCronStore CreateStore(
+        Func<int>? retentionDaysAccessor = null,
+        TimeProvider? timeProvider = null)
+        => new(new SqliteConnectionStringBuilder(ConnectionString), retentionDaysAccessor: retentionDaysAccessor, timeProvider: timeProvider);
 
     public static CronJob CreateJob(
         string id,
@@ -60,27 +69,9 @@ internal sealed class CronStoreTestContext : IAsyncDisposable
         };
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        // NOT ClearAllPools(): that is process-global and kills sibling tests' live handles (#3324).
-        SqlitePoolCleanup.ClearPoolFor(DbPath);
-        if (!Directory.Exists(TempDirectory))
-            return;
-
-        await TestAwait.EventuallyAsync(
-            () =>
-            {
-                try
-                {
-                    Directory.Delete(TempDirectory, recursive: true);
-                    return true;
-                }
-                catch (IOException)
-                {
-                    return false;
-                }
-            },
-            $"temporary cron store directory '{TempDirectory}' to be deletable",
-            timeout: TimeSpan.FromSeconds(2));
+        _database.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

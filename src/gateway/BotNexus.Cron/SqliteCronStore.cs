@@ -8,15 +8,51 @@ using BotNexus.Persistence.Sqlite;
 
 namespace BotNexus.Cron;
 
-public sealed class SqliteCronStore(
-    string dbPath,
-    IFileSystem? fileSystem = null,
-    ILogger<SqliteCronStore>? logger = null,
-    Func<int>? retentionDaysAccessor = null,
-    TimeProvider? timeProvider = null) : ICronStore
+public sealed class SqliteCronStore : ICronStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly TimeProvider _activityTimeProvider = timeProvider ?? TimeProvider.System;
+    /// <summary>
+    /// Creates a cron store backed by the database file resolved by the host.
+    /// </summary>
+    public SqliteCronStore(
+        string dbPath,
+        IFileSystem? fileSystem = null,
+        ILogger<SqliteCronStore>? logger = null,
+        Func<int>? retentionDaysAccessor = null,
+        TimeProvider? timeProvider = null)
+        : this(
+            new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadWriteCreate },
+            fileSystem,
+            logger,
+            retentionDaysAccessor,
+            timeProvider)
+    {
+    }
+
+    internal SqliteCronStore(
+        SqliteConnectionStringBuilder connectionStringBuilder,
+        IFileSystem? fileSystem = null,
+        ILogger<SqliteCronStore>? logger = null,
+        Func<int>? retentionDaysAccessor = null,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(connectionStringBuilder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionStringBuilder.DataSource);
+
+        _dbPath = connectionStringBuilder.DataSource;
+        _connectionString = connectionStringBuilder.ToString();
+        _isInMemory = connectionStringBuilder.Mode == SqliteOpenMode.Memory
+            || connectionStringBuilder.DataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase);
+        _fileSystem = fileSystem ?? new FileSystem();
+        _walMaintenance = new SqliteWalMaintenance(fileSystem);
+        _logger = logger ?? NullLogger<SqliteCronStore>.Instance;
+        _retentionDaysAccessor = retentionDaysAccessor ?? (() => new CronRunRetentionOptions().RetentionDays);
+        _activityTimeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    private readonly string _dbPath;
+    private readonly string _connectionString;
+    private readonly bool _isInMemory;
+    private readonly TimeProvider _activityTimeProvider;
 
     /// <inheritdoc />
     public async Task<CronRunActivity> GetRunActivityAsync(CronRunActivityQuery? query = null, CancellationToken ct = default)
@@ -161,12 +197,10 @@ public sealed class SqliteCronStore(
     // retention service has already deleted everything older. Read through an accessor rather than
     // captured at construction so a live options change is honoured by the very next rollup - a
     // snapshotted value would drift into reporting a window the store no longer holds.
-    private readonly Func<int> _retentionDaysAccessor =
-        retentionDaysAccessor ?? (() => new CronRunRetentionOptions().RetentionDays);
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteCronStore> _logger = logger ?? NullLogger<SqliteCronStore>.Instance;
+    private readonly Func<int> _retentionDaysAccessor;
+    private readonly SqliteWalMaintenance _walMaintenance;
+    private readonly IFileSystem _fileSystem;
+    private readonly ILogger<SqliteCronStore> _logger;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private bool _initialized;
 
@@ -216,7 +250,8 @@ public sealed class SqliteCronStore(
             if (_initialized)
                 return;
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+            if (!_isInMemory)
+                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
             await using var connection = CreateConnection();
             await connection.OpenAsync(ct).ConfigureAwait(false);
 

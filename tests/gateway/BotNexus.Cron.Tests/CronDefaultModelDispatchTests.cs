@@ -3,11 +3,12 @@ using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
+using BotNexus.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
-using System.IO.Abstractions;
 
 namespace BotNexus.Cron.Tests;
 
@@ -17,12 +18,10 @@ public sealed class CronDefaultModelDispatchTests
     public async Task Dispatch_ResolvedOnce_PersistsAuditWithoutChangingJob()
         => await VerifyDispatchAsync();
 
-    private static async Task VerifyDispatchAsync(string? directory = null)
+    private static async Task VerifyDispatchAsync()
     {
-        directory ??= Path.Combine(Environment.GetEnvironmentVariable("BOTNEXUS_4604_TEST_ROOT") ?? Path.GetTempPath(), "cron-routing", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        var db = Path.Combine(directory, "cron.db");
-        var store = new SqliteCronStore(db, new FileSystem());
+        using var database = new SqliteMemoryDatabase(nameof(CronDefaultModelDispatchTests));
+        var store = new SqliteCronStore(new SqliteConnectionStringBuilder(database.ConnectionString));
         var job = new CronJob { Id = JobId.From("routing"), Name = "Routing", Schedule = "* * * * *", ActionType = "agent-prompt", AgentId = AgentId.From("owner"), Message = "test" };
         await store.CreateAsync(job);
         var registry = new Mock<IAgentRegistry>();

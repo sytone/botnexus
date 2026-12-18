@@ -8,9 +8,11 @@ using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Abstractions.Triggers;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Data.Sqlite;
 using Moq;
 using System.IO.Abstractions;
 
@@ -185,6 +187,7 @@ public sealed class CronDefaultModelIntegrationTests
     private sealed class Fixture : IDisposable
     {
         private readonly string root;
+        private readonly SqliteMemoryDatabase database = new(nameof(Fixture));
         private readonly ServiceProvider services;
         public AgentDescriptor Descriptor { get; set; } = new() { AgentId = AgentId.From("owner"), DisplayName = "Owner", ApiProvider = "openai", ModelId = "gpt-4.1" };
         public AgentDescriptor TargetDescriptor { get; set; } = new() { AgentId = AgentId.From("peer"), DisplayName = "Peer", ApiProvider = "openai", ModelId = "gpt-4.1" };
@@ -202,7 +205,7 @@ public sealed class CronDefaultModelIntegrationTests
             var memory = Path.Combine(root, "agents", "owner", "workspace", "memory");
             Directory.CreateDirectory(memory);
             File.WriteAllText(Path.Combine(memory, DateTime.UtcNow.ToString("yyyy-MM-dd") + ".md"), "Remember this test.");
-            Store = new SqliteCronStore(Path.Combine(root, "cron.db"), new FileSystem());
+            Store = new SqliteCronStore(new SqliteConnectionStringBuilder(database.ConnectionString), new FileSystem());
             Job = new CronJob { Id = JobId.From("integration"), Name = "Integration", Schedule = "* * * * *", ActionType = actionType, AgentId = Descriptor.AgentId, Message = "test", System = actionType == "heartbeat", ConversationId = Conversation.ConversationId, Metadata = new Dictionary<string, object?> { ["targetAgentId"] = target, ["minToolCalls"] = 1 } };
             if (forbidden) Descriptor = Descriptor with { AllowedModelIds = ["gpt-4.1"] };
             var agents = new Mock<IAgentRegistry>();
@@ -238,8 +241,7 @@ public sealed class CronDefaultModelIntegrationTests
         public void Dispose()
         {
             services.Dispose();
-            using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "cron.db")};Mode=ReadWriteCreate");
-            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+            database.Dispose();
             Directory.Delete(root, true);
         }
     }

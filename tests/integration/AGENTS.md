@@ -60,6 +60,12 @@ into an unrelated unit-test project.
 | Seam        | Project                                     | Real component under test | Out-of-scope stand-in |
 |-------------|---------------------------------------------|---------------------------|-----------------------|
 | config-disk | `BotNexus.Integration.ConfigDiskE2E.Tests`  | `PlatformConfigWriter`, `PlatformConfigAgentWriter`, `ConfigBackupService`, the JSON configuration provider and `IOptionsMonitor<PlatformConfig>` | none - real disk, real watcher |
+| SQLite-file | `BotNexus.Integration.SqlitePersistence.Tests` | SQLite behavior that depends on physical database paths, file permissions, locks, WAL/sidecars, or file creation and cleanup | none - real SQLite file and filesystem |
+
+SQLite store behavior that does not depend on a physical file belongs in the owning test project
+or `tests/persistence`, using the named shared in-memory fixture from `tests/BotNexus.Testing`.
+Do not add a file-backed database to this integration project just because production code uses
+SQLite; assert a real file-system property at this boundary.
 
 The config-disk seam is the canonical example. It drives every production config
 mutation entry point across the full chain:

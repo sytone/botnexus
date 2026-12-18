@@ -17,6 +17,20 @@ This page describes the existing layout and contributor routing at repository re
 
 These categories describe evidence, not test-name keywords. Existing integration projects with `E2E` in their names do not all prove browser or channel end-to-end behavior. Provider conformance already has a home at `tests/agent/BotNexus.Providers.Conformance.Tests`; `tests/examples` covers examples, and `tests/tools` covers tooling outside `src/`. Do not create a new root-level or `conformance` category to accommodate them.
 
+### SQLite fixture placement
+
+Use the named shared in-memory database from `tests/BotNexus.Testing/SqliteMemoryDatabase.cs`
+for SQLite store behavior, migrations, and cross-connection database semantics when the asserted
+contract does not depend on a physical database file. Keep its database owner alive for the full
+test so separately opened connections share the same database.
+
+Put tests in `tests/integration/BotNexus.Integration.SqlitePersistence.Tests` when the assertion
+requires an OS-backed SQLite file: resolved database paths, file permissions, filesystem locks,
+WAL/sidecar files, or creation/deletion behavior. A temporary file is not needed merely because a
+test exercises a real SQLite store. If an owning store only accepts a path and has no in-memory
+configuration, keep file-specific coverage in the integration project rather than duplicating
+database logic there.
+
 ### Examples and limits
 
 - **Real disk integration:** [ConfigWriteDurabilityDiskTests](https://github.com/sytone/botnexus/blob/main/tests/integration/BotNexus.Integration.ConfigDiskE2E.Tests/ConfigWriteDurabilityDiskTests.cs) checks physical backups, temporary-file cleanup, and replacement contents. These assertions require the real filesystem, not a mocked writer. This is evidence about the existing disk-writing compatibility path, not a recommendation to introduce a new configuration authority.

@@ -255,7 +255,7 @@ public sealed class CronBackoffNotStaleTests
     public async Task LegacyRowWithoutTheColumn_ReadsAsUnpacedAndStillRuns()
     {
         await using var context = await CronStoreTestContext.CreateAsync();
-        await WriteLegacyRowAsync(context.DbPath, "legacy-1");
+        await WriteLegacyRowAsync(context.ConnectionString, "legacy-1");
 
         var loaded = await context.Store.GetAsync(JobId.From("legacy-1"));
         loaded.ShouldNotBeNull();
@@ -352,9 +352,9 @@ public sealed class CronBackoffNotStaleTests
     /// Writes a row through a column list that omits <c>backoff_until</c> entirely, simulating a
     /// row persisted by a build that predates the column.
     /// </summary>
-    private static async Task WriteLegacyRowAsync(string dbPath, string jobId)
+    private static async Task WriteLegacyRowAsync(string connectionString, string jobId)
     {
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """

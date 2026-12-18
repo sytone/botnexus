@@ -10,7 +10,6 @@ public sealed class BotNexusHomeIsolationTests
 {
     [Theory]
     [InlineData(typeof(CronOptionsPromptTemplateResolverTests))]
-    [InlineData(typeof(CronStoreRootPathTests))]
     [InlineData(typeof(MemoryDreamingWorkspacePathTests))]
     public void HomeMutatingTestClass_JoinsTheSharedNonparallelCollection(Type testClass)
     {

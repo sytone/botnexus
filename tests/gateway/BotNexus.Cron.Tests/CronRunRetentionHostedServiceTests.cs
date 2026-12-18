@@ -18,7 +18,7 @@ public sealed class CronRunRetentionHostedServiceTests
         await context.Store.RecordRunCompleteAsync(run.Id, CronRunStatus.Ok);
 
         // Backdate the run to 45 days ago
-        await BackdateRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
+        await BackdateRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
 
         var options = Options.Create(new CronRunRetentionOptions { RetentionDays = 30 });
         var service = new CronRunRetentionHostedService(
@@ -66,7 +66,7 @@ public sealed class CronRunRetentionHostedServiceTests
         await context.Store.RecordRunCompleteAsync(run.Id, CronRunStatus.Ok);
 
         // Backdate to 10 days ago
-        await BackdateRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-10));
+        await BackdateRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-10));
 
         // With 7 day retention, this should be purged
         var options = Options.Create(new CronRunRetentionOptions { RetentionDays = 7 });
@@ -77,9 +77,9 @@ public sealed class CronRunRetentionHostedServiceTests
         purged.ShouldBe(1);
     }
 
-    private static async Task BackdateRunCompletedAt(string dbPath, RunId runId, DateTimeOffset backdatedTime)
+    private static async Task BackdateRunCompletedAt(string connectionString, RunId runId, DateTimeOffset backdatedTime)
     {
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE cron_runs SET completed_at = $completedAt WHERE id = $runId";

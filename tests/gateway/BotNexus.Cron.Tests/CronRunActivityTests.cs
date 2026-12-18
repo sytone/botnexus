@@ -158,22 +158,10 @@ public sealed class CronRunActivityTests(ITestOutputHelper output)
         });
         result.EffectiveStartInclusiveUtc.ShouldBe(DateTimeOffset.MinValue);
         result.EffectiveEndExclusiveUtc.ShouldBe(Now);
-        var early = new SqliteCronStore(context.DbPath, timeProvider: new FixedClock(DateTimeOffset.MinValue));
+        var early = context.CreateStore(timeProvider: new FixedClock(DateTimeOffset.MinValue));
         var defaultWindow = await early.GetRunActivityAsync();
         defaultWindow.RequestedStartInclusiveUtc.ShouldBe(DateTimeOffset.MinValue);
         defaultWindow.Totals.RunCount.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task GetRunActivityAsync_CancelledBeforeInitialization_DoesNotCreateDatabase()
-    {
-        await using var context = await CronStoreTestContext.CreateAsync();
-        var path = Path.Combine(context.TempDirectory, "cancelled.db");
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-        await Should.ThrowAsync<OperationCanceledException>(() => new SqliteCronStore(path).GetRunActivityAsync(ct: cancellation.Token));
-        File.Exists(path).ShouldBeFalse();
-        await Should.ThrowAsync<OperationCanceledException>(() => Store(context).GetRunActivityAsync(ct: cancellation.Token));
     }
 
     [Fact]
@@ -193,7 +181,7 @@ public sealed class CronRunActivityTests(ITestOutputHelper output)
     public async Task GetRunActivityAsync_TenThousandRows_BoundedTopNAndQueryPlans()
     {
         await using var context = await CronStoreTestContext.CreateAsync();
-        await using var connection = new SqliteConnection($"Data Source={context.DbPath}");
+        await using var connection = new SqliteConnection(context.ConnectionString);
         await connection.OpenAsync();
         for (var i = 0; i < 100; i++)
             await context.Store.CreateAsync(CronStoreTestContext.CreateJob($"job-{i}"));
@@ -332,7 +320,7 @@ public sealed class CronRunActivityTests(ITestOutputHelper output)
     }
 
     private static SqliteCronStore Store(CronStoreTestContext context, int retention = 30)
-        => new(context.DbPath, retentionDaysAccessor: () => retention, timeProvider: new FixedClock(Now));
+        => context.CreateStore(retentionDaysAccessor: () => retention, timeProvider: new FixedClock(Now));
 
     private static async Task Seed(CronStoreTestContext context, string job, DateTimeOffset started,
         long? prompt = null, long? completion = null, long? turns = null, long? tools = null,
@@ -340,7 +328,7 @@ public sealed class CronRunActivityTests(ITestOutputHelper output)
     {
         if (await context.Store.GetAsync(JobId.From(job)) is null)
             await context.Store.CreateAsync(CronStoreTestContext.CreateJob(job));
-        await using var connection = new SqliteConnection($"Data Source={context.DbPath}");
+        await using var connection = new SqliteConnection(context.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """

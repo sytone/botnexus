@@ -18,7 +18,7 @@ public sealed class CronRunRetentionTests
         await context.Store.RecordRunCompleteAsync(run.Id, CronRunStatus.Ok);
 
         // Manually backdate the completed_at to 60 days ago.
-        await BackdateRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-60));
+        await BackdateRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-60));
 
         var cutoff = DateTimeOffset.UtcNow.AddDays(-30);
         var purged = await context.Store.PurgeRunsOlderThanAsync(cutoff);
@@ -39,7 +39,7 @@ public sealed class CronRunRetentionTests
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
         await context.Store.RecordRunCompleteAsync(run.Id, CronRunStatus.Error, "boom");
 
-        await BackdateRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
+        await BackdateRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
 
         var cutoff = DateTimeOffset.UtcNow.AddDays(-30);
         var purged = await context.Store.PurgeRunsOlderThanAsync(cutoff);
@@ -60,7 +60,7 @@ public sealed class CronRunRetentionTests
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
         await context.Store.RecordRunCompleteAsync(run.Id, CronRunStatus.TimedOut, "timeout");
 
-        await BackdateRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
+        await BackdateRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
 
         var cutoff = DateTimeOffset.UtcNow.AddDays(-30);
         var purged = await context.Store.PurgeRunsOlderThanAsync(cutoff);
@@ -81,7 +81,7 @@ public sealed class CronRunRetentionTests
 
         var run = await context.Store.RecordRunStartAsync(job.Id);
         await context.Store.RecordRunCompleteAsync(run.Id, status, "terminal checklist outcome");
-        await BackdateRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
+        await BackdateRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-45));
 
         var purged = await context.Store.PurgeRunsOlderThanAsync(DateTimeOffset.UtcNow.AddDays(-30));
 
@@ -138,7 +138,7 @@ public sealed class CronRunRetentionTests
         // A long-running run that started well before the cutoff but has not reached a
         // terminal state must never be purged -- only completed_at drives retention.
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await BackdateRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-90));
+        await BackdateRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-90));
 
         var cutoff = DateTimeOffset.UtcNow.AddDays(-30);
         var purged = await context.Store.PurgeRunsOlderThanAsync(cutoff);
@@ -171,11 +171,11 @@ public sealed class CronRunRetentionTests
 
         var run1 = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
         await context.Store.RecordRunCompleteAsync(run1.Id, CronRunStatus.Ok);
-        await BackdateRunCompletedAt(context.DbPath, run1.Id, DateTimeOffset.UtcNow.AddDays(-40));
+        await BackdateRunCompletedAt(context.ConnectionString, run1.Id, DateTimeOffset.UtcNow.AddDays(-40));
 
         var run2 = await context.Store.RecordRunStartAsync(JobId.From("job-2"));
         await context.Store.RecordRunCompleteAsync(run2.Id, CronRunStatus.Error, "boom");
-        await BackdateRunCompletedAt(context.DbPath, run2.Id, DateTimeOffset.UtcNow.AddDays(-40));
+        await BackdateRunCompletedAt(context.ConnectionString, run2.Id, DateTimeOffset.UtcNow.AddDays(-40));
 
         // Recent run that should be preserved.
         var run3 = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
@@ -191,9 +191,9 @@ public sealed class CronRunRetentionTests
         history2.ShouldBeEmpty();
     }
 
-    private static async Task BackdateRunCompletedAt(string dbPath, RunId runId, DateTimeOffset backdatedTime)
+    private static async Task BackdateRunCompletedAt(string connectionString, RunId runId, DateTimeOffset backdatedTime)
     {
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE cron_runs SET completed_at = $completedAt WHERE id = $runId";
@@ -202,9 +202,9 @@ public sealed class CronRunRetentionTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task BackdateRunStartedAt(string dbPath, RunId runId, DateTimeOffset backdatedTime)
+    private static async Task BackdateRunStartedAt(string connectionString, RunId runId, DateTimeOffset backdatedTime)
     {
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE cron_runs SET started_at = $startedAt WHERE id = $runId";

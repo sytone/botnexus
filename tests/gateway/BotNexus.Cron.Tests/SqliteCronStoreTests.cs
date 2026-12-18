@@ -47,7 +47,7 @@ public sealed class SqliteCronStoreTests
 
         await context.Store.InitializeAsync();
 
-        await using var connection = new SqliteConnection($"Data Source={context.DbPath}");
+        await using var connection = new SqliteConnection(context.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -248,7 +248,7 @@ public sealed class SqliteCronStoreTests
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-bad", "agent-b"));
 
         // Corrupt the metadata_json of exactly one row directly in SQLite.
-        await using (var connection = new SqliteConnection($"Data Source={context.DbPath}"))
+        await using (var connection = new SqliteConnection(context.ConnectionString))
         {
             await connection.OpenAsync();
             await using var corrupt = connection.CreateCommand();
@@ -256,9 +256,6 @@ public sealed class SqliteCronStoreTests
             corrupt.Parameters.AddWithValue("$bad", "{ this is not valid json ");
             (await corrupt.ExecuteNonQueryAsync()).ShouldBe(1);
         }
-        // NOT ClearAllPools(): process-global, disposes sibling tests' live handles (#3324).
-        SqlitePoolCleanup.ClearPoolFor(context.DbPath);
-
         // Must NOT throw: the corrupt row is skipped-to-safe (null metadata), not fatal.
         var jobs = await context.Store.ListAsync();
 
@@ -279,7 +276,7 @@ public sealed class SqliteCronStoreTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-tpl", "agent-a"));
 
-        await using (var connection = new SqliteConnection($"Data Source={context.DbPath}"))
+        await using (var connection = new SqliteConnection(context.ConnectionString))
         {
             await connection.OpenAsync();
             await using var corrupt = connection.CreateCommand();
@@ -287,9 +284,6 @@ public sealed class SqliteCronStoreTests
             corrupt.Parameters.AddWithValue("$bad", "[not, valid");
             (await corrupt.ExecuteNonQueryAsync()).ShouldBe(1);
         }
-        // NOT ClearAllPools(): process-global, disposes sibling tests' live handles (#3324).
-        SqlitePoolCleanup.ClearPoolFor(context.DbPath);
-
         var loaded = await context.Store.GetAsync(JobId.From("job-tpl"));
 
         loaded.ShouldNotBeNull();

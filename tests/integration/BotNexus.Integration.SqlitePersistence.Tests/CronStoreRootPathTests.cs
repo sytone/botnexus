@@ -28,7 +28,7 @@ namespace BotNexus.Cron.Tests;
 /// it would still catch the defect if the resolution strategy were replaced entirely, and it
 /// cannot pass by agreeing with the implementation about where the file "should" be.
 /// </remarks>
-[Collection(BotNexusHomeCollection.Name)]
+[Collection(CronStorePathCollection.Name)]
 public sealed class CronStoreRootPathTests
 {
     /// <summary>
@@ -46,14 +46,17 @@ public sealed class CronStoreRootPathTests
                     Directory.Delete(directory, recursive: true);
                 return;
             }
+
             catch (IOException)
             {
                 Thread.Sleep(100);
             }
+
             catch (UnauthorizedAccessException)
             {
                 return;
             }
+
         }
     }
 
@@ -157,4 +160,10 @@ public sealed class CronStoreRootPathTests
             TryDelete(isolatedHome);
         }
     }
+}
+
+[CollectionDefinition("Cron store path tests", DisableParallelization = true)]
+public sealed class CronStorePathCollection
+{
+    public const string Name = "Cron store path tests";
 }
