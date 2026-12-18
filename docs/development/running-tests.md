@@ -8,6 +8,9 @@ Implementation details below remain useful; they do not authorize host test exec
 
 Build-only checks may run locally, in a local container, in Windows Sandbox or
 remotely. Prefer local builds to catch compiler errors efficiently.
+Local host builds use the cooperative machine-wide validation lock across
+worktrees. Lock waiting consumes the run deadline; contention fails rather than
+skipping the build. Isolated targets do not share that host lock.
 
 Focused execution of tests just added or changed may run locally **only when their
 actual source and dependency closure are reviewed as host-safe**. A test name,

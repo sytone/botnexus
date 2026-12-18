@@ -1,6 +1,7 @@
 Describe 'Target folder dispatch' {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot 'Testing.psm1') -DisableNameChecking
+        Import-Module (Join-Path $PSScriptRoot '../ValidationSteps.psm1') -DisableNameChecking
     }
 
     It 'does not retain superseded testing entry point <Name>' -ForEach @(
@@ -23,6 +24,10 @@ Describe 'Target folder dispatch' {
             candidate = [pscustomobject]@{ head = 'head'; fingerprint = 'fingerprint' }
         }
         $result = Get-EmptyUnifiedTestResult $request
+        Mock Get-BotNexusValidationLock {
+            [pscustomobject]@{ Acquired = $true; Path = 'mock-global-lock'; WaitedSeconds = 0; Owner = $null; OwnerState = 'Free' }
+        }
+        Mock Remove-BotNexusValidationLock {}
         Mock Invoke-BoundedProcess { [pscustomobject]@{ ExitCode = 0; TimedOut = $false } }
         $invoke = {
             & {
@@ -36,6 +41,8 @@ Describe 'Target folder dispatch' {
             & $invoke
             $result.status | Should -Be 'completed'
             Should -Invoke Invoke-BoundedProcess -Times 1
+            Should -Invoke Get-BotNexusValidationLock -Times 1 -Exactly
+            Should -Invoke Remove-BotNexusValidationLock -Times 1 -Exactly
         }
     }
 

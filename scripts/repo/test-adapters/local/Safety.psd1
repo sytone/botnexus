@@ -28,11 +28,15 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'EE3ECE560761AD2AB79D6F4A86B50524EE75417DEE47F0A34E81613710E8F3CC'
+            Sha256 = 'C5FCC6A99FBB2C269DD1C81A2260E3A42EADB77B4BB54335046136AF803E1080'
+        }
+        @{
+            Path = 'scripts/repo/ValidationSteps.psm1'
+            Sha256 = '445F7B0B90620FAC972578569D5CBACE09358F508BCF72F3D728DE384B13CFF8'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
-            Sha256 = 'E3AE8FB7E2474F364466D506646DEB075DFC04B39CFD98B6B7AB97B04EB8E9CF'
+            Sha256 = '8B5F37437BD6006CD1DB8BA74ADC786464FB976F1A418D0E940F18CBE157A608'
         }
         @{
             Path = 'scripts/repo/test-adapters/local-container/Adapter.ps1'
@@ -56,7 +60,7 @@
         }
         @{
             Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'
-            Sha256 = 'A455FF10A3406F4E86C9449A30DDAC026BE34047EEDA55A135A09B7377C2F61E'
+            Sha256 = '99C068A06EE4EB508B654892EF2E1D67B92B5509F43570BC7FE6C03D1E4E5B3A'
         }
         @{
             Path = 'scripts/repo/test-library/ResultAcceptance.Tests.ps1'
