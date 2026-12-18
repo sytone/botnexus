@@ -1,6 +1,5 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot 'test-library/Testing.psm1') -DisableNameChecking
-    Import-Module (Join-Path $PSScriptRoot 'ValidationSteps.psm1') -DisableNameChecking
     . (Join-Path $PSScriptRoot 'test-library/Policy.ps1')
     . (Join-Path $PSScriptRoot 'test-adapters/local/Adapter.ps1')
     Set-Item Function:Invoke-LocalTestAdapter (Get-Command Invoke-TestAdapter).ScriptBlock
@@ -131,10 +130,6 @@ Describe 'Target adapter boundaries' {
         $script:adapterResult = Get-EmptyUnifiedTestResult $adapterRequest
         $script:adapterOutput = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($adapterOutput) | Out-Null
-        Mock Get-BotNexusValidationLock {
-            [pscustomobject]@{ Acquired = $true; Path = 'mock-global-lock'; WaitedSeconds = 0; Owner = $null; OwnerState = 'Free' }
-        }
-        Mock Remove-BotNexusValidationLock {}
     }
 
     It 'returns accepted build-only evidence without a test process' {
@@ -144,13 +139,7 @@ Describe 'Target adapter boundaries' {
         }
         Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
         { Assert-UnifiedTestResult -Request $adapterRequest -Result $adapterResult } | Should -Not -Throw
-        Should -Invoke Invoke-BoundedProcess -Times 1 -ParameterFilter {
-            $ArgumentList[0] -eq 'build' -and $TimeoutSeconds -gt 0 -and $TimeoutSeconds -le 30
-        }
-        Should -Invoke Get-BotNexusValidationLock -Times 1 -Exactly -ParameterFilter {
-            $TimeoutSeconds -eq 30 -and -not $LockPath
-        }
-        Should -Invoke Remove-BotNexusValidationLock -Times 1 -Exactly
+        Should -Invoke Invoke-BoundedProcess -Times 1 -ParameterFilter { $ArgumentList[0] -eq 'build' }
         $adapterResult.tests.isComplete | Should -BeFalse
         $adapterResult.completion.processExited | Should -BeTrue
     }
@@ -161,33 +150,6 @@ Describe 'Target adapter boundaries' {
         $adapterResult.status | Should -Be 'failed'
         $adapterResult.exitCode | Should -Be 42
         $adapterResult.tests.isComplete | Should -BeFalse
-        Should -Invoke Remove-BotNexusValidationLock -Times 1 -Exactly
-    }
-
-    It 'fails a contended host build without starting dotnet or skipping the failure' {
-        Mock Get-BotNexusValidationLock {
-            [pscustomobject]@{
-                Acquired = $false; Path = 'mock-global-lock'; WaitedSeconds = 30; OwnerState = 'Alive'
-                Owner = [pscustomobject]@{ Pid = 123; Machine = 'fixture'; AcquiredUtc = 'fixture-time' }
-            }
-        }
-        Mock Invoke-BoundedProcess { throw 'A contended build must not start.' }
-
-        { Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30 } |
-            Should -Throw '*mock-global-lock*'
-        Should -Invoke Invoke-BoundedProcess -Times 0 -Exactly
-        Should -Invoke Remove-BotNexusValidationLock -Times 0 -Exactly
-        $adapterResult.status | Should -Be 'timed-out'
-        $adapterResult.exitCode | Should -Be 124
-        $adapterResult.failureReason | Should -Match '123'
-        $adapterResult.failureReason | Should -Match 'Alive'
-    }
-
-    It 'releases the host build lock when the build process throws' {
-        Mock Invoke-BoundedProcess { throw 'mock process failure' }
-        { Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30 } |
-            Should -Throw '*mock process failure*'
-        Should -Invoke Remove-BotNexusValidationLock -Times 1 -Exactly
     }
 
     It 'distinguishes build timeout from ordinary failure' {
@@ -195,7 +157,6 @@ Describe 'Target adapter boundaries' {
         Invoke-LocalTestAdapter -Request $adapterRequest -Result $adapterResult -Root $TestDrive -OutputPath $adapterOutput -TimeoutSeconds 30
         $adapterResult.status | Should -Be 'timed-out'
         $adapterResult.exitCode | Should -Be 124
-        Should -Invoke Remove-BotNexusValidationLock -Times 1 -Exactly
     }
 
     It 'starts a bounded child in the explicit candidate directory' {
@@ -506,27 +467,6 @@ Describe 'CORE lane evidence import' {
         $laneEvidence.execution = [pscustomobject]@{ operatingSystem = 'linux'; receiptPath = 'absent-receipt.json'; providerResultPath = 'absent-provider.json' }
         $laneEvidence | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $laneResultPath
         { Import-CoreMatrixLane -Path $laneResultPath -Request $laneRequest -Root $laneSourceRoot } | Should -Throw '*qualified Azure*'
-    }
-}
-
-Describe 'Confined validation lock contention' {
-    It 'blocks a second holder and reports the owner on a fixture-owned path' {
-        $path = Join-Path $TestDrive 'fixture-validation.lock'
-        $holder = ValidationSteps\Get-BotNexusValidationLock -TimeoutSeconds 0 -LockPath $path -NoExitHandler
-        try {
-            $holder.Acquired | Should -BeTrue
-            $blocked = ValidationSteps\Get-BotNexusValidationLock -TimeoutSeconds 0 -LockPath $path -NoExitHandler
-            $blocked.Acquired | Should -BeFalse
-            $blocked.Path | Should -Be $path
-            $blocked.Owner.Pid | Should -Be $PID
-            $blocked.Owner.Machine | Should -Be ([Environment]::MachineName)
-            $blocked.Owner.AcquiredUtc | Should -Not -BeNullOrEmpty
-            $blocked.OwnerState | Should -Be 'Alive'
-        }
-        finally {
-            if ($holder.Acquired) { ValidationSteps\Remove-BotNexusValidationLock -Lock $holder }
-        }
-        Test-Path -LiteralPath $path | Should -BeFalse
     }
 }
 

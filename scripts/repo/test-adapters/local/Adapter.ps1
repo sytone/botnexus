@@ -1,5 +1,4 @@
 Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot '../../ValidationSteps.psm1') -DisableNameChecking
 
 function Assert-LocalTestSafety {
     param([string]$Root, [string]$Project)
@@ -14,7 +13,7 @@ function Assert-LocalTestSafety {
         'scripts/repo/test-library/FacadeDispatch.Tests.ps1', 'scripts/repo/test.ps1',
         'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1', 'scripts/repo/test-library/CoreCapabilityMatrix.ps1',
         'infra/buildtest/runner/RunnerResult.ps1', 'scripts/repo/test-library/Testing.psm1',
-        'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1', 'scripts/repo/ValidationSteps.psm1',
+        'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1',
         'scripts/repo/test-adapters/remote-container/Receipt.Tests.ps1'
     )
     if ($qualification.Version -ne 1 -or @($qualification.Files).Count -ne $closure.Count -or
@@ -39,25 +38,7 @@ function Invoke-TestAdapter {
     if ($Request.buildOnly) {
         $project = if ($Request.project) { Join-Path $Root $Request.project } else { Join-Path $Root 'dirs.proj' }
         $log = Join-Path $OutputPath 'build.log'
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $lock = Get-BotNexusValidationLock -TimeoutSeconds $TimeoutSeconds
-        if (-not $lock.Acquired) {
-            $owner = if ($null -eq $lock.Owner) { 'unknown owner' } else { "PID $($lock.Owner.Pid) on $($lock.Owner.Machine), held since $($lock.Owner.AcquiredUtc)" }
-            $Result.status = 'timed-out'; $Result.exitCode = 124; $Result.completion.timedOut = $true
-            $Result.failureReason = "Global validation lock $($lock.Path) blocked host build after $($lock.WaitedSeconds)s: $owner (state: $($lock.OwnerState))."
-            throw $Result.failureReason
-        }
-        try {
-            $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds)
-            if ($remaining -le 0) {
-                $Result.status = 'timed-out'; $Result.exitCode = 124; $Result.completion.timedOut = $true
-                throw 'Host build deadline expired while acquiring the global validation lock.'
-            }
-            $run = Invoke-BoundedProcess -FilePath dotnet -ArgumentList @('build', $project, '--nologo', '--tl:off') -LogPath $log -TimeoutSeconds $remaining -WorkingDirectory $Root
-        }
-        finally {
-            Remove-BotNexusValidationLock -Lock $lock
-        }
+        $run = Invoke-BoundedProcess -FilePath dotnet -ArgumentList @('build', $project, '--nologo', '--tl:off') -LogPath $log -TimeoutSeconds $TimeoutSeconds -WorkingDirectory $Root
         $Result.evidence = @($log)
         $Result.build = [pscustomobject]@{ status = $(if ($run.ExitCode -eq 0 -and -not $run.TimedOut) { 'passed' } else { 'failed' }); exitCode = $run.ExitCode }
         $Result.completion.timedOut = $run.TimedOut
