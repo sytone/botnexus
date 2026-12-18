@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json.Nodes;
 using BotNexus.Cli;
 using BotNexus.Gateway.Configuration;
@@ -25,38 +26,41 @@ namespace BotNexus.Cli.Tests;
 /// better than silently reporting defaults as the operator's settings. Only the predicate changes.
 /// </para>
 /// </remarks>
-public sealed class ConfigPresenceTests : IDisposable
+public sealed class ConfigPresenceTests
 {
-    private readonly string _directory;
-    private readonly string _configPath;
-    private readonly IFileSystem _fileSystem = new FileSystem();
-
-    public ConfigPresenceTests()
-    {
-        _directory = Path.Combine(Path.GetTempPath(), $"botnexus-config-presence-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_directory);
-        _configPath = Path.Combine(_directory, "config.json");
-    }
-
-    private string StorePath => ConfigStoreBootstrap.ResolveStorePath(_configPath, _fileSystem);
+    private readonly MockFileSystem _fileSystem = new();
+    private readonly string _configPath = Path.Combine(Path.GetTempPath(), "botnexus-config-presence", "config.json");
 
     [Fact]
     public async Task Exists_WithStoreButNoFile_IsTrue()
     {
-        await ConfigStoreBootstrap.PopulateAsync(
-            StorePath,
-            JsonNode.Parse("""{ "gateway": { "listenUrl": "http://localhost:5000" } }""")!.AsObject());
-        ConfigStoreBootstrap.ReleaseConnections(StorePath);
+        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-config-presence-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var configPath = Path.Combine(directory, "config.json");
+        var fileSystem = new FileSystem();
+        var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath, fileSystem);
+        try
+        {
+            await ConfigStoreBootstrap.PopulateAsync(
+                storePath,
+                JsonNode.Parse("""{ "gateway": { "listenUrl": "http://localhost:5000" } }""").ShouldBeOfType<JsonObject>());
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
 
-        File.Exists(_configPath).ShouldBeFalse();
-        ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeTrue(
-            "a store-only home is configured; refusing here blocks every read command (#3823)");
+            File.Exists(configPath).ShouldBeFalse();
+            ConfigPresence.Exists(configPath, fileSystem).ShouldBeTrue(
+                "a store-only home is configured; refusing here blocks every read command (#3823)");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]
     public void Exists_WithFileButNoStore_IsTrue()
     {
-        File.WriteAllText(_configPath, """{ "gateway": {} }""");
+        _fileSystem.AddFile(_configPath, new MockFileData("""{ "gateway": {} }"""));
         ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeTrue();
     }
 
@@ -77,11 +81,5 @@ public sealed class ConfigPresenceTests : IDisposable
         message.ShouldContain("SQLite store",
             customMessage: "the operator must not be sent to 'botnexus init' when the real problem " +
                            "is a store they expected to be present");
-    }
-
-    public void Dispose()
-    {
-        ConfigStoreBootstrap.ReleaseConnections(StorePath);
-        try { Directory.Delete(_directory, recursive: true); } catch { /* best effort */ }
     }
 }
