@@ -79,9 +79,11 @@ try {
         $results = Join-Path $OutputPath 'test-results'
         [IO.Directory]::CreateDirectory($results) | Out-Null
         $completionPath = Join-Path $results 'completion.json'
-        $expected = @(Get-ExpectedTestProjects -TestsRoot (Join-Path $root 'tests'))
+        $projects = @(if ($request.scope -ne 'focused') {
+            Get-TestScopeProjectPaths -TestsRoot (Join-Path $root 'tests') -Scope $request.scope
+        })
+        $expected = @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object -Unique)
         if ($request.scope -eq 'core') {
-            $expected = @(Get-ExpectedProjectsForMode -Mode core -ExpectedProjects $expected -E2EProject 'BotNexus.Integration.E2E.Tests')
             $result.completion.expectedProjects = $expected
             $result.completion.unfinishedProjects = $expected
             $remaining = $TimeoutSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds) - 30
@@ -96,7 +98,6 @@ try {
             )
         }
         elseif ($request.scope -in @('unit', 'e2e', 'browser')) {
-            $projects = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $root 'tests') -Scope $request.scope)
             if ($projects.Count -eq 0) { throw "No projects found for scope: $($request.scope)." }
             $expected = @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
             if (@($expected | Sort-Object -Unique).Count -ne $expected.Count) {

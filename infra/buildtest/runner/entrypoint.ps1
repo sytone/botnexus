@@ -169,6 +169,7 @@ try {
     # Source proof was established before any restore/build command; do not manufacture a
     # pre-validation commit. Keep HEAD as history and populate the clone index for diff tools.
     if ($mode -notin @('full','core','unit','e2e','browser','playwright','diagnostic')) { throw "Unsupported runner mode: $mode" }
+    . (Join-Path $sourceRoot 'scripts/repo/test-library/TestScope.ps1')
     if ($mode -eq 'diagnostic') {
         Resolve-DiagnosticProject -SourceRoot $sourceRoot -Project $diagnosticProject | Out-Null
         if ([string]::IsNullOrWhiteSpace($env:RUNNER_IMAGE)) { throw 'Diagnostic runner image identity is required.' }
@@ -384,6 +385,10 @@ try {
             $current
         }
         'playwright' {
+            $projects = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $sourceRoot 'tests') -Scope playwright)
+            if ($projects.Count -ne 1 -or $projects[0] -ne (Join-Path $sourceRoot $e2eProject)) {
+                throw 'The legacy playwright mode requires exactly the expected SignalR browser project.'
+            }
             Invoke-BoundedProcess -FilePath 'dotnet' -TimeoutSeconds $testBudgetSeconds -LogPath $playwrightLog -ArgumentList @(
                 'test', $e2eProject, '--nologo', '--tl:off', '-c', 'Debug', '--no-build',
                 '--logger', 'trx;LogFileName=playwright.trx', '--results-directory', $resultsRoot)
@@ -401,16 +406,13 @@ try {
         # never going to execute; a confident wrong attribution is worse than none.
         $partialTrx = @(Get-ChildItem -Path $resultsRoot -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
         $completedAssemblies = @(Get-CompletedTestAssemblies -TrxPaths $partialTrx)
-        $allExpected = @(Get-ExpectedTestProjects -TestsRoot (Join-Path $sourceRoot 'tests'))
-        $expectedForMode = if ($mode -in @('unit', 'e2e', 'browser')) {
-            @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $sourceRoot 'tests') -Scope $mode |
-                ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+        $expectedForMode = if ($mode -eq 'diagnostic') {
+            @([IO.Path]::GetFileNameWithoutExtension($diagnosticProject))
         }
         else {
-            @(Get-ExpectedProjectsForMode -Mode $mode -ExpectedProjects $allExpected `
-                -E2EProject ([IO.Path]::GetFileNameWithoutExtension($e2eProject)))
+            @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $sourceRoot 'tests') -Scope $mode |
+                ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object -Unique)
         }
-        if ($mode -eq 'diagnostic') { $expectedForMode = @([IO.Path]::GetFileNameWithoutExtension($diagnosticProject)) }
         $unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expectedForMode -CompletedAssemblies $completedAssemblies)
         $timeoutRecord = New-RunnerTimeoutRecord -Phase 'test' -ElapsedSeconds $testStopwatch.Elapsed.TotalSeconds -DeadlineSeconds $testBudgetSeconds -CompletedAssemblies $completedAssemblies -UnfinishedProjects $unfinished
         $exitCode = 1

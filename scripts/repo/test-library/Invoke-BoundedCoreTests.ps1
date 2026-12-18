@@ -35,9 +35,8 @@ $run = Invoke-BoundedProcess -FilePath 'dotnet' -ArgumentList $arguments `
 $trxPaths = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty FullName)
 $completed = @(Get-CompletedTestAssemblies -TrxPaths $trxPaths)
-$expected = @(Get-ExpectedProjectsForMode -Mode 'core' `
-    -ExpectedProjects @(Get-ExpectedTestProjects -TestsRoot (Join-Path $repoRoot 'tests')) `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
+$expected = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $repoRoot 'tests') -Scope core |
+    ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object -Unique)
 $unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies $completed)
 
 $receipt = [ordered]@{

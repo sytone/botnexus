@@ -53,7 +53,7 @@ Describe 'Test scope project selection' {
             'persistence/Persistence.Tests/Persistence.Tests.csproj',
             'scenarios/Scenarios.Tests/Scenarios.Tests.csproj',
             'other/Other.Tests/Other.Tests.csproj',
-            'e2e/ServiceBus.Tests/ServiceBus.Tests.csproj',
+            'e2e/BotNexus.E2E.ServiceBus.Tests/BotNexus.E2E.ServiceBus.Tests.csproj',
             'e2e/BotNexus.E2E.PortalDesktop.Tests/BotNexus.E2E.PortalDesktop.Tests.csproj',
             'e2e/BotNexus.E2E.PortalMobile.Tests/BotNexus.E2E.PortalMobile.Tests.csproj'
         )) {
@@ -83,14 +83,52 @@ Describe 'Test scope project selection' {
     It 'adds non-browser end-to-end projects to core' {
         $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope e2e)
         @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
-            Should -Be @('Agent.Tests', 'Architecture.Tests', 'Config.Tests', 'Domain.Tests', 'Extension.Tests',
-                'Gateway.Tests', 'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests', 'ServiceBus.Tests')
+            Should -Be @('Agent.Tests', 'Architecture.Tests', 'BotNexus.E2E.ServiceBus.Tests', 'Config.Tests',
+                'Domain.Tests', 'Extension.Tests', 'Gateway.Tests', 'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests')
     }
 
     It 'selects browser projects independently' {
         $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope browser)
         @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
             Should -Be @('BotNexus.E2E.PortalDesktop.Tests', 'BotNexus.E2E.PortalMobile.Tests', 'BotNexus.Integration.E2E.Tests')
+    }
+
+    It 'selects every runnable project for full diagnostics' {
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope full)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
+            Should -Be @('Agent.Tests', 'Architecture.Tests', 'BotNexus.E2E.PortalDesktop.Tests',
+                'BotNexus.E2E.PortalMobile.Tests', 'BotNexus.E2E.ServiceBus.Tests', 'BotNexus.Integration.E2E.Tests', 'Config.Tests', 'Domain.Tests',
+                'Extension.Tests', 'Gateway.Tests', 'Other.Tests', 'Persistence.Tests', 'Scenarios.Tests')
+    }
+
+    It 'selects only the SignalR browser project for the legacy playwright mode' {
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope playwright)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) |
+            Should -Be @('BotNexus.Integration.E2E.Tests')
+    }
+
+    It 'rejects E2E projects that cannot be attributed using the existing CORE filter convention' {
+        $path = Join-Path $scopeRoot 'e2e/Unclassified.Tests/Unclassified.Tests.csproj'
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
+        Set-Content -LiteralPath $path -Value '<Project><PackageReference Include="Microsoft.NET.Test.Sdk" /></Project>'
+        { Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope core } | Should -Throw '*CORE*'
+    }
+
+    It 'uses the shared selector for dispatch and timeout attribution outside RunnerTimeout' {
+        $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+        $selector = Join-Path $root 'scripts/repo/test-library/TestScope.ps1'
+        Test-Path -LiteralPath $selector -PathType Leaf | Should -BeTrue
+        $timeoutSource = Get-Content -LiteralPath (Join-Path $root 'infra/buildtest/runner/RunnerTimeout.ps1') -Raw
+        $timeoutSource | Should -Not -Match 'function\s+Get-TestScopeProjectPaths'
+        foreach ($relative in @(
+            'scripts/repo/test-library/Worker.ps1', 'scripts/repo/test-library/Invoke-BoundedCoreTests.ps1',
+            'scripts/repo/test-library/CoreCapabilityMatrix.ps1', 'scripts/repo/test-adapters/remote-container/Adapter.ps1',
+            'infra/buildtest/runner/entrypoint.ps1'
+        )) {
+            $source = Get-Content -LiteralPath (Join-Path $root $relative) -Raw
+            $source | Should -Match 'Get-TestScopeProjectPaths'
+            $source | Should -Not -Match 'Get-ExpectedTestProjects|Get-ExpectedProjectsForMode'
+        }
     }
 
     It 'ignores output directories and explicitly disabled test projects' {
@@ -417,7 +455,7 @@ Describe 'CORE lane evidence import' {
         })
         $script:laneResultPath = Join-Path $laneDirectory 'result.json'
         $script:laneSourceRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-        Mock Get-ExpectedTestProjects { @('One.Tests') }
+        Mock Get-TestScopeProjectPaths { @('One.Tests.csproj') }
     }
 
     It 'recomputes expected projects, counts and case identities from retained evidence' {

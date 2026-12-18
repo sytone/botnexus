@@ -53,6 +53,9 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 These selections are based on project location, not proof that every case is a
 unit test or is safe to run on the host. Project-local suites can contain real
 I/O and gateway tests. The scope does not relax the target isolation requirements.
+CORE still runs the existing namespace-filtered traversal. Its expected-project
+attribution uses the shared selector; an E2E project whose name does not match the
+existing CORE filter convention is rejected rather than silently omitted.
 
 | Target | Adapter and current support |
 | --- | --- |
@@ -129,9 +132,12 @@ the shared matrix code does not import provider implementations.
 
 Keep transport-specific scripts and helpers in their adapter folder. All adapters
 import `scripts/repo/test-library/Testing.psm1` for shared source, process and
-evidence functions. The shared worker owns application build/test commands;
-adapters own isolation, transport and cleanup. Do not add adapter dependencies on
-loose scripts in `scripts/repo/` or retain superseded public entry points.
+evidence functions. `test-library/TestScope.ps1` owns project selection and
+timeout attribution for both the worker and remote runner. The remote runner loads
+it from the verified candidate snapshot; runner image identity and the separately
+qualified execution-input digest remain distinct. The shared worker owns application
+build/test commands; adapters own isolation, transport and cleanup. Do not add adapter
+dependencies on loose scripts in `scripts/repo/` or retain superseded public entry points.
 
 The local-container adapter builds in a mount-free container with package-network
 access, then runs tests in a second container with **network disabled** and zero

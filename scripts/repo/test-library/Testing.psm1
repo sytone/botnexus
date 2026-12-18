@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 
 Import-Module (Join-Path $PSScriptRoot 'SourceSnapshot.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'TestScope.ps1')
 . (Join-Path $PSScriptRoot '../../../infra/buildtest/runner/RunnerTimeout.ps1')
 . (Join-Path $PSScriptRoot '../../../infra/buildtest/runner/RunnerResult.ps1')
 . (Join-Path $PSScriptRoot 'Policy.ps1')

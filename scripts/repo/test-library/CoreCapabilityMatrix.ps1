@@ -105,7 +105,8 @@ function Import-CoreMatrixLane {
     foreach ($field in @('total', 'passed', 'failed', 'skipped', 'other')) {
         if ($lane.rawTests.$field -ne $raw.$field) { throw "CORE lane raw counts differ: $field." }
     }
-    $expected = @(Get-ExpectedProjectsForMode -Mode core -ExpectedProjects @(Get-ExpectedTestProjects -TestsRoot (Join-Path $Root 'tests')) -E2EProject 'BotNexus.Integration.E2E.Tests')
+    $expected = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $Root 'tests') -Scope core |
+        ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object -Unique)
     if (@(Compare-Object $expected @($lane.completion.expectedProjects)).Count -ne 0 -or
         @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies @(Get-CompletedTestAssemblies -TrxPaths $trx)).Count -gt 0) {
         throw 'CORE lane does not prove every independently expected project.'

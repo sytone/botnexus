@@ -12,7 +12,7 @@ function Assert-LocalTestSafety {
         'scripts/repo/test-library/TargetSelection.Tests.ps1', 'scripts/repo/test-library/ResultAcceptance.Tests.ps1',
         'scripts/repo/test-library/FacadeDispatch.Tests.ps1', 'scripts/repo/test.ps1',
         'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1', 'scripts/repo/test-library/CoreCapabilityMatrix.ps1',
-        'infra/buildtest/runner/RunnerResult.ps1', 'scripts/repo/test-library/Testing.psm1',
+        'infra/buildtest/runner/RunnerResult.ps1', 'scripts/repo/test-library/Testing.psm1', 'scripts/repo/test-library/TestScope.ps1',
         'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1',
         'scripts/repo/test-adapters/remote-container/Receipt.Tests.ps1'
     )

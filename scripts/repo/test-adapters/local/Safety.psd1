@@ -16,7 +16,11 @@
         }
         @{
             Path = 'scripts/repo/test-library/Testing.psm1'
-            Sha256 = '0BA0AFF1BE69E4D64A94F499B5C09B35858A9E20FD335BABA7700CA8DED0EC69'
+            Sha256 = '3781812DAD1A930B4248D18171A240EE7E5D1B50A3AB8CAB22025A24C7533482'
+        }
+        @{
+            Path = 'scripts/repo/test-library/TestScope.ps1'
+            Sha256 = 'BA65DC9BBF6A50451EF9F62B9386B0EC1366C5C5C89D206534B24251E16B083C'
         }
         @{
             Path = 'scripts/repo/test-library/CoreTestFailureDiagnostics.ps1'
@@ -28,11 +32,11 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'EE3ECE560761AD2AB79D6F4A86B50524EE75417DEE47F0A34E81613710E8F3CC'
+            Sha256 = '4570DF057471D09D4708C644C28B8AA42DA763C024786A627902BB5DE8D1E4ED'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
-            Sha256 = 'E3AE8FB7E2474F364466D506646DEB075DFC04B39CFD98B6B7AB97B04EB8E9CF'
+            Sha256 = 'E7DA5DF6EB26EA67E70105A36102A13683A125E9EC084FB563F1FB079EE83EEB'
         }
         @{
             Path = 'scripts/repo/test-adapters/local-container/Adapter.ps1'
@@ -40,7 +44,7 @@
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/Adapter.ps1'
-            Sha256 = '7294901C9ADBB2D5E833FFD77270D324999D4F608A55A0A8C70E7AA9E33B24C1'
+            Sha256 = '80E7E5DA825B059BDA2AF1556F8977A66BE21CF0A95DEBD679E001A19FE77DDF'
         }
         @{
             Path = 'scripts/repo/test-adapters/sandbox/Adapter.ps1'
@@ -52,7 +56,7 @@
         }
         @{
             Path = 'infra/buildtest/runner/RunnerTimeout.ps1'
-            Sha256 = 'A98B681B06E6CE946176188CCC964415D726D1FB69C4573A6F407A7E17633ABA'
+            Sha256 = '9327B8FA7E199E73D16B35926DB8B6FB335C7AFEE0BDE7748F1C3387AB6ED0D6'
         }
         @{
             Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'
@@ -72,7 +76,7 @@
         }
         @{
             Path = 'scripts/repo/test-library/CoreCapabilityMatrix.ps1'
-            Sha256 = '1B16BB8FEA3E157596A9DF1072D1D923E6689F28E3C96519CBBE30274CE2107C'
+            Sha256 = '122E79C0AD3CEA613A7574AAE62C67882ED0590F1DF645C5A5AF49F85AEAC176'
         }
     )
 }

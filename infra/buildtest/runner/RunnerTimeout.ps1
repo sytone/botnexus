@@ -100,74 +100,6 @@ function Get-CompletedTestAssemblies {
 
 <#
 .SYNOPSIS
-    Enumerates the test projects the run was supposed to cover.
-.DESCRIPTION
-    Mirrors the wildcard in tests/dirs.proj, including its bin/obj exclusion: those
-    directories are being created and deleted concurrently by the very run doing the walk,
-    and #2666 showed that racing them can evaluate to an empty set.
-
-    Only projects that CAN produce a TRX are counted. `tests/` also holds shared harnesses and
-    support libraries -- measured on a real green run, three of them: BotNexus.Scenarios.Harness
-    and BotNexus.Integration.Tests reference no test SDK, and BotNexus.Providers.Conformance.Tests
-    sets IsTestProject=false. `dotnet test` never runs those, so their absence from the results
-    is normal and naming them as unfinished would be a false accusation on every timeout.
-#>
-function Get-ExpectedTestProjects {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $TestsRoot
-    )
-
-    if (-not (Test-Path -LiteralPath $TestsRoot -PathType Container)) { return @() }
-
-    return @(Get-ChildItem -LiteralPath $TestsRoot -Recurse -File -Filter '*.csproj' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName.Replace('\', '/') -notmatch '/(bin|obj)/' } |
-        Where-Object {
-            $text = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue
-            $text -and ($text -match 'Microsoft\.NET\.Test\.Sdk') -and ($text -notmatch '<IsTestProject>\s*false')
-        } |
-        ForEach-Object { $_.BaseName } |
-        Sort-Object -Unique)
-}
-
-function Get-TestScopeProjectPaths {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $TestsRoot,
-        [Parameter(Mandatory)][ValidateSet('unit', 'core', 'e2e', 'browser')][string] $Scope
-    )
-
-    if (-not (Test-Path -LiteralPath $TestsRoot -PathType Container)) { return @() }
-    $root = [IO.Path]::GetFullPath($TestsRoot)
-    $browserProjects = @(
-        'BotNexus.Integration.E2E.Tests',
-        'BotNexus.E2E.PortalDesktop.Tests',
-        'BotNexus.E2E.PortalMobile.Tests'
-    )
-    return @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.csproj' |
-        Where-Object { $_.FullName.Replace('\', '/') -notmatch '/(bin|obj)/' } |
-        Where-Object {
-            $text = Get-Content -LiteralPath $_.FullName -Raw
-            $text -and ($text -match 'Microsoft\.NET\.Test\.Sdk') -and ($text -notmatch '<IsTestProject>\s*false')
-        } |
-        Where-Object {
-            $relative = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
-            $isBrowser = $_.BaseName -in $browserProjects
-            $isIntegration = $relative.StartsWith('integration/', [StringComparison]::OrdinalIgnoreCase)
-            $isE2E = $relative.StartsWith('e2e/', [StringComparison]::OrdinalIgnoreCase)
-            switch ($Scope) {
-                'unit' { -not ($isIntegration -or $isE2E -or $isBrowser) }
-                'core' { -not ($isE2E -or $isBrowser) }
-                'e2e' { -not $isBrowser }
-                'browser' { $isBrowser }
-            }
-        } |
-        ForEach-Object { $_.FullName } |
-        Sort-Object)
-}
-
-<#
-.SYNOPSIS
     Names the projects that had not produced results when the deadline expired.
 .DESCRIPTION
     This is the answer to "which project was the run still in", which the old empty-artifact
@@ -180,33 +112,6 @@ function Get-TestScopeProjectPaths {
     are not reported as unfinished. Reporting a project the run never intended to execute
     would be a false accusation, and a wrong attribution is worse than none.
 #>
-function Get-ExpectedProjectsForMode {
-    <#
-    .SYNOPSIS
-        Narrows the repository-wide test-project inventory to the projects a runner mode starts.
-    .DESCRIPTION
-        Timeout attribution must use the selected command's candidate set. A single-project
-        playwright run that has not closed its TRX otherwise appears to leave every repository test
-        project unfinished, which is confident but false attribution.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Mode,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ExpectedProjects,
-        [Parameter(Mandatory)][string] $E2EProject
-    )
-
-    switch ($Mode) {
-        'playwright' { return @($ExpectedProjects | Where-Object { $_ -eq $E2EProject }) }
-        'core' {
-            return @($ExpectedProjects | Where-Object {
-                $_ -notlike '*BotNexus.Integration.E2E*' -and $_ -notlike '*BotNexus.E2E*'
-            })
-        }
-        default { return @($ExpectedProjects) }
-    }
-}
-
 function Get-UnfinishedTestProjects {
     [CmdletBinding()]
     param(
