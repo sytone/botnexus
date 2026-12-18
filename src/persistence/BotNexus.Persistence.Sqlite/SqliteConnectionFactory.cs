@@ -279,7 +279,9 @@ public static class SqliteConnectionFactory
 
     private static void EnsureForeignKeyIntegrity(SqliteConnection connection)
     {
-        if (connection.DataSource is not { Length: > 0 } dataSource || dataSource == ":memory:")
+        if (connection.DataSource is not { Length: > 0 } dataSource ||
+            dataSource == ":memory:" ||
+            new SqliteConnectionStringBuilder(connection.ConnectionString).Mode == SqliteOpenMode.Memory)
         {
             ValidateForeignKeys(connection, ReadSchemaGeneration(connection));
             return;

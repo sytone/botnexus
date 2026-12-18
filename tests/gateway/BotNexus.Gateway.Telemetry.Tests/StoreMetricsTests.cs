@@ -4,6 +4,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
 using BotNexus.Gateway.Telemetry;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -107,70 +108,52 @@ public sealed class StoreMetricsTests
     [Fact]
     public async Task SqliteConversationList_ReportsTheRowsActuallyReturned()
     {
+        await using var database = await MemoryDatabase.CreateAsync();
         using var collector = new BotNexus.Gateway.Telemetry.Snapshot.MetricsSnapshotCollector();
         var metrics = new StoreMetrics(new BotNexusMetrics());
-        var directory = Path.Combine(Path.GetTempPath(), nameof(StoreMetricsTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var store = new SqliteConversationStore(
-                $"Data Source={Path.Combine(directory, "conversations.db")};Pooling=False",
-                NullLogger<SqliteConversationStore>.Instance,
-                worldContext: null,
-                storeMetrics: metrics);
-            await store.CreateAsync(NewConversation("first"));
-            await store.CreateAsync(NewConversation("second"));
+        var store = new SqliteConversationStore(
+            database.ConnectionString,
+            NullLogger<SqliteConversationStore>.Instance,
+            worldContext: null,
+            storeMetrics: metrics);
+        await store.CreateAsync(NewConversation("first"));
+        await store.CreateAsync(NewConversation("second"));
 
-            var rows = await store.ListAsync();
+        var rows = await store.ListAsync();
 
-            rows.Count.ShouldBe(2);
-            var measurement = collector.Snapshot().Instruments
-                .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
-                .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "conversation"
-                    && item.Tags.GetValueOrDefault("operation") == "list");
-            measurement.Value.ShouldBe(2);
-            measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
-        }
-        finally
-        {
-            BotNexus.Testing.SqlitePoolCleanup.ClearPoolsUnder(directory);
-            Directory.Delete(directory, recursive: true);
-        }
+        rows.Count.ShouldBe(2);
+        var measurement = collector.Snapshot().Instruments
+            .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
+            .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "conversation"
+                && item.Tags.GetValueOrDefault("operation") == "list");
+        measurement.Value.ShouldBe(2);
+        measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
     }
 
     [Fact]
     public async Task SqliteSessionList_ReportsTheRowsActuallyReturned()
     {
+        await using var database = await MemoryDatabase.CreateAsync();
         using var collector = new BotNexus.Gateway.Telemetry.Snapshot.MetricsSnapshotCollector();
         var metrics = new StoreMetrics(new BotNexusMetrics());
-        var directory = Path.Combine(Path.GetTempPath(), nameof(StoreMetricsTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var conversations = new InMemoryConversationStore();
-            var store = new SqliteSessionStore(
-                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
-                NullLogger<SqliteSessionStore>.Instance,
-                conversations,
-                storeMetrics: metrics);
-            await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("first"), AgentId = AgentId.From("agent") });
-            await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("second"), AgentId = AgentId.From("agent") });
+        var conversations = new InMemoryConversationStore();
+        var store = new SqliteSessionStore(
+            database.ConnectionString,
+            NullLogger<SqliteSessionStore>.Instance,
+            conversations,
+            storeMetrics: metrics);
+        await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("first"), AgentId = AgentId.From("agent") });
+        await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("second"), AgentId = AgentId.From("agent") });
 
-            var rows = await store.ListAsync();
+        var rows = await store.ListAsync();
 
-            rows.Count.ShouldBe(2);
-            var measurement = collector.Snapshot().Instruments
-                .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
-                .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "session"
-                    && item.Tags.GetValueOrDefault("operation") == "list");
-            measurement.Value.ShouldBe(2);
-            measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
-        }
-        finally
-        {
-            BotNexus.Testing.SqlitePoolCleanup.ClearPoolsUnder(directory);
-            Directory.Delete(directory, recursive: true);
-        }
+        rows.Count.ShouldBe(2);
+        var measurement = collector.Snapshot().Instruments
+            .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
+            .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "session"
+                && item.Tags.GetValueOrDefault("operation") == "list");
+        measurement.Value.ShouldBe(2);
+        measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
     }
 
     [Fact]
@@ -235,6 +218,43 @@ public sealed class StoreMetricsTests
         foreach (var pair in tags)
             result[pair.Key] = pair.Value?.ToString() ?? string.Empty;
         return result;
+    }
+
+    private sealed class MemoryDatabase : IAsyncDisposable
+    {
+        private readonly SqliteConnection _keeper;
+
+        private MemoryDatabase(string connectionString, SqliteConnection keeper)
+        {
+            ConnectionString = connectionString;
+            _keeper = keeper;
+        }
+
+        public string ConnectionString { get; }
+
+        public static async Task<MemoryDatabase> CreateAsync()
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(Path.GetTempPath(), $"BotNexus_StoreMetrics_{Guid.NewGuid():N}.sqlite"),
+                Mode = SqliteOpenMode.Memory,
+                Cache = SqliteCacheMode.Shared,
+                Pooling = false
+            }.ToString();
+            var keeper = new SqliteConnection(connectionString);
+            try
+            {
+                await keeper.OpenAsync();
+                return new MemoryDatabase(connectionString, keeper);
+            }
+            catch
+            {
+                await keeper.DisposeAsync();
+                throw;
+            }
+        }
+
+        public ValueTask DisposeAsync() => _keeper.DisposeAsync();
     }
 
     private sealed class ThrowingMetrics : IMetrics

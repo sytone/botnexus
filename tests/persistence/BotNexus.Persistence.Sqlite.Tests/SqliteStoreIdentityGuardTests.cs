@@ -260,6 +260,29 @@ public sealed class SqliteStoreIdentityGuardTests : IDisposable
         Assert.Equal(0L, Convert.ToInt64(command.ExecuteScalar()));
     }
 
+    [Fact]
+    public async Task Named_shared_in_memory_store_is_not_stamped_or_given_sidecar_files()
+    {
+        SqliteStoreIdentityGuard.Configure(new SqliteStoreIdentity(WorldA, _directory));
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = PathFor("named-memory.sqlite"),
+            Mode = SqliteOpenMode.Memory,
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false
+        }.ToString();
+
+        await using var keeper = new SqliteConnection(connectionString);
+        await keeper.OpenAsync();
+        await using var connection = SqliteConnectionFactory.Create(connectionString);
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'store_meta';";
+        Assert.Equal(0L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        Assert.Empty(Directory.GetFiles(_directory));
+    }
+
     [Theory]
     [InlineData("cron.sqlite", "cron")]
     [InlineData("sessions.db", "sessions")]
