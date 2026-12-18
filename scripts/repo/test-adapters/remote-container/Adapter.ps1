@@ -66,7 +66,13 @@ function Invoke-TestAdapter {
     Assert-TestAdapterReceipt -Receipt $receipt -Candidate $Request.candidate -RunId $provider.runId -Mode $Request.scope -Root $Root
     Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $OutputPath 'azure-receipt.json')
     $trx = @(Get-ChildItem -LiteralPath $providerPath -Recurse -Filter '*.trx' -File | Select-Object -ExpandProperty FullName)
-    $expected = @(Get-ExpectedProjectsForMode -Mode $Request.scope -ExpectedProjects @(Get-ExpectedTestProjects (Join-Path $Root 'tests')) -E2EProject 'BotNexus.Integration.E2E.Tests')
+    $expected = if ($Request.scope -in @('unit', 'e2e', 'browser')) {
+        @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $Root 'tests') -Scope $Request.scope |
+            ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    }
+    else {
+        @(Get-ExpectedProjectsForMode -Mode $Request.scope -ExpectedProjects @(Get-ExpectedTestProjects (Join-Path $Root 'tests')) -E2EProject 'BotNexus.Integration.E2E.Tests')
+    }
     $completed = @(Get-CompletedTestAssemblies $trx)
     $Result.completion.expectedProjects = $expected
     $Result.completion.completedProjects = @($expected | Where-Object { $_ -in $completed })

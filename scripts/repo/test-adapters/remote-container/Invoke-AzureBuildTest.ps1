@@ -50,7 +50,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('full', 'core', 'playwright', 'diagnostic')]
+    [ValidateSet('full', 'core', 'unit', 'e2e', 'browser', 'playwright', 'diagnostic')]
     [string]$Mode = 'core',
     [string]$DiagnosticProject,
     [ValidateRange(1, 600)][int]$DiagnosticHangSeconds = 120,

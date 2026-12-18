@@ -168,7 +168,7 @@ $diagnosticOuterSeconds = 0
 try {
     # Source proof was established before any restore/build command; do not manufacture a
     # pre-validation commit. Keep HEAD as history and populate the clone index for diff tools.
-    if ($mode -notin @('full','core','playwright','diagnostic')) { throw "Unsupported runner mode: $mode" }
+    if ($mode -notin @('full','core','unit','e2e','browser','playwright','diagnostic')) { throw "Unsupported runner mode: $mode" }
     if ($mode -eq 'diagnostic') {
         Resolve-DiagnosticProject -SourceRoot $sourceRoot -Project $diagnosticProject | Out-Null
         if ([string]::IsNullOrWhiteSpace($env:RUNNER_IMAGE)) { throw 'Diagnostic runner image identity is required.' }
@@ -269,7 +269,7 @@ try {
     # holds no test projects. Do not copy the production argument string wholesale.
     #
     # Diagnostic can name a fixture-bearing project, so it also gets the production closure.
-    $needsReleaseBuild = $mode -in @('full', 'core', 'playwright', 'diagnostic')
+    $needsReleaseBuild = $mode -in @('full', 'core', 'unit', 'e2e', 'browser', 'playwright', 'diagnostic')
     if ($needsReleaseBuild) {
         # Debug and Release use configuration-specific bin/obj trees. Starting both after the
         # shared restore overlaps their critical paths while keeping independent logs and exit
@@ -360,6 +360,29 @@ try {
                 '--filter', $coreFilter,
                 '--logger', 'trx;LogFilePrefix=runner', '--results-directory', $resultsRoot)
         }
+        { $_ -in @('unit', 'e2e', 'browser') } {
+            $projects = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $sourceRoot 'tests') -Scope $mode)
+            if ($projects.Count -eq 0) { throw "No projects found for scope: $mode." }
+            $names = @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+            if (@($names | Sort-Object -Unique).Count -ne $names.Count) {
+                throw 'Selected test project names must be unique for result attribution.'
+            }
+            $index = 0
+            foreach ($project in $projects) {
+                $remaining = [int][Math]::Floor($testBudgetSeconds - $testStopwatch.Elapsed.TotalSeconds)
+                if ($remaining -le 0) {
+                    $current = [pscustomobject]@{ ExitCode = 124; TimedOut = $true }
+                    break
+                }
+                $current = Invoke-BoundedProcess -FilePath 'dotnet' -TimeoutSeconds $remaining `
+                    -LogPath (Join-Path $artifactsRoot "scope-$index.log") -ArgumentList @(
+                        'test', $project, '--nologo', '--tl:off', '-c', 'Debug', '--no-build',
+                        '--logger', "trx;LogFilePrefix=runner-$index", '--results-directory', $resultsRoot)
+                if ($current.TimedOut -or $current.ExitCode -ne 0) { break }
+                $index++
+            }
+            $current
+        }
         'playwright' {
             Invoke-BoundedProcess -FilePath 'dotnet' -TimeoutSeconds $testBudgetSeconds -LogPath $playwrightLog -ArgumentList @(
                 'test', $e2eProject, '--nologo', '--tl:off', '-c', 'Debug', '--no-build',
@@ -379,10 +402,14 @@ try {
         $partialTrx = @(Get-ChildItem -Path $resultsRoot -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
         $completedAssemblies = @(Get-CompletedTestAssemblies -TrxPaths $partialTrx)
         $allExpected = @(Get-ExpectedTestProjects -TestsRoot (Join-Path $sourceRoot 'tests'))
-        $expectedForMode = @(Get-ExpectedProjectsForMode `
-            -Mode $mode `
-            -ExpectedProjects $allExpected `
-            -E2EProject ([IO.Path]::GetFileNameWithoutExtension($e2eProject)))
+        $expectedForMode = if ($mode -in @('unit', 'e2e', 'browser')) {
+            @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $sourceRoot 'tests') -Scope $mode |
+                ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+        }
+        else {
+            @(Get-ExpectedProjectsForMode -Mode $mode -ExpectedProjects $allExpected `
+                -E2EProject ([IO.Path]::GetFileNameWithoutExtension($e2eProject)))
+        }
         if ($mode -eq 'diagnostic') { $expectedForMode = @([IO.Path]::GetFileNameWithoutExtension($diagnosticProject)) }
         $unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expectedForMode -CompletedAssemblies $completedAssemblies)
         $timeoutRecord = New-RunnerTimeoutRecord -Phase 'test' -ElapsedSeconds $testStopwatch.Elapsed.TotalSeconds -DeadlineSeconds $testBudgetSeconds -CompletedAssemblies $completedAssemblies -UnfinishedProjects $unfinished
@@ -399,7 +426,7 @@ try {
     # silently stopped being discovered would certify green. The floors are set well
     # below the observed counts (core measured 12,802 on 2026-08-06) so ordinary suite
     # growth and churn never trip them, but a collapse cannot hide.
-    $minimumTotals = @{ full = 12000; core = 12000; playwright = 0 }
+    $minimumTotals = @{ full = 12000; core = 12000; e2e = 12000; playwright = 0 }
     $minimumTotal = if ($minimumTotals.ContainsKey($mode)) { $minimumTotals[$mode] } else { 0 }
 
     $testResult = Get-RunnerTestResult -TrxPaths $trxPaths -RequireZeroSkipped -MinimumTotal $minimumTotal

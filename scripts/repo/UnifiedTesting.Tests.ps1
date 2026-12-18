@@ -39,6 +39,75 @@ BeforeAll {
 
 . (Join-Path $PSScriptRoot 'test-adapters/remote-container/Receipt.Tests.ps1')
 
+Describe 'Test scope project selection' {
+    BeforeEach {
+        $script:scopeRoot = Join-Path $TestDrive 'scope-tests'
+        foreach ($project in @(
+            'gateway/Gateway.Tests/Gateway.Tests.csproj',
+            'integration/Config.Tests/Config.Tests.csproj',
+            'integration/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj',
+            'e2e/ServiceBus.Tests/ServiceBus.Tests.csproj',
+            'e2e/BotNexus.E2E.PortalDesktop.Tests/BotNexus.E2E.PortalDesktop.Tests.csproj',
+            'e2e/BotNexus.E2E.PortalMobile.Tests/BotNexus.E2E.PortalMobile.Tests.csproj'
+        )) {
+            $path = Join-Path $scopeRoot $project
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
+            Set-Content -LiteralPath $path -Value '<Project><PackageReference Include="Microsoft.NET.Test.Sdk" /></Project>'
+        }
+        $support = Join-Path $scopeRoot 'gateway/Support/Support.csproj'
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $support)) | Out-Null
+        Set-Content -LiteralPath $support -Value '<Project />'
+    }
+
+    It 'selects unit projects without integration, end-to-end, or browser projects' {
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope unit)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) | Should -Be @('Gateway.Tests')
+    }
+
+    It 'adds integration projects to unit projects for core' {
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope core)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
+            Should -Be @('Config.Tests', 'Gateway.Tests')
+    }
+
+    It 'adds non-browser end-to-end projects to core' {
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope e2e)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
+            Should -Be @('Config.Tests', 'Gateway.Tests', 'ServiceBus.Tests')
+    }
+
+    It 'selects browser projects independently' {
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope browser)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object) |
+            Should -Be @('BotNexus.E2E.PortalDesktop.Tests', 'BotNexus.E2E.PortalMobile.Tests', 'BotNexus.Integration.E2E.Tests')
+    }
+
+    It 'ignores output directories and explicitly disabled test projects' {
+        foreach ($project in @('gateway/obj/Generated.Tests.csproj', 'gateway/bin/Generated.Tests.csproj')) {
+            $path = Join-Path $scopeRoot $project
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
+            Set-Content -LiteralPath $path -Value '<Project><PackageReference Include="Microsoft.NET.Test.Sdk" /></Project>'
+        }
+        Set-Content -LiteralPath (Join-Path $scopeRoot 'gateway/Support/Support.csproj') `
+            -Value '<Project><IsTestProject>false</IsTestProject><PackageReference Include="Microsoft.NET.Test.Sdk" /></Project>'
+        $projects = @(Get-TestScopeProjectPaths -TestsRoot $scopeRoot -Scope unit)
+        @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) | Should -Be @('Gateway.Tests')
+    }
+
+    It 'returns no projects for a missing test root' {
+        @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $scopeRoot 'missing') -Scope unit).Count | Should -Be 0
+    }
+
+    It 'accepts the <Scope> selection for an isolated adapter' -ForEach @(
+        @{ Scope = 'unit' }
+        @{ Scope = 'core' }
+        @{ Scope = 'e2e' }
+        @{ Scope = 'browser' }
+    ) {
+        { Assert-TestRequest -Scope $Scope -Target local-container -Project '' -Filter '' } | Should -Not -Throw
+    }
+}
+
 Describe 'Target adapter boundaries' {
     BeforeEach {
         $script:adapterRequest = [pscustomobject]@{
