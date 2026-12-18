@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Scope,
     [Parameter(Mandatory)][string]$Environment,
     [string]$Project,
+    [string]$ProjectsFile,
     [string]$Filter,
     [Parameter(Mandatory)][string]$WorktreePath,
     [Parameter(Mandatory)][string]$OutputPath,
@@ -35,7 +36,7 @@ try {
         New-BotNexusMinimalTrx -TrxPath $minimalTrx -TestName $Project -ExitCode $exitCode | Out-Null
     }
     else {
-        $arguments = Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter `
+        $arguments = Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $ProjectsFile `
             -ResultsDirectory $trxDirectory -Configuration $Configuration -NoBuild:$NoBuild
         & dotnet @arguments *>&1 | Tee-Object -LiteralPath $logPath | Out-Host
         $exitCode = $LASTEXITCODE

@@ -281,6 +281,7 @@ Describe 'Operator-owned release compatibility API' {
 
     It 'includes transitive execution or policy input <Path>' -ForEach @(
         @{ Path = 'scripts/repo/ValidationFreshness.psm1' }
+        @{ Path = 'scripts/repo/test/test-library/ImpactedProjects.psm1' }
         @{ Path = 'scripts/repo/Ensure-TesthostFirewallRules.ps1' }
         @{ Path = 'scripts/repo/FirewallLeaseProgram.ps1' }
         @{ Path = 'scripts/repo/CoreTestFailureDiagnostics.ps1' }

@@ -51,4 +51,76 @@ catch {
 }
 if (-not $rejected) { throw 'A project override must not turn CORE into a focused run.' }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 2) passed / 0 failed."
+$fixture = [IO.Directory]::CreateTempSubdirectory('botnexus-impacted-').FullName
+try {
+    Push-Location -LiteralPath $fixture
+    try {
+        git init -q
+        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the impacted fixture.' }
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'dotnet-tools.json') -Destination $fixture
+        $committed = 'integration/Example.ProviderTests/Example.ProviderTests.csproj'
+        $working = 'unit/Example.Working.Tests/Example.Working.Tests.csproj'
+        $architecture = 'architecture/Example.Architecture.Tests/Example.Architecture.Tests.csproj'
+        $scenario = 'scenarios/Example.Scenarios.Tests/Example.Scenarios.Tests.csproj'
+        foreach ($relative in @($committed, $working, $architecture, $scenario, 'unit/Example.Unchanged.Tests/Example.Unchanged.Tests.csproj')) {
+            $path = Join-Path $fixture "tests/$relative"
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) | Out-Null
+            '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>' |
+                Set-Content -LiteralPath $path
+            'internal class Example {}' | Set-Content -LiteralPath (Join-Path (Split-Path -Parent $path) 'Example.cs')
+        }
+        function Save-FixtureCommit([string]$Message) {
+            git -c core.autocrlf=false add --all
+            if ($LASTEXITCODE -ne 0) { throw 'Could not stage the impacted fixture.' }
+            git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm $Message
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit the impacted fixture.' }
+        }
+        Save-FixtureCommit 'baseline'
+        '// branch change' | Add-Content -LiteralPath (Join-Path $fixture 'tests/integration/Example.ProviderTests/Example.cs')
+        Save-FixtureCommit 'change provider tests'
+        '// working change' | Add-Content -LiteralPath (Join-Path $fixture 'tests/unit/Example.Working.Tests/Example.cs')
+    }
+    finally { Pop-Location }
+
+    $facade = Join-Path $fixture 'scripts/repo/test'
+    $adapter = Join-Path $facade 'test-adapters/local'
+    New-Item -ItemType Directory -Path $adapter | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Invoke-Tests.ps1') -Destination $facade
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-library') -Destination $facade -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../ValidationFreshness.psm1') -Destination (Split-Path -Parent $facade)
+    @'
+param($Scope, $ProjectsFile)
+if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
+[pscustomobject]@{ exitCode = 0; selection = @(Get-Content -LiteralPath $ProjectsFile) }
+'@ | Set-Content -LiteralPath (Join-Path $adapter 'Adapter.ps1')
+    $results = Join-Path $fixture 'dispatch results'
+    $facadeOutput = & (Join-Path $facade 'Invoke-Tests.ps1') -Scope impacted -Environment local `
+        -WorktreePath $fixture -From 'HEAD~1' -OutputPath $results
+    if ($LASTEXITCODE -ne 0) { throw 'The impacted facade failed before dispatching its project list.' }
+    $actual = @(($facadeOutput | ConvertFrom-Json).selection)
+    $expected = @($committed, $working, $architecture, $scenario)
+    if ($actual.Count -ne $expected.Count -or (Compare-Object $expected $actual)) {
+        throw "Impacted selection must combine branch and working changes with both safety nets, excluding unchanged projects. Actual: $actual"
+    }
+
+    $projectsFile = Join-Path $fixture 'exact projects.txt'
+    $selected = @(
+        'unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj'
+        'architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj'
+    )
+    Set-Content -LiteralPath $projectsFile -Value $selected
+    $arguments = Get-BotNexusTestArguments -Scope impacted -ProjectsFile $projectsFile -ResultsDirectory results
+    $properties = @($arguments | Where-Object { $_ -like '-p:*' })
+    $graph = & dotnet msbuild (Join-Path $testsRoot 'dirs.proj') @properties -getItem:ProjectReference -nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to evaluate the explicit impacted project graph.' }
+    $actual = @((($graph -join "`n") | ConvertFrom-Json).Items.ProjectReference.FullPath)
+    $expected = @($selected | ForEach-Object { [IO.Path]::GetFullPath($_, $testsRoot) })
+    if ($actual.Count -ne $expected.Count -or (Compare-Object $expected $actual)) {
+        throw 'The impacted project list did not reach MSBuild as exactly the two selected projects.'
+    }
+}
+finally {
+    Remove-Item -LiteralPath $fixture -Recurse -Force
+}
+
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 4) passed / 0 failed."

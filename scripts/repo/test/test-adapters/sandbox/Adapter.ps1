@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Scope,
     [Parameter(Mandatory)][string]$Environment,
     [string]$Project,
+    [string]$ProjectsFile,
     [string]$Filter,
     [Parameter(Mandatory)][string]$WorktreePath,
     [Parameter(Mandatory)][string]$OutputPath,
@@ -29,6 +30,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 $logPath = Join-Path $OutputPath 'test.log'
 $arguments = @('-Scope', $Scope, '-WorktreePath', $WorktreePath, '-OutputPath', $OutputPath, '-Configuration', $Configuration)
 if ($Project) { $arguments += @('-Project', $Project) }
+if ($ProjectsFile) { $arguments += @('-ProjectsFile', $ProjectsFile) }
 if ($Filter) { $arguments += @('-Filter', $Filter) }
 if ($NoBuild) { $arguments += '-NoBuild' }
 & pwsh -NoProfile -File $launcher @arguments *>&1 |

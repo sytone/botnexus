@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Scope,
     [Parameter(Mandatory)][string]$Environment,
     [string]$Project,
+    [string]$ProjectsFile,
     [string]$Filter,
     [Parameter(Mandatory)][string]$WorktreePath,
     [Parameter(Mandatory)][string]$OutputPath,
@@ -28,7 +29,8 @@ if ($Project) {
 
 $docker = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue
 if (-not $docker) { throw 'The local-container adapter requires Docker.' }
-$dotnetArguments = Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter `
+$containerProjectsFile = if ($ProjectsFile) { "/results/$([IO.Path]::GetFileName($ProjectsFile))" }
+$dotnetArguments = Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $containerProjectsFile `
     -ResultsDirectory '/results/trx' -Configuration $Configuration -NoBuild:$NoBuild
 $logPath = Join-Path $OutputPath 'test.log'
 & $docker run --rm -v "${WorktreePath}:/src" -v "${OutputPath}:/results" `

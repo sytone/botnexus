@@ -4,8 +4,9 @@ $ErrorActionPreference = 'Stop'
 function Get-BotNexusTestArguments {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('focused', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')][string]$Scope,
+        [Parameter(Mandatory)][ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')][string]$Scope,
         [string]$Project,
+        [string]$ProjectsFile,
         [string]$Filter,
         [Parameter(Mandatory)][string]$ResultsDirectory,
         [string]$Configuration = 'Debug',
@@ -18,11 +19,15 @@ function Get-BotNexusTestArguments {
     if ($Scope -ne 'focused' -and $Project) {
         throw '-Project can only be used with focused scope.'
     }
+    if ($Scope -eq 'impacted' -and -not $ProjectsFile) {
+        throw 'Impacted scope requires a resolved project list.'
+    }
 
     $target = if ($Project) { $Project } else { 'tests/dirs.proj' }
     $arguments = @('test', $target, '--nologo', '--tl:off', '-c', $Configuration,
         '--logger', 'trx;LogFilePrefix=tests', '--results-directory', $ResultsDirectory)
     if ($Scope -ne 'focused') { $arguments += "-p:BotNexusTestScope=$Scope" }
+    if ($Scope -eq 'impacted') { $arguments += "-p:BotNexusTestProjectsFile=$ProjectsFile" }
     if ($Filter) { $arguments += @('--filter', $Filter) }
     if ($NoBuild) { $arguments += '--no-build' }
     return $arguments

@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Scope,
     [Parameter(Mandatory)][string]$Environment,
     [string]$Project,
+    [string]$ProjectsFile,
     [string]$Filter,
     [Parameter(Mandatory)][string]$WorktreePath,
     [Parameter(Mandatory)][string]$OutputPath,
@@ -17,7 +18,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($Scope -ne 'browser' -or $Project -or $Filter -or $NoBuild -or $Configuration -ne 'Debug') {
+if ($Scope -ne 'browser' -or $Project -or $ProjectsFile -or $Filter -or $NoBuild -or $Configuration -ne 'Debug') {
     throw 'The Azure runner currently maps only unfiltered browser scope exactly. Its legacy CORE mode also includes scenarios; use the existing Azure validation entry point for that gate.'
 }
 

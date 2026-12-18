@@ -257,6 +257,7 @@ function Get-BotNexusValidationIdentity {
         Get-FileHashOrEmpty -RepoRoot $repoRoot -RelativePath 'scripts/repo/Invoke-PreCommitValidation.ps1'
         Get-FileHashOrEmpty -RepoRoot $repoRoot -RelativePath 'scripts/repo/Invoke-LocalValidation.ps1'
         Get-FileHashOrEmpty -RepoRoot $repoRoot -RelativePath 'scripts/repo/test-impacted.ps1'
+        Get-FileHashOrEmpty -RepoRoot $repoRoot -RelativePath 'scripts/repo/test/test-library/ImpactedProjects.psm1'
         'safety-nets:Architecture.Tests,Scenarios.Tests'
     ) -join "`n"
     $policyHash = Get-ContentHash -Text $policyInputs

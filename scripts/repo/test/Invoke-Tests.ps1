@@ -3,13 +3,15 @@
 .SYNOPSIS
 Runs BotNexus tests through a scope and environment facade.
 .PARAMETER Scope
-Test scope: focused, unit, integration, architecture, e2e, browser, or core (unit, integration, and architecture).
+Test scope: focused, impacted, unit, integration, architecture, e2e, browser, or core (unit, integration, and architecture).
 .PARAMETER Environment
 Execution environment: local, local-container, remote-container, or sandbox.
 .PARAMETER Project
 Optional project or script target for focused runs.
 .PARAMETER Filter
 Optional dotnet test filter.
+.PARAMETER From
+Comparison ref for impacted scope. Defaults to origin/main; selection uses its merge-base with HEAD.
 .PARAMETER WorktreePath
 Repository or worktree to test.
 .PARAMETER OutputPath
@@ -23,13 +25,14 @@ System.Management.Automation.PSCustomObject. Standard test result with TRX paths
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('focused', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')]
+    [ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')]
     [string]$Scope = 'core',
     [Parameter(Mandatory)]
     [ValidateSet('local', 'local-container', 'remote-container', 'sandbox')]
     [string]$Environment,
     [string]$Project,
     [string]$Filter,
+    [ValidateNotNullOrEmpty()][string]$From = 'origin/main',
     [string]$WorktreePath = (Get-Location).Path,
     [string]$OutputPath,
     [ValidateSet('Debug', 'Release')]
@@ -47,7 +50,13 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
 $repoRoot = $repoRoot.Trim()
 
 Import-Module (Join-Path $PSScriptRoot 'test-library/Testing.psm1')
-Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ResultsDirectory '.' | Out-Null
+
+if ($Scope -ne 'impacted' -and $PSBoundParameters.ContainsKey('From')) {
+    throw '-From can only be used with impacted scope.'
+}
+if ($Scope -eq 'impacted' -and $Environment -eq 'remote-container') {
+    throw 'The qualified Azure runner does not accept a resolved project list and cannot run impacted scope through this command.'
+}
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $repoRoot "artifacts/testing/$([Guid]::NewGuid().ToString('N'))"
@@ -57,17 +66,27 @@ if ((Test-Path -LiteralPath $OutputPath -PathType Leaf) -or
     ((Test-Path -LiteralPath $OutputPath) -and @(Get-ChildItem -LiteralPath $OutputPath -Force).Count -gt 0)) {
     throw "OutputPath must be a new or empty directory: $OutputPath"
 }
-New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
-
 $adapterPath = Join-Path $PSScriptRoot 'test-adapters' $Environment.ToLowerInvariant() 'Adapter.ps1'
 if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {
     throw "No test adapter exists for environment '$Environment': $adapterPath"
+}
+
+$projectsFile = if ($Scope -eq 'impacted') { Join-Path $OutputPath 'projects.txt' }
+Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $projectsFile -ResultsDirectory '.' | Out-Null
+if ($projectsFile) {
+    Import-Module (Join-Path $PSScriptRoot 'test-library/ImpactedProjects.psm1')
+    $projects = @(Get-BotNexusImpactedTestProjects -WorktreePath $repoRoot -From $From)
+}
+New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
+if ($projectsFile) {
+    Set-Content -LiteralPath $projectsFile -Value ($projects -join "`n") -NoNewline -Encoding utf8NoBOM
 }
 
 $result = & $adapterPath `
     -Scope $Scope `
     -Environment $Environment `
     -Project $Project `
+    -ProjectsFile $projectsFile `
     -Filter $Filter `
     -WorktreePath $repoRoot `
     -OutputPath $OutputPath `

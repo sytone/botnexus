@@ -116,6 +116,7 @@ Included inputs are:
 - Nonfixture files under `infra/buildtest/`.
 - Direct `scripts/repo/*.ps1` and `*.psm1` execution inputs, excluding fixture names.
   **`scripts/repo/test-impacted.ps1` is explicitly included**, despite its test-like name.
+- `scripts/repo/test/test-library/ImpactedProjects.psm1`, the shared selection policy used by `test-impacted.ps1`.
 - Files ending in `.props`, `.targets`, `.proj`, `.csproj` or `.runsettings`, at any depth.
 - `global.json`, `nuget.config`, root `dotnet-tools.json` and `.config/dotnet-tools.json`.
 - `.cs` and `.json` files under `tools/BotNexus.TestEventCollector/`.

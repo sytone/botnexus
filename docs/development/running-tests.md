@@ -7,11 +7,13 @@ Run the test entry point from the checkout you want to test, or pass `-WorktreeP
 ```powershell
 pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope core -Environment local-container
 pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local-container -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope impacted -Environment local-container -From origin/main
 ```
 
 | Scope | Selection |
 | --- | --- |
 | `focused` | A project, a test filter, or both. A filter without a project searches the test traversal. |
+| `impacted` | Test projects affected by branch or working-tree changes, plus architecture and scenario safety nets. |
 | `unit` | `tests/unit` |
 | `integration` | `tests/integration` |
 | `architecture` | `tests/architecture` |
@@ -21,12 +23,14 @@ pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environ
 
 The shared PowerShell library builds the command and forwards the scope to the MSBuild traversal in `tests/dirs.proj`, which selects projects by folder. `focused` instead uses the requested project and/or test filter.
 
+For `impacted`, the shared library resolves the selection in the chosen worktree before the adapter starts. This requires the .NET SDK on the host, even when execution happens in Docker or Sandbox. Selection compares branch changes from the merge-base of `-From` (default `origin/main`) and includes working-tree changes. The adapter receives `projects.txt` in the run directory, with one project path relative to `tests/` per line. If analysis fails, the command reports the error instead of running a different set.
+
 The entry point writes `result.json`, logs, and available TRX files to a new run directory under `artifacts/testing/` (or the empty directory passed to `-OutputPath`). A missing or unsupported runner reports an error instead of switching environments or silently changing the scope.
 
 - `local` runs on the host. Do not use it on a shared host or a host with a live BotNexus gateway.
 - `local-container` uses Docker and the current checkout. Browser and live-channel fixtures still need their own prerequisites; selecting a scope does not provision those dependencies.
 - `remote-container` maps unfiltered `browser` to the qualified Azure runner's `playwright` mode. Other facade scopes are not available on that runner. Its existing `core` mode includes scenarios and remains available through the [Azure validation script](azure-build-test-runner.md).
-- `sandbox` requires a Windows Sandbox launcher script configured via `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, runs the selection in the guest, and must return the exit code and write TRX under the supplied output path.
+- `sandbox` requires a Windows Sandbox launcher script configured via `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, runs the selection in the guest, and must return the exit code and write TRX under the supplied output path. For `impacted`, it must map the `-ProjectsFile` path into the guest and run that list, not recompute it.
 
 The facade does not replace [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI's broader non-browser CORE gate also includes `tests/scenarios` and uses the same result contract as before.
 
@@ -39,12 +43,13 @@ Windows testhost firewall pre-authorization works.
 
 ## Overview
 
-`scripts/repo/test-impacted.ps1` runs only the test projects affected by your
-changes (via `dotnet-affected`), plus the `*.Architecture.Tests` and
-`*.Scenarios.Tests` safety-net projects. Use it for targeted diagnosis on an isolated test host:
+The facade and `scripts/repo/test-impacted.ps1` share selection through `dotnet-affected`,
+including the `*.Architecture.Tests` and `*.Scenarios.Tests` safety-net projects.
+The local and Azure validation wrappers still call `test-impacted.ps1` for their
+existing execution behavior. Use its selection-only preview on a shared host:
 
 ```powershell
-scripts/repo/test-impacted.ps1
+scripts/repo/test-impacted.ps1 -DryRun
 ```
 
 See the script's comment-based help (`Get-Help scripts/repo/test-impacted.ps1 -Detailed`)
