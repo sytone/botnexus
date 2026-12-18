@@ -1,7 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
+using BotNexus.Persistence.Sqlite;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Covers the world-identity stamp and verification (#2833). Each test configures and then resets

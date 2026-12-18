@@ -1,7 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Moq;
+using BotNexus.Persistence.Sqlite;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class SqliteWalMaintenanceTests : IDisposable
 {

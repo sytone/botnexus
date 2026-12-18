@@ -2,7 +2,7 @@ using System.Data;
 using BotNexus.Testing;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Architecture.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Behavioural coverage for <see cref="SqlitePoolCleanup"/>: it must actually release the pooled

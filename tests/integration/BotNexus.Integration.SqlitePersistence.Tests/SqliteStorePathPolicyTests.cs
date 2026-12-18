@@ -1,7 +1,8 @@
 using Microsoft.Data.Sqlite;
+using BotNexus.Persistence.Sqlite;
 using Shouldly;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class SqliteStorePathPolicyTests : IDisposable
 {
