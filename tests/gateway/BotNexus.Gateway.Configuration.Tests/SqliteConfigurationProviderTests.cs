@@ -268,12 +268,12 @@ public sealed class SqliteConfigurationProviderTests
     [Fact]
     public async Task ExternalStoreWrite_ReloadsOptionsOncePerCommittedRevision()
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-config-provider-{Guid.NewGuid():N}.db");
+        var database = new SqliteMemoryDatabase(nameof(SqliteConfigurationProviderTests));
 
         try
         {
-            var readerStore = new SqliteConfigStore($"Data Source={dbPath}");
-            var writerStore = new SqliteConfigStore($"Data Source={dbPath}");
+            var readerStore = new SqliteConfigStore(database.ConnectionString);
+            var writerStore = new SqliteConfigStore(database.ConnectionString);
             await writerStore.WriteDocumentAsync(Document("""{ "gateway": { "defaultAgentId": "before" } }"""));
 
             using var provider = new SqliteConfigurationProvider(readerStore, startChangeDetection: false);
@@ -303,32 +303,24 @@ public sealed class SqliteConfigurationProviderTests
         }
         finally
         {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                var path = dbPath + suffix;
-                if (File.Exists(path))
-                {
-                    try { File.Delete(path); } catch (IOException) { /* best effort in temp */ }
-                }
-            }
+            database.Dispose();
         }
     }
 
     /// <summary>
-    /// #4329 AC1/6/13: the provider-owned detector observes an out-of-process write on its configured
+    /// #4329 AC1/6/13: the provider-owned detector observes another store instance's write on its configured
     /// interval and publishes the options callback. The clock is advanced explicitly; calling
     /// <see cref="SqliteConfigurationProvider.CheckForChangesAsync"/> would only prove the read path.
     /// </summary>
     [Fact]
     public async Task DetectionInterval_AutomaticallyReloadsExternalWrite_WithoutSleep()
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-config-detector-{Guid.NewGuid():N}.db");
+        var database = new SqliteMemoryDatabase(nameof(SqliteConfigurationProviderTests));
 
         try
         {
-            var readerStore = new SqliteConfigStore($"Data Source={dbPath}");
-            var writerStore = new SqliteConfigStore($"Data Source={dbPath}");
+            var readerStore = new SqliteConfigStore(database.ConnectionString);
+            var writerStore = new SqliteConfigStore(database.ConnectionString);
             await writerStore.WriteDocumentAsync(Document("""{ "gateway": { "defaultAgentId": "before" } }"""));
 
             var time = new TestTimeProvider();
@@ -359,15 +351,7 @@ public sealed class SqliteConfigurationProviderTests
         }
         finally
         {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                var path = dbPath + suffix;
-                if (File.Exists(path))
-                {
-                    try { File.Delete(path); } catch (IOException) { /* best effort in temp */ }
-                }
-            }
+            database.Dispose();
         }
     }
 

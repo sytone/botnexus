@@ -2,7 +2,7 @@ using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Extensions.Skills.Telemetry;
 using Shouldly;
 
-namespace BotNexus.Skills.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Tests for <see cref="SqliteSkillUsageStore"/> (#1833): counter increments, upsert-on-first-touch,

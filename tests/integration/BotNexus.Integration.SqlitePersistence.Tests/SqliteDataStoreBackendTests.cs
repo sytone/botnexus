@@ -2,7 +2,7 @@ using BotNexus.Extensions.DataStore;
 using Shouldly;
 using System.Text.Json;
 
-namespace BotNexus.Extensions.DataStore.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Integration tests for <see cref="SqliteDataStoreBackend"/> using a temp SQLite file.

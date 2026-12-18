@@ -1,4 +1,6 @@
-namespace BotNexus.Persistence.Sqlite.Tests;
+using BotNexus.Persistence.Sqlite;
+
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Persistence contract for the smallest durable managed-task wait slice (#4291). Scheduling and

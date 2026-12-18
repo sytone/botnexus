@@ -1,4 +1,6 @@
-namespace BotNexus.Persistence.Sqlite.Tests;
+using BotNexus.Persistence.Sqlite;
+
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class SqliteManagedTaskResultOutboxTests : IDisposable
 {

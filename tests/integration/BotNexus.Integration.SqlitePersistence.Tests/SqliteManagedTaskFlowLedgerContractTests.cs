@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
+using BotNexus.Persistence.Sqlite;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Executable contract for the standalone managed-task flow ledger (#4294). The deliberately small

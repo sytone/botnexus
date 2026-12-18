@@ -1,7 +1,7 @@
 using BotNexus.Persistence.Sqlite.Telemetry;
 using Shouldly;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 /// <summary>
 /// Tests for the generic <see cref="SqliteUsageTelemetryStore"/> (#1850): namespaced counter

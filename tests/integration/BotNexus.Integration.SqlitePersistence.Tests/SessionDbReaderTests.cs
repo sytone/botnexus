@@ -1,7 +1,7 @@
 using BotNexus.Probe.LogIngestion;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Probe.Tests;
+namespace BotNexus.Integration.SqlitePersistence.Tests;
 
 public sealed class SessionDbReaderTests
 {

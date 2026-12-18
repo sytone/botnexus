@@ -8,9 +8,11 @@ internal sealed class SqliteMemoryDatabase : IDisposable
 
     public SqliteMemoryDatabase(string name)
     {
+        var dataSource = $"{name}_{Guid.NewGuid():N}";
+        DataSource = dataSource;
         ConnectionString = new SqliteConnectionStringBuilder
         {
-            DataSource = $"{name}_{Guid.NewGuid():N}",
+            DataSource = dataSource,
             Mode = SqliteOpenMode.Memory,
             Cache = SqliteCacheMode.Shared,
             Pooling = false
@@ -19,6 +21,8 @@ internal sealed class SqliteMemoryDatabase : IDisposable
         _keeper = new SqliteConnection(ConnectionString);
         _keeper.Open();
     }
+
+    public string DataSource { get; }
 
     public string ConnectionString { get; }
 

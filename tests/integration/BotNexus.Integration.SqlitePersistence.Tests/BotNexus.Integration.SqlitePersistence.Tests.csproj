@@ -27,6 +27,9 @@
     <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway\BotNexus.Gateway.csproj" />
     <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Configuration\BotNexus.Gateway.Configuration.csproj" />
     <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
+    <ProjectReference Include="..\..\..\src\extensions\BotNexus.Extensions.DataStore\BotNexus.Extensions.DataStore.csproj" />
+    <ProjectReference Include="..\..\..\src\extensions\BotNexus.Extensions.Skills\BotNexus.Extensions.Skills.csproj" />
+    <ProjectReference Include="..\..\..\tools\BotNexus.Probe\src\BotNexus.Probe\BotNexus.Probe.csproj" />
     <ProjectReference Include="..\..\..\src\persistence\BotNexus.Persistence.Sqlite\BotNexus.Persistence.Sqlite.csproj" />
   </ItemGroup>
 
