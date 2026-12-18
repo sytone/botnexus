@@ -262,6 +262,8 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: "Comment Moderation", link: "/development/comment-moderation" },
+              { text: "Maintenance Orchestration", link: "/development/autonomous-maintenance-orchestration" },
+              { text: "Maintenance PR file coverage", link: "/development/maintenance-pr-footprints" },
               { text: "Maintenance PR freshness", link: "/development/maintenance-pr-freshness" },
             ],
           },
