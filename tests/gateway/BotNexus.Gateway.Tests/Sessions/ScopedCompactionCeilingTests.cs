@@ -6,6 +6,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -138,18 +139,10 @@ public sealed class ScopedCompactionCeilingTests
         var root = Path.Combine(Path.GetTempPath(), "ceiling-files");
         await VerifyStore(new FileConversationStore(root, NullLogger<FileConversationStore>.Instance, fs),
             () => new FileConversationStore(root, NullLogger<FileConversationStore>.Instance, fs));
-        var db = Path.Combine(Path.GetTempPath(), "ceiling-" + Guid.NewGuid().ToString("N") + ".db");
-        try
-        {
-            var cs = "Data Source=" + db + ";Pooling=False";
-            await VerifyStore(new SqliteConversationStore(cs, NullLogger<SqliteConversationStore>.Instance),
-                () => new SqliteConversationStore(cs, NullLogger<SqliteConversationStore>.Instance));
-        }
-        finally
-        {
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-                if (File.Exists(db + suffix)) File.Delete(db + suffix);
-        }
+        using var database = new SqliteMemoryDatabase(nameof(FileAndSqlite_ReloadPreservesCeilingAndReset));
+        var cs = database.ConnectionString;
+        await VerifyStore(new SqliteConversationStore(cs, NullLogger<SqliteConversationStore>.Instance),
+            () => new SqliteConversationStore(cs, NullLogger<SqliteConversationStore>.Instance));
     }
 
     private static async Task VerifyStore(IConversationStore store, Func<IConversationStore> reopen)

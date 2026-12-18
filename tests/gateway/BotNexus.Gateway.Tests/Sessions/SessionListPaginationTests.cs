@@ -5,8 +5,8 @@ using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -22,32 +22,19 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SessionListPaginationTests : IDisposable
 {
-    private readonly string _dbPath;
+    private readonly SqliteMemoryDatabase _database;
     private readonly string _connectionString;
     private readonly InMemoryConversationStore _conversations = new();
 
     public SessionListPaginationTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-tests-{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Pooling = false
-        }.ToString();
+        _database = new SqliteMemoryDatabase(nameof(SessionListPaginationTests));
+        _connectionString = _database.ConnectionString;
     }
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup; SQLite file locks can linger briefly on Windows.
-        }
+        _database.Dispose();
     }
 
     private SqliteSessionStore CreateStore()

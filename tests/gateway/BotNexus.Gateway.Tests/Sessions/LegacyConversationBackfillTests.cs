@@ -4,6 +4,7 @@ using BotNexus.Gateway.Abstractions.Conversations;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
@@ -495,13 +496,13 @@ public sealed class LegacyConversationBackfillTests
 
     private sealed class SqliteFixture : IDisposable
     {
-        private readonly string _dbPath;
+        private readonly SqliteMemoryDatabase _database;
         private readonly string _connectionString;
 
         public SqliteFixture()
         {
-            _dbPath = Path.Combine(Path.GetTempPath(), $"LegacyBackfillTests-{Guid.NewGuid():N}.db");
-            _connectionString = new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = false }.ToString();
+            _database = new SqliteMemoryDatabase(nameof(SqliteFixture));
+            _connectionString = _database.ConnectionString;
         }
 
         /// <summary>
@@ -560,22 +561,7 @@ public sealed class LegacyConversationBackfillTests
             await insertCmd.ExecuteNonQueryAsync();
         }
 
-        public void Dispose()
-        {
-            try
-            {
-                SqlitePoolCleanup.ClearPoolFor(_dbPath);
-                if (File.Exists(_dbPath))
-                {
-                    for (var i = 0; i < 5; i++)
-                    {
-                        try { File.Delete(_dbPath); return; }
-                        catch (IOException) { if (i >= 4) break; Thread.Sleep(50); }
-                    }
-                }
-            }
-            catch (IOException) { /* cleanup best effort */ }
-        }
+        public void Dispose() => _database.Dispose();
     }
 
     // --- FileSessionStore eager startup sweep (P9-B-2 / #627) ---
