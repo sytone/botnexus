@@ -60,6 +60,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = Headers.CopilotHeaderCapture.Begin(headerSink, model, options);
         var stream = new LlmStream();
         var ct = options?.CancellationToken ?? CancellationToken.None;
@@ -248,6 +249,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             {
                 using var httpRequest = BuildHttpRequest(
                     requestBody, baseUrl, apiKey, copilotOpts, model, context, hasImages, headerOptions);
+                Fusion.CopilotFusionSession.Apply(httpRequest, options);
                 response = await _httpClient.SendAsync(
                     httpRequest, HttpCompletionOption.ResponseHeadersRead, effectiveCt);
 

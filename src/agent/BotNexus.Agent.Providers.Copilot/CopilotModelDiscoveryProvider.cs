@@ -85,7 +85,24 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             return null;
         }
 
-        return ProjectModels(response, endpoint, ProviderKey);
+        return ProjectModels(metadata, endpoint, ProviderKey);
+    }
+
+    /// <summary>
+    /// Projects a metadata observation: the ordinary models plus, when the account's Standard auto
+    /// tier is enabled and at least one concrete model is invokable, the synthetic Fusion Standard
+    /// selection. Fusion is only offered alongside concrete models it can resolve to.
+    /// </summary>
+    public static IReadOnlyList<LlmModel> ProjectModels(
+        CopilotMetadataResponse metadata,
+        string? baseUrl,
+        string providerKey = "github-copilot")
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        var models = ProjectModels(metadata.Models, baseUrl, providerKey);
+        if (!metadata.StandardTierEligible || models.Count == 0)
+            return models;
+        return [.. models, Fusion.CopilotFusionProvider.CreateStandardModel(providerKey, models[0].BaseUrl, models)];
     }
 
     /// <summary>

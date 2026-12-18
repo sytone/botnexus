@@ -54,6 +54,7 @@ public sealed class CopilotCompletionsProvider(
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
         return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options)), _httpClient, logger, model, context, options);
     }
 
@@ -109,6 +110,7 @@ public sealed class CopilotCompletionsProvider(
             foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
             CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
+            Fusion.CopilotFusionSession.Apply(request, opts);
         },
         ThrowForError: static (response, providerError, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "Copilot Completions", redactor),

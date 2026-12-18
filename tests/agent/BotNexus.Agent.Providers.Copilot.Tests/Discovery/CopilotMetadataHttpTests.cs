@@ -31,7 +31,6 @@ public sealed class CopilotMetadataHttpTests
         using var http = new HttpClient(handler);
         var result = await new CopilotDiscoveryClient(http).GetMetadataAsync("https://api.individual.githubcopilot.com", "synthetic-token");
         result.StandardTierEligible.ShouldBeTrue();
-        result.StandardAvailable.ShouldBeFalse();
         handler.Count.ShouldBe(1);
     }
 

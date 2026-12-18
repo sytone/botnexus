@@ -83,6 +83,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
@@ -381,6 +382,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
         if (options?.Headers is not null)
             foreach (var (key, value) in options.Headers) headers[key] = value;
         foreach (var (key, value) in CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion, headerOptions)) headers[key] = value;
+        Fusion.CopilotFusionSession.Apply(headers, options);
         return headers;
     }
 
@@ -405,6 +407,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
             CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
+            Fusion.CopilotFusionSession.Apply(request, options);
         },
         ThrowForError: static (response, errorBody, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, errorBody, "Copilot Responses", redactor),

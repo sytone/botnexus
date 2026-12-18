@@ -10,15 +10,16 @@ public sealed class CopilotMetadataTests
         """;
 
     [Fact]
-    public void Parse_QualifiedEnvelope_ProjectsOrdinaryModelWithoutStandardInvocation()
+    public void Parse_QualifiedEnvelope_ProjectsOrdinaryModelAndFusionStandard()
     {
         var result = CopilotMetadataParser.Parse(Valid);
         var model = result.Models.Data.ShouldNotBeNull().ShouldHaveSingleItem();
         model.Id.ShouldBe("synthetic-model");
         result.StandardTierEligible.ShouldBeTrue();
-        result.StandardAvailable.ShouldBeFalse();
-        var projected = CopilotModelDiscoveryProvider.ProjectModels(result.Models, "https://api.individual.githubcopilot.com");
-        projected.ShouldHaveSingleItem().Api.ShouldBe("github-copilot-messages");
+        CopilotModelDiscoveryProvider.ProjectModels(result.Models, "https://api.individual.githubcopilot.com")
+            .ShouldHaveSingleItem().Api.ShouldBe("github-copilot-messages");
+        CopilotModelDiscoveryProvider.ProjectModels(result, "https://api.individual.githubcopilot.com")
+            .Select(projected => projected.Api).ShouldBe(["github-copilot-messages", "github-copilot-fusion"]);
     }
 
     [Theory]
@@ -107,7 +108,7 @@ public sealed class CopilotMetadataTests
         root["models"].ShouldBeOfType<JsonObject>()["data"].ShouldBeOfType<JsonArray>().Clear();
         var result = CopilotMetadataParser.Parse(root.ToJsonString());
         result.Models.Data.ShouldNotBeNull().ShouldBeEmpty();
-        result.StandardAvailable.ShouldBeFalse();
+        CopilotModelDiscoveryProvider.ProjectModels(result, "https://api.individual.githubcopilot.com").ShouldBeEmpty();
     }
 
     [Theory]

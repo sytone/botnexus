@@ -4,14 +4,10 @@ using System.Text.Json;
 namespace BotNexus.Agent.Providers.Copilot.Discovery;
 
 /// <summary>
-/// One current metadata observation. Tier eligibility is discovery evidence only;
-/// it never authorizes Standard invocation or supplies an execution lease.
+/// One current metadata observation. Tier eligibility is discovery evidence only: it decides
+/// whether Fusion Standard is offered, never authorizes a run or supplies an execution lease.
 /// </summary>
-public sealed record CopilotMetadataResponse(CopilotModelsResponse Models, bool StandardTierEligible)
-{
-    /// <summary>Standard remains unavailable until trusted host preparation and resolver wiring exists.</summary>
-    public bool StandardAvailable => false;
-}
+public sealed record CopilotMetadataResponse(CopilotModelsResponse Models, bool StandardTierEligible);
 
 /// <summary>Parses the bounded, qualified models.data and auto.tiers metadata envelope.</summary>
 public static class CopilotMetadataParser
