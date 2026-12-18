@@ -321,7 +321,7 @@ function Assert-RunnerReleaseCompatibility {
         if ($document.image -cnotmatch $imagePattern -or $document.image -cne $DeployedImage) {
             throw 'Provider image must equal the approved immutable repository@sha256 digest.'
         }
-        $knownModes = @('full', 'core', 'playwright', 'diagnostic')
+        $knownModes = @('full', 'core', 'unit', 'e2e', 'browser', 'playwright', 'diagnostic')
         if ($Mode -cnotin $knownModes -or $Mode -cnotin $document.modes) {
             throw 'Requested mode is unknown or not qualified by this release.'
         }

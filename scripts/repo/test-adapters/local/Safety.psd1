@@ -8,7 +8,7 @@
         }
         @{
             Path = 'scripts/repo/test.ps1'
-            Sha256 = '6FB3D20CC7F7C357C3843C530DFFAB9F6C3D28D18D48E34541459BCF0D1D8810'
+            Sha256 = 'ED666102799D02E8E70823F5478CBF755C2653921D8E8C54643893C803123513'
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/Receipt.Tests.ps1'
@@ -24,11 +24,11 @@
         }
         @{
             Path = 'scripts/repo/test-library/Policy.ps1'
-            Sha256 = 'E0AE38CB330D0915C24B2E19C998C2099090526CA26B5F73F0187151C9357CE0'
+            Sha256 = 'C360EB4DBE30F5BC6F7C160B18A60F5073F8E1EA35356B4C78CF63DAB4C0B2FA'
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = 'AC5AA7E63F2C0C12539B21CFC5339FC766CC43C876B86F61428B9DDD0E8F93AE'
+            Sha256 = '915B9B27EE9CEB729FEC67611F497852952C43ED36B967436303D0AD7124225E'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
@@ -40,7 +40,7 @@
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/Adapter.ps1'
-            Sha256 = 'EEA37EC502CCA576AE33D6BCB7C616CB83FD9CC06BF07A74A3B71082D72ABA0F'
+            Sha256 = '7294901C9ADBB2D5E833FFD77270D324999D4F608A55A0A8C70E7AA9E33B24C1'
         }
         @{
             Path = 'scripts/repo/test-adapters/sandbox/Adapter.ps1'
@@ -48,11 +48,11 @@
         }
         @{
             Path = 'scripts/repo/test-library/SourceSnapshot.psm1'
-            Sha256 = 'D90133A027CDF786BC5081D6A718F8B00C842172CF7AA2A59FF303F630DC2E5C'
+            Sha256 = '35902E57F9DE88927C026DD7BA90E6E4E96CC6E4A93298FB1BB11A601B57AAAF'
         }
         @{
             Path = 'infra/buildtest/runner/RunnerTimeout.ps1'
-            Sha256 = '9632458CB91BA670B8F038EA7EA5A20D8741CFC6E46C11D5128979892A3DFB93'
+            Sha256 = 'A98B681B06E6CE946176188CCC964415D726D1FB69C4573A6F407A7E17633ABA'
         }
         @{
             Path = 'scripts/repo/test-library/TargetSelection.Tests.ps1'
@@ -64,7 +64,7 @@
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
-            Sha256 = 'C1C9DE69FAC1B9FEB6D24C4B88DB960C86EC4A5ABFFEB610CA34853C321F3848'
+            Sha256 = 'F2F7157FC524E30DA6D58B479E260F44FD51EDBDD688520F5C4D721C196B836C'
         }
         @{
             Path = 'infra/buildtest/runner/RunnerResult.ps1'

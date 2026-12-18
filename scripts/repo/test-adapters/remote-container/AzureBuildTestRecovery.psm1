@@ -231,7 +231,7 @@ function Complete-AzureBuildTestRecovery {
         throw 'Invalid recovery context version.'
     }
     if ($Context.runId -cnotmatch '^[A-Za-z0-9-]+$' -or $Context.executionName -cnotmatch '^[A-Za-z0-9-]+$' -or
-        $Context.mode -cnotin @('full', 'core', 'playwright')) {
+        $Context.mode -cnotin @('full', 'core', 'unit', 'e2e', 'browser', 'playwright')) {
         throw 'Invalid recovery run or mode identity.'
     }
     $expectedId = "/subscriptions/$($Context.subscriptionId)/resourceGroups/$($Context.resourceGroup)/providers/Microsoft.App/jobs/$($Context.jobName)/executions/$($Context.executionName)"

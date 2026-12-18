@@ -6,7 +6,7 @@ function Assert-TestRequest {
         [string]$Scope, [string]$Target, [string]$Project, [string]$Filter,
         [switch]$BuildOnly, [string]$CoreLane = ''
     )
-    if ($Scope -notin @('focused', 'core', 'full')) {
+    if ($Scope -notin @('focused', 'unit', 'core', 'e2e', 'browser', 'full')) {
         throw 'Unsupported test scope or target.'
     }
     Get-TestAdapterPath -Target $Target | Out-Null
@@ -97,7 +97,7 @@ function Assert-UnifiedTestResult {
     $raw = $Result.rawTests
     if ($raw.total -ne $tests.total -or $raw.passed -ne $tests.passed -or $raw.failed -ne $tests.failed -or
         $raw.skipped -ne $tests.skipped -or $raw.other -ne 0) { throw 'Aggregate counts disagree with raw terminal test rows.' }
-    if ($Request.scope -in @('core', 'full') -and $tests.total -lt 12000) { throw 'Platform suite is below the existing 12000 test floor.' }
+    if ($Request.scope -in @('core', 'e2e', 'full') -and $tests.total -lt 12000) { throw 'Platform suite is below the existing 12000 test floor.' }
     $matrix = $Request.target -ceq 'capability-matrix'
     if ($matrix -and ($Result.execution.technology -cne 'core-capability-matrix-v1' -or
         $Result.execution.requiredCases -le 0 -or $Result.execution.requiredCases -ne $Result.execution.coveredCases -or

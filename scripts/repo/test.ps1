@@ -6,7 +6,8 @@ Policy and workflows: docs/development/running-tests.md. Adapters own transport 
 execution; this facade owns request identity and fail-closed result acceptance.
 It never falls back to host execution and does not issue validation receipts.
 .PARAMETER Scope
-Focused selection, complete non-browser CORE, or explicit full diagnostics.
+Unit projects, complete non-browser CORE, CORE plus non-browser E2E, independent
+browser tests, a focused selection, or legacy full diagnostics.
 .PARAMETER Target
 Local, local-container (Docker/Podman), sandbox (Windows Sandbox), or remote-container.
 .PARAMETER Project
@@ -42,7 +43,7 @@ A version 1 result.json and process exit code. Blocked/failed/partial runs are n
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('focused', 'core', 'full')][string]$Scope = 'core',
+    [ValidateSet('focused', 'unit', 'core', 'e2e', 'browser', 'full')][string]$Scope = 'core',
     [string]$Target = 'local-container',
     [string]$Project = '',
     [string]$Filter = '',

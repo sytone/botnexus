@@ -95,6 +95,24 @@ try {
                 '-ResultsDirectory', $results, '-CompletionPath', $completionPath, '-MinimumTotal', '12000'
             )
         }
+        elseif ($request.scope -in @('unit', 'e2e', 'browser')) {
+            $projects = @(Get-TestScopeProjectPaths -TestsRoot (Join-Path $root 'tests') -Scope $request.scope)
+            if ($projects.Count -eq 0) { throw "No projects found for scope: $($request.scope)." }
+            $expected = @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+            if (@($expected | Sort-Object -Unique).Count -ne $expected.Count) {
+                throw 'Selected test project names must be unique for result attribution.'
+            }
+            $result.completion.expectedProjects = $expected
+            $result.completion.unfinishedProjects = $expected
+            $index = 0
+            foreach ($project in $projects) {
+                Invoke-WorkerCommand -Name "scope-$index" -Executable dotnet -Arguments @(
+                    'test', $project, '--no-build', '--nologo', '--tl:off', '--logger', "trx;LogFilePrefix=unified-$index",
+                    '--results-directory', $results, '--blame-hang', '--blame-hang-dump-type', 'none', '--blame-hang-timeout', '10m'
+                )
+                $index++
+            }
+        }
         else {
             $project = if ($request.scope -eq 'focused') { $request.project } else { 'tests/dirs.proj' }
             $selection = @()
@@ -117,7 +135,7 @@ try {
             ) + $selection)
         }
         $trx = @(Get-ChildItem -LiteralPath $results -Recurse -Filter '*.trx' -File | Select-Object -ExpandProperty FullName)
-        $minimum = if ($request.scope -in @('core', 'full')) { 12000 } else { 0 }
+        $minimum = if ($request.scope -in @('core', 'e2e', 'full')) { 12000 } else { 0 }
         $result.tests = Get-RunnerTestResult -TrxPaths $trx -RequireZeroSkipped -MinimumTotal $minimum
         $completed = @(Get-CompletedTestAssemblies -TrxPaths $trx)
         $result.completion.expectedProjects = $expected
@@ -154,7 +172,10 @@ finally {
             try {
                 $result.rawTests = Get-TrxCaseSummary -Paths $partialTrx
                 $result.completion.completedCases = $result.rawTests.total
-                $result.tests = Get-RunnerTestResult -TrxPaths $partialTrx -RequireZeroSkipped -MinimumTotal $(if ($request.scope -in @('core', 'full')) { 12000 } else { 0 })
+                $result.tests = Get-RunnerTestResult -TrxPaths $partialTrx -RequireZeroSkipped -MinimumTotal $(if ($request.scope -in @('core', 'e2e', 'full')) { 12000 } else { 0 })
+                $completed = @(Get-CompletedTestAssemblies -TrxPaths $partialTrx)
+                $result.completion.completedProjects = @($result.completion.expectedProjects | Where-Object { $_ -in $completed })
+                $result.completion.unfinishedProjects = @(Get-UnfinishedTestProjects -ExpectedProjects $result.completion.expectedProjects -CompletedAssemblies $completed)
             }
             catch { $result.status = 'failed'; $result.exitCode = 1; $result.failureReason = "Partial test evidence is malformed: $($_.Exception.Message)" }
         }

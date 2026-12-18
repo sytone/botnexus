@@ -44,19 +44,26 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 | Scope | Meaning |
 | --- | --- |
 | `focused` | Explicit project and optional filter; does not replace CORE |
+| `unit` | Test projects outside `tests/integration`, `tests/e2e`, and the browser quarantine |
 | `core` | Complete non-browser traversal and existing 12,000-test minimum |
+| `e2e` | Unit and integration projects plus non-browser projects under `tests/e2e` |
+| `browser` | The three quarantined integration and Portal browser projects, independently of other scopes |
 | `full` | Explicit diagnostics including quarantined browser projects; not ordinary validation |
+
+These selections are based on project location, not proof that every case is a
+unit test or is safe to run on the host. Project-local suites can contain real
+I/O and gateway tests. The scope does not relax the target isolation requirements.
 
 | Target | Adapter and current support |
 | --- | --- |
 | `local` | Build-only or the hash-qualified synthetic `UnifiedTesting.Tests.ps1` fixture; arbitrary .NET tests are not yet qualified |
 | `local-container` | Docker/Podman, explicit dedicated context/connection and toolchain image; source is copied, never mounted |
 | `sandbox` | Windows Sandbox on Windows with an explicit offline toolchain; only run-owned input/evidence mappings, networking and clipboard disabled; missing qualification/dependencies block execution |
-| `remote-container` | Existing Azure CORE/full protocol; focused filters and build-only contracts are unsupported and blocked |
+| `remote-container` | Azure runner modes require a separately qualified deployed runner image; focused filters and build-only contracts are unsupported and blocked |
 
 ### Test categories and current gates
 
-`focused`, `core` and `full` are execution scopes, not test categories. Categories
+Scopes are project selections, not guarantees of test categories. Categories
 describe the evidence a test provides; they do not reliably correspond to one project
 or a name pattern. See the [test taxonomy](test-taxonomy.md) for placement rules and
 examples. The table below describes the current test layout and gates, not new
@@ -64,7 +71,7 @@ category-specific CI jobs:
 
 | Evidence category | Existing homes and purpose | Current selection and gate |
 | --- | --- | --- |
-| Unit/component | Project-local suites under `tests/agent`, `domain`, `extensions` and `gateway`; tests isolate a production component from dependencies. | `focused` can select a project and filter. The PR CORE traversal includes these suites; there is no separate all-unit selector. |
+| Unit/component | Project-local suites under `tests/agent`, `domain`, `extensions` and `gateway`; tests isolate a production component from dependencies. | `unit` selects project-local suites; `focused` selects a project and filter. The PR CORE traversal also includes these suites. |
 | Architecture and runner contracts | `tests/architecture`, plus offline runner/adapter contract tests under `scripts/repo` and `infra/buildtest`. | Architecture tests are in CORE. The PR `adapter-contracts` job runs the selected offline runner regressions separately. |
 | Integration and persistence seams | `tests/integration` and `tests/persistence`; exercise the real boundary being asserted, such as a disk writer, database store or request pipeline. | Most are in CORE. `focused` selects a project/filter, not a named subsystem; PR CORE runs the complete non-browser set rather than inferring affected areas from a diff. |
 | Deterministic scenarios | `tests/scenarios`; exercise channel-independent user/conversation/session flows through the scenario harness. | Included in CORE; an individual project can be selected with `focused`. |

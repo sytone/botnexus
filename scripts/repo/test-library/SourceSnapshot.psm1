@@ -212,7 +212,7 @@ function Assert-SourceSnapshotResult {
         if ($value -lt 0) { throw 'Invalid test counters.' }
     }
     if ($tests.isComplete -isnot [bool] -or -not $tests.isComplete -or $tests.failureReason -or $tests.total -le 0 -or $tests.executed -le 0 -or $tests.failed -ne 0 -or $tests.fixtureFailures -ne 0 -or $tests.passed -ne $tests.executed -or $tests.total -ne ($tests.executed + $tests.skipped)) { throw 'Incomplete or inconsistent test result.' }
-    if ($Mode -in @('core','full') -and $tests.total -lt 12000) { throw 'Test result below minimum total.' }
+    if ($Mode -in @('core','e2e','full') -and $tests.total -lt 12000) { throw 'Test result below minimum total.' }
 }
 
 Export-ModuleMember -Function Invoke-SnapshotGit, Assert-SourceSnapshotPath, Get-SourceSnapshotManifest, New-SourcePayloadArchive, Assert-SourceSnapshot, Restore-SourceSnapshot, Assert-SourceSnapshotResult
