@@ -89,7 +89,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-library') -Destination $facade -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../ValidationFreshness.psm1') -Destination (Split-Path -Parent $facade)
     @'
-param($Scope, $ProjectsFile)
+param($Scope, $ProjectsFile, $Project)
 if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
 [pscustomobject]@{ exitCode = 0; selection = @(Get-Content -LiteralPath $ProjectsFile) }
 '@ | Set-Content -LiteralPath (Join-Path $adapter 'Adapter.ps1')
