@@ -1,5 +1,9 @@
 # Git worktree config hardening (#1602)
 
+This page records the original investigation and shipped guards. Its historical
+pre-commit examples are not current testing instructions; use
+[Running tests](running-tests.md) for the current candidate workflow.
+
 The canonical clone of BotNexus runs with several worktrees under `Q:\repos\botnexus-wt`
 and heavy automation (maintenance/grooming/build crons). `main` is fast-forward-only and
 **all** development happens in worktrees, so nothing in this repo ever legitimately needs

@@ -14,15 +14,11 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SqliteSessionStorePrefixRebindTests : IDisposable
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-tests-{Guid.NewGuid():N}.db");
+    private readonly SqliteMemoryDatabase _database = new(nameof(SqliteSessionStorePrefixRebindTests));
     private readonly InMemoryConversationStore _conversations = new();
-    private string ConnectionString => new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = false }.ToString();
+    private string ConnectionString => _database.ConnectionString;
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(ConnectionString);
-        try { if (File.Exists(_dbPath)) File.Delete(_dbPath); } catch (IOException) { }
-    }
+    public void Dispose() => _database.Dispose();
 
     [Fact]
     public async Task ListIdsByPrefixAsync_FiltersOwnershipAndLiteralOrdinalPrefix_WithoutReadingHistory()

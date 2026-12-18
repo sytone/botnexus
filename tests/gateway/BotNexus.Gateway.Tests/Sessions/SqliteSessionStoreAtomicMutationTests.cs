@@ -24,28 +24,17 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// The interleavings here are forced with <see cref="TaskCompletionSource"/> gates, never with
 /// timing sleeps: each actor signals when its snapshot is captured and waits for the other before
 /// writing, so the "both read stale, then both write" ordering is deterministic on every run.
-/// Two <b>separate</b> <see cref="SqliteSessionStore"/> instances share one database file so the
+/// Two <b>separate</b> <see cref="SqliteSessionStore"/> instances share one named in-memory database so the
 /// two actors genuinely hold independent snapshots (a single instance would hand both actors the
 /// same cached object and hide the defect).
 /// </remarks>
 public sealed class SqliteSessionStoreAtomicMutationTests : IDisposable
 {
-    private readonly string _dbPath;
-    private readonly string _connectionString;
+    private readonly SqliteMemoryDatabase _database = new(nameof(SqliteSessionStoreAtomicMutationTests));
     private readonly InMemoryConversationStore _conversations = new();
 
-    public SqliteSessionStoreAtomicMutationTests()
-    {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-atomic-session-{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Pooling = false
-        }.ToString();
-    }
-
     private SqliteSessionStore CreateStore(ISecretRedactor? redactor = null)
-        => new(_connectionString, NullLogger<SqliteSessionStore>.Instance, _conversations, redactor);
+        => new(_database.ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations, redactor);
 
     /// <summary>
     /// Seeds one persisted session with a single transcript entry and one metadata key so every
@@ -388,17 +377,5 @@ public sealed class SqliteSessionStoreAtomicMutationTests : IDisposable
         public string RedactForExternalDelivery(string input) => Redact(input);
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort temp cleanup; a locked handle on Windows must not fail the run.
-        }
-    }
+    public void Dispose() => _database.Dispose();
 }

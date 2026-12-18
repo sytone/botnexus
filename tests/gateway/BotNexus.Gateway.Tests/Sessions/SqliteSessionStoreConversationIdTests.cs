@@ -4,7 +4,6 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Data.Sqlite;
 
 namespace BotNexus.Gateway.Tests.Sessions;
 
@@ -13,53 +12,13 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SqliteSessionStoreConversationIdTests : IDisposable
 {
-    private readonly string _dbPath;
-    private readonly string _connectionString;
+    private readonly SqliteMemoryDatabase _database = new(nameof(SqliteSessionStoreConversationIdTests));
     private readonly InMemoryConversationStore _conversations = new();
 
-    public SqliteSessionStoreConversationIdTests()
-    {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-tests-{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Pooling = false
-        }.ToString();
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-            if (File.Exists(_dbPath))
-            {
-                for (var attempt = 0; attempt < 5; attempt++)
-                {
-                    try
-                    {
-                        File.Delete(_dbPath);
-                        return;
-                    }
-                    catch (IOException)
-                    {
-                        if (attempt >= 4)
-                            break;
-                        Thread.Sleep(50);
-                    }
-                }
-
-                File.Delete(_dbPath);
-            }
-        }
-        catch (IOException)
-        {
-            // Cleanup best effort; locking can linger briefly after async DB operations on Windows.
-        }
-    }
+    public void Dispose() => _database.Dispose();
 
     private SqliteSessionStore CreateStore(IConversationStore? conversationStore = null)
-        => new(_connectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore ?? _conversations);
+        => new(_database.ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore ?? _conversations);
 
     [Fact]
     public async Task SaveAsync_WithConversationId_PersistedAndReloadedAfterStoreRebuild()

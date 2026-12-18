@@ -6,6 +6,7 @@ using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Audit;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 using static BotNexus.Gateway.Tests.RunCorrelation4796Fixture;
 using static BotNexus.Gateway.Tests.RunMeasurement4796Fixture;
@@ -14,12 +15,11 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class AgentRunMeasurement4796Tests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(AgentRunMeasurement4796Tests), Guid.NewGuid().ToString("N"));
+    private readonly SqliteMemoryDatabase _database = new(nameof(AgentRunMeasurement4796Tests));
     private readonly InMemoryConversationStore _conversations = new();
     private static SessionId Session => SessionId.From("session-4796");
-    private SqliteSessionStore Store() => new($"Data Source={Path.Combine(_directory, "sessions.db")};Pooling=False",
+    private SqliteSessionStore Store() => new(_database.ConnectionString,
         NullLogger<SqliteSessionStore>.Instance, _conversations);
-    public AgentRunMeasurement4796Tests() => Directory.CreateDirectory(_directory);
     private async Task<(SqliteSessionStore Store, ToolAuditWriteAhead Audit)> Initialize()
     {
         var store = Store();
@@ -170,5 +170,5 @@ public sealed class AgentRunMeasurement4796Tests : IDisposable
         public string Redact(string input) => input;
         public string RedactForExternalDelivery(string input) => input;
     }
-    public void Dispose() => Directory.Delete(_directory, recursive: true);
+    public void Dispose() => _database.Dispose();
 }

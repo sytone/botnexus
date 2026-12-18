@@ -5,6 +5,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 
@@ -276,24 +277,17 @@ public sealed class SessionStoreExistenceQueryTests
 
     private sealed class SqliteHarness : IStoreHarness
     {
-        private readonly string _directoryPath;
+        private readonly SqliteMemoryDatabase _database = new(nameof(SessionStoreExistenceQueryTests));
 
         public SqliteHarness()
         {
-            _directoryPath = Path.Combine(AppContext.BaseDirectory, "SessionStoreExistenceQueryTests", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_directoryPath);
-            var dbPath = Path.Combine(_directoryPath, "sessions.db");
             Conversations = new InMemoryConversationStore();
-            Store = new SqliteSessionStore($"Data Source={dbPath};Pooling=False", NullLogger<SqliteSessionStore>.Instance, Conversations);
+            Store = new SqliteSessionStore(_database.ConnectionString, NullLogger<SqliteSessionStore>.Instance, Conversations);
         }
 
         public IConversationStore Conversations { get; }
         public ISessionStore Store { get; }
 
-        public void Dispose()
-        {
-            if (Directory.Exists(_directoryPath))
-                Directory.Delete(_directoryPath, recursive: true);
-        }
+        public void Dispose() => _database.Dispose();
     }
 }

@@ -84,11 +84,13 @@ public sealed class SqliteWalMaintenance
     /// <summary>
     /// Applies the appropriate journal mode to an <b>already-open</b> <paramref name="connection"/>
     /// based on where <paramref name="databasePath"/> lives, then verifies the effective mode.
+    /// In-memory databases retain SQLite's <c>memory</c> mode and do not require a filesystem path.
     /// Call this once from a store's init/EnsureCreated path in place of the old inline
     /// <c>PRAGMA journal_mode = WAL</c>.
     /// </summary>
     /// <param name="connection">An open SQLite connection to the target database.</param>
-    /// <param name="databasePath">The on-disk path of the database file, used for network detection.</param>
+    /// <param name="databasePath">The on-disk path of the database file, used for network detection.
+    /// It may be empty only when the connection uses an in-memory database.</param>
     /// <param name="walAutocheckpoint">Page threshold for <c>wal_autocheckpoint</c> when WAL engages.</param>
     /// <param name="journalSizeLimitBytes">Byte cap for <c>journal_size_limit</c> when WAL engages.
     /// Defaults to <see cref="DefaultJournalSizeLimitBytes"/> (64 MiB). Pass
@@ -106,7 +108,12 @@ public sealed class SqliteWalMaintenance
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
-        ArgumentException.ThrowIfNullOrEmpty(databasePath);
+        var inMemory = new SqliteConnectionStringBuilder(connection.ConnectionString).Mode == SqliteOpenMode.Memory;
+        if (!inMemory)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(databasePath);
+        }
+
         if (walAutocheckpoint < 0)
         {
             throw new ArgumentOutOfRangeException(
@@ -121,6 +128,13 @@ public sealed class SqliteWalMaintenance
                 nameof(journalSizeLimitBytes),
                 journalSizeLimitBytes,
                 "journal_size_limit must be -1 (unlimited) or a non-negative byte count.");
+        }
+
+        if (inMemory)
+        {
+            var (memoryModeVerified, memoryMode) =
+                await QueryEffectiveJournalModeAsync(connection, cancellationToken).ConfigureAwait(false);
+            return new JournalModeResult("memory", memoryModeVerified ? memoryMode : string.Empty, false, null, null);
         }
 
         var isNetwork = _networkPathDetector.IsNetworkPath(databasePath);

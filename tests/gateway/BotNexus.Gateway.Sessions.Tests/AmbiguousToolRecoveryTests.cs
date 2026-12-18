@@ -1,6 +1,7 @@
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Conversations;
+using BotNexus.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Sessions.Tests;
@@ -113,42 +114,34 @@ public sealed class AmbiguousToolRecoveryTests
     [Fact]
     public async Task Recover_SaveReloadAndColdResume_PreservesAuditAndIsIdempotent()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5206", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
+        using var database = new SqliteMemoryDatabase(nameof(Recover_SaveReloadAndColdResume_PreservesAuditAndIsIdempotent));
+        var connection = database.ConnectionString;
+        var conversations = new InMemoryConversationStore();
+        var store = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
+        var sessionId = SessionId.From("ambiguous-session");
+        var session = await store.GetOrCreateAsync(sessionId, AgentId.From("agent"));
+        var conversationId = ConversationId.From("ambiguous-conversation");
+        session.ConversationId = conversationId;
+        await conversations.CreateAsync(new Conversation
         {
-            var connection = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
-            var conversations = new InMemoryConversationStore();
-            var store = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
-            var sessionId = SessionId.From("ambiguous-session");
-            var session = await store.GetOrCreateAsync(sessionId, AgentId.From("agent"));
-            var conversationId = ConversationId.From("ambiguous-conversation");
-            session.ConversationId = conversationId;
-            await conversations.CreateAsync(new Conversation
-            {
-                ConversationId = conversationId, AgentId = AgentId.From("agent"), ActiveSessionId = sessionId
-            });
-            var history = new[] { User("old"), Start(1), Start(2), Result(1), User("continue") };
-            session.ReplaceHistory(history);
-            var snapshot = session.SnapshotHistoryForCompaction();
-            var (recovered, count) = SessionContextProjector.RecoverAbandonedToolCalls(snapshot.Entries);
-            count.ShouldBe(3);
-            session.TryReplaceHistoryFromSnapshot(recovered, snapshot.DestructiveVersion, snapshot.Count)
-                .ShouldNotBe(HistoryReplaceOutcome.Aborted);
-            await store.SaveAsync(session);
+            ConversationId = conversationId, AgentId = AgentId.From("agent"), ActiveSessionId = sessionId
+        });
+        var history = new[] { User("old"), Start(1), Start(2), Result(1), User("continue") };
+        session.ReplaceHistory(history);
+        var snapshot = session.SnapshotHistoryForCompaction();
+        var (recovered, count) = SessionContextProjector.RecoverAbandonedToolCalls(snapshot.Entries);
+        count.ShouldBe(3);
+        session.TryReplaceHistoryFromSnapshot(recovered, snapshot.DestructiveVersion, snapshot.Count)
+            .ShouldNotBe(HistoryReplaceOutcome.Aborted);
+        await store.SaveAsync(session);
 
-            var coldStore = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
-            var loaded = (await coldStore.GetAsync(sessionId)).ShouldNotBeNull();
-            loaded.History.Where(entry => entry.Role == MessageRole.Tool).ShouldAllBe(entry => entry.IsHistory);
-            loaded.History.Single(entry => entry.Kind == MessageKind.ToolResult).Content.ShouldBe("raw-result-1");
-            var resumed = SessionContextProjector.ProjectForResume(loaded.History);
-            resumed.ShouldNotContain(entry => entry.Role == MessageRole.Tool);
-            resumed.Count(entry => entry.SenderId == "gateway:interrupted-tool-recovery").ShouldBe(3);
-            SessionContextProjector.RecoverAbandonedToolCalls(loaded.History).RecoveredCount.ShouldBe(0);
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+        var coldStore = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
+        var loaded = (await coldStore.GetAsync(sessionId)).ShouldNotBeNull();
+        loaded.History.Where(entry => entry.Role == MessageRole.Tool).ShouldAllBe(entry => entry.IsHistory);
+        loaded.History.Single(entry => entry.Kind == MessageKind.ToolResult).Content.ShouldBe("raw-result-1");
+        var resumed = SessionContextProjector.ProjectForResume(loaded.History);
+        resumed.ShouldNotContain(entry => entry.Role == MessageRole.Tool);
+        resumed.Count(entry => entry.SenderId == "gateway:interrupted-tool-recovery").ShouldBe(3);
+        SessionContextProjector.RecoverAbandonedToolCalls(loaded.History).RecoveredCount.ShouldBe(0);
     }
 }

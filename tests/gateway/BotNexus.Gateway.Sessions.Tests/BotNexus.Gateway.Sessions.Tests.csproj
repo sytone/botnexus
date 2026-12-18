@@ -23,7 +23,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\BotNexus.Testing\SqliteMemoryDatabase.cs" Link="Shared\SqliteMemoryDatabase.cs" />
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Using Include="BotNexus.Testing" />
   </ItemGroup>
 
 </Project>

@@ -9,6 +9,7 @@ using BotNexus.Gateway.Abstractions.Triggers;
 using BotNexus.Gateway.Api.Triggers;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Testing;
 using BotNexus.Gateway.Tests.Isolation;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -280,7 +281,8 @@ public sealed class TriggerEvidenceCompositionTests
 
     private sealed class Composition : IAsyncDisposable
     {
-        private readonly string directory = Path.Combine(Path.GetTempPath(), "trigger-evidence-4103", Guid.NewGuid().ToString("N"));
+        private readonly SqliteMemoryDatabase sessionDatabase;
+        private readonly SqliteMemoryDatabase cronDatabase;
         private readonly ServiceProvider services;
         private CoreFixture? core;
         public TaskCompletionSource<CoreFixture> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -296,10 +298,11 @@ public sealed class TriggerEvidenceCompositionTests
 
         public Composition(bool soul, bool textOnly = false, bool holdReturn = false, bool silent = false)
         {
-            Directory.CreateDirectory(directory);
-            SessionConnection = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            sessionDatabase = new SqliteMemoryDatabase($"{nameof(TriggerEvidenceCompositionTests)}_sessions");
+            cronDatabase = new SqliteMemoryDatabase($"{nameof(TriggerEvidenceCompositionTests)}_cron");
+            SessionConnection = sessionDatabase.ConnectionString;
             Sessions = new SqliteSessionStore(SessionConnection, NullLogger<SqliteSessionStore>.Instance, Conversations);
-            Store = new SqliteCronStore(Path.Combine(directory, "cron.db"));
+            Store = new SqliteCronStore(new SqliteConnectionStringBuilder(cronDatabase.ConnectionString));
             var agent = AgentId.From("composition-4103");
             var registry = new Mock<IAgentRegistry>();
             registry.Setup(r => r.Get(agent)).Returns(new AgentDescriptor
@@ -337,7 +340,7 @@ public sealed class TriggerEvidenceCompositionTests
         }
 
         public async Task<CronRun> ReloadRunAsync()
-            => (await new SqliteCronStore(Path.Combine(directory, "cron.db")).GetRunHistoryAsync(Job.Id)).ShouldHaveSingleItem();
+            => (await new SqliteCronStore(new SqliteConnectionStringBuilder(cronDatabase.ConnectionString)).GetRunHistoryAsync(Job.Id)).ShouldHaveSingleItem();
         public async Task<GatewaySession> ReloadSessionAsync(CronRun run)
             => (await new SqliteSessionStore(SessionConnection, NullLogger<SqliteSessionStore>.Instance, Conversations)
                 .GetAsync(run.SessionId.ShouldNotBeNull())).ShouldNotBeNull();
@@ -347,9 +350,8 @@ public sealed class TriggerEvidenceCompositionTests
             if (core is not null) await core.DisposeAsync();
             Scheduler.Dispose();
             await services.DisposeAsync();
-            using (var connection = new SqliteConnection($"Data Source={Path.Combine(directory, "cron.db")}"))
-                SqliteConnection.ClearPool(connection);
-            Directory.Delete(directory, recursive: true);
+            sessionDatabase.Dispose();
+            cronDatabase.Dispose();
         }
     }
 

@@ -8,9 +8,11 @@ using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Dispatching;
 using BotNexus.Gateway.Sessions;
 using BotNexus.Gateway.Webhooks;
+using BotNexus.Testing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -32,7 +34,7 @@ public sealed class WebhookInboundBodyBoundsTests : IAsyncLifetime
 {
     private const int Ceiling = 4096;
 
-    private string _dbPath = string.Empty;
+    private SqliteMemoryDatabase? _database;
     private SqliteWebhookRegistrationStore _registrations = null!;
     private SqliteWebhookRunStore _runs = null!;
     private InMemoryConversationStore _conversations = null!;
@@ -43,9 +45,9 @@ public sealed class WebhookInboundBodyBoundsTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"webhook-bounds-{Guid.NewGuid():N}.db");
-        _registrations = new SqliteWebhookRegistrationStore(_dbPath);
-        _runs = new SqliteWebhookRunStore(_dbPath);
+        _database = new SqliteMemoryDatabase(nameof(WebhookInboundBodyBoundsTests));
+        _registrations = new SqliteWebhookRegistrationStore(new SqliteConnectionStringBuilder(_database.ConnectionString));
+        _runs = new SqliteWebhookRunStore(new SqliteConnectionStringBuilder(_database.ConnectionString));
         await _registrations.InitializeAsync();
         await _runs.InitializeAsync();
 
@@ -63,15 +65,7 @@ public sealed class WebhookInboundBodyBoundsTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (!File.Exists(path)) continue;
-            try { File.Delete(path); }
-            catch (IOException) { /* parallel suite may briefly retain the handle */ }
-        }
-
+        _database?.Dispose();
         return Task.CompletedTask;
     }
 

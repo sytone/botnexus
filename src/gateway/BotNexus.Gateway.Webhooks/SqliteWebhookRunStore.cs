@@ -11,16 +11,45 @@ namespace BotNexus.Gateway.Webhooks;
 /// SQLite-backed store for <see cref="WebhookRun"/> records.
 /// Uses WAL mode and a write-lock semaphore for safe concurrent access.
 /// </summary>
-public sealed class SqliteWebhookRunStore(
-    string dbPath,
-    IFileSystem? fileSystem = null,
-    ILogger<SqliteWebhookRunStore>? logger = null) : IWebhookRunStore
+public sealed class SqliteWebhookRunStore : IWebhookRunStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteWebhookRunStore> _logger = logger ?? NullLogger<SqliteWebhookRunStore>.Instance;
+    /// <summary>
+    /// Creates a run store backed by the database file resolved by the host.
+    /// </summary>
+    public SqliteWebhookRunStore(
+        string dbPath,
+        IFileSystem? fileSystem = null,
+        ILogger<SqliteWebhookRunStore>? logger = null)
+        : this(
+            new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadWriteCreate },
+            fileSystem,
+            logger)
+    {
+    }
+
+    internal SqliteWebhookRunStore(
+        SqliteConnectionStringBuilder connectionStringBuilder,
+        IFileSystem? fileSystem = null,
+        ILogger<SqliteWebhookRunStore>? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(connectionStringBuilder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionStringBuilder.DataSource);
+
+        _dbPath = connectionStringBuilder.DataSource;
+        _connectionString = connectionStringBuilder.ToString();
+        _isInMemory = connectionStringBuilder.Mode == SqliteOpenMode.Memory
+            || connectionStringBuilder.DataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase);
+        _fileSystem = fileSystem ?? new FileSystem();
+        _walMaintenance = new SqliteWalMaintenance(fileSystem);
+        _logger = logger ?? NullLogger<SqliteWebhookRunStore>.Instance;
+    }
+
+    private readonly string _dbPath;
+    private readonly string _connectionString;
+    private readonly bool _isInMemory;
+    private readonly SqliteWalMaintenance _walMaintenance;
+    private readonly IFileSystem _fileSystem;
+    private readonly ILogger<SqliteWebhookRunStore> _logger;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private bool _initialized;
 
@@ -36,7 +65,8 @@ public sealed class SqliteWebhookRunStore(
         {
             if (_initialized) return;
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+            if (!_isInMemory)
+                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
             await using var connection = CreateConnection();
             await connection.OpenAsync(ct).ConfigureAwait(false);
 

@@ -242,40 +242,9 @@ warnings and can deadlock.
 
 ### Running tests
 
-Compile what you changed before spending a remote gate. A build starts no test
-host and no gateway process, so it cannot leak, and it catches in about a second
-the compile errors that would otherwise cost a full remote run:
-
-```powershell
-dotnet build path/to/Changed.Project.csproj
-```
-
-To preview which projects the impacted set would cover (a dry run performs no
-test execution and is safe locally):
-
-```powershell
-scripts/repo/test-impacted.ps1 -DryRun   # show which projects would run
-```
-
-Do not run `test-impacted.ps1` without `-DryRun`, and do not run `dotnet test`,
-on a host with a live gateway. The authoritative gate is the validation script,
-which executes tests remotely:
-
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-Mode is selected by `BOTNEXUS_VALIDATION_MODE` (`local` or `remote`); the
-operational default is **`remote`** (#2158), and `-LocalFallback` is a
-backward-compatible alias for opting in to local mode. Local validation spawns real
-gateway processes that outlive their parent and steal the live gateway's scheduled
-jobs, so do not run it on a host with a live gateway. Stage the exact snapshot you
-intend to commit, then
-validate, then commit — a passing run emits a content-addressed receipt keyed to
-the staged tree, and any mismatch fails closed and revalidates. See
-[validation-receipts.md](validation-receipts.md).
-
-Do not use `--no-verify` on a commit containing code changes.
+Follow [Running tests](running-tests.md) for build-only feedback, focused test
+eligibility, isolated platform/browser execution and final candidate validation.
+Receipt implementation details are in [Validation receipts](validation-receipts.md).
 
 ---
 

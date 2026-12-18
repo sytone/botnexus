@@ -109,18 +109,9 @@ Use `dev-loop.ps1 -SkipTests` for the local edit → build → run cycle on a de
 
 ### Running tests
 
-```powershell
-# Authoritative remote validation (required for code changes)
-scripts/repo/Invoke-PreCommitValidation.ps1
-
-# Direct remote runner for a named worktree
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-```
-
-All required tests must pass before pushing code changes. Test execution runs remotely - see
-[Validation](development/azure-build-test-runner.md). Do not run local `dotnet test` or select local validation on a host with a live Gateway. The `-SkipTests` development loop is not validation evidence. No git hook runs tests.
-
-For documentation-only changes, run `npm run docs:build` instead of the remote test gate.
+Follow [Running tests](development/running-tests.md) for the public scope/target
+entry point, build-only feedback, isolation requirements and final validation.
+The `-SkipTests` development loop is not validation evidence. No git hook runs tests.
 
 ---
 
@@ -351,7 +342,7 @@ All scripts live in `scripts/`.
 | OAuth code expired | Send another message to trigger a fresh device code |
 | WebUI shows "Disconnected" | Check the gateway first. On a dedicated development host, stop the previous development instance before running `.\scripts\dev-loop.ps1 -SkipTests`; do not start a second instance against a live home. |
 | Config changes ignored | Most settings hot-reload. `listenUrl` changes require restart. |
-| Tests fail | `dotnet clean dirs.proj; dotnet build dirs.proj --nologo --tl:off; scripts/repo/Invoke-PreCommitValidation.ps1` |
+| Tests fail | Use the scoped, isolated commands in [Running tests](development/running-tests.md). |
 
 ---
 

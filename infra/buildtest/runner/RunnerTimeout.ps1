@@ -217,7 +217,8 @@ function Invoke-BoundedProcess {
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ArgumentList,
         [Parameter(Mandatory)][string] $LogPath,
         [Parameter(Mandatory)][int] $TimeoutSeconds,
-        [int] $PollMilliseconds = 1000
+        [int] $PollMilliseconds = 1000,
+        [string] $WorkingDirectory = (Get-Location).ProviderPath
     )
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -227,6 +228,7 @@ function Invoke-BoundedProcess {
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
+    $startInfo.WorkingDirectory = $WorkingDirectory
     foreach ($argument in $ArgumentList) { [void]$startInfo.ArgumentList.Add($argument) }
 
     $process = [System.Diagnostics.Process]::new()

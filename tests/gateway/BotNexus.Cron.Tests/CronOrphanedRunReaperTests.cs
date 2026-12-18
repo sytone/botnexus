@@ -25,7 +25,7 @@ public sealed class CronOrphanedRunReaperTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddHours(-48));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddHours(-48));
 
         var scheduler = CreateScheduler(context.Store);
 
@@ -67,7 +67,7 @@ public sealed class CronOrphanedRunReaperTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddHours(48));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddHours(48));
 
         var scheduler = CreateScheduler(context.Store);
 
@@ -105,7 +105,7 @@ public sealed class CronOrphanedRunReaperTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddMinutes(5));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddMinutes(5));
 
         var scheduler = CreateScheduler(context.Store);
 
@@ -124,7 +124,7 @@ public sealed class CronOrphanedRunReaperTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-90));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-90));
 
         // Before reaping: retention cannot touch it.
         (await context.Store.PurgeRunsOlderThanAsync(DateTimeOffset.UtcNow.AddDays(-30))).ShouldBe(0);
@@ -133,7 +133,7 @@ public sealed class CronOrphanedRunReaperTests
         (await scheduler.ReapOrphanedRunsAsync()).ShouldBe(1);
 
         // The reaper stamps completed_at = now, so age the row and prune.
-        await SetRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-60));
+        await SetRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-60));
         var purged = await context.Store.PurgeRunsOlderThanAsync(DateTimeOffset.UtcNow.AddDays(-30));
 
         purged.ShouldBe(1);
@@ -146,7 +146,7 @@ public sealed class CronOrphanedRunReaperTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddHours(-48));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddHours(-48));
 
         var scheduler = CreateScheduler(context.Store);
         await scheduler.ReapOrphanedRunsAsync();
@@ -165,7 +165,7 @@ public sealed class CronOrphanedRunReaperTests
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
         await context.Store.RecordRunCompleteAsync(run.Id, CronRunStatus.Ok);
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-90));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-90));
 
         var scheduler = CreateScheduler(context.Store);
 
@@ -185,7 +185,7 @@ public sealed class CronOrphanedRunReaperTests
         await using var context = await CronStoreTestContext.CreateAsync();
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var run = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
-        await SetRunStartedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddHours(-48));
+        await SetRunStartedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddHours(-48));
 
         var scheduler = CreateScheduler(context.Store);
         var method = typeof(CronScheduler).GetMethod("ProcessTickAsync", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -390,7 +390,7 @@ public sealed class CronOrphanedRunReaperTests
         // Equal/backdated timestamps cannot defeat current-process identity exclusion.
         var locallyAdmitted = (await context.Store.ListRunningRunsAsync())
             .Single(r => r.JobId == JobId.From("job-2"));
-        await SetRunStartedAt(context.DbPath, locallyAdmitted.Id, previous.StartedAt);
+        await SetRunStartedAt(context.ConnectionString, locallyAdmitted.Id, previous.StartedAt);
         (await scheduler.ReapOrphanedRunsAsync()).ShouldBe(1);
         (await context.Store.GetRunHistoryAsync(previous.JobId)).ShouldHaveSingleItem().Error
             .ShouldBe(CronScheduler.PlannedRestartReason);
@@ -449,7 +449,7 @@ public sealed class CronOrphanedRunReaperTests
         await context.Store.CreateAsync(CronStoreTestContext.CreateJob("job-1"));
         var previous = await context.Store.RecordRunStartAsync(JobId.From("job-1"));
         var boundary = DateTimeOffset.UtcNow;
-        await SetRunStartedAt(context.DbPath, previous.Id, boundary.AddMinutes(-1));
+        await SetRunStartedAt(context.ConnectionString, previous.Id, boundary.AddMinutes(-1));
         var store = CreateReaperStore(context.Store);
         var reads = 0;
         store.Setup(s => s.ListRunningRunsAsync(It.IsAny<CancellationToken>()))
@@ -461,7 +461,7 @@ public sealed class CronOrphanedRunReaperTests
 
         await Should.ThrowAsync<IOException>(() => scheduler.ReapOrphanedRunsAsync());
         var newRun = await context.Store.RecordRunStartAsync(previous.JobId);
-        await SetRunStartedAt(context.DbPath, newRun.Id, boundary.AddSeconds(1));
+        await SetRunStartedAt(context.ConnectionString, newRun.Id, boundary.AddSeconds(1));
         (await scheduler.ReapOrphanedRunsAsync()).ShouldBe(1);
         var history = await context.Store.GetRunHistoryAsync(previous.JobId);
         history.Single(r => r.Id == previous.Id).Error.ShouldBe(CronScheduler.PlannedRestartReason);
@@ -513,7 +513,7 @@ public sealed class CronOrphanedRunReaperTests
         for (var i = 0; i < newerHistoryCount; i++)
         {
             var newer = await context.Store.RecordRunStartAsync(run.JobId);
-            await SetRunStartedAt(context.DbPath, newer.Id, run.StartedAt.AddSeconds(i + 1));
+            await SetRunStartedAt(context.ConnectionString, newer.Id, run.StartedAt.AddSeconds(i + 1));
             await context.Store.RecordRunCompleteAsync(newer.Id, CronRunStatus.Ok);
         }
         if (newerHistoryCount > 20)
@@ -621,7 +621,7 @@ public sealed class CronOrphanedRunReaperTests
         var store = CreateCommitThenThrowStore(context.Store);
         var scheduler = CreateScheduler(store.Object, shutdownState: new PlannedShutdownState(false, true));
         await Should.ThrowAsync<IOException>(() => scheduler.ReapOrphanedRunsAsync());
-        await SetRunCompletedAt(context.DbPath, run.Id, DateTimeOffset.UtcNow.AddDays(-60));
+        await SetRunCompletedAt(context.ConnectionString, run.Id, DateTimeOffset.UtcNow.AddDays(-60));
         (await context.Store.PurgeRunsOlderThanAsync(DateTimeOffset.UtcNow.AddDays(-30))).ShouldBe(1);
 
         (await scheduler.ReapOrphanedRunsAsync()).ShouldBe(0);
@@ -775,15 +775,15 @@ public sealed class CronOrphanedRunReaperTests
         }
     }
 
-    private static async Task SetRunStartedAt(string dbPath, RunId runId, DateTimeOffset value)
-        => await ExecuteAsync(dbPath, "UPDATE cron_runs SET started_at = $value WHERE id = $runId", value, runId);
+    private static async Task SetRunStartedAt(string connectionString, RunId runId, DateTimeOffset value)
+        => await ExecuteAsync(connectionString, "UPDATE cron_runs SET started_at = $value WHERE id = $runId", value, runId);
 
-    private static async Task SetRunCompletedAt(string dbPath, RunId runId, DateTimeOffset value)
-        => await ExecuteAsync(dbPath, "UPDATE cron_runs SET completed_at = $value WHERE id = $runId", value, runId);
+    private static async Task SetRunCompletedAt(string connectionString, RunId runId, DateTimeOffset value)
+        => await ExecuteAsync(connectionString, "UPDATE cron_runs SET completed_at = $value WHERE id = $runId", value, runId);
 
-    private static async Task ExecuteAsync(string dbPath, string sql, DateTimeOffset value, RunId runId)
+    private static async Task ExecuteAsync(string connectionString, string sql, DateTimeOffset value, RunId runId)
     {
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = sql;

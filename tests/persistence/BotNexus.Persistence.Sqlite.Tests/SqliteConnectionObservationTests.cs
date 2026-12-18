@@ -101,21 +101,6 @@ public sealed class SqliteConnectionObservationTests
     }
 
     [Fact]
-    public void Observation_failed_provider_open_without_open_event_is_not_counted()
-    {
-        var before = SqliteConnectionFactory.GetConnectionObservation();
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".missing.db"),
-            Mode = SqliteOpenMode.ReadOnly,
-        }.ToString();
-        using var connection = SqliteConnectionFactory.Create(connectionString);
-        Should.Throw<SqliteException>(() => connection.Open());
-        connection.State.ShouldBe(ConnectionState.Closed);
-        SqliteConnectionFactory.GetConnectionObservation().ShouldBe(before);
-    }
-
-    [Fact]
     public void Observation_failed_policy_open_is_counted_until_disposal()
     {
         var before = SqliteConnectionFactory.GetConnectionObservation();

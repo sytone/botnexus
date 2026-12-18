@@ -120,7 +120,9 @@ public static class SqliteStoreIdentityGuard
         // In-memory stores have no durable identity to protect and no path that can be mis-resolved,
         // which is the entire failure mode being guarded. Stamping them would only add a table that
         // every schema-shape assertion in the codebase would then have to know about.
-        if (string.IsNullOrWhiteSpace(path) || path.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(path) ||
+            path.Contains(":memory:", StringComparison.OrdinalIgnoreCase) ||
+            new SqliteConnectionStringBuilder(connection.ConnectionString).Mode == SqliteOpenMode.Memory)
             return;
 
         var kind = string.IsNullOrWhiteSpace(storeKind) ? DeriveStoreKind(path) : storeKind!;

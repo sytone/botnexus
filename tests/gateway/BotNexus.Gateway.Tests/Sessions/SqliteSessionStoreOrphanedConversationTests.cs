@@ -17,36 +17,19 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SqliteSessionStoreOrphanedConversationTests : IDisposable
 {
-    private readonly string _directoryPath;
-    private readonly string _sessionDbPath;
-    private readonly string _conversationDbPath;
-
-    public SqliteSessionStoreOrphanedConversationTests()
-    {
-        _directoryPath = Path.Combine(
-            AppContext.BaseDirectory,
-            "SqliteSessionStoreOrphanedConversationTests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_directoryPath);
-        _sessionDbPath = Path.Combine(_directoryPath, "sessions.db");
-        _conversationDbPath = Path.Combine(_directoryPath, "conversations.db");
-    }
+    private readonly SqliteMemoryDatabase _sessionDatabase = new(nameof(SqliteSessionStoreOrphanedConversationTests));
+    private readonly SqliteMemoryDatabase _conversationDatabase = new($"{nameof(SqliteSessionStoreOrphanedConversationTests)}_conversations");
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolFor(_sessionDbPath);
-        SqlitePoolCleanup.ClearPoolFor(_conversationDbPath);
-        if (Directory.Exists(_directoryPath))
-        {
-            try { Directory.Delete(_directoryPath, recursive: true); }
-            catch (IOException) { /* best effort; Windows may linger locks briefly */ }
-        }
+        _sessionDatabase.Dispose();
+        _conversationDatabase.Dispose();
     }
 
-    private string SessionConn => $"Data Source={_sessionDbPath};Pooling=False";
+    private string SessionConn => _sessionDatabase.ConnectionString;
 
     private SqliteConversationStore CreateConversationStore()
-        => new($"Data Source={_conversationDbPath};Pooling=False",
+        => new(_conversationDatabase.ConnectionString,
                NullLogger<SqliteConversationStore>.Instance);
 
     private SqliteSessionStore CreateSessionStore(SqliteConversationStore conversationStore)

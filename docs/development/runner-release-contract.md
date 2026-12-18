@@ -115,7 +115,10 @@ Included inputs are:
 
 - Nonfixture files under `infra/buildtest/`.
 - Direct `scripts/repo/*.ps1` and `*.psm1` execution inputs, excluding fixture names.
-  **`scripts/repo/test-impacted.ps1` is explicitly included**, despite its test-like name.
+- Application-owned `.ps1`, `.psm1` and `.psd1` inputs recursively under
+  `scripts/repo/test-adapters/` and `scripts/repo/test-library/`, excluding fixture
+  names. Moving a delegate or safety policy into a target folder must not remove
+  it from operator qualification.
 - Files ending in `.props`, `.targets`, `.proj`, `.csproj` or `.runsettings`, at any depth.
 - `global.json`, `nuget.config`, root `dotnet-tools.json` and `.config/dotnet-tools.json`.
 - `.cs` and `.json` files under `tools/BotNexus.TestEventCollector/`.
@@ -123,7 +126,7 @@ Included inputs are:
 Traversal excludes `.git`, `bin`, `obj`, `node_modules`, `artifacts` and `.affected` directories,
 and every `tests` subtree under `infra/buildtest/`. The repository PowerShell fixture-name
 convention is `Test-*.ps1`, `*.Tests.ps1` or `*.Mutation.ps1`, matched case-insensitively;
-it excludes those names from the direct repository-script selection, except `test-impacted.ps1`.
+it excludes those names from the repository-script selection.
 Ordinary application and test `.cs` files are not selected. Project, build and toolchain policy
 is deliberately conservative: even a policy change that ultimately proves compatible needs
 external requalification. Linked traversal paths and portable case-colliding selected paths fail.
@@ -197,10 +200,10 @@ proof and complete test evidence remain separate mandatory requirements.
 
 ## Source references
 
-- [Compatibility parser, digest and binding checks](https://github.com/sytone/botnexus/blob/main/scripts/repo/RunnerReleaseCompatibility.psm1): `Read-RunnerReleaseManifest`, `Get-RunnerReleaseInputDigest`, `Assert-RunnerReleaseCompatibility`, `Assert-RunnerReleaseExecution` and `Assert-RunnerReleaseBinding`.
-- [Sender](https://github.com/sytone/botnexus/blob/main/scripts/repo/Invoke-AzureBuildTest.ps1): environment selector, provider resolution, digest-pinned launch and pre-upload/pre-start checks.
-- [Finalization](https://github.com/sytone/botnexus/blob/main/scripts/repo/AzureBuildTestRecovery.psm1): `Complete-AzureBuildTestRecovery` and receipt writing.
-- [Recovery](https://github.com/sytone/botnexus/blob/main/scripts/repo/Resume-AzureBuildTest.ps1) and [current gate](https://github.com/sytone/botnexus/blob/main/scripts/repo/Invoke-PreCommitValidation.ps1): current approval at recovery and cache reuse.
+- [Compatibility parser, digest and binding checks](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1): `Read-RunnerReleaseManifest`, `Get-RunnerReleaseInputDigest`, `Assert-RunnerReleaseCompatibility`, `Assert-RunnerReleaseExecution` and `Assert-RunnerReleaseBinding`.
+- [Sender](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Invoke-AzureBuildTest.ps1): environment selector, provider resolution, digest-pinned launch and pre-upload/pre-start checks.
+- [Finalization](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/AzureBuildTestRecovery.psm1): `Complete-AzureBuildTestRecovery` and receipt writing.
+- [Recovery](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Resume-AzureBuildTest.ps1) and [adapter evidence acceptance](https://github.com/sytone/botnexus/blob/main/scripts/repo/test-adapters/remote-container/Adapter.ps1): current approval at recovery and lane import.
 
 The source links identify repository files; availability on `main` depends on merge. This page
 records implementation behavior, not a released-image or installed-image acceptance receipt.

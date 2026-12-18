@@ -24,7 +24,7 @@
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
+    <Compile Include="..\..\BotNexus.Testing\SqliteMemoryDatabase.cs" Link="Shared\SqliteMemoryDatabase.cs" />
     <Using Include="BotNexus.Testing" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>

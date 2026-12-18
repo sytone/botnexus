@@ -15,36 +15,13 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SqliteSessionStoreConversationCostTests : IDisposable
 {
-    private readonly string _dbPath;
-    private readonly string _connectionString;
+    private readonly SqliteMemoryDatabase _database = new(nameof(SqliteSessionStoreConversationCostTests));
     private readonly InMemoryConversationStore _conversations = new();
 
-    public SqliteSessionStoreConversationCostTests()
-    {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-tests-{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Pooling = false
-        }.ToString();
-    }
-
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup; SQLite file locks can linger briefly on Windows.
-        }
-    }
+    public void Dispose() => _database.Dispose();
 
     private SqliteSessionStore CreateStore()
-        => new(_connectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
+        => new(_database.ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
 
     private async Task<ConversationId> SeedConversationAsync(string agentId = "alpha")
     {
@@ -205,7 +182,7 @@ public sealed class SqliteSessionStoreConversationCostTests : IDisposable
         var conversation = await SeedConversationAsync();
         await SeedSessionAsync(conversation, "s1", messages: 1);
 
-        await using var connection = new SqliteConnection(_connectionString);
+        await         using var connection = new SqliteConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT name FROM pragma_table_info('sessions')";

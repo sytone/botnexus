@@ -43,7 +43,7 @@ function Assert-True {
 }
 
 $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$validatePath = Join-Path $repoRoot 'scripts/repo/Invoke-PreCommitValidation.ps1'
+$validatePath = Join-Path $repoRoot 'scripts/repo/test.ps1'
 $runnerPath = Join-Path $repoRoot 'infra/buildtest/runner/entrypoint.ps1'
 $workflowPath = Join-Path $repoRoot '.github/workflows/ci-build-test.yml'
 
@@ -51,8 +51,8 @@ $validate = Get-Content -LiteralPath $validatePath -Raw
 $runner = Get-Content -LiteralPath $runnerPath -Raw
 $workflow = Get-Content -LiteralPath $workflowPath -Raw
 
-Assert-True -Condition ($validate -match "\[ValidateSet\('strict', 'core'\)\]") -Because '1: strict gate does not constrain RemoteMode to strict/core'
-Assert-True -Condition ($validate -match '\[string\]\$RemoteMode\s*=\s*''core''') -Because '1: strict remote validation does not default to core'
+Assert-True -Condition ($validate -match "\[ValidateSet\('focused', 'core', 'full'\)\]") -Because '1: the facade must expose explicit focused/core/full scope'
+Assert-True -Condition ($validate -match '\[string\]\$Scope\s*=\s*''core''') -Because '1: ordinary validation must default to non-browser CORE'
 Assert-True -Condition ($runner -match "'core'\s*\{") -Because '2: runner lost the explicit core mode'
 Assert-True -Condition ($runner -match 'FullyQualifiedName!~BotNexus\.Integration\.E2E&FullyQualifiedName!~BotNexus\.E2E') -Because '2: core mode no longer excludes both browser-E2E namespaces'
 Assert-True -Condition ($runner -match "'full'\s*\{" -and $runner -match "'playwright'\s*\{") -Because '3: explicit diagnostic full/playwright modes were removed rather than quarantined'

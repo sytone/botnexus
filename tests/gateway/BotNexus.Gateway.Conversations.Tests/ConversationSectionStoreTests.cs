@@ -29,19 +29,11 @@ public sealed class ConversationSectionStoreTests
         if (kind == "memory")
             return (new InMemoryConversationSectionStore(), null);
 
-        var path = Path.Combine(Path.GetTempPath(), $"botnexus-sections-{Guid.NewGuid():N}.db");
+        var database = new SqliteMemoryDatabase(nameof(ConversationSectionStoreTests));
         var store = new SqliteConversationSectionStore(
-            $"Data Source={path};Pooling=False",
+            database.ConnectionString,
             NullLogger<SqliteConversationSectionStore>.Instance);
-        return (store, new FileDeleter(path));
-    }
-
-    private sealed class FileDeleter(string path) : IDisposable
-    {
-        public void Dispose()
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
+        return (store, database);
     }
 
     [Theory]

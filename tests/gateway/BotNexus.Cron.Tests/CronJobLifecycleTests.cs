@@ -330,7 +330,7 @@ public sealed class CronJobLifecycleTests
         // AC4 + the migration contract: a row written by a pre-#2634 build has neither column.
         // It must read as "no one-shot, no expiry" and behave exactly as it does today.
         await using var context = await CronStoreTestContext.CreateAsync();
-        await WriteLegacyRowAsync(context.DbPath, "legacy-1");
+        await WriteLegacyRowAsync(context.ConnectionString, "legacy-1");
 
         var loaded = await context.Store.GetAsync(JobId.From("legacy-1"));
         loaded.ShouldNotBeNull();
@@ -436,9 +436,9 @@ public sealed class CronJobLifecycleTests
     /// Writes a row through a column list that omits the #2634 columns entirely, simulating a row
     /// persisted by a build that predates them. SQLite fills them with the migration defaults.
     /// </summary>
-    private static async Task WriteLegacyRowAsync(string dbPath, string jobId)
+    private static async Task WriteLegacyRowAsync(string connectionString, string jobId)
     {
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
