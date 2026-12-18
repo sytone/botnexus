@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
 $entryPoint = Join-Path $PSScriptRoot 'Invoke-Tests.ps1'
 $libraryRoot = Join-Path $PSScriptRoot 'test-library'
-$adapterRoot = Join-Path $PSScriptRoot 'test-adapters'
+$adapterRoot = Join-Path $repoRoot 'tests/test-adapters'
 $failures = [Collections.Generic.List[string]]::new()
 
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -27,6 +27,7 @@ $scopes = @('focused', 'core', 'full')
 
 Assert-True (Test-Path -LiteralPath $entryPoint -PathType Leaf) 'Invoke-Tests.ps1 must exist.'
 Assert-True (Test-Path -LiteralPath $libraryRoot -PathType Container) 'test-library must exist.'
+Assert-True (Test-Path -LiteralPath (Join-Path $libraryRoot 'Testing.psm1') -PathType Leaf) 'The shared Testing module must exist.'
 
 foreach ($environmentName in $environments) {
     $adapter = Join-Path $adapterRoot $environmentName 'Adapter.ps1'
