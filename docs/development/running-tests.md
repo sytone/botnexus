@@ -44,10 +44,10 @@ pwsh -File scripts/repo/test.ps1 -Scope core -Target remote-container
 | Scope | Meaning |
 | --- | --- |
 | `focused` | Explicit project and optional filter; does not replace CORE |
-| `unit` | Test projects outside `tests/integration`, `tests/e2e`, and the browser quarantine |
-| `core` | Complete non-browser traversal and existing 12,000-test minimum |
-| `e2e` | Unit and integration projects plus non-browser projects under `tests/e2e` |
-| `browser` | The three quarantined integration and Portal browser projects, independently of other scopes |
+| `unit` | Project-local unit/component projects under `tests/agent`, `domain`, `extensions`, and `gateway` |
+| `core` | Existing complete non-browser traversal, including unit, integration, architecture, persistence, and scenario projects, with the existing 12,000-test minimum |
+| `e2e` | CORE plus non-browser projects under `tests/e2e` |
+| `browser` | The three quarantined SignalR and Portal browser projects, independently of other scopes |
 | `full` | Explicit diagnostics including quarantined browser projects; not ordinary validation |
 
 These selections are based on project location, not proof that every case is a
