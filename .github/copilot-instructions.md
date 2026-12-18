@@ -17,8 +17,8 @@ configured developer workstations retain their existing gate.
 
 ## Git Workflow
 
-- **All file modifications and commits must happen in a dedicated worktree, never directly on `main`.** Create a worktree for every task. Keep the local `main` branch clean and always aligned to `origin/main`.
-- **If local changes appear on `main`**, stop work immediately, create a worktree for the branch containing those changes, then continue:
+- **Agents must make repository modifications and commits in a dedicated worktree by default.** A human may explicitly direct an agent to work directly on `main` for a specific task; that is the only exception. Keep local `main` clean and aligned to `origin/main` except while carrying out that explicitly authorized work.
+- **If local changes appear on `main` outside an explicitly authorized main-branch task**, stop work immediately, create a worktree for the branch containing those changes, then continue:
   ```bash
   git worktree add ../botnexus-temp -b <type>/<issue>-<slug>
   cd ../botnexus-temp
