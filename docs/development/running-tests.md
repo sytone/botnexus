@@ -61,6 +61,28 @@ I/O and gateway tests. The scope does not relax the target isolation requirement
 | `sandbox` | Windows Sandbox on Windows with an explicit offline toolchain; only run-owned input/evidence mappings, networking and clipboard disabled; missing qualification/dependencies block execution |
 | `remote-container` | Azure runner modes require a separately qualified deployed runner image; focused filters and build-only contracts are unsupported and blocked |
 
+### SDK selection for diagnostic builds
+
+A newer SDK can build an older target framework: SDK 11 can build `net10.0`
+projects. SDK selection is separate, however. If `global.json` uses
+`latestMinor` for SDK 10, the normal `dotnet` command will not select SDK 11.
+Use `dotnet --list-sdks` to locate the installed SDK; do not change the tracked
+pin merely to work around a local installation.
+
+On Linux, for build-only feedback, a session-owned executable named `dotnet`
+can select the newer SDK explicitly. Replace both paths with those on the host:
+
+```sh
+#!/bin/sh
+exec /path/to/real/dotnet exec /path/to/sdk/11.0.101/dotnet.dll "$@"
+```
+
+Put its directory first on `PATH`, then use `test.ps1 -BuildOnly` as usual.
+Keep this shim outside the checkout and remove it when finished. The build may
+need to restore the older framework's targeting packs. This is diagnostic
+feedback, not evidence that the pinned-SDK gate passed. Running `net10.0`
+tests also needs a compatible runtime and still follows the isolation rules above.
+
 ### Test categories and current gates
 
 Scopes are project selections, not guarantees of test categories. Categories
