@@ -474,7 +474,9 @@ Describe 'Unified testing safety' {
     It 'binds adapter execution input <Path> to operator qualification' -ForEach @(
         @{ Path = 'scripts/repo/test-adapters/local/Adapter.ps1' }
         @{ Path = 'scripts/repo/test-library/Worker.ps1' }
+        @{ Path = 'scripts/repo/test-library/Policy.ps1' }
         @{ Path = 'scripts/repo/test-adapters/local/Safety.psd1' }
+        @{ Path = 'global.json' }
     ) {
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory((Split-Path -Parent (Join-Path $root $Path))) | Out-Null

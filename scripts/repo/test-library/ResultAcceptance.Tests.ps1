@@ -53,6 +53,16 @@ Describe 'Unified result acceptance' {
         { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*candidate*'
     }
 
+    It 'rejects a stale candidate head even when the fingerprint matches' {
+        $result.candidate = [pscustomobject]@{ head = 'old-head'; fingerprint = 'candidate-one'; sourceSnapshot = [pscustomobject]@{ digest = 'source-one' } }
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*candidate*'
+    }
+
+    It 'rejects a stale source snapshot even when the candidate identity matches' {
+        $result.candidate = [pscustomobject]@{ head = 'head-one'; fingerprint = 'candidate-one'; sourceSnapshot = [pscustomobject]@{ digest = 'old-source' } }
+        { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*source*'
+    }
+
     It 'rejects success without process completion' {
         $result.completion.processExited = $false
         { Assert-UnifiedTestResult -Request $request -Result $result } | Should -Throw '*completion*'

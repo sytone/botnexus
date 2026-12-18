@@ -4,7 +4,7 @@
     Files = @(
         @{
             Path = 'scripts/repo/test-library/FacadeDispatch.Tests.ps1'
-            Sha256 = 'EF7C8EF87100F4D1FDB337522A9CE9B93BBCFEF2D7E1E686B1DD2252EE843F94'
+            Sha256 = '387AEB95D9388D79946868EB6FA300024016F60400D4E61B303DDC9F43F86B67'
         }
         @{
             Path = 'scripts/repo/test.ps1'
@@ -28,7 +28,7 @@
         }
         @{
             Path = 'scripts/repo/UnifiedTesting.Tests.ps1'
-            Sha256 = '28A99915225D2E3B65887C61D28233F414719E4B0A51C86EA453053E236F0260'
+            Sha256 = 'EE3ECE560761AD2AB79D6F4A86B50524EE75417DEE47F0A34E81613710E8F3CC'
         }
         @{
             Path = 'scripts/repo/test-adapters/local/Adapter.ps1'
@@ -60,7 +60,7 @@
         }
         @{
             Path = 'scripts/repo/test-library/ResultAcceptance.Tests.ps1'
-            Sha256 = '5FA29EED0060FCE7EC7F5333F1FDD44AD0BAF798B7B75E6D2E0665309788FB28'
+            Sha256 = '55A17D81E975E75C213BA546FB8A066E1B7877882B8653F14B254568DE3C6A5E'
         }
         @{
             Path = 'scripts/repo/test-adapters/remote-container/RunnerReleaseCompatibility.psm1'
