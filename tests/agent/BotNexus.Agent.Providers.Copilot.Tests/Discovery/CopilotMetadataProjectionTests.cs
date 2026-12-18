@@ -61,7 +61,9 @@ public sealed class CopilotMetadataProjectionTests
         var first = CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion);
         var second = CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion);
         first["X-Interaction-Id"].ShouldNotBe(second["X-Interaction-Id"]);
-        first["User-Agent"].ShouldBe("BotNexus/1.0");
+        first["User-Agent"].ShouldEndWith(" term/unknown client/github/autopilot");
+        first["Copilot-Integration-Id"].ShouldBe("copilot-developer-app");
+        first.ShouldNotContainKey("Editor-Plugin-Version");
     }
 
     private sealed class RecordingHandler : HttpMessageHandler

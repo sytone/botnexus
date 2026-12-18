@@ -11,15 +11,19 @@ public sealed class CopilotMetadataHttpTests
         """;
 
     [Fact]
-    public async Task GetMetadata_UsesMetaVersionAndTruthfulIdentityWithoutFallback()
+    public async Task GetMetadata_UsesMetaVersionAndCopilotAppIdentityWithoutFallback()
     {
         using var handler = new Handler(request =>
         {
             request.RequestUri.ShouldNotBeNull().AbsolutePath.ShouldBe("/meta");
             request.Headers.GetValues("X-GitHub-Api-Version").ShouldHaveSingleItem().ShouldBe("2026-09-21");
-            request.Headers.GetValues("Copilot-Integration-Id").ShouldHaveSingleItem().ShouldBe("vscode-chat");
-            request.Headers.GetValues("Editor-Version").ShouldHaveSingleItem().ShouldStartWith("BotNexus/");
-            request.Headers.UserAgent.ToString().ShouldStartWith("BotNexus/");
+            request.Headers.GetValues("Copilot-Integration-Id").ShouldHaveSingleItem().ShouldBe("copilot-developer-app");
+            request.Headers.GetValues("Editor-Version").ShouldHaveSingleItem().ShouldBe("github/autopilot/1.8.0");
+            request.Headers.GetValues("Copilot-Harness-Id").ShouldHaveSingleItem().ShouldBe("copilot-sdk");
+            // The app's metadata probe omits the client/ suffix that inference calls carry.
+            var userAgent = request.Headers.GetValues("User-Agent").ShouldHaveSingleItem();
+            userAgent.ShouldStartWith("copilot/");
+            userAgent.ShouldNotContain("client/");
             request.Headers.GetValues("X-Interaction-Id").ShouldHaveSingleItem().ShouldNotBeNullOrWhiteSpace();
             request.Headers.Authorization.ShouldNotBeNull().Parameter.ShouldBe("synthetic-token");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Meta) };
