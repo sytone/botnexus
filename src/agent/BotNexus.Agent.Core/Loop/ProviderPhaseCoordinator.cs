@@ -32,8 +32,12 @@ internal static class ProviderPhaseCoordinator
     /// Reviews the settled draft when the active binding's plan has a pending review phase. Returns the
     /// repair continuation to run next, or null when the run should end with the draft as-is.
     /// </summary>
+    /// <remarks>
+    /// The reviewed request is the run's own prompt (the first user message at or after
+    /// <paramref name="runStartIndex"/>), never later host-injected continuations or guidance.
+    /// </remarks>
     internal static async Task<BotNexus.Agent.Core.Types.UserMessage?> ReviewAsync(
-        AgentLoopConfig config, IReadOnlyList<AgentMessage> messages, Func<AgentEvent, Task> emit,
+        AgentLoopConfig config, IReadOnlyList<AgentMessage> messages, int runStartIndex, Func<AgentEvent, Task> emit,
         RunMetricsAccumulator metrics, CancellationToken cancellationToken)
     {
         if (config.ProviderExecutionPreparer is not { } preparer
@@ -46,8 +50,12 @@ internal static class ProviderPhaseCoordinator
             || string.IsNullOrWhiteSpace(draft.Content))
             return null;
 
-        var request = messages.OfType<BotNexus.Agent.Core.Types.UserMessage>()
-            .LastOrDefault(user => !string.IsNullOrWhiteSpace(user.Content))?.Content ?? string.Empty;
+        static bool IsRequest(AgentMessage message) =>
+            message is BotNexus.Agent.Core.Types.UserMessage user && !string.IsNullOrWhiteSpace(user.Content);
+        var start = Math.Clamp(runStartIndex, 0, messages.Count);
+        var request = (messages.Skip(start).FirstOrDefault(IsRequest)
+            ?? messages.Take(start).LastOrDefault(IsRequest)) is BotNexus.Agent.Core.Types.UserMessage runPrompt
+            ? runPrompt.Content : string.Empty;
         var reviewInput = new BotNexus.Agent.Core.Types.UserMessage(
             Fence("user-request", request) + "\n" + Fence("draft-response", draft.Content));
         var reviewContext = new AgentContext(ReviewSystemPrompt, [reviewInput], []);

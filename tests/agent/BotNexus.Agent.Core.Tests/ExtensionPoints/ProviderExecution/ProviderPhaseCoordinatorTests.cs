@@ -105,12 +105,25 @@ public sealed class ProviderPhaseCoordinatorTests
         run.Events.OfType<ProviderPhaseEvent>().ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task Review_JudgesRunPromptNotHostContinuation()
+    {
+        var run = await RunAsync("phase-continued", Accept, phaseCount: 2, continueOnce: true);
+
+        run.Sends.ShouldBe(["draft-model", "draft-model", "review-model"]);
+        var review = run.Contexts[2].Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>().ShouldHaveSingleItem()
+            .Content.Text.ShouldNotBeNull();
+        review.ShouldContain("<user-request>\nreal user\n</user-request>");
+        review.ShouldNotContain("Runtime completion gate");
+    }
+
     private sealed record PhaseRun(List<string> Sends, List<Context> Contexts, List<ProviderPhaseKind?> Requested,
         List<AgentEvent> Events, IReadOnlyList<AgentMessage> Result);
 
     private static async Task<PhaseRun> RunAsync(string api, string reviewReply, int phaseCount, IAgentTool? tool = null,
-        string? reviewOverride = null, bool alwaysWorking = false)
+        string? reviewOverride = null, bool alwaysWorking = false, bool continueOnce = false)
     {
+        var completionCalls = 0;
         var draft = TestHelpers.CreateTestModel(api) with { Id = "draft-model", BaseUrl = "https://api.individual.githubcopilot.com" };
         var reviewModel = draft with { Id = "review-model" };
         var repairModel = draft with { Id = "repair-model" };
@@ -161,8 +174,10 @@ public sealed class ProviderPhaseCoordinatorTests
                 return Task.FromResult(new PreparedProviderExecution(request.Previous?.Model ?? resolution.Model,
                     request.Context, request.Generation, execution, binding));
             },
-            RunCompletionPolicy = alwaysWorking
-                ? _ => Task.FromResult(BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Continue(["work"], "continue"))
+            RunCompletionPolicy = alwaysWorking || continueOnce
+                ? _ => Task.FromResult(alwaysWorking || completionCalls++ == 0
+                    ? BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Continue(["work"], "continue")
+                    : BotNexus.Agent.Core.ExtensionPoints.RunCompletion.RunCompletionDecision.Completed)
                 : null
         };
         var events = new List<AgentEvent>();

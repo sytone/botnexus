@@ -699,7 +699,7 @@ public static class AgentLoopRunner
                 }
             }
 
-            if (await ProviderPhaseCoordinator.ReviewAsync(config, messages, emit, metrics, cancellationToken)
+            if (await ProviderPhaseCoordinator.ReviewAsync(config, messages, runStartIndex, emit, metrics, cancellationToken)
                     .ConfigureAwait(false) is { } repairContinuation)
             {
                 followUpSeed = [repairContinuation];
