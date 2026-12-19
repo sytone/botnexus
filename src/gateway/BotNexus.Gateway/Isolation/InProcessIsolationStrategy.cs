@@ -945,6 +945,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (preparation.Phase is { } phase)
+                return await PreparePhaseExecutionAsync(preparation, phase, ct).ConfigureAwait(false);
             string? ownedSuffix = null;
             if (preparation.Previous is null)
                 ownedSuffix = activeSnapshot?.Begin(preparation.Run, preparation.Context.SystemContext)
@@ -1024,6 +1026,78 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 new(concrete, concreteSettings, _llmClient.GetCapabilities(concrete), concretePrompt,
                     preparedContext.SystemContext ?? string.Empty, preparedBudget), suffix);
             return new(concrete, preparedContext, bounded, execution, binding) { Publication = publication };
+        }
+
+        // A reserved follow-on phase of the active plan: the review binds Core's detached review
+        // context and publishes nothing; the repair continues the conversation on the repair model
+        // with a concrete prompt rebuilt for it and the accepted host suffix preserved.
+        async Task<BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution> PreparePhaseExecutionAsync(
+            BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.ProviderExecutionPreparationContext preparation,
+            BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPhaseKind phase,
+            CancellationToken ct)
+        {
+            if (preparation.Previous is not { Invocation: { } primary } previous || !primary.BelongsTo(preparation.Run)
+                || !primary.TryGetNextPhase(out var next, out var phaseModel) || next != phase
+                || preparation.Execution is not { } execution)
+                throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            ValidateConcrete(previous.Model, execution, preparation.Run);
+            ValidateConcrete(phaseModel, execution, preparation.Run);
+            var bounded = preparation.Generation with
+            {
+                MaxTokens = Math.Min(preparation.Generation.MaxTokens ?? phaseModel.MaxTokens, phaseModel.MaxTokens),
+                ContextWindow = Math.Min(preparation.Generation.ContextWindow ?? phaseModel.ContextWindow, phaseModel.ContextWindow)
+            };
+            BotNexus.Agent.Providers.Core.ProviderExecution.PreparedInvocationValidator validator = (actualExecution, sendCt) =>
+            {
+                sendCt.ThrowIfCancellationRequested();
+                ValidateConcrete(phaseModel, actualExecution, preparation.Run);
+                return ValueTask.CompletedTask;
+            };
+            var tools = preparation.Context.Tools.Select(tool => tool.Definition).ToArray();
+            if (phase == BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPhaseKind.Review)
+            {
+                var review = primary.BindPhase(preparation.Run, phase,
+                    new BotNexus.Agent.Providers.Core.Models.Context(preparation.Context.SystemContext, [], tools),
+                    bounded, execution, validator);
+                return new(phaseModel, preparation.Context, bounded, execution, review);
+            }
+
+            var acceptedSnapshot = activeSnapshot?.Current
+                ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var currentPrompt = preparation.Context.SystemContext
+                ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var phaseSuffix = currentPrompt.StartsWith(acceptedSnapshot.BasePrompt, StringComparison.Ordinal)
+                ? currentPrompt[acceptedSnapshot.BasePrompt.Length..]
+                : throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var phaseSettings = effectiveSettings with
+            {
+                Model = phaseModel.Id,
+                Provider = phaseModel.Provider,
+                ContextWindow = bounded.ContextWindow,
+                Thinking = bounded.Reasoning.ToGatewayThinking()
+            };
+            var phaseBasePrompt = await _contextBuilder.BuildSystemContextAsync(descriptor, context, phaseSettings, ct).ConfigureAwait(false);
+            var phasePrompt = phaseBasePrompt + phaseSuffix;
+            ct.ThrowIfCancellationRequested();
+            ValidateConcrete(phaseModel, execution, preparation.Run);
+            var repair = primary.BindPhase(preparation.Run, phase,
+                new BotNexus.Agent.Providers.Core.Models.Context(phasePrompt, [], tools), bounded, execution, validator);
+            try
+            {
+                var phaseBudget = ContextWindowResolver.ResolveBudget(bounded.ContextWindow, "prepared", phaseModel.ToContextDeclarations());
+                var phasePublication = activeSnapshot.Stage(preparation.Run,
+                    new(phaseModel, phaseSettings, _llmClient.GetCapabilities(phaseModel), phaseBasePrompt, phasePrompt, phaseBudget),
+                    phaseSuffix);
+                return new(phaseModel, preparation.Context with { SystemContext = phasePrompt }, bounded, execution, repair)
+                {
+                    Publication = phasePublication
+                };
+            }
+            catch
+            {
+                repair.Dispose();
+                throw;
+            }
         }
 
         var agent = new BotNexus.Agent.Core.Agent(options);
@@ -2464,8 +2538,31 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                             .Select(c => new ClaimAuditClaim(c.Category.ToString(), c.Snippet))
                             .ToList())
                 },
+            ProviderPhaseEvent providerPhase
+                => new AgentStreamEvent
+                {
+                    Type = AgentStreamEventType.ThinkingDelta,
+                    ThinkingContent = DescribeProviderPhase(providerPhase),
+                    MessageId = messageId
+                },
             _ => null
         };
+
+    /// <summary>
+    /// Renders a settled cascade phase as bounded thinking text so clients see the review outcome
+    /// live; a repair's outcome is persisted with the repair turn's assistant entry.
+    /// </summary>
+    internal static string DescribeProviderPhase(ProviderPhaseEvent phase)
+    {
+        var outcome = phase.Disposition switch
+        {
+            ProviderPhaseDisposition.Accepted => "accepted the draft response.",
+            ProviderPhaseDisposition.RepairRequested => "requested a repair:"
+                + string.Concat(phase.Issues.Select(issue => "\n- " + issue)),
+            _ => "produced no usable verdict; the draft response stands."
+        };
+        return $"Model cascade {phase.Phase.ToString().ToLowerInvariant()} ({phase.ModelId}) {outcome}\n\n";
+    }
 
     /// <summary>
     /// The single classification seam for "this cancellation was deliberate" (#3230, extended by

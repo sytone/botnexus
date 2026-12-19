@@ -301,4 +301,21 @@ public sealed class InProcessIsolationStrategyMapAgentEventTests
         result.Completion.OpenItemIds.ShouldBe(["publish"]);
         result.Completion.ContinuationAttempts.ShouldBe(2);
     }
+
+    [Theory]
+    [InlineData(ProviderPhaseDisposition.Accepted, "accepted the draft response.")]
+    [InlineData(ProviderPhaseDisposition.RepairRequested, "requested a repair:\n- missing step")]
+    [InlineData(ProviderPhaseDisposition.Unreviewed, "produced no usable verdict; the draft response stands.")]
+    public void MapAgentEvent_ProviderPhase_MapsToVisibleThinking(ProviderPhaseDisposition disposition, string outcome)
+    {
+        var evt = new ProviderPhaseEvent(BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPhaseKind.Review,
+            "review-model", disposition, disposition == ProviderPhaseDisposition.RepairRequested ? ["missing step"] : [], null, Now);
+
+        var result = InProcessAgentHandle.MapAgentEvent(evt, MessageId);
+
+        result.ShouldNotBeNull();
+        result.Type.ShouldBe(AgentStreamEventType.ThinkingDelta);
+        result.MessageId.ShouldBe(MessageId);
+        result.ThinkingContent.ShouldBe($"Model cascade review (review-model) {outcome}\n\n");
+    }
 }
