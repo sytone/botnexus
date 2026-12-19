@@ -51,7 +51,7 @@ For `impacted`, the shared library resolves the selection on the host before the
 ## Environments
 
 - `local` runs tests directly on the host. Use it only for small, self-contained unit tests, never for tests that launch gateways or touch live services or data.
-- `local-container` is the main path for larger runs. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container with only the checkout and results directory mounted. It does not share the host network or mount live BotNexus configuration or data. Browser and live-channel fixtures still need their own prerequisites.
+- `local-container` is the main path for larger runs. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container. It copies a snapshot of your tracked and untracked, non-ignored files into the container, so uncommitted edits are tested and no container build output lands in your checkout. Only the results directory and the read-only git metadata are mounted. It does not share the host network or mount live BotNexus configuration or data. Browser and live-channel fixtures still need their own prerequisites.
 - `remote-container` runs the unfiltered `browser` scope on the provisioned Azure runner. Its adapter is self-contained in `scripts/repo/test/test-adapters/remote-container/` and reads its settings from `BOTNEXUS_BUILDTEST_*` environment variables.
 - `sandbox` requires a Windows Sandbox launcher configured with `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, must return the exit code, and must write TRX under the supplied output path. For `impacted`, it must map the `-ProjectsFile` path into the guest instead of recomputing the list.
 

@@ -120,57 +120,79 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
 
     $runtimeBin = Join-Path $fixture 'container bin'
     $results = Join-Path $fixture 'container results'
+    $listing = Join-Path $fixture 'snapshot listing.txt'
     New-Item -ItemType Directory -Path $runtimeBin, $results | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fixture 'tests/unit/Example.Working.Tests/bin') | Out-Null
+    'build output' | Set-Content -LiteralPath (Join-Path $fixture 'tests/unit/Example.Working.Tests/bin/out.dll')
+    'bin/' | Set-Content -LiteralPath (Join-Path $fixture '.gitignore')
+    $realGit = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
+    # PATH holds only these shims, so no real Docker can shadow the Podman fixture. The fake
+    # engine records the snapshot it was handed while the adapter still holds it.
     if ($IsWindows) {
-        Set-Content -LiteralPath (Join-Path $runtimeBin 'podman.cmd') -Value "@echo off`r`necho podman fixture %*`r`nexit /b 37" -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $runtimeBin 'git.cmd') -Value "@`"$realGit`" %*" -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $runtimeBin 'tar.cmd') -Value "@`"$env:SystemRoot\System32\tar.exe`" %*" -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $runtimeBin 'podman.cmd') -Encoding ascii -Value (
+            "@echo off`r`necho podman fixture %*`r`nset `"out=%~4`"`r`ncall set `"out=%%out::/results=%%`"`r`ncall `"$env:SystemRoot\System32\tar.exe`" -tf `"%%out%%\source.tar`" > `"$listing`"`r`nexit /b 37")
     }
     else {
-        $shim = Join-Path $runtimeBin 'podman'
-        Set-Content -LiteralPath $shim -Value "#!/bin/sh`necho podman fixture `"`$@`"`nexit 37" -Encoding utf8NoBOM
-        & chmod +x $shim
-        if ($LASTEXITCODE -ne 0) { throw 'Could not make the Podman fixture executable.' }
+        $realTar = (Get-Command -Name tar -CommandType Application | Select-Object -First 1).Source
+        foreach ($shim in @(
+            @('git', "#!/bin/sh`nexec '$realGit' `"`$@`""),
+            @('tar', "#!/bin/sh`nexec '$realTar' `"`$@`""),
+            @('podman', "#!/bin/sh`necho podman fixture `"`$@`"`n'$realTar' -tf `"`${4%:/results}/source.tar`" > '$listing'`nexit 37"))) {
+            $path = Join-Path $runtimeBin $shim[0]
+            Set-Content -LiteralPath $path -Value $shim[1] -Encoding utf8NoBOM
+            & chmod +x $path
+            if ($LASTEXITCODE -ne 0) { throw 'Could not make the container fixture executable.' }
+        }
     }
 
-    $previousPath = $env:PATH
-    $previousExitCode = $global:LASTEXITCODE
-    try {
-        $env:PATH = $runtimeBin
-        $result = & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
-            -Scope core -Environment local-container -WorktreePath $fixture -OutputPath $results
-    }
-    finally {
-        $env:PATH = $previousPath
-        $global:LASTEXITCODE = $previousExitCode
+    function Invoke-ContainerFixture([string]$Worktree, [string]$Output) {
+        $previousPath = $env:PATH
+        $previousExitCode = $global:LASTEXITCODE
+        try {
+            $env:PATH = $runtimeBin
+            & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
+                -Scope core -Environment local-container -WorktreePath $Worktree -OutputPath $Output
+        }
+        finally {
+            $env:PATH = $previousPath
+            $global:LASTEXITCODE = $previousExitCode
+        }
     }
 
-    if ($result.exitCode -ne 37 -or (Get-Content -LiteralPath $result.logPath -Raw) -notmatch 'podman fixture') {
+    $result = Invoke-ContainerFixture $fixture $results
+    $log = Get-Content -LiteralPath $result.logPath -Raw
+    if ($result.exitCode -ne 37 -or $log -notmatch 'podman fixture') {
         throw 'With only Podman on PATH, the adapter must preserve its exit code and log.'
+    }
+    $snapshotFiles = @(Get-Content -LiteralPath $listing)
+    if ($snapshotFiles -notcontains 'tests/unit/Example.Working.Tests/Example.cs' -or
+        @($snapshotFiles | Where-Object { $_ -like '*/bin/*' }).Count -ne 0 -or
+        (Test-Path -LiteralPath (Join-Path $results 'source.tar'))) {
+        throw "The container must receive a transient snapshot of working files without ignored build output. Snapshot: $snapshotFiles"
+    }
+    $commonGit = Join-Path $fixture '.git'
+    if ($log -notmatch [regex]::Escape("${commonGit}:/git:ro") -or $log -notmatch 'BOTNEXUS_GITDIR=/git(\s|$)') {
+        throw "A main checkout must mount its git directory read-only. Log: $log"
     }
 
     # A linked worktree's .git file names a host path the container cannot resolve, so the
-    # adapter must mount the shared git directory and point the container checkout at it.
-    $linked = Join-Path $fixture 'linked worktree'
-    $common = Join-Path $fixture 'common git'
-    $gitDir = Join-Path $common 'worktrees/linked'
-    $linkedResults = Join-Path $fixture 'linked results'
-    New-Item -ItemType Directory -Path $linked, $gitDir, $linkedResults | Out-Null
-    Set-Content -LiteralPath (Join-Path $linked '.git') -Value "gitdir: $gitDir" -Encoding utf8NoBOM
-    Set-Content -LiteralPath (Join-Path $gitDir 'commondir') -Value '../..' -Encoding utf8NoBOM
+    # container must be pointed at the worktree's directory inside the shared git mount.
+    $linked = Join-Path ([IO.Path]::GetDirectoryName($fixture)) "$([IO.Path]::GetFileName($fixture))-linked"
+    git -C $fixture worktree add -q --detach $linked
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the linked worktree fixture.' }
     try {
-        $env:PATH = $runtimeBin
-        $result = & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
-            -Scope core -Environment local-container -WorktreePath $linked -OutputPath $linkedResults
+        $linkedResults = Join-Path $fixture 'linked results'
+        New-Item -ItemType Directory -Path $linkedResults | Out-Null
+        $log = Get-Content -LiteralPath (Invoke-ContainerFixture $linked $linkedResults).logPath -Raw
+        $name = [IO.Path]::GetFileName($linked)
+        if ($log -notmatch [regex]::Escape("${commonGit}:/git:ro") -or $log -notmatch [regex]::Escape("BOTNEXUS_GITDIR=/git/worktrees/$name")) {
+            throw "A linked worktree must mount the common git directory and target its own git directory. Log: $log"
+        }
     }
     finally {
-        $env:PATH = $previousPath
-        $global:LASTEXITCODE = $previousExitCode
-    }
-
-    $log = Get-Content -LiteralPath $result.logPath -Raw
-    $gitFile = Join-Path $linkedResults 'container.git'
-    if ($log -notmatch [regex]::Escape("${common}:/git:ro") -or $log -notmatch [regex]::Escape("${gitFile}:/src/.git:ro") -or
-        (Get-Content -LiteralPath $gitFile -Raw).Trim() -ne 'gitdir: /git/worktrees/linked') {
-        throw "A linked worktree must mount its common git directory read-only and remap .git. Log: $log"
+        git -C $fixture worktree remove --force $linked
     }
 }
 finally {
