@@ -9,6 +9,49 @@ namespace BotNexus.Agent.Providers.Copilot.Tests.Discovery;
 
 public sealed class CopilotMetadataProjectionTests
 {
+    private const string MixedMetadata = """
+        {
+          "models": {"object":"list","data":[
+            {"id":"gpt-6-luna-decisions","capabilities":{"type":"decisions","limits":{"max_context_window_tokens":1000000,"max_prompt_tokens":872000}},"supported_endpoints":["/v1/decisions"]},
+            {"id":"gpt-41-copilot","capabilities":{"type":"completion"}},
+            {"id":"gpt-6-sol","capabilities":{"type":"chat","limits":{"max_context_window_tokens":1000000,"max_prompt_tokens":872000,"max_output_tokens":128000}},"supported_endpoints":["/responses","ws:/responses"]},
+            {"id":"gpt-6.1-sol","capabilities":{"type":"chat","limits":{"max_context_window_tokens":1050000,"max_prompt_tokens":922000,"max_output_tokens":128000}},"supported_endpoints":["/responses","ws:/responses"]},
+            {"id":"gpt-6.2-sol","capabilities":{"type":"chat","limits":{"max_context_window_tokens":1050000,"max_prompt_tokens":1050000,"max_output_tokens":128000}},"supported_endpoints":["/responses","ws:/responses"]}
+          ]},
+          "auto":{"default_tier":"balance","tiers":[
+            {"id":"balance","type":"auto","tier_level":"standard","status":{"enabled":true,"tier_picker_enabled":true}}
+          ]}
+        }
+        """;
+
+    [Fact]
+    public async Task Discovery_MixedMetadata_RetainsSolModelsAndExcludesAuxiliaryCards()
+    {
+        using var handler = new RecordingHandler(MixedMetadata);
+        using var http = new HttpClient(handler);
+        var provider = new CopilotModelDiscoveryProvider(new CopilotDiscoveryClient(http),
+            _ => Task.FromResult<(string?, string?)>(("synthetic-token", "https://api.enterprise.githubcopilot.com")),
+            NullLogger<CopilotModelDiscoveryProvider>.Instance);
+
+        var models = (await provider.DiscoverModelsAsync()).ShouldNotBeNull();
+
+        models.Where(m => m.Api != CopilotFusionProvider.FusionApi).Select(m => (m.Id, m.Api))
+            .ShouldBe([("gpt-6-sol", "github-copilot-responses"), ("gpt-6.1-sol", "github-copilot-responses"),
+                ("gpt-6.2-sol", "github-copilot-responses")]);
+        handler.Paths.ShouldBe(["/meta"]);
+    }
+
+    [Fact]
+    public void Projection_MixedMetadata_OffersEligibleFusionStandard()
+    {
+        var metadata = CopilotMetadataParser.Parse(MixedMetadata);
+
+        var models = CopilotModelDiscoveryProvider.ProjectModels(metadata, "https://api.enterprise.githubcopilot.com");
+
+        models.Where(m => m.Api == CopilotFusionProvider.FusionApi).ShouldHaveSingleItem()
+            .Id.ShouldBe("copilot-fusion-standard");
+    }
+
     [Fact]
     public async Task Discovery_UsesMetaWithoutInvokingTheStandardRouter()
     {
@@ -67,7 +110,7 @@ public sealed class CopilotMetadataProjectionTests
         first.ShouldNotContainKey("Editor-Plugin-Version");
     }
 
-    private sealed class RecordingHandler : HttpMessageHandler
+    private sealed class RecordingHandler(string? body = null) : HttpMessageHandler
     {
         public List<string> Paths { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -75,7 +118,7 @@ public sealed class CopilotMetadataProjectionTests
             Paths.Add(request.RequestUri.ShouldNotBeNull().AbsolutePath);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("""
+                Content = new StringContent(body ?? """
                     {"models":{"object":"list","data":[{"id":"synthetic-model","capabilities":{"limits":{"max_context_window_tokens":32000,"max_output_tokens":4096,"max_prompt_tokens":28000},"supports":{"adaptive_thinking":true,"reasoning_effort":["low"]}},"supported_endpoints":["/v1/messages"]}]},"auto":{"default_tier":"balance","tiers":[{"id":"balance","type":"auto","tier_level":"standard","status":{"enabled":true,"tier_picker_enabled":true}}]}}
                     """)
             });
