@@ -6,14 +6,10 @@
 
 ## Cloud Session Validation
 
-In cloud-hosted or remote coding-agent sessions, **PR GitHub Actions replace Azure
-Container Apps, remote/container test scripts and workstation pre-push validation**.
-Push the committed feature branch and open or update its PR to trigger CI; missing host
-Azure tooling or credentials is not a blocker. Keep validation pending until the current
-candidate's required checks pass, inspect failures and record run links and numeric results.
-Do not run local tests on the shared host or claim readiness from a local build.
-Follow the authoritative [cloud-session validation rules](../AGENTS.md#cloud-session-validation);
-configured developer workstations retain their existing gate.
+In cloud-hosted or remote coding-agent sessions, **PR GitHub Actions are the required
+candidate gate**. Follow the [cloud-session validation rules](../AGENTS.md#cloud-session-validation).
+For development feedback on a shared machine, use [isolated local test runs](../AGENTS.md#isolated-local-test-runs)
+with `-Environment local-container`, not direct host execution. These runs do not replace PR checks.
 
 ## Git Workflow
 

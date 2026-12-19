@@ -242,9 +242,8 @@ warnings and can deadlock.
 
 ### Running tests
 
-Compile what you changed before spending a remote gate. A build starts no test
-host and no gateway process, so it cannot leak, and it catches in about a second
-the compile errors that would otherwise cost a full remote run:
+Compile what you changed before running the required candidate gate. A build
+starts no test host or gateway process:
 
 ```powershell
 dotnet build path/to/Changed.Project.csproj
@@ -257,23 +256,10 @@ test execution and is safe locally):
 scripts/repo/test-impacted.ps1 -DryRun   # show which projects would run
 ```
 
-Do not run `test-impacted.ps1` without `-DryRun`, and do not run `dotnet test`,
-on a host with a live gateway. The authoritative gate is the validation script,
-which executes tests remotely:
-
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-Mode is selected by `BOTNEXUS_VALIDATION_MODE` (`local` or `remote`); the
-operational default is **`remote`** (#2158), and `-LocalFallback` is a
-backward-compatible alias for opting in to local mode. Local validation spawns real
-gateway processes that outlive their parent and steal the live gateway's scheduled
-jobs, so do not run it on a host with a live gateway. Stage the exact snapshot you
-intend to commit, then
-validate, then commit — a passing run emits a content-addressed receipt keyed to
-the staged tree, and any mismatch fails closed and revalidates. See
-[validation-receipts.md](validation-receipts.md).
+On a shared host or a host with a live gateway, use the [local container runner](running-tests.md)
+for development feedback. Do not run `dotnet test` or `test-impacted.ps1` without `-DryRun`
+directly on that host. Follow the [required candidate validation route](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation)
+for your environment; a local container run does not replace it.
 
 Do not use `--no-verify` on a commit containing code changes.
 

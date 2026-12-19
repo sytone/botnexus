@@ -129,7 +129,8 @@ All tests run with `BOTNEXUS_HOME` set to a temp directory via `test.runsettings
 
 ### Build Shortcuts
 
-Run from your task worktree. Local compilation is safe; local test execution is not permitted on a host with a live gateway.
+Run from your task worktree. Local compilation is safe. On a shared machine, run tests
+in an [isolated local container](../AGENTS.md#isolated-local-test-runs), not directly on the host.
 
 ```powershell
 # Compile production projects without traversing tests
@@ -137,6 +138,9 @@ dotnet build src/dirs.proj
 
 # Preview impacted selection only; do not remove -DryRun on a live-gateway host
 scripts/repo/test-impacted.ps1 -DryRun
+
+# Run the facade's core scope in an isolated local container
+scripts/repo/test/Invoke-Tests.ps1 -Scope core -Environment local-container
 
 # Configured workstation candidate gate (not the cloud-session route)
 scripts/repo/Invoke-PreCommitValidation.ps1
@@ -151,11 +155,11 @@ npm run docs:build
 Replace `<worktree>` with the task worktree path. `src/dirs.proj` and `tests/dirs.proj` discover `.csproj` files recursively, excluding `bin` and `obj`; root `dirs.proj` composes both plus tooling. Do not maintain a separate `.slnx` project list for this traversal.
 
 Cloud-hosted and remote coding-agent sessions use the PR's GitHub Actions **instead of**
-the Azure/container and workstation gates above. Push the committed feature branch and
+the configured workstation gate. Push the committed feature branch and
 open or update its PR to trigger validation; inspect `CI: Build & Test`'s `core-tests`
 job, its fail-closed result contract and the other applicable required checks. Keep
 validation pending until the current candidate's checks pass. Missing host Azure tooling,
-credentials or receipts is not a blocker, and local tests are not a substitute. Follow
+credentials or receipts is not a blocker, and diagnostic container results are not a substitute. Follow
 the root [Cloud-session validation](../AGENTS.md#cloud-session-validation) rules.
 
 Configured workstations retain the remote non-browser core gate and receipt rules.

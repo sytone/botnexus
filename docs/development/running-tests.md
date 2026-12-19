@@ -27,12 +27,12 @@ For `impacted`, the shared library resolves the selection in the chosen worktree
 
 The entry point writes `result.json`, logs, and available TRX files to a new run directory under `artifacts/testing/` (or the empty directory passed to `-OutputPath`). A missing or unsupported runner reports an error instead of switching environments or silently changing the scope.
 
-- `local` runs on the host. Do not use it on a shared host or a host with a live BotNexus gateway.
-- `local-container` uses Docker when it is on `PATH`, otherwise Podman. The engine must be able to mount both the selected checkout and the results directory. Browser and live-channel fixtures still need their own prerequisites; selecting a scope does not provision those dependencies.
+- `local` runs tests directly on the host. Do not use it on a shared host or a host with a live BotNexus gateway.
+- `local-container` is the option for development feedback on a shared machine. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container. Mount only the checkout and results directory. Do not share the host network or mount live BotNexus configuration or data. Browser and live-channel fixtures still need their own prerequisites; selecting a scope does not provision them.
 - `remote-container` maps unfiltered `browser` to the qualified Azure runner's `playwright` mode. Other facade scopes are not available on that runner. Its existing `core` mode includes scenarios and remains available through the [Azure validation script](azure-build-test-runner.md).
 - `sandbox` requires a Windows Sandbox launcher script configured via `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, runs the selection in the guest, and must return the exit code and write TRX under the supplied output path. For `impacted`, it must map the `-ProjectsFile` path into the guest and run that list, not recompute it.
 
-The facade does not replace [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI's broader non-browser CORE gate also includes `tests/scenarios` and uses the same result contract as before.
+Docker or Podman runs do not need Azure or the workstation validation script. They provide development feedback, not [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI's broader non-browser CORE gate also includes `tests/scenarios` and uses the same result contract as before. The configured workstation gate is separate and defaults to Azure Container Apps.
 
 ## Running impacted tests
 

@@ -45,11 +45,11 @@ The `.Tests` suffix rule above applies to **source mirrors**. Under `tests/integ
 
 ## Build discovery and safe validation
 
-Run commands from your isolated task worktree. You need the repository's .NET SDK for compilation, PowerShell and the configured Azure runner identity/settings for remote tests, and Node/npm dependencies for the documentation build. See [Developer setup](../getting-started-dev.md) and the [Azure runner guide](azure-build-test-runner.md) for setup.
+Run commands from your isolated task worktree. See [Developer setup](../getting-started-dev.md) for prerequisites and [Running tests](running-tests.md) to select a scope and environment.
 
 [Root dirs.proj](https://github.com/sytone/botnexus/blob/main/dirs.proj) composes the production and test traversals plus tooling. [src/dirs.proj](https://github.com/sytone/botnexus/blob/main/src/dirs.proj) and [tests/dirs.proj](https://github.com/sytone/botnexus/blob/main/tests/dirs.proj) discover `.csproj` files recursively and explicitly exclude `bin` and `obj`. A newly placed project is discovered from disk; do not maintain a separate `.slnx` list for this traversal. Discovery also includes support libraries and does not by itself mean every discovered project contains runnable tests.
 
-**Do not execute local tests on a host with a live gateway.** Tests can spawn real gateway children that outlive their parent and interfere with the live gateway's scheduled jobs. Local compilation starts no test host and is permitted:
+**Do not execute tests directly on a shared host or a host with a live gateway.** Tests can spawn real gateway children that outlive their parent and interfere with the live gateway's scheduled jobs. For development feedback, use `-Environment local-container` to keep the test processes and data isolated from the live gateway. Local compilation starts no test host and is permitted:
 
 ```powershell
 # Compile only the production traversal
@@ -59,7 +59,7 @@ dotnet build src/dirs.proj
 dotnet build tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
 ```
 
-For ordinary code changes, use the strict candidate gate from [root AGENTS.md](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). Remote validation is the default; do not replace it with impacted-only selection:
+For ordinary code changes, follow the required candidate route in [root AGENTS.md](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). Use PR GitHub Actions in cloud sessions. On a configured developer workstation, use the strict gate, which defaults to Azure Container Apps:
 
 ```powershell
 scripts/repo/Invoke-PreCommitValidation.ps1

@@ -9,10 +9,22 @@ BotNexus runs on **Windows and Linux**. All code, tests, scripts, and documentat
 Choose the authoritative validation route by session type. Cloud and remote coding-agent
 sessions use PR GitHub Actions; configured developer workstations use the repository gate.
 
+### Isolated local test runs
+
+For development feedback on a shared machine, use `Invoke-Tests.ps1 -Environment local-container`
+from the task worktree. Docker or Podman runs the test hosts and any test gateways inside an
+ephemeral container. Mount only the checkout and results; do not share the host network, live
+BotNexus home, configuration, or data stores. See [Running tests](docs/development/running-tests.md).
+
+The restriction is on running tests **directly on the shared host**, including `-Environment local`,
+not on running them inside an isolated local container. If isolation is unavailable, do not fall
+back to running on the shared host. Container results are development evidence, not a substitute
+for the required candidate gate below.
+
 ### Cloud-session validation
 
 **In cloud-hosted or remote coding-agent sessions, the PR's GitHub Actions replace Azure
-Container Apps, remote/container validation scripts and workstation test gates. They are
+Container Apps and the configured workstation gate for required candidate validation. They are
 the authoritative validation, not an additional requirement.** Missing Azure tooling,
 credentials or runner configuration on the session host is expected and does not block this route.
 
@@ -21,8 +33,8 @@ credentials or runner configuration on the session host is expected and does not
    available; the PR workflow also builds the candidate.
 2. Push the feature branch and open or update its PR to trigger CI. **Cloud sessions may push
    before validation passes to start or retry PR CI; the workstation pre-push gate does not apply.**
-   Report validation as pending until the checks finish. Do not install Azure tooling, obtain
-   workstation credentials or fall back to local tests merely to bootstrap PR CI.
+   Report validation as pending until the checks finish. Do not install Azure tooling or obtain
+   workstation credentials to bootstrap PR CI.
 3. Use `gh pr checks <number> --watch` and inspect failed job logs and test-result artifacts.
    For code changes, require `CI: Build & Test`'s `core-tests` job, including its fail-closed
    test-result contract, and every other applicable required PR check. Documentation-only
@@ -33,10 +45,8 @@ credentials or runner configuration on the session host is expected and does not
    Do not mark the work ready, merge it or claim completion until the current candidate's required
    checks pass. Never weaken workflows, assertions, coverage thresholds or result contracts.
 
-Shared-host restrictions still apply: do not run local tests or start gateway processes.
-This exception changes where validation runs and permits the push needed to trigger it;
-it does not waive validation or authorize a merge. If PR CI cannot run, report that blocker
-rather than treating a local build as a substitute.
+If PR CI cannot run, report that blocker rather than treating a build or diagnostic run as a
+substitute. Pushing to trigger CI does not authorize a merge.
 
 ### Configured developer workstations
 
@@ -50,7 +60,8 @@ With nothing configured this runs **remote** Azure Container Apps validation. Se
 `BOTNEXUS_VALIDATION_MODE` to `local` or `remote` to override; resolution checks process, user,
 then machine environment so user/machine settings work in spawned processes.
 
-**Local validation is opt-in and must not be run on a host with a live gateway.** It spawns real
+**The workstation gate's direct-host `local` mode is opt-in and must not be run on a shared host
+or a host with a live gateway.** Unlike `local-container`, it spawns real host
 gateway processes; when their parent dies the children survive, and because every gateway opens
 the shared cron store they claim scheduled jobs belonging to the live gateway and fail them. On
 2026-08-06 three such orphans - two of them 30+ hours old - starved the live gateway until the
@@ -139,7 +150,7 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
 
 5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook - commit-time local validation is banned, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). `--no-verify` therefore skips that guard, not a test gate. Use the session-appropriate authoritative validation route for the final candidate instead.
 
-6. **Local `dotnet build` is permitted; local test execution is not.** Compile changed projects when the SDK is available before spending a validation run - `dotnet build` starts no test host and no gateway process. Never run `dotnet test`, `test-impacted.ps1`, or `Invoke-PreCommitValidation.ps1 -LocalFallback` on a host with a live gateway: orphan test gateways can claim the live gateway's scheduled jobs (#2158). Cloud sessions run ordinary tests through PR GitHub Actions instead of Azure/container scripts. Configured workstations use `scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>`. Browser-emulated E2E is excluded from ordinary validation while #3601 is reviewed; `-Mode full` and `-Mode playwright` are explicit diagnostics, not required gates or passing evidence for the quarantine. If a workstation's remote infrastructure is genuinely unavailable, `Invoke-PreCommitValidation.ps1 -ValidationMode local` (or the `-LocalFallback` alias) is the sole supported local gate; choose it deliberately, only on a host without a live gateway, and state that fallback explicitly.
+6. **Build on the host; isolate diagnostic test runs.** `dotnet build` starts no test host or gateway. On a shared host or a host with a live gateway, use [isolated local test runs](#isolated-local-test-runs) rather than direct `dotnet test`, `test-impacted.ps1` without `-DryRun`, or the workstation gate's `local` mode. Required validation still follows the route in rule 2.
 
 7. **Documentation-only changes do not run the test gate.** If a change touches nothing but `*.md`, `docs/**`, or `mkdocs.yml`, the required validation is the documentation build, not the ~12-minute remote test suite:
 
