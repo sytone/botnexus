@@ -23,6 +23,11 @@ internal static class CopilotFusionSession
     {
         request.Headers.Remove(HeaderName);
         request.Headers.Remove(CallRoleHeaderName);
+        if (options?.Headers is not null)
+        {
+            foreach (var key in options.Headers.Keys.Where(IsSessionHeader).ToList())
+                options.Headers.Remove(key);
+        }
         if (Resolve(options) is not { } session)
             return;
         request.Headers.TryAddWithoutValidation(HeaderName, session.Token);

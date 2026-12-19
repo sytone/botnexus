@@ -141,6 +141,12 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
             throw new ProviderPreparationException();
         }
+        if (hasImage && !concrete.Input.Contains("image", StringComparer.OrdinalIgnoreCase))
+        {
+            lease.Dispose();
+            _logger.LogWarning("Copilot Fusion rejected a text-only model for an image-bearing request.");
+            throw new ProviderPreparationException();
+        }
 
         _logger.LogInformation("Copilot Fusion {Selection} routed {Provider} to {Model}.", selected.Id, selected.Provider, concrete.Id);
         return new ProviderModelResolution(concrete, lease);
@@ -180,7 +186,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         {
             _logger.LogWarning(
                 "Copilot Fusion {Mode} returned a {StepCount}-step {Pattern} plan for {Provider}; only single-step generation plans are supported.",
-                fusionMode, plan.Steps.Count, plan.Pattern, selected.Provider);
+                fusionMode, plan.Steps.Count, MapPlanPattern(plan.Pattern), selected.Provider);
             throw new ProviderPreparationException();
         }
         if (plan.ExpiresAt <= _time.GetUtcNow())
@@ -310,4 +316,12 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     private static string? ReadString(JsonElement element, string name)
         => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             && value.GetString() is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    private static string MapPlanPattern(string pattern)
+        => pattern switch
+        {
+            "solo" => "solo",
+            "cascade" => "cascade",
+            _ => "unknown"
+        };
 }

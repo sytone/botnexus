@@ -199,6 +199,17 @@ public sealed class ProviderLoggingHandler(
         }
         else
         {
+            if (ShouldSuppressRoutingResponseBody(request.RequestUri))
+            {
+                logger.LogDebug(
+                    "Provider HTTP response: {Method} {Url} | Status: {Status} | ElapsedMs: {ElapsedMs} | Usage: n/a | Routing response body suppressed",
+                    request.Method,
+                    ScrubUrl(request.RequestUri),
+                    (int)response.StatusCode,
+                    sw.ElapsedMilliseconds);
+                return response;
+            }
+
             var rawBody = await ReadResponseBodyAsync(response, cancellationToken);
             var responseBody = Scrub(rawBody);
             var usage = ExtractUsageSummary(rawBody);
@@ -213,6 +224,16 @@ public sealed class ProviderLoggingHandler(
         }
 
         return response;
+    }
+
+    private static bool ShouldSuppressRoutingResponseBody(Uri? uri)
+    {
+        if (uri is null)
+            return false;
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        return path.EndsWith("/model/fusion", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith("/auto", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<string> ReadRequestBodyAsync(
