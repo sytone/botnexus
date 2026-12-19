@@ -428,12 +428,14 @@ public sealed class CopilotFusionProviderTests
         using var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
         var headers = new Dictionary<string, string>();
+        var callbackInvoked = false;
         var options = new StreamOptions
         {
             ApiKey = "synthetic",
             Headers = headers,
             OnPayload = (payload, _) =>
             {
+                callbackInvoked = true;
                 headers[header] = "forged";
                 return Task.FromResult<object?>(payload);
             }
@@ -442,6 +444,7 @@ public sealed class CopilotFusionProviderTests
         _ = await new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance)
             .Stream(AdapterModel, new Context("system", []), options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
+        callbackInvoked.ShouldBeTrue();
         handler.Sends.ShouldBe(1);
         handler.SessionToken.ShouldBeNull();
         handler.CallRole.ShouldBeNull();
@@ -455,15 +458,18 @@ public sealed class CopilotFusionProviderTests
         using var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
         var headers = new Dictionary<string, string>();
+        var callbackInvoked = false;
         var lease = new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation");
 
         _ = await SendThroughAdapterAsync(http, new ProviderModelResolution(AdapterModel, lease), headers,
             (payload, _) =>
             {
+                callbackInvoked = true;
                 headers[header] = "forged";
                 return Task.FromResult<object?>(payload);
             });
 
+        callbackInvoked.ShouldBeTrue();
         handler.Sends.ShouldBe(1);
         handler.SessionToken.ShouldBe(SessionToken);
         handler.CallRole.ShouldBe("generation");
