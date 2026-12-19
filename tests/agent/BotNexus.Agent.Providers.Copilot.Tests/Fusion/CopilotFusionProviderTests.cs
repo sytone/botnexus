@@ -6,9 +6,11 @@ using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Copilot.Responses;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Logging;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Registry;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.Copilot.Tests.Fusion;
@@ -95,6 +97,76 @@ public sealed class CopilotFusionProviderTests
             Request(new Context("system", [new UserMessage("hello", 1)]), High), CancellationToken.None));
         error.ToString().ShouldNotContain(SessionToken);
         handler.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(CopilotFusionProvider.HighModelId, "hydrafusion")]
+    [InlineData(CopilotFusionProvider.MaxModelId, "hydrafusion-max")]
+    public async Task ResolveAsync_Hydrafusion_RejectsTextOnlyModelForImage(string modelId, string mode)
+    {
+        using var handler = new Handler(_ => Task.FromResult(Ok(Plan(mode))));
+        using var http = new HttpClient(handler);
+        var imageContext = new Context("system", [
+            new UserMessage(new UserMessageContent([new TextContent("describe"), new ImageContent("aW1hZ2U=", "image/png")]), 1)
+        ]);
+        var selected = modelId == CopilotFusionProvider.HighModelId ? High : Max;
+
+        await Should.ThrowAsync<ProviderPreparationException>(() =>
+            CreateProvider(http).ResolveAsync(Request(imageContext, selected), CancellationToken.None));
+
+        var vision = Concrete with { Input = ["text", "image"] };
+        var resolution = await CreateProvider(http, vision).ResolveAsync(Request(imageContext, selected), CancellationToken.None);
+        resolution.Model.Input.ShouldContain("image");
+    }
+
+    [Theory]
+    [InlineData("solo", "solo")]
+    [InlineData("cascade", "cascade")]
+    [InlineData("private-data\nforged-entry", "unknown")]
+    public async Task ResolveAsync_UnsupportedPlan_LogsOnlyKnownPattern(string pattern, string expected)
+    {
+        var plan = JsonNode.Parse(Plan("hydrafusion")).ShouldBeOfType<JsonObject>();
+        plan["fusion_pattern"] = pattern;
+        plan["steps"].ShouldBeOfType<JsonArray>().Clear();
+        using var handler = new Handler(_ => Task.FromResult(Ok(plan.ToJsonString())));
+        using var http = new HttpClient(handler);
+        var logger = new RecordingLogger<CopilotFusionProvider>();
+        var provider = new CopilotFusionProvider(http, (_, _) => Concrete, logger, new ManualTime(Now));
+
+        await Should.ThrowAsync<ProviderPreparationException>(() =>
+            provider.ResolveAsync(Request(new Context("system", [new UserMessage("hello", 1)]), High), CancellationToken.None));
+
+        var warning = logger.Messages.ShouldHaveSingleItem();
+        warning.ShouldContain($"-step {expected} plan");
+        warning.ShouldNotContain("private-data");
+        warning.ShouldNotContain("forged-entry");
+    }
+
+    [Theory]
+    [InlineData(CopilotFusionProvider.StandardModelId, false)]
+    [InlineData(CopilotFusionProvider.HighModelId, false)]
+    [InlineData(CopilotFusionProvider.HighModelId, true)]
+    public async Task ResolveAsync_LoggingPipeline_DoesNotLogRoutingResponse(string modelId, bool failure)
+    {
+        var logger = new RecordingLogger<ProviderLoggingHandler>();
+        using var logging = new ProviderLoggingHandler(logger, text => text, () => true)
+        {
+            InnerHandler = new Handler(_ => Task.FromResult(failure
+                ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("PRIVATE-RESPONSE") }
+                : Ok(modelId == CopilotFusionProvider.StandardModelId ? Route() : Plan("hydrafusion"))))
+        };
+        using var http = new HttpClient(logging);
+        var selected = modelId == CopilotFusionProvider.StandardModelId ? Standard : High;
+        var operation = () => CreateProvider(http).ResolveAsync(
+            Request(new Context("system", [new UserMessage("hello", 1)]), selected), CancellationToken.None);
+
+        if (failure)
+            await Should.ThrowAsync<ProviderPreparationException>(operation);
+        else
+            _ = await operation();
+
+        logger.Messages.Count.ShouldBeGreaterThanOrEqualTo(2);
+        logger.Messages.ShouldAllBe(message => !message.Contains(SessionToken) && !message.Contains("PRIVATE-RESPONSE"));
     }
 
     [Fact]
@@ -283,7 +355,8 @@ public sealed class CopilotFusionProviderTests
 
     private static readonly LlmModel AdapterModel = Concrete with { Reasoning = false, ContextWindow = 4096, MaxTokens = 1024 };
 
-    private static async Task SendThroughAdapterAsync(HttpClient http, ProviderModelResolution resolution)
+    private static async Task<AssistantMessage> SendThroughAdapterAsync(HttpClient http, ProviderModelResolution resolution,
+        Dictionary<string, string>? headers = null, Func<object, LlmModel, Task<object?>>? onPayload = null)
     {
         var model = resolution.Model;
         IApiProvider provider = model.Api switch
@@ -302,10 +375,11 @@ public sealed class CopilotFusionProviderTests
         var options = new SimpleStreamOptions
         {
             MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
-            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation)
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation),
+            Headers = headers, OnPayload = onPayload
         };
 
-        _ = await provider.StreamSimple(model, context, options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        return await provider.StreamSimple(model, context, options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Theory]
@@ -320,6 +394,53 @@ public sealed class CopilotFusionProviderTests
 
         Should.Throw<ProviderPreparationException>(() =>
             new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance).Stream(model, new Context("system", []), options));
+        handler.Sends.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("Copilot-Session-Token")]
+    [InlineData("x-copilot-fusion-call-role")]
+    public async Task ResponsesSse_RejectsHeadersInjectedByPayloadCallback(string header)
+    {
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var headers = new Dictionary<string, string>();
+        var options = new StreamOptions
+        {
+            ApiKey = "synthetic",
+            Headers = headers,
+            OnPayload = (payload, _) =>
+            {
+                headers[header] = "forged";
+                return Task.FromResult<object?>(payload);
+            }
+        };
+
+        var result = await new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance)
+            .Stream(AdapterModel, new Context("system", []), options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.StopReason.ShouldBe(StopReason.Error);
+        handler.Sends.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("Copilot-Session-Token")]
+    [InlineData("x-copilot-fusion-call-role")]
+    public async Task ResponsesSse_RejectsHeadersInjectedByPayloadCallbackWithLease(string header)
+    {
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var headers = new Dictionary<string, string>();
+        var lease = new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation");
+
+        var result = await SendThroughAdapterAsync(http, new ProviderModelResolution(AdapterModel, lease), headers,
+            (payload, _) =>
+            {
+                headers[header] = "forged";
+                return Task.FromResult<object?>(payload);
+            });
+
+        result.StopReason.ShouldBe(StopReason.Error);
         handler.Sends.ShouldBe(0);
     }
 
@@ -404,5 +525,14 @@ public sealed class CopilotFusionProviderTests
         private DateTimeOffset _now = now;
         public void Advance(TimeSpan by) => _now += by;
         public override DateTimeOffset GetUtcNow() => _now;
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 }

@@ -21,6 +21,7 @@ internal static class CopilotFusionSession
 
     public static void Apply(HttpRequestMessage request, StreamOptions? options)
     {
+        RejectCallerToken(options);
         request.Headers.Remove(HeaderName);
         request.Headers.Remove(CallRoleHeaderName);
         if (Resolve(options) is not { } session)
@@ -32,6 +33,7 @@ internal static class CopilotFusionSession
 
     public static void Apply(IDictionary<string, string> headers, StreamOptions? options)
     {
+        RejectCallerToken(options);
         foreach (var key in headers.Keys.Where(IsSessionHeader).ToList())
             headers.Remove(key);
         if (Resolve(options) is not { } session)

@@ -27,7 +27,8 @@ namespace BotNexus.Agent.Providers.Core.Logging;
 /// <para>
 /// For streaming responses (<c>text/event-stream</c>) the body is <b>never</b> buffered — doing so
 /// would break the live stream the provider reads. Only status, headers, and elapsed time are
-/// logged for streamed responses. For non-streamed responses the body is buffered
+/// logged for streamed responses. Requests marked with <see cref="SuppressResponseBody"/> also
+/// omit the response body. For other non-streamed responses the body is buffered
 /// non-destructively (via <see cref="HttpContent.LoadIntoBufferAsync()"/>) so the caller can still
 /// read it, and a best-effort <c>usage</c> token-count summary is extracted when present.
 /// </para>
@@ -37,6 +38,11 @@ public sealed class ProviderLoggingHandler(
     Func<string, string>? secretRedactor = null,
     Func<bool>? isEnabled = null) : DelegatingHandler
 {
+    /// <summary>
+    /// Marks requests whose response bodies contain credentials and must not be logged or buffered.
+    /// </summary>
+    public static readonly HttpRequestOptionsKey<bool> SuppressResponseBody = new("BotNexus.SuppressProviderResponseBody");
+
     /// <summary>
     /// Re-evaluated on every request so the operator toggle takes effect on a running gateway
     /// (issue #3282). The handler is attached unconditionally; this predicate - not the DI
@@ -188,7 +194,16 @@ public sealed class ProviderLoggingHandler(
         // For streaming responses (text/event-stream) we must NOT buffer the body -
         // the caller reads it as a live stream. Log status + elapsed only.
         var contentType = response.Content.Headers.ContentType?.MediaType ?? "";
-        if (contentType.Contains("event-stream", StringComparison.OrdinalIgnoreCase))
+        if (request.Options.TryGetValue(SuppressResponseBody, out var suppressBody) && suppressBody)
+        {
+            logger.LogDebug(
+                "Provider HTTP response: {Method} {Url} | Status: {Status} | Body suppressed | ElapsedMs: {ElapsedMs}",
+                request.Method,
+                ScrubUrl(request.RequestUri),
+                (int)response.StatusCode,
+                sw.ElapsedMilliseconds);
+        }
+        else if (contentType.Contains("event-stream", StringComparison.OrdinalIgnoreCase))
         {
             logger.LogDebug(
                 "Provider HTTP response: {Method} {Url} | Status: {Status} | Streaming | ElapsedMs: {ElapsedMs}",

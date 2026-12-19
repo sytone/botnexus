@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Logging;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -141,6 +142,12 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
             throw new ProviderPreparationException();
         }
+        if (selected.Id != StandardModelId && hasImage && !ImageModalityGuard.SupportsImages(concrete))
+        {
+            lease.Dispose();
+            _logger.LogWarning("Copilot Fusion selected a model without image input for {Provider}.", selected.Provider);
+            throw new ProviderPreparationException();
+        }
 
         _logger.LogInformation("Copilot Fusion {Selection} routed {Provider} to {Model}.", selected.Id, selected.Provider, concrete.Id);
         return new ProviderModelResolution(concrete, lease);
@@ -180,7 +187,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         {
             _logger.LogWarning(
                 "Copilot Fusion {Mode} returned a {StepCount}-step {Pattern} plan for {Provider}; only single-step generation plans are supported.",
-                fusionMode, plan.Steps.Count, plan.Pattern, selected.Provider);
+                fusionMode, plan.Steps.Count, plan.Pattern is "solo" or "cascade" ? plan.Pattern : "unknown", selected.Provider);
             throw new ProviderPreparationException();
         }
         if (plan.ExpiresAt <= _time.GetUtcNow())
@@ -195,6 +202,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         {
             Content = JsonContent.Create(payload)
         };
+        http.Options.Set(ProviderLoggingHandler.SuppressResponseBody, true);
         http.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
         http.Headers.TryAddWithoutValidation("Accept", "application/json");
         http.Headers.TryAddWithoutValidation("Openai-Intent", CopilotClientPolicy.ConversationIntent);
