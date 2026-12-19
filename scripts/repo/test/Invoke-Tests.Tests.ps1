@@ -72,7 +72,7 @@ try {
         function Save-FixtureCommit([string]$Message) {
             git -c core.autocrlf=false add --all
             if ($LASTEXITCODE -ne 0) { throw 'Could not stage the impacted fixture.' }
-            git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm $Message
+            git -c user.name=Fixture -c user.email=fixture@botnexus.invalid commit -qm $Message
             if ($LASTEXITCODE -ne 0) { throw 'Could not commit the impacted fixture.' }
         }
         Save-FixtureCommit 'baseline'
