@@ -96,6 +96,18 @@ public sealed class PreparedProviderInvocation : IDisposable
         return lease is not null;
     }
 
+    /// <summary>
+    /// Returns provider-specific wire state for a live binding, or null for a different lease type.
+    /// Throws if the invocation or its run ended, so a send cannot treat an expired binding as a
+    /// request without provider-specific state.
+    /// </summary>
+    public TLease? GetLiveLease<TLease>() where TLease : class, IProviderExecutionLease
+    {
+        if (!_run.IsActive || Volatile.Read(ref _disposed) != 0)
+            throw new ProviderPreparationException();
+        return _resolution.Lease as TLease;
+    }
+
     private void ValidateIntent(Context context, GenerationOptions generation)
     {
         if (!_run.IsActive || Volatile.Read(ref _disposed) != 0 || context is null || generation is null

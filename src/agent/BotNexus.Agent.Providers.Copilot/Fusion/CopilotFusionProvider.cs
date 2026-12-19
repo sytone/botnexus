@@ -14,20 +14,36 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace BotNexus.Agent.Providers.Copilot.Fusion;
 
 /// <summary>
-/// Copilot Fusion Standard: a synthetic model whose concrete model is chosen per run by Copilot's
-/// <c>POST /auto</c> router (the "balance" tier), as the Copilot app does. The provider never infers
-/// itself; it resolves the selection to a registered concrete Copilot model and hands back a lease
-/// carrying the routing session token, which the concrete adapters attach to each inference request.
+/// Copilot Fusion: synthetic models whose concrete model is chosen per run by Copilot, as the Copilot
+/// app does. Standard uses the <c>POST /auto</c> router ("balance" tier); High and Max use the
+/// <c>POST /model/fusion</c> planner (the "hydrafusion" and "hydrafusion-max" tiers). The provider
+/// never infers itself; it resolves the selection to a registered concrete Copilot model and hands
+/// back a lease carrying the routing session (and, for plans, the step role), which the concrete
+/// adapters attach to each inference request.
 /// </summary>
 public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
 {
-    /// <summary>The wire API identifier for the synthetic Fusion selection.</summary>
+    /// <summary>The wire API identifier for the synthetic Fusion selections.</summary>
     public const string FusionApi = "github-copilot-fusion";
 
     /// <summary>The model id under which Fusion Standard is offered for each eligible Copilot instance.</summary>
     public const string StandardModelId = "copilot-fusion-standard";
 
+    /// <summary>The model id under which Fusion High (hydrafusion) is offered for each eligible Copilot instance.</summary>
+    public const string HighModelId = "copilot-fusion-high";
+
+    /// <summary>The model id under which Fusion Max (hydrafusion-max) is offered for each eligible Copilot instance.</summary>
+    public const string MaxModelId = "copilot-fusion-max";
+
+    /// <summary>The Copilot metadata tier id and <c>fusion_mode</c> for Fusion High.</summary>
+    public const string HighTier = "hydrafusion";
+
+    /// <summary>The Copilot metadata tier id and <c>fusion_mode</c> for Fusion Max.</summary>
+    public const string MaxTier = "hydrafusion-max";
+
     private const string StandardTier = "balance";
+    private const string PlanVersion = "2";
+    private const string GenerationRole = "generation";
     private const long MaxRouteBytes = 1024 * 1024;
 
     private readonly HttpClient _httpClient;
@@ -59,15 +75,23 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     public string Api => FusionApi;
 
     /// <summary>
-    /// Builds the synthetic Standard descriptor for one Copilot instance. Its limits and modalities
+    /// Builds a synthetic Fusion descriptor for one Copilot instance. Its limits and modalities
     /// are the envelope of the concrete models the router may pick; the host bounds each run to the
     /// concrete model actually selected.
     /// </summary>
+    /// <param name="modelId">One of <see cref="StandardModelId"/>, <see cref="HighModelId"/> or <see cref="MaxModelId"/>.</param>
     /// <param name="providerKey">The Copilot provider-instance key.</param>
     /// <param name="baseUrl">The instance's resolved Copilot API host.</param>
     /// <param name="concrete">The concrete models projected from the same discovery response.</param>
-    public static LlmModel CreateStandardModel(string providerKey, string baseUrl, IReadOnlyList<LlmModel> concrete)
+    public static LlmModel CreateModel(string modelId, string providerKey, string baseUrl, IReadOnlyList<LlmModel> concrete)
     {
+        var name = modelId switch
+        {
+            StandardModelId => "Copilot Fusion (Standard)",
+            HighModelId => "Copilot Fusion (High)",
+            MaxModelId => "Copilot Fusion (Max)",
+            _ => throw new ArgumentException("Unknown Copilot Fusion model.", nameof(modelId))
+        };
         ArgumentException.ThrowIfNullOrWhiteSpace(providerKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
         ArgumentNullException.ThrowIfNull(concrete);
@@ -75,8 +99,8 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             throw new ArgumentException("Fusion requires at least one concrete model.", nameof(concrete));
 
         return new LlmModel(
-            Id: StandardModelId,
-            Name: "Copilot Fusion (Standard)",
+            Id: modelId,
+            Name: name,
             Api: FusionApi,
             Provider: providerKey,
             BaseUrl: baseUrl,
@@ -101,54 +125,109 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new ProviderPreparationException();
 
-        using var http = new HttpRequestMessage(HttpMethod.Post, selected.BaseUrl.TrimEnd('/') + "/auto")
+        var (modelId, lease) = selected.Id switch
         {
-            Content = JsonContent.Create(new JsonObject
-            {
-                ["prompt"] = prompt,
-                ["has_image"] = hasImage,
-                ["multi_turn"] = new JsonObject { ["routing_intent"] = "anchor", ["turns_since_anchor"] = 0 },
-                ["tier"] = StandardTier,
-                ["hydra_rl_multi_turn"] = new JsonObject(),
-                ["fusion"] = true
-            })
+            StandardModelId => await RouteAutoAsync(selected, apiKey, prompt, hasImage, cancellationToken).ConfigureAwait(false),
+            HighModelId => await RoutePlanAsync(selected, apiKey, prompt, HighTier, cancellationToken).ConfigureAwait(false),
+            MaxModelId => await RoutePlanAsync(selected, apiKey, prompt, MaxTier, cancellationToken).ConfigureAwait(false),
+            _ => throw new ProviderPreparationException()
+        };
+
+        var concrete = _concreteLookup(selected.Provider, modelId);
+        if (concrete is null || concrete.Api == FusionApi || concrete.Provider != selected.Provider
+            || !string.Equals(concrete.BaseUrl.TrimEnd('/'), selected.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+        {
+            lease.Dispose();
+            _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
+            throw new ProviderPreparationException();
+        }
+        if (hasImage && !ImageModalityGuard.SupportsImages(concrete))
+        {
+            lease.Dispose();
+            _logger.LogWarning("Copilot Fusion selected a model without image input for {Provider}.", selected.Provider);
+            throw new ProviderPreparationException();
+        }
+
+        _logger.LogInformation("Copilot Fusion {Selection} routed {Provider} to {Model}.", selected.Id, selected.Provider, concrete.Id);
+        return new ProviderModelResolution(concrete, lease);
+    }
+
+    private async Task<(string ModelId, CopilotFusionLease Lease)> RouteAutoAsync(
+        LlmModel selected, string apiKey, string prompt, bool hasImage, CancellationToken cancellationToken)
+    {
+        var body = await SendRouteAsync(selected, apiKey, "/auto", new JsonObject
+        {
+            ["prompt"] = prompt,
+            ["has_image"] = hasImage,
+            ["multi_turn"] = new JsonObject { ["routing_intent"] = "anchor", ["turns_since_anchor"] = 0 },
+            ["tier"] = StandardTier,
+            ["hydra_rl_multi_turn"] = new JsonObject(),
+            ["fusion"] = true
+        }, requestId: null, cancellationToken).ConfigureAwait(false);
+        var (token, modelId, expiresAt) = ParseRoute(body);
+        if (expiresAt <= _time.GetUtcNow())
+            throw new ProviderPreparationException();
+        return (modelId, new CopilotFusionLease(token, expiresAt, _time));
+    }
+
+    // Hydrafusion returns an execution plan. Only single-step generation plans are executed today;
+    // a multi-step plan fails closed rather than silently running one step outside its plan.
+    private async Task<(string ModelId, CopilotFusionLease Lease)> RoutePlanAsync(
+        LlmModel selected, string apiKey, string prompt, string fusionMode, CancellationToken cancellationToken)
+    {
+        var body = await SendRouteAsync(selected, apiKey, "/model/fusion", new JsonObject
+        {
+            ["prompt"] = prompt,
+            ["fusion_mode"] = fusionMode,
+            ["plan_version"] = PlanVersion
+        }, requestId: $"fusion-{Guid.NewGuid()}:route", cancellationToken).ConfigureAwait(false);
+        var plan = ParsePlan(body, fusionMode);
+        if (plan.Steps.Count != 1 || plan.Steps[0].Role != GenerationRole)
+        {
+            _logger.LogWarning(
+                "Copilot Fusion {Mode} returned a {StepCount}-step {Pattern} plan for {Provider}; only single-step generation plans are supported.",
+                fusionMode, plan.Steps.Count, MapPlanPattern(plan.Pattern), selected.Provider);
+            throw new ProviderPreparationException();
+        }
+        if (plan.ExpiresAt <= _time.GetUtcNow())
+            throw new ProviderPreparationException();
+        return (plan.Steps[0].ModelId, new CopilotFusionLease(plan.Token, plan.ExpiresAt, _time, plan.Steps[0].Role));
+    }
+
+    private async Task<string> SendRouteAsync(
+        LlmModel selected, string apiKey, string path, JsonObject payload, string? requestId, CancellationToken cancellationToken)
+    {
+        using var http = new HttpRequestMessage(HttpMethod.Post, selected.BaseUrl.TrimEnd('/') + path)
+        {
+            Content = JsonContent.Create(payload)
         };
         http.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
         http.Headers.TryAddWithoutValidation("Accept", "application/json");
         http.Headers.TryAddWithoutValidation("Openai-Intent", CopilotClientPolicy.ConversationIntent);
         http.Headers.TryAddWithoutValidation("X-Initiator", "user");
+        if (requestId is not null)
+        {
+            http.Headers.TryAddWithoutValidation("X-Request-Id", requestId);
+            http.Headers.TryAddWithoutValidation("X-Interaction-Type", CopilotClientPolicy.ConversationIntent);
+        }
         CopilotClientPolicy.Apply(http, CopilotClientPolicy.InferenceVersion);
 
         using var response = await _httpClient.SendAsync(http, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            _logger.LogWarning("Copilot Fusion routing was refused with HTTP {StatusCode} for {Provider}.", (int)response.StatusCode, selected.Provider);
+            _logger.LogWarning("Copilot Fusion routing ({Path}) was refused with HTTP {StatusCode} for {Provider}.",
+                path, (int)response.StatusCode, selected.Provider);
             throw new ProviderPreparationException();
         }
 
-        string body;
         try
         {
-            body = await BoundedHttpContent.ReadStringWithLimitAsync(response.Content, MaxRouteBytes, cancellationToken).ConfigureAwait(false);
+            return await BoundedHttpContent.ReadStringWithLimitAsync(response.Content, MaxRouteBytes, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             throw new ProviderPreparationException();
         }
-
-        var (token, modelId, expiresAt) = ParseRoute(body);
-        if (expiresAt <= _time.GetUtcNow())
-            throw new ProviderPreparationException();
-        var concrete = _concreteLookup(selected.Provider, modelId);
-        if (concrete is null || concrete.Api == FusionApi || concrete.Provider != selected.Provider
-            || !string.Equals(concrete.BaseUrl.TrimEnd('/'), selected.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
-            throw new ProviderPreparationException();
-        }
-
-        _logger.LogInformation("Copilot Fusion routed {Provider} to {Model}.", selected.Provider, concrete.Id);
-        return new ProviderModelResolution(concrete, new CopilotFusionLease(token, expiresAt, _time));
     }
 
     /// <summary>Fusion is a selection, not a model; inference always runs on the resolved concrete model.</summary>
@@ -199,4 +278,50 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         }
         throw new ProviderPreparationException();
     }
+
+    private sealed record FusionPlan(string Token, DateTimeOffset ExpiresAt, string Pattern, IReadOnlyList<(string Role, string ModelId)> Steps);
+
+    private static FusionPlan ParsePlan(string body, string fusionMode)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 32 });
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || ReadString(root, "fusion_mode") != fusionMode
+                || !root.TryGetProperty("session", out var session) || session.ValueKind != JsonValueKind.Object
+                || ReadString(session, "token") is not { } token
+                || !session.TryGetProperty("expires_at", out var expiresElement) || expiresElement.ValueKind != JsonValueKind.Number
+                || !expiresElement.TryGetInt64(out var expiresAt)
+                || !root.TryGetProperty("steps", out var stepsElement) || stepsElement.ValueKind != JsonValueKind.Array)
+                throw new ProviderPreparationException();
+
+            var steps = new List<(string Role, string ModelId)>();
+            foreach (var step in stepsElement.EnumerateArray())
+            {
+                if (step.ValueKind != JsonValueKind.Object
+                    || ReadString(step, "role") is not { } role
+                    || ReadString(step, "model_id") is not { } modelId)
+                    throw new ProviderPreparationException();
+                steps.Add((role, modelId));
+            }
+            return new FusionPlan(token, DateTimeOffset.FromUnixTimeSeconds(expiresAt), ReadString(root, "fusion_pattern") ?? "unknown", steps);
+        }
+        catch (Exception error) when (error is JsonException or ArgumentOutOfRangeException)
+        {
+            throw new ProviderPreparationException();
+        }
+    }
+
+    private static string? ReadString(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            && value.GetString() is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    private static string MapPlanPattern(string pattern)
+        => pattern switch
+        {
+            "solo" => "solo",
+            "cascade" => "cascade",
+            _ => "unknown"
+        };
 }

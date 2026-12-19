@@ -89,9 +89,9 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     }
 
     /// <summary>
-    /// Projects a metadata observation: the ordinary models plus, when the account's Standard auto
-    /// tier is enabled and at least one concrete model is invokable, the synthetic Fusion Standard
-    /// selection. Fusion is only offered alongside concrete models it can resolve to.
+    /// Projects a metadata observation: the ordinary models plus, when at least one concrete model
+    /// is invokable, a synthetic Fusion selection for each enabled Fusion tier (Standard, High, Max).
+    /// Fusion is only offered alongside concrete models it can resolve to.
     /// </summary>
     public static IReadOnlyList<LlmModel> ProjectModels(
         CopilotMetadataResponse metadata,
@@ -100,9 +100,9 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     {
         ArgumentNullException.ThrowIfNull(metadata);
         var models = ProjectModels(metadata.Models, baseUrl, providerKey);
-        if (!metadata.StandardTierEligible || models.Count == 0)
+        if (metadata.FusionModelIds.Count == 0 || models.Count == 0)
             return models;
-        return [.. models, Fusion.CopilotFusionProvider.CreateStandardModel(providerKey, models[0].BaseUrl, models)];
+        return [.. models, .. metadata.FusionModelIds.Select(id => Fusion.CopilotFusionProvider.CreateModel(id, providerKey, models[0].BaseUrl, models))];
     }
 
     /// <summary>

@@ -15,7 +15,7 @@ public sealed class CopilotMetadataTests
         var result = CopilotMetadataParser.Parse(Valid);
         var model = result.Models.Data.ShouldNotBeNull().ShouldHaveSingleItem();
         model.Id.ShouldBe("synthetic-model");
-        result.StandardTierEligible.ShouldBeTrue();
+        result.FusionModelIds.ShouldBe(["copilot-fusion-standard"]);
         CopilotModelDiscoveryProvider.ProjectModels(result.Models, "https://api.individual.githubcopilot.com")
             .ShouldHaveSingleItem().Api.ShouldBe("github-copilot-messages");
         CopilotModelDiscoveryProvider.ProjectModels(result, "https://api.individual.githubcopilot.com")
@@ -76,7 +76,7 @@ public sealed class CopilotMetadataTests
         var status = tiers[0].ShouldBeOfType<JsonObject>()["status"].ShouldBeOfType<JsonObject>();
         if (value is null) status.Remove(field);
         else status[field] = value.Value;
-        CopilotMetadataParser.Parse(root.ToJsonString()).StandardTierEligible.ShouldBeFalse();
+        CopilotMetadataParser.Parse(root.ToJsonString()).FusionModelIds.ShouldBeEmpty();
     }
 
     [Theory]
@@ -89,8 +89,39 @@ public sealed class CopilotMetadataTests
         var auto = root["auto"].ShouldBeOfType<JsonObject>();
         var tiers = auto["tiers"].ShouldBeOfType<JsonArray>();
         tiers[0].ShouldBeOfType<JsonObject>()[field] = value;
-        CopilotMetadataParser.Parse(root.ToJsonString()).StandardTierEligible.ShouldBeFalse();
+        CopilotMetadataParser.Parse(root.ToJsonString()).FusionModelIds.ShouldBeEmpty();
     }
+
+    [Fact]
+    public void Parse_HydrafusionTiers_ProjectFusionHighAndMaxInTierOrder()
+    {
+        var root = JsonNode.Parse(Valid).ShouldBeOfType<JsonObject>();
+        var tiers = root["auto"].ShouldBeOfType<JsonObject>()["tiers"].ShouldBeOfType<JsonArray>();
+        tiers.Insert(0, Tier("hydrafusion-max", "fusion", "max", enabled: true));
+        tiers.Add(Tier("hydrafusion", "fusion", "high", enabled: true));
+        tiers.Add(Tier("hydrafusion-ultra", "fusion", "ultra", enabled: true));
+
+        var result = CopilotMetadataParser.Parse(root.ToJsonString());
+
+        result.FusionModelIds.ShouldBe(["copilot-fusion-standard", "copilot-fusion-high", "copilot-fusion-max"]);
+        CopilotModelDiscoveryProvider.ProjectModels(result, "https://api.individual.githubcopilot.com")
+            .Where(model => model.Api == "github-copilot-fusion")
+            .Select(model => model.Name)
+            .ShouldBe(["Copilot Fusion (Standard)", "Copilot Fusion (High)", "Copilot Fusion (Max)"]);
+
+        tiers.Clear();
+        tiers.Add(Tier("hydrafusion", "fusion", "high", enabled: false));
+        tiers.Add(Tier("hydrafusion-max", "auto", "max", enabled: true));
+        CopilotMetadataParser.Parse(root.ToJsonString()).FusionModelIds.ShouldBeEmpty();
+    }
+
+    private static JsonObject Tier(string id, string type, string level, bool enabled) => new()
+    {
+        ["id"] = id,
+        ["type"] = type,
+        ["tier_level"] = level,
+        ["status"] = new JsonObject { ["enabled"] = enabled, ["tier_picker_enabled"] = true }
+    };
 
     [Fact]
     public void Parse_DuplicateJsonProperty_RejectsWithoutLeakingProperty()
