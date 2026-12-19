@@ -122,11 +122,11 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     $results = Join-Path $fixture 'container results'
     New-Item -ItemType Directory -Path $runtimeBin, $results | Out-Null
     if ($IsWindows) {
-        Set-Content -LiteralPath (Join-Path $runtimeBin 'podman.cmd') -Value "@echo off`r`necho podman fixture`r`nexit /b 37" -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $runtimeBin 'podman.cmd') -Value "@echo off`r`necho podman fixture %*`r`nexit /b 37" -Encoding ascii
     }
     else {
         $shim = Join-Path $runtimeBin 'podman'
-        Set-Content -LiteralPath $shim -Value "#!/bin/sh`necho podman fixture`nexit 37" -Encoding utf8NoBOM
+        Set-Content -LiteralPath $shim -Value "#!/bin/sh`necho podman fixture `"`$@`"`nexit 37" -Encoding utf8NoBOM
         & chmod +x $shim
         if ($LASTEXITCODE -ne 0) { throw 'Could not make the Podman fixture executable.' }
     }
@@ -146,9 +146,35 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     if ($result.exitCode -ne 37 -or (Get-Content -LiteralPath $result.logPath -Raw) -notmatch 'podman fixture') {
         throw 'With only Podman on PATH, the adapter must preserve its exit code and log.'
     }
+
+    # A linked worktree's .git file names a host path the container cannot resolve, so the
+    # adapter must mount the shared git directory and point the container checkout at it.
+    $linked = Join-Path $fixture 'linked worktree'
+    $common = Join-Path $fixture 'common git'
+    $gitDir = Join-Path $common 'worktrees/linked'
+    $linkedResults = Join-Path $fixture 'linked results'
+    New-Item -ItemType Directory -Path $linked, $gitDir, $linkedResults | Out-Null
+    Set-Content -LiteralPath (Join-Path $linked '.git') -Value "gitdir: $gitDir" -Encoding utf8NoBOM
+    Set-Content -LiteralPath (Join-Path $gitDir 'commondir') -Value '../..' -Encoding utf8NoBOM
+    try {
+        $env:PATH = $runtimeBin
+        $result = & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
+            -Scope core -Environment local-container -WorktreePath $linked -OutputPath $linkedResults
+    }
+    finally {
+        $env:PATH = $previousPath
+        $global:LASTEXITCODE = $previousExitCode
+    }
+
+    $log = Get-Content -LiteralPath $result.logPath -Raw
+    $gitFile = Join-Path $linkedResults 'container.git'
+    if ($log -notmatch [regex]::Escape("${common}:/git:ro") -or $log -notmatch [regex]::Escape("${gitFile}:/src/.git:ro") -or
+        (Get-Content -LiteralPath $gitFile -Raw).Trim() -ne 'gitdir: /git/worktrees/linked') {
+        throw "A linked worktree must mount its common git directory read-only and remap .git. Log: $log"
+    }
 }
 finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 5) passed / 0 failed."
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 6) passed / 0 failed."
