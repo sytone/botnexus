@@ -48,7 +48,6 @@ internal static class SqliteDataReaderExtensions
             Purpose = GetNullableString(reader, "purpose"),
             IsDefault = reader.GetInt64(reader.GetOrdinal("is_default")) != 0,
             Status = ParseConversationStatus(reader.GetString(reader.GetOrdinal("status"))),
-            Metadata = DeserializeMetadata(GetNullableString(reader, "metadata"), conversationId, logger),
             CreatedAt = ParseTimestamp(reader.GetString(reader.GetOrdinal("created_at"))),
             UpdatedAt = ParseTimestamp(reader.GetString(reader.GetOrdinal("updated_at"))),
             // #2131: the optimistic-concurrency revision the caller's snapshot is pinned to.
@@ -78,6 +77,9 @@ internal static class SqliteDataReaderExtensions
             // pre-migration projection - GetOptionalString tolerates both, hydrating as "no overlay".
             ToolOverrideJson = GetOptionalString(reader, "tool_override_json")
         };
+
+        conversation.RestoreMetadataFromPersistence(
+            DeserializeMetadata(GetNullableString(reader, "metadata"), conversationId, logger));
 
         var activeSessionOrdinal = reader.GetOrdinal("active_session_id");
         if (!reader.IsDBNull(activeSessionOrdinal))

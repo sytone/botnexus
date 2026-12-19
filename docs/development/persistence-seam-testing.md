@@ -45,6 +45,13 @@ A markdown table drifts silently; a reflection test does not.
 
 ### Conversations aggregate (worked example)
 
+Conversation extension metadata is accessed through `CreateMetadata`, `TryReadMetadata`,
+`UpdateMetadata`, `UpsertMetadata`, `DeleteMetadata`, and `SnapshotMetadata`, rather than a
+mutable dictionary. Reads distinguish a missing key from an explicit null, and snapshots detach
+nested collection values. File and SQLite persistence retain the existing metadata JSON object
+shape. These domain metadata operations are distinct from the store's `PatchMetadataAsync`,
+which patches conversation fields.
+
 | Entry point | Class | Owns |
 | --- | --- | --- |
 | `CreateAsync` | Create | the new row |
