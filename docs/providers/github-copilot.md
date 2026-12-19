@@ -101,6 +101,27 @@ For Responses models, discovery also records the endpoints advertised for each m
 
 Transport selection is capability-driven and has no user-facing configuration setting.
 
+### Fusion Standard (automatic model selection)
+
+When your account's Copilot **Standard** auto tier is enabled, discovery also registers a synthetic model, `copilot-fusion-standard`. Select it like any other model:
+
+```json
+{ "agents": { "my-agent": { "provider": "github-copilot", "model": "copilot-fusion-standard" } } }
+```
+
+At the start of each run, BotNexus asks Copilot's router (`POST /auto`, the `balance` tier) to choose a concrete model for the latest user message. It then runs the turn on that model through its normal Messages, Responses or Completions path, attaching the routing session token Copilot returned.
+
+- **Registered models only.** The router's choice must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
+- **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
+- **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
+- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`). Enterprise (GHE) hosts are not supported yet ([#4789](https://github.com/sytone/botnexus/issues/4789)).
+
+`botnexus provider copilot models` lists only concrete models; Fusion Standard appears in the gateway's model registry.
+
+### Client identity
+
+BotNexus identifies itself to Copilot with the same client headers as the GitHub Copilot app: `Copilot-Integration-Id: copilot-developer-app`, `Editor-Version: github/autopilot/<version>`, the app's `copilot/<version>` user agent, and `Copilot-Harness-Id`/`Copilot-Harness-Version`. The identity is fixed in `CopilotClientPolicy` and cannot be configured.
+
 ### Messages stream completion
 
 A Messages response completes only when the stream includes `message_stop`. If the connection ends before that event, BotNexus reports `Copilot streaming error: stream ended before message_stop.` instead of successful completion, even if a stop reason has already arrived. Text already received and the response ID are retained; an unfinished text block does not receive a synthetic end event.

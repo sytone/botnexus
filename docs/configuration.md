@@ -913,16 +913,16 @@ The command performs the device-code flow immediately, saves or replaces the can
 
 **Copilot API Headers:**
 
-The Copilot API requires specific headers that are automatically applied:
+The Copilot API requires client-identity headers, which are applied automatically. BotNexus uses the GitHub Copilot app's identity:
 
 ```text
-User-Agent: GitHubCopilotChat/0.35.0
-Editor-Version: vscode/1.107.0
-Editor-Plugin-Version: copilot-chat/0.35.0
-Copilot-Integration-Id: vscode-chat
+User-Agent: copilot/<harness-version> (<platform> unknown) term/unknown client/github/autopilot
+Editor-Version: github/autopilot/<app-version>
+Copilot-Integration-Id: copilot-developer-app
+Copilot-Harness-Id: copilot-sdk
 ```
 
-These headers identify the client to the Copilot API and enable proper rate limiting and routing.
+These headers identify the client to the Copilot API and enable proper rate limiting and routing. See [Client identity](providers/github-copilot.md#client-identity).
 
 ---
 

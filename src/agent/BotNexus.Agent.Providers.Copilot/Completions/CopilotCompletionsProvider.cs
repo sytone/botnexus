@@ -52,16 +52,27 @@ public sealed class CopilotCompletionsProvider(
         SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
-        => CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options)), _httpClient, logger, model, context, options);
+    {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
+        return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options)), _httpClient, logger, model, context, options);
+    }
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, logger);
         var apiKey = credential.Value;
 
         var completionsOptions = new CopilotCompletionsOptions
         {
             ApiKey = apiKey,
+            ContextWindow = options?.ContextWindow,
+            Reasoning = options?.Reasoning,
+            ThinkingBudgets = options?.ThinkingBudgets,
+            AccountIdentity = options?.AccountIdentity,
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
             ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens,
@@ -96,8 +107,10 @@ public sealed class CopilotCompletionsProvider(
             var hasImages = CopilotHeaders.HasVisionInput(messages);
             var headerOptions = CopilotInteractionId.WithResolvedInteractionId(
                 (opts as CopilotCompletionsOptions)?.HeaderOptions);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions))
+            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
+            CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
+            Fusion.CopilotFusionSession.Apply(request, opts);
         },
         ThrowForError: static (response, providerError, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "Copilot Completions", redactor),

@@ -705,7 +705,25 @@ public sealed class Agent
 
             var messages = await runner(
                     BuildContextSnapshot(),
-                    BuildLoopConfig() with { AgentRunId = agentRunId, GuardEvidenceObserver = guards => observedGuards = guards },
+                    BuildLoopConfig() with
+                    {
+                        AgentRunId = agentRunId,
+                        GuardEvidenceObserver = guards => observedGuards = guards,
+                        TrustedHistoryApplied = count =>
+                        {
+                            lock (_stateLock)
+                                _state.RunStartIndex = count;
+                        },
+                        PreparedContextApplied = prepared =>
+                        {
+                            lock (_stateLock)
+                            {
+                                _state.SystemContext = prepared.SystemContext;
+                                _state.Messages = prepared.Messages.ToArray();
+                                _state.Tools = prepared.Tools;
+                            }
+                        }
+                    },
                     @event => EmitRunEventAsync(@event, linkedCts.Token),
                     linkedCts.Token)
                 .ConfigureAwait(false);
@@ -877,7 +895,8 @@ public sealed class Agent
             MaxToolResults: _options.MaxToolResults,
             ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
             ToolCapacityObserver: _options.ToolCapacityObserver,
-            PromptContextProvider: BuildPromptContextProvider());
+            PromptContextProvider: BuildPromptContextProvider())
+        { ProviderExecutionPreparer = _options.ProviderExecutionPreparer, TrustedContextCompactionService = _options.TrustedContextCompactionService };
     }
 
     private Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? BuildPromptContextProvider()

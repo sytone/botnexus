@@ -114,13 +114,17 @@ public class CopilotModelEndpointMappingTests
     }
 
     [Fact]
-    public void EmptyAdvertisedList_falls_back_to_name_heuristic()
+    public void EmptyAdvertisedList_is_not_invokable()
     {
         var api = CopilotModelDiscoveryProvider.ResolveApiFormat(
             id: "claude-opus-4.5", family: "claude", vendor: "Anthropic",
             supportedEndpoints: Array.Empty<string>());
 
-        api.ShouldBe("github-copilot-messages");
+        api.ShouldBeNull();
+        CopilotModelDiscoveryProvider.MapToLlmModel(new CopilotModelInfo
+        {
+            Id = "claude-opus-4.5", SupportedEndpoints = []
+        }).ShouldBeNull();
     }
 
     [Fact]

@@ -64,11 +64,16 @@ public class CopilotGatewayRoutingTests
         handler.LastRequestUri.Scheme.ShouldBe("https");
 
         handler.RequestHeaders.ShouldContainKey("User-Agent");
-        handler.RequestHeaders["User-Agent"].ShouldContain("GitHubCopilotChat");
-        handler.RequestHeaders.ShouldContainKey("Editor-Version");
-        handler.RequestHeaders.ShouldContainKey("Editor-Plugin-Version");
-        handler.RequestHeaders.ShouldContainKey("Copilot-Integration-Id");
-        handler.RequestHeaders["Copilot-Integration-Id"].ShouldContain("vscode-chat");
+        handler.RequestHeaders["User-Agent"].ShouldStartWith("copilot/");
+        handler.RequestHeaders["User-Agent"].ShouldEndWith("client/github/autopilot");
+        handler.RequestHeaders.ShouldNotContainKey("Editor-Plugin-Version");
+        handler.RequestHeaders["Copilot-Integration-Id"].ShouldBe("copilot-developer-app");
+        handler.RequestHeaders["Editor-Version"].ShouldBe("github/autopilot/1.8.0");
+        handler.RequestHeaders["Copilot-Harness-Id"].ShouldBe("copilot-sdk");
+        handler.RequestHeaders["Copilot-Harness-Version"].ShouldBe("1.0.126-4");
+        handler.RequestHeaders["Openai-Intent"].ShouldBe("conversation-agent");
+        handler.RequestHeaders["X-GitHub-Api-Version"].ShouldBe("2026-08-01");
+        handler.RequestHeaders["X-Interaction-Id"].ShouldNotBeNullOrWhiteSpace();
 
         handler.RequestHeaders.ShouldContainKey("Authorization");
         handler.RequestHeaders["Authorization"].ShouldStartWith("Bearer ");

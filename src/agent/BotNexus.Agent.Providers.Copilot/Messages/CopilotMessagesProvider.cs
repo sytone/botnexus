@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -58,6 +59,8 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = Headers.CopilotHeaderCapture.Begin(headerSink, model, options);
         var stream = new LlmStream();
         var ct = options?.CancellationToken ?? CancellationToken.None;
@@ -110,12 +113,19 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, null);
         var apiKey = credential.Value;
         var baseOptions = SimpleOptionsHelper.BuildBaseOptions(model, options, apiKey);
 
         var copilotOpts = new CopilotMessagesOptions
         {
+            ContextWindow = baseOptions.ContextWindow,
+            Reasoning = baseOptions.Reasoning,
+            ThinkingBudgets = baseOptions.ThinkingBudgets,
+            AccountIdentity = baseOptions.AccountIdentity,
+            PreparedInvocation = baseOptions.PreparedInvocation,
+            PreparedRequest = baseOptions.PreparedRequest,
             Temperature = baseOptions.Temperature,
             ToolChoiceMode = baseOptions.ToolChoiceMode,
             MaxTokens = baseOptions.MaxTokens,
@@ -136,11 +146,11 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         {
             var clamped = SimpleOptionsHelper.ClampReasoning(reasoning);
 
-            if (IsAdaptiveThinkingModel(model.Id))
+            if (CopilotThinkingPolicy.IsAdaptive(model))
             {
                 copilotOpts.ThinkingEnabled = true;
                 var maxCapable = ModelRegistry.SupportsExtraHigh(model);
-                copilotOpts.Effort = reasoning switch
+                copilotOpts.Effort = CopilotThinkingPolicy.SelectEffort(model, reasoning switch
                 {
                     ThinkingLevel.Minimal => "low",
                     ThinkingLevel.Low => "low",
@@ -149,7 +159,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                     ThinkingLevel.ExtraHigh => maxCapable ? "max" : "high",
                     ThinkingLevel.Max => maxCapable ? "max" : "high",
                     _ => "high"
-                };
+                });
             }
             else if (model.Reasoning)
             {
@@ -159,8 +169,8 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 var maxTokens = copilotOpts.MaxTokens;
                 var budgetTokens = budgetLevel ?? SimpleOptionsHelper.GetDefaultThinkingBudget(clamped ?? ThinkingLevel.Medium);
 
-                var (adjustedMax, adjustedBudget) = SimpleOptionsHelper.AdjustMaxTokensForThinking(
-                    model, maxTokens, budgetTokens);
+                var adjustedMax = Math.Min(maxTokens ?? model.MaxTokens, model.MaxTokens);
+                var adjustedBudget = Math.Min(budgetTokens, Math.Max(0, adjustedMax - 1024));
 
                 copilotOpts = copilotOpts with
                 {
@@ -213,7 +223,9 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         var requestedEffort = requestBody["output_config"]?["effort"]?.GetValue<string>();
         if (requestedEffort is not null)
         {
-            var clamped = _effortCapabilities.Clamp(model.Id, model.Name, requestedEffort);
+            var clamped = CopilotResolvedModelDescriptors.Get(model).ReasoningEffort is null
+                ? _effortCapabilities.Clamp(model.Id, model.Name, requestedEffort)
+                : CopilotThinkingPolicy.SelectEffort(model, requestedEffort);
             requestBody["output_config"]!["effort"] = clamped;
             requestedEffort = clamped;
         }
@@ -237,6 +249,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             {
                 using var httpRequest = BuildHttpRequest(
                     requestBody, baseUrl, apiKey, copilotOpts, model, context, hasImages, headerOptions);
+                Fusion.CopilotFusionSession.Apply(httpRequest, options);
                 response = await _httpClient.SendAsync(
                     httpRequest, HttpCompletionOption.ResponseHeadersRead, effectiveCt);
 
@@ -326,8 +339,9 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             Content = new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json")
         };
         ConfigureRequestHeaders(request, apiKey, copilotOpts, model);
-        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages, headerOptions))
+        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
             request.Headers.TryAddWithoutValidation(key, value);
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
         return request;
     }
 
@@ -365,8 +379,11 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         }
 
         var betaFeatures = new List<string>();
-        if (opts?.InterleavedThinking == true && !IsAdaptiveThinkingModel(model.Id))
+        if (opts?.InterleavedThinking == true && !CopilotThinkingPolicy.IsAdaptive(model))
             betaFeatures.Add("interleaved-thinking-2025-05-14");
+
+        if (model.Reasoning && !CopilotThinkingPolicy.IsDisabled(model) && CopilotThinkingPolicy.IsAdaptive(model))
+            betaFeatures.Add("thinking-binding-controls-2026-08-01");
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
