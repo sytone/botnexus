@@ -49,7 +49,7 @@ Run commands from your isolated task worktree. See [Developer setup](../getting-
 
 [Root dirs.proj](https://github.com/sytone/botnexus/blob/main/dirs.proj) composes the production and test traversals plus tooling. [src/dirs.proj](https://github.com/sytone/botnexus/blob/main/src/dirs.proj) and [tests/dirs.proj](https://github.com/sytone/botnexus/blob/main/tests/dirs.proj) discover `.csproj` files recursively and explicitly exclude `bin` and `obj`. A newly placed project is discovered from disk; do not maintain a separate `.slnx` list for this traversal. Discovery also includes support libraries and does not by itself mean every discovered project contains runnable tests.
 
-**Do not execute tests directly on a shared host or a host with a live gateway.** Tests can spawn real gateway children that outlive their parent and interfere with the live gateway's scheduled jobs. For development feedback, use `-Environment local-container` to keep the test processes and data isolated from the live gateway. Local compilation starts no test host and is permitted:
+Run tests only through `scripts/repo/test/Invoke-Tests.ps1`; [Running tests](running-tests.md) owns scope and environment choice. Compilation can run at any time:
 
 ```powershell
 # Compile only the production traversal
@@ -59,21 +59,7 @@ dotnet build src/dirs.proj
 dotnet build tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
 ```
 
-For ordinary code changes, follow the required candidate route in [root AGENTS.md](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). Use PR GitHub Actions in cloud sessions. On a configured developer workstation, use the strict gate, which defaults to Azure Container Apps:
-
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-To explicitly run remote non-browser CORE for a task worktree, replace `<worktree>` with its path:
-
-```powershell
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-```
-
-The [runner's core selection](https://github.com/sytone/botnexus/blob/main/infra/buildtest/runner/entrypoint.ps1) excludes the `BotNexus.Integration.E2E` and `BotNexus.E2E` fully qualified name families. Browser-emulated E2E is quarantined under #3601. `-Mode full` and `-Mode playwright` are explicit diagnostics, not required normal gates or proof that quarantine re-entry criteria are satisfied. Record actual results and skipped coverage separately; non-browser CORE passing does not establish browser coverage.
-
-`scripts/repo/test-impacted.ps1 -DryRun` is a selection preview only. Do not run local `dotnet test`, `scripts/repo/test/Invoke-Tests.ps1 -Environment local`, or execute `test-impacted.ps1` on a live-gateway host. If remote infrastructure is genuinely unavailable, the root instructions define the explicitly selected local strict fallback and its safety restrictions; do not silently switch to it.
+Run tests only through `scripts/repo/test/Invoke-Tests.ps1`. [Running tests](running-tests.md) is the single guide to scope and environment; required validation is the PR's GitHub Actions run.
 
 For documentation-only changes, the normal required gate is:
 

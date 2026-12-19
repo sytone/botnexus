@@ -778,9 +778,11 @@ Use the Blazor portal (`http://localhost:5005`) — it connects through the bund
 - **Health:** `http://localhost:5005/health` — Status check (no auth required)
 
 ### Run Tests
-```bash
-dotnet test tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
+```powershell
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
 ```
+
+See [Running tests](../../docs/development/running-tests.md) for scopes and environments.
 
 ## File Structure
 

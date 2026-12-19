@@ -37,15 +37,12 @@ jobs:
       - name: Run integration tests
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          dotnet test tests/integration/BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj \
-            --no-build \
-            --logger "trx;LogFileName=results.trx" \
-            --filter "Category=ProviderIntegration&Provider=github-models"
+        shell: pwsh
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local -NoBuild -Project tests/integration/BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj -Filter 'Category=ProviderIntegration&Provider=github-models' -OutputPath "$env:GITHUB_WORKSPACE/artifacts/provider-integration"
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: provider-integration-results
-          path: '**/results.trx'
+          path: 'artifacts/provider-integration/**/*.trx'

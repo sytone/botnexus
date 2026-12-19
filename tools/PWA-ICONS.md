@@ -29,7 +29,7 @@ Requires Pillow (`pip install pillow`). The script overwrites the PNGs in place.
 After regenerating, run the guard tests:
 
 ```shell
-dotnet test tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests --filter "FullyQualifiedName~PwaIconAssetTests"
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests.csproj -Filter 'FullyQualifiedName~PwaIconAssetTests'
 ```
 
 These assert every icon is real artwork (multi-colour, above a minimum byte

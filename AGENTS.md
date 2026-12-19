@@ -6,69 +6,22 @@ BotNexus runs on **Windows and Linux**. All code, tests, scripts, and documentat
 
 ## Validation
 
-Choose the authoritative validation route by session type. Cloud and remote coding-agent
-sessions use PR GitHub Actions; configured developer workstations use the repository gate.
+[Running tests](docs/development/running-tests.md) is the only guide to which tests to run and
+where to run them, and `scripts/repo/test/Invoke-Tests.ps1` is the only test entry point. Do not
+restate that guidance elsewhere; link to it.
 
-### Isolated local test runs
+Required validation is the PR's GitHub Actions run. Commit on the feature branch, push to start or
+retry CI, then use `gh pr checks <number> --watch`. Work is not ready, merged or complete until the
+current head's required checks pass; record run links and numeric results. A prior revision's
+success, missing checks, cancelled runs or unexpectedly skipped required checks are not passing
+evidence. Never weaken workflows, assertions, coverage thresholds or result contracts.
 
-Use [Running tests](docs/development/running-tests.md) to select the test scope and environment.
-Development runs do not replace required candidate validation.
-
-### Cloud-session validation
-
-**In cloud-hosted or remote coding-agent sessions, the PR's GitHub Actions replace Azure
-Container Apps and the configured workstation gate for required candidate validation. They are
-the authoritative validation, not an additional requirement.** Missing Azure tooling,
-credentials or runner configuration on the session host is expected and does not block this route.
-
-1. Stage and commit the intended changes on the isolated feature branch and confirm the candidate
-   has no staged, unstaged or untracked source changes. Compile changed projects when the SDK is
-   available; the PR workflow also builds the candidate.
-2. Push the feature branch and open or update its PR to trigger CI. **Cloud sessions may push
-   before validation passes to start or retry PR CI; the workstation pre-push gate does not apply.**
-   Report validation as pending until the checks finish. Do not install Azure tooling or obtain
-   workstation credentials to bootstrap PR CI.
-3. Use `gh pr checks <number> --watch` and inspect failed job logs and test-result artifacts.
-   For code changes, require `CI: Build & Test`'s `core-tests` job, including its fail-closed
-   test-result contract, and every other applicable required PR check. Documentation-only
-   changes use the documentation checks instead of CORE. Verify the evidence belongs to the
-   current PR head or its GitHub-generated merge candidate, and record run links and numeric results.
-4. Fix failures in another commit, push it and inspect the new checks. A prior revision's success,
-   missing checks, cancelled runs or unexpectedly skipped required checks are not passing evidence.
-   Do not mark the work ready, merge it or claim completion until the current candidate's required
-   checks pass. Never weaken workflows, assertions, coverage thresholds or result contracts.
-
-If PR CI cannot run, report that blocker rather than treating a build or diagnostic run as a
-substitute. Pushing to trigger CI does not authorize a merge.
-
-### Configured developer workstations
-
-Outside cloud sessions, the authoritative repository gate is remote by default (#2158):
+Documentation-only changes (`*.md`, `docs/**`) are validated by the documentation build:
 
 ```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
+npm ci          # first time only
+npm run docs:build
 ```
-
-With nothing configured this runs **remote** Azure Container Apps validation. Set
-`BOTNEXUS_VALIDATION_MODE` to `local` or `remote` to override; resolution checks process, user,
-then machine environment so user/machine settings work in spawned processes.
-
-**The workstation gate's direct-host `local` mode is opt-in and must not be run on a shared host
-or a host with a live gateway.** Unlike `local-container`, it spawns real host
-gateway processes; when their parent dies the children survive, and because every gateway opens
-the shared cron store they claim scheduled jobs belonging to the live gateway and fail them. On
-2026-08-06 three such orphans - two of them 30+ hours old - starved the live gateway until the
-portal would not load. Choose it deliberately when remote infrastructure is genuinely unavailable,
-and say so:
-
-```powershell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-`-LocalFallback` remains a backward-compatible alias for local mode. The lower-level scripts remain focused diagnostic tools, not substitutes for the strict gate.
-
-**Workstation sequence: stage → commit → validate → push.** Stage the intended changes, commit them on the isolated development branch, confirm that the candidate has no staged, unstaged or untracked source changes, then run the required validation. A local development commit may be unvalidated; it is not proof of success or permission to push under this workstation route. Fix validation failures in another commit and validate that candidate. Do not amend or add a commit after the qualifying final run without validating the resulting candidate again. The explicit strict gate reuses a successful receipt only when the actual content, HEAD, base, required mode and current validation approval match. Missing, malformed, failed, stale, expired or mismatched evidence fails closed. Keep required workstation validation before every push and readiness claim. See `docs/development/validation-receipts.md`. Cloud sessions instead follow [Cloud-session validation](#cloud-session-validation).
 
 ## Documentation Standards
 
@@ -125,43 +78,24 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
    - Implement until the test passes
    - Never write implementation code to make a pre-existing test pass by deleting the test
 
-2. **Use the authoritative validation route for your session.** Cloud sessions follow
-   [Cloud-session validation](#cloud-session-validation): push to trigger PR CI, then require its
-   checks before readiness or completion. On configured workstations, run this before every push:
+2. **Validate through the route in [Validation](#validation).** Run tests only through `scripts/repo/test/Invoke-Tests.ps1` as described in [Running tests](docs/development/running-tests.md).
 
-   ```shell
-   scripts/repo/Invoke-PreCommitValidation.ps1
-   ```
-
-   By default this invokes remote Azure Container Apps validation; a qualifying exact-content receipt then bypasses redundant remote validation. Set `BOTNEXUS_VALIDATION_MODE=local` to explicitly select globally serialized local strict validation instead. Remote validation runs the complete fail-closed non-browser core suite. Browser-emulated E2E is temporarily quarantined under #3601 and remains available only through explicit diagnostic modes until its reliability review and re-entry criteria are satisfied.
-
-   The lower-level `test-impacted.ps1 -DryRun` remains useful to preview impacted projects during diagnosis, but it is not an additional pre-push requirement after a qualifying remote receipt.
-
-3. **Zero failures required before readiness or completion.** Development commits may contain unvalidated work or an intentionally failing tests-first case. Mark that evidence honestly. If validation fails, fix the problem in another commit and validate again. Workstation pushes require the pre-push gate; cloud pushes may start or retry PR CI. Neither route may publish the work as ready or mark the task complete until its required checks pass. Never weaken or skip assertions to obtain success.
+3. **Zero failures required before readiness or completion.** Development commits may contain unvalidated work or an intentionally failing tests-first case. Mark that evidence honestly. If validation fails, fix the problem in another commit and validate again. Never weaken or skip assertions to obtain success.
 
 4. **Do not skip or disable tests** to make the suite pass. If a test is failing, the production code or the test itself must be fixed — not removed.
 
-5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook - commit-time local validation is banned, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). `--no-verify` therefore skips that guard, not a test gate. Use the session-appropriate authoritative validation route for the final candidate instead.
+5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook; `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602), and `--no-verify` skips that guard.
 
-6. **Follow the [Running tests guide](docs/development/running-tests.md) for development runs.** Required validation still follows the route in rule 2.
+6. **Documentation-only changes** are validated by `npm run docs:build` (see [Validation](#validation)). A change that touches docs **and** code is a code change.
 
-7. **Documentation-only changes do not run the test gate.** If a change touches nothing but `*.md`, `docs/**`, or `mkdocs.yml`, the required validation is the documentation build, not the ~12-minute remote test suite:
+7. **If you introduce new behaviour**, add corresponding tests first (see rule 1).
 
-   ```powershell
-   npm ci          # first time only
-   npm run docs:build
-   ```
-
-   This is the same command `deploy-docs.yml` runs, it completes in about 20 seconds, and it is a real gate rather than a renderer - a broken relative link fails it with `[vitepress] N dead link(s) found.` and exit 1. CI agrees: `ci-build-test.yml` lists `docs/**` and `**/*.md` under `paths-ignore`, so a docs-only PR does not trigger the test workflow at all. Running the remote gate on such a change proves nothing about the diff and costs a container run. Cloud sessions use the PR documentation checks. If a change touches docs **and** code, it is a code change - require CORE through the session-appropriate validation route.
-
-8. **If you introduce new behaviour**, add corresponding tests first (see rule 1).
-
-9. **If you delete a class or service**, you MUST rewrite its tests for the replacement — not delete them.
+8. **If you delete a class or service**, you MUST rewrite its tests for the replacement — not delete them.
    - Old class deleted → old test file deleted AND new test file created for the replacement
    - Tests are never net-deleted; they are migrated
    - A refactor that reduces test coverage is a regression
 
-10. **Component tests (bUnit) are mandatory** for all Blazor components. Every `.razor` component must have a corresponding test covering:
+9. **Component tests (bUnit) are mandatory** for all Blazor components. Every `.razor` component must have a corresponding test covering:
    - Rendering in default/empty state
    - Rendering with data
    - User interactions (clicks, input)
@@ -182,12 +116,9 @@ All test warnings will be treated as test failures once warnings-as-errors is en
 
 ### Pre-Push Checklist
 
-Before every `git push` on a PR branch:
-
-1. **Cloud sessions:** commit a clean candidate, push to start or retry PR CI, and keep validation explicitly pending until the current candidate's required checks pass. No Azure/container gate or receipt is required. Follow [Cloud-session validation](#cloud-session-validation).
-2. **Configured workstations:** `scripts/repo/Invoke-PreCommitValidation.ps1` passes in the selected mode, or remote mode finds a qualifying exact-content strict Azure receipt. Do not rerun build/tests when that receipt applies.
-3. Record the chosen route and its evidence: PR CI run links and numeric results for cloud sessions, or strict gate evidence for workstations.
-4. No `--no-verify` used on commits containing code changes.
+Before every `git push` on a PR branch, commit a clean candidate and keep validation pending until
+the current head's required PR checks pass (see [Validation](#validation)). Do not use `--no-verify`
+on commits containing code changes.
 
 ### Worktree Policy
 
@@ -244,21 +175,10 @@ docs(agents): add conventional commit rules for PRs
 chore(deps): bump Microsoft.Extensions.* to 10.0.1
 ```
 
-## Build and test validation
+## Build
 
-Cloud sessions use [PR GitHub Actions](#cloud-session-validation), not a host Azure/container
-gate. For configured developer workstations, use the selected strict repository gate:
-
-```shell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-A hand-run `dotnet build` is encouraged before validating - it is the cheapest way to catch a compile error, and it never starts a test host. It is not itself a validation gate. Remote is the default (#2158); select local explicitly only when the remote infrastructure is unavailable:
-
-```shell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
+Run `dotnet build` as needed; compilation needs no environment isolation. Test runs follow
+[Running tests](docs/development/running-tests.md).
 
 ### Build Warnings
 

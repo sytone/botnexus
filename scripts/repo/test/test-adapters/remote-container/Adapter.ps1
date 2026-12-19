@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs BotNexus browser tests in the remote Azure Container Apps job and returns its results.
+    Runs BotNexus browser tests in the remote Azure container job and returns its results.
 
 .DESCRIPTION
     Self-contained client for the remote runner image. Every helper it needs lives in this

@@ -242,24 +242,8 @@ warnings and can deadlock.
 
 ### Running tests
 
-Compile what you changed before running the required candidate gate. A build
-starts no test host or gateway process:
-
-```powershell
-dotnet build path/to/Changed.Project.csproj
-```
-
-To preview which projects the impacted set would cover (a dry run performs no
-test execution and is safe locally):
-
-```powershell
-scripts/repo/test-impacted.ps1 -DryRun   # show which projects would run
-```
-
-On a shared host or a host with a live gateway, use the [local container runner](running-tests.md)
-for development feedback. Do not run `dotnet test` or `test-impacted.ps1` without `-DryRun`
-directly on that host. Follow the [required candidate validation route](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation)
-for your environment; a local container run does not replace it.
+Build as needed with `dotnet build`. Run tests only through `scripts/repo/test/Invoke-Tests.ps1`,
+as described in [running-tests.md](running-tests.md).
 
 Do not use `--no-verify` on a commit containing code changes.
 
@@ -284,8 +268,7 @@ Commit and PR title format is specified in
 - [`CONTRIBUTING.md`](https://github.com/sytone/botnexus/blob/main/CONTRIBUTING.md) — contributor workflow end to end
 - [README.md](README.md) — index of development documentation
 - [pr-and-commit-conventions.md](pr-and-commit-conventions.md) — required PR body and squash-commit format
-- [running-tests.md](running-tests.md) — impacted-test selection and firewall pre-authorization
-- [validation-receipts.md](validation-receipts.md) — content-addressed validation receipts
+- [running-tests.md](running-tests.md) — which tests to run and where
 - [debugging.md](debugging.md) — debugging the Gateway, extensions, and WebUI
 - [ddd-patterns.md](ddd-patterns.md) — domain modelling patterns in use
 - [../getting-started-dev.md](../getting-started-dev.md) — building and running from source

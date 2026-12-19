@@ -72,5 +72,5 @@ recognisable assistant text with neutral placeholder strings.
 
 The architecture fence `PersonalPathLeakArchitectureTests` will fail the build
 if any committed file contains a Windows user-home path, a Linux user-home
-path, or a OneDrive segment — re-run `dotnet test` after editing fixtures.
+path, or a OneDrive segment — re-run the tests with `scripts/repo/test/Invoke-Tests.ps1` after editing fixtures.
 

@@ -69,7 +69,7 @@ dotnet build dirs.proj -c Release
 pwsh tests/browser/BotNexus.Integration.E2E.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
 
 # Run the suite.
-dotnet test tests/browser/BotNexus.Integration.E2E.Tests --nologo --tl:off
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope browser -Environment local-container
 ```
 
 The fixture installs Chromium on first run if it is missing, but a manual
