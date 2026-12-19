@@ -21,9 +21,13 @@ internal static class CopilotFusionSession
 
     public static void Apply(HttpRequestMessage request, StreamOptions? options)
     {
-        RejectCallerToken(options);
         request.Headers.Remove(HeaderName);
         request.Headers.Remove(CallRoleHeaderName);
+        if (options?.Headers is not null)
+        {
+            foreach (var key in options.Headers.Keys.Where(IsSessionHeader).ToList())
+                options.Headers.Remove(key);
+        }
         if (Resolve(options) is not { } session)
             return;
         request.Headers.TryAddWithoutValidation(HeaderName, session.Token);
@@ -33,7 +37,6 @@ internal static class CopilotFusionSession
 
     public static void Apply(IDictionary<string, string> headers, StreamOptions? options)
     {
-        RejectCallerToken(options);
         foreach (var key in headers.Keys.Where(IsSessionHeader).ToList())
             headers.Remove(key);
         if (Resolve(options) is not { } session)

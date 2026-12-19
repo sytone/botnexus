@@ -69,6 +69,29 @@ public sealed class CopilotFusionProviderTests
     }
 
     [Theory]
+    [InlineData(CopilotFusionProvider.HighModelId, "hydrafusion")]
+    [InlineData(CopilotFusionProvider.MaxModelId, "hydrafusion-max")]
+    public async Task ResolveAsync_ImageRequestRejectsTextOnlyPlanModel(string modelId, string mode)
+    {
+        var textOnly = Concrete with { Input = ["text"] };
+        using var handler = new Handler(_ => Task.FromResult(Ok(Plan(mode))));
+        using var http = new HttpClient(handler);
+        var selected = modelId == CopilotFusionProvider.HighModelId ? High : Max;
+        var context = new Context("system", [
+            new UserMessage(new UserMessageContent([
+                new TextContent("Describe this image."),
+                new ImageContent("AAAA", "image/png")
+            ]), 1)
+        ]);
+
+        await Should.ThrowAsync<ProviderPreparationException>(() =>
+            CreateProvider(http, textOnly).ResolveAsync(
+                Request(context, selected), CancellationToken.None));
+
+        handler.Count.ShouldBe(1);
+    }
+
+    [Theory]
     [InlineData("multi-step")]
     [InlineData("unknown-role")]
     [InlineData("no-steps")]
@@ -400,7 +423,7 @@ public sealed class CopilotFusionProviderTests
     [Theory]
     [InlineData("Copilot-Session-Token")]
     [InlineData("x-copilot-fusion-call-role")]
-    public async Task ResponsesSse_RejectsHeadersInjectedByPayloadCallback(string header)
+    public async Task ResponsesSse_RemovesHeadersInjectedByPayloadCallback(string header)
     {
         using var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
@@ -416,32 +439,52 @@ public sealed class CopilotFusionProviderTests
             }
         };
 
-        var result = await new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance)
+        _ = await new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance)
             .Stream(AdapterModel, new Context("system", []), options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
-        result.StopReason.ShouldBe(StopReason.Error);
-        handler.Sends.ShouldBe(0);
+        handler.Sends.ShouldBe(1);
+        handler.SessionToken.ShouldBeNull();
+        handler.CallRole.ShouldBeNull();
     }
 
     [Theory]
     [InlineData("Copilot-Session-Token")]
     [InlineData("x-copilot-fusion-call-role")]
-    public async Task ResponsesSse_RejectsHeadersInjectedByPayloadCallbackWithLease(string header)
+    public async Task ResponsesSse_RemovesHeadersInjectedByPayloadCallbackWithLease(string header)
     {
         using var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
         var headers = new Dictionary<string, string>();
         var lease = new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation");
 
-        var result = await SendThroughAdapterAsync(http, new ProviderModelResolution(AdapterModel, lease), headers,
+        _ = await SendThroughAdapterAsync(http, new ProviderModelResolution(AdapterModel, lease), headers,
             (payload, _) =>
             {
                 headers[header] = "forged";
                 return Task.FromResult<object?>(payload);
             });
 
-        result.StopReason.ShouldBe(StopReason.Error);
-        handler.Sends.ShouldBe(0);
+        handler.Sends.ShouldBe(1);
+        handler.SessionToken.ShouldBe(SessionToken);
+        handler.CallRole.ShouldBe("generation");
+    }
+
+    [Theory]
+    [InlineData("Copilot-Session-Token")]
+    [InlineData("x-copilot-fusion-call-role")]
+    public void FusionSessionApply_RemovesReservedHeadersAddedByPayloadCallback(string header)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.individual.githubcopilot.com/responses");
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [header] = "forged"
+        };
+        var options = new StreamOptions { Headers = headers };
+
+        CopilotFusionSession.Apply(request, options);
+
+        headers.ShouldNotContainKey(header);
+        request.Headers.Contains(header).ShouldBeFalse();
     }
 
     private static CopilotFusionProvider CreateProvider(HttpClient http, LlmModel? concrete = null)

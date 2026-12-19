@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core;
-using BotNexus.Agent.Providers.Core.Logging;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -142,7 +141,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
             throw new ProviderPreparationException();
         }
-        if (selected.Id != StandardModelId && hasImage && !ImageModalityGuard.SupportsImages(concrete))
+        if (hasImage && !ImageModalityGuard.SupportsImages(concrete))
         {
             lease.Dispose();
             _logger.LogWarning("Copilot Fusion selected a model without image input for {Provider}.", selected.Provider);
@@ -187,7 +186,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         {
             _logger.LogWarning(
                 "Copilot Fusion {Mode} returned a {StepCount}-step {Pattern} plan for {Provider}; only single-step generation plans are supported.",
-                fusionMode, plan.Steps.Count, plan.Pattern is "solo" or "cascade" ? plan.Pattern : "unknown", selected.Provider);
+                fusionMode, plan.Steps.Count, MapPlanPattern(plan.Pattern), selected.Provider);
             throw new ProviderPreparationException();
         }
         if (plan.ExpiresAt <= _time.GetUtcNow())
@@ -202,7 +201,6 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         {
             Content = JsonContent.Create(payload)
         };
-        http.Options.Set(ProviderLoggingHandler.SuppressResponseBody, true);
         http.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
         http.Headers.TryAddWithoutValidation("Accept", "application/json");
         http.Headers.TryAddWithoutValidation("Openai-Intent", CopilotClientPolicy.ConversationIntent);
@@ -318,4 +316,12 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     private static string? ReadString(JsonElement element, string name)
         => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             && value.GetString() is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    private static string MapPlanPattern(string pattern)
+        => pattern switch
+        {
+            "solo" => "solo",
+            "cascade" => "cascade",
+            _ => "unknown"
+        };
 }
