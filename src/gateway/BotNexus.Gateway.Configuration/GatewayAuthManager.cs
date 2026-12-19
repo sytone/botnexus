@@ -276,8 +276,58 @@ public sealed class GatewayAuthManager
         metadata[BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope.MetadataKey] =
             (object?)ResolveHeaderScope(provider, resolved) ??
             BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderAttribution.Unavailable;
-        return options with { Metadata = metadata };
+        cancellationToken.ThrowIfCancellationRequested();
+        return options with { Metadata = metadata, AccountIdentity = ResolveExecutionIdentity(provider, resolved) };
     }
+    /// <summary>Checks whether a prepared invocation still belongs to the current authoritative selected supplier and policy.</summary>
+    /// <param name="provider">Exact configured provider instance.</param>
+    /// <param name="identity">Previously resolved typed identity; public labels are not authority.</param>
+    /// <returns>True only for a currently attributable unchanged supplier and execution policy.</returns>
+    public bool IsExecutionIdentityCurrent(string provider, BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? identity)
+    {
+        if (identity is null || identity.Instance != provider) return false;
+        lock (_sync)
+        {
+            var selected = SelectCredential(provider);
+            var current = CreateExecutionIdentity(provider, selected);
+            return current is not null && ReferenceEquals(identity.Supplier, current.Supplier)
+                && identity.Generation == current.Generation && identity.Endpoint == current.Endpoint
+                && identity.AuthenticationMode == current.AuthenticationMode;
+        }
+    }
+
+    private BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? ResolveExecutionIdentity(
+        string provider, CredentialResolution resolved)
+    {
+        if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null) return null;
+        lock (_sync)
+        {
+            var current = SelectCredential(provider);
+            if (!ReferenceEquals(current.Entry, resolved.Supplier.Entry)
+                || !string.Equals(current.AuthKey, resolved.Supplier.AuthKey, StringComparison.OrdinalIgnoreCase)) return null;
+            return CreateExecutionIdentity(provider, current);
+        }
+    }
+
+    // Only the already-supported exchanged Copilot mode is qualified here. Other providers keep
+    // their existing static execution path; missing attribution never inherits a caller identity.
+    private BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? CreateExecutionIdentity(
+        string provider, CredentialSelection selection)
+    {
+        var entry = selection.Entry;
+        var config = SelectProviderConfig(provider);
+        if (entry is null || entry.AttributionUnavailable || NeedsRefresh(entry)
+            || string.IsNullOrWhiteSpace(entry.Access) || string.IsNullOrWhiteSpace(entry.Endpoint)
+            || (config?.Authentication?.Type is { } mode && mode != "copilot-exchanged")) return null;
+        var account = CreateCopilotAccountCredential(provider, selection);
+        if (account is null || !Uri.TryCreate(entry.Endpoint, UriKind.Absolute, out var endpoint)
+            || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment)) return null;
+        if (!string.IsNullOrWhiteSpace(config?.BaseUrl)
+            && (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var configuredEndpoint)
+                || configuredEndpoint.AbsoluteUri.TrimEnd('/') != endpoint.AbsoluteUri.TrimEnd('/'))) return null;
+        return new(provider, entry.ExecutionSupplier, account.Generation, endpoint.AbsoluteUri, "copilot-exchanged");
+    }
+
     private BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope? ResolveHeaderScope(string provider, CredentialResolution resolved)
     {
         if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null) return null;
@@ -772,6 +822,8 @@ public sealed class GatewayAuthManager
     /// </summary>
     internal sealed class AuthEntry
     {
+        // Opaque per-snapshot reference: never hand the credential-bearing AuthEntry to callers.
+        internal object ExecutionSupplier { get; } = new();
         // Process-local provenance only: never persisted, never changes inference selection.
         // Replacement/reload naturally discards it; successful refresh restores attribution.
         [JsonIgnore]

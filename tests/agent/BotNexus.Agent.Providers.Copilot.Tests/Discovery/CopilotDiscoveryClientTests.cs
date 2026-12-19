@@ -167,9 +167,10 @@ public class CopilotDiscoveryClientTests
         request!.Method.ShouldBe(HttpMethod.Get);
         request.RequestUri!.ToString().ShouldBe("https://api.example.githubcopilot.com/models");
         request.Headers.Authorization!.Parameter.ShouldBe("tid=fake_session_token");
-        request.Headers.GetValues("Copilot-Integration-Id").ShouldContain("copilot-developer-cli");
-        request.Headers.GetValues("Editor-Version").Single().ShouldStartWith("copilot/");
-        request.Headers.GetValues("X-GitHub-Api-Version").ShouldContain("2026-06-01");
+        request.Headers.GetValues("Copilot-Integration-Id").ShouldHaveSingleItem().ShouldBe("copilot-developer-app");
+        request.Headers.GetValues("Editor-Version").Single().ShouldBe("github/autopilot/1.8.0");
+        request.Headers.GetValues("X-GitHub-Api-Version").ShouldHaveSingleItem().ShouldBe("2026-08-01");
+        request.Headers.GetValues("X-Interaction-Id").ShouldHaveSingleItem().ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]

@@ -25,6 +25,12 @@ public static class SimpleOptionsHelper
     {
         return new StreamOptions
         {
+            ContextWindow = options?.ContextWindow,
+            Reasoning = options?.Reasoning,
+            ThinkingBudgets = options?.ThinkingBudgets,
+            AccountIdentity = options?.AccountIdentity,
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
             ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens ?? Math.Min(model.MaxTokens, 32000),

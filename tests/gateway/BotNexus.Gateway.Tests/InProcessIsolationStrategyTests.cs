@@ -2,6 +2,8 @@ using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
+using BotNexus.Agent.Core.ExtensionPoints.ProviderExecution;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Core;
 using BotNexus.Gateway.Abstractions.Isolation;
 using BotNexus.Gateway.Abstractions.Agents;
@@ -181,6 +183,298 @@ public sealed class InProcessIsolationStrategyTests
             new AgentExecutionContext { SessionId = BotNexus.Domain.Primitives.SessionId.From("session-1") });
 
         handle.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithDynamicResolver_InstallsHostPreparationBoundary()
+    {
+        var resolver = new Mock<IApiProvider>();
+        resolver.SetupGet(provider => provider.Api).Returns("test-api");
+        resolver.As<BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver>();
+        var providers = new ApiProviderRegistry();
+        providers.Register(resolver.Object);
+        var strategy = CreateStrategyWithRegisteredModel(apiProviders: providers);
+        await using var handle = await strategy.CreateAsync(
+            CreateDescriptor(), new AgentExecutionContext { SessionId = SessionId.From("dynamic-host-boundary") });
+
+        var options = GetAgentOptions(handle);
+        options.ProviderExecutionPreparer.ShouldNotBeNull();
+        options.TrustedContextCompactionService.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("positive")]
+    [InlineData("two-runs")]
+    [InlineData("snapshot")]
+    [InlineData("denied-new")]
+    [InlineData("acceptance")]
+    [InlineData("rejected-preparation")]
+    [InlineData("compaction")]
+    [InlineData("unresolved-compaction")]
+    [InlineData("forbidden")]
+    [InlineData("missing")]
+    [InlineData("throw")]
+    [InlineData("cancel")]
+    public async Task DynamicHost_RealAgent_ResolvesBeforeConcreteInference(string scenario)
+    {
+        var concrete = new LlmModel("gpt-5", "concrete", "github-copilot-responses", "github-copilot",
+            "https://api.individual.githubcopilot.com", false, ["text"], new ModelCost(0, 0, 0, 0), 8192, 1024);
+        var selected = concrete with { Id = "synthetic-selection", Api = "test-dynamic", ContextWindow = 64000 };
+        var dynamicProvider = new HostDynamicProvider(concrete, scenario);
+        var concreteProvider = new HostConcreteProvider();
+        var providers = new ApiProviderRegistry();
+        providers.Register(dynamicProvider);
+        providers.Register(concreteProvider);
+        var models = new ModelRegistry();
+        models.Register("github-copilot", selected);
+        if (scenario != "missing") models.Register("github-copilot", concrete);
+        models.Register("github-copilot", concrete with { Id = "gpt-5.1", ContextWindow = 16384 });
+        var fileSystem = new System.IO.Abstractions.TestingHelpers.MockFileSystem();
+        var authPath = Path.Combine(Path.GetTempPath(), "synthetic-host-auth.json");
+        fileSystem.AddFile(authPath, new System.IO.Abstractions.TestingHelpers.MockFileData("""
+            {"github-copilot":{"type":"oauth","refresh":"synthetic-refresh","access":"synthetic-access","expires":4102444800000,"endpoint":"https://api.individual.githubcopilot.com"}}
+            """));
+        var auth = new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
+            NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
+            .ShouldNotBeNull().SetValue(auth, authPath);
+        typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
+            .ShouldNotBeNull().SetValue(auth, authPath + ".absent");
+        var builder = new HostModelContextBuilder();
+        CompactionOptions? concreteCompactionOptions = null;
+        var compactionCalls = 0;
+        var services = new ServiceCollection();
+        if (scenario is "compaction" or "unresolved-compaction")
+        {
+            var session = new GatewaySession
+            {
+                SessionId = SessionId.From("dynamic-host-real"), AgentId = AgentId.From("agent-a"),
+                History = [new SessionEntry { Role = MessageRole.System, Content = "new-durable-summary", IsCompactionSummary = true },
+                    new SessionEntry { Role = MessageRole.User, Content = "prior-user" },
+                    new SessionEntry { Role = MessageRole.User, Content = "current-route-input" }]
+            };
+            var store = new Mock<ISessionStore>();
+            store.Setup(value => value.GetAsync(session.SessionId, It.IsAny<CancellationToken>())).ReturnsAsync(session);
+            var compactor = new Mock<ISessionCompactor>();
+            compactor.Setup(value => value.ShouldCompact(session.Session, It.IsAny<CompactionOptions>()))
+                .Callback<Session, CompactionOptions>((_, options) => concreteCompactionOptions = options).Returns(true);
+            var coordinator = new Mock<ISessionCompactionCoordinator>();
+            coordinator.Setup(value => value.CompactAsync(session.AgentId, session, It.IsAny<CancellationToken>(),
+                    false, CompactionHandlePolicy.KeepCurrent, It.IsAny<CompactionOptions?>()))
+                .Callback(() => compactionCalls++)
+                .ReturnsAsync(new SessionCompactionOutcome(true, true, HistoryReplaceOutcome.Applied, 1, 0, 100, 10, null));
+            services.AddSingleton(store.Object);
+            services.AddSingleton(compactor.Object);
+            services.AddSingleton(coordinator.Object);
+            services.AddSingleton<IOptionsMonitor<CompactionOptions>>(new StaticOptionsMonitor<CompactionOptions>(
+                new CompactionOptions { ContextWindowTokens = 200000 }));
+        }
+        using var serviceProvider = services.BuildServiceProvider();
+        var strategy = new InProcessIsolationStrategy(new LlmClient(providers, models), auth, builder,
+            new StaticAgentToolFactory(), new TestWorkspaceManager(), new DefaultToolRegistry([]), [],
+            new StubMemoryStoreFactory(), new StubAgentMemoryFactory(), serviceProvider,
+            NullLogger<InProcessIsolationStrategy>.Instance);
+        var descriptor = CreateDescriptor("synthetic-selection") with
+        {
+            ApiProvider = "github-copilot",
+            AllowedModelIds = scenario == "forbidden" ? ["synthetic-selection"] : ["synthetic-selection", "gpt-5", "gpt-5.1"]
+        };
+        await using var handle = await strategy.CreateAsync(descriptor, new AgentExecutionContext
+        {
+            SessionId = SessionId.From("dynamic-host-real"),
+            History = [new SessionEntry { Role = MessageRole.User, Content = "prior-user" },
+                new SessionEntry { Role = MessageRole.System, Content = "prior-summary", IsCompactionSummary = true }]
+        });
+        var inspector = handle.ShouldBeAssignableTo<IAgentHandleInspector>();
+        var profile = GetTools(handle).OfType<ModelProfileTool>().ShouldHaveSingleItem();
+        if (scenario == "snapshot")
+        {
+            inspector.GetContextWindowTokens().ShouldBeNull();
+            inspector.GetContextBudgetDiagnostics().ShouldBeNull();
+            profile.BuildReport(null).ShouldContain("unresolved");
+            profile.BuildReport(null).ShouldNotContain("synthetic-selection");
+        }
+        var originalOptions = GetAgentOptions(handle);
+        if (scenario is "compaction")
+        {
+            originalOptions.TrustedContextCompactionService.ShouldNotBeNull();
+            originalOptions.ContextCompactionService.ShouldBeNull();
+        }
+        if (scenario == "unresolved-compaction")
+        {
+            originalOptions.TrustedContextCompactionService.ShouldNotBeNull();
+            originalOptions.ContextCompactionService.ShouldBeNull();
+            var originalPreparer = originalOptions.ProviderExecutionPreparer.ShouldNotBeNull();
+            typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                .ShouldNotBeNull().SetValue(GetAgent(handle), originalOptions with
+                {
+                    ProviderExecutionPreparer = (_, _) =>
+                        Task.FromException<PreparedProviderExecution>(new ProviderPreparationException())
+                });
+            await GetAgent(handle).PromptAsync("current-route-input");
+            GetAgent(handle).State.ErrorMessage.ShouldNotBeNull();
+            concreteProvider.Calls.ShouldBe(0);
+            compactionCalls.ShouldBe(0);
+            concreteCompactionOptions.ShouldBeNull();
+            builder.Models.ShouldNotContain("gpt-5");
+            typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                .ShouldNotBeNull().SetValue(GetAgent(handle), originalOptions);
+            return;
+        }
+        if (scenario is "acceptance" or "rejected-preparation")
+        {
+            var originalPreparer = originalOptions.ProviderExecutionPreparer.ShouldNotBeNull();
+            var replacement = originalOptions with
+            {
+                ProviderExecutionPreparer = async (preparation, ct) =>
+                {
+                    var prepared = await originalPreparer(preparation, ct);
+                    if (scenario == "acceptance")
+                    {
+                        inspector.GetContextWindowTokens().ShouldBeNull();
+                        profile.BuildReport(null).ShouldContain("unresolved");
+                        handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldBeNull();
+                    }
+                    return scenario == "rejected-preparation"
+                        ? prepared with { Context = prepared.Context with { Messages = [] } } : prepared;
+                }
+            };
+            typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                .ShouldNotBeNull().SetValue(GetAgent(handle), replacement);
+        }
+        Exception? error = null;
+        try { await GetAgent(handle).PromptAsync("current-route-input"); }
+        catch (Exception ex) { error = ex; }
+        dynamicProvider.Resolutions.ShouldBe(1);
+        if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new" or "acceptance" or "compaction")
+        {
+            if (scenario == "compaction")
+                GetAgent(handle).State.ErrorMessage.ShouldBeNull(
+                    $"Compaction successor preparation failed: {GetAgent(handle).State.ErrorMessage}");
+            error.ShouldBeNull();
+            concreteProvider.Calls.ShouldBe(1);
+            var request = concreteProvider.LastContext.ShouldNotBeNull();
+            request.SystemContext.ShouldNotBeNull().ShouldContain("runtime-model:gpt-5");
+            if (scenario == "compaction")
+            {
+                compactionCalls.ShouldBe(1);
+                concreteCompactionOptions.ShouldNotBeNull().ContextWindowTokens.ShouldBe(8192);
+                request.SystemContext.ShouldNotBeNull().ShouldContain("new-durable-summary");
+                profile.BuildReport(null).ShouldContain("`gpt-5`");
+                handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldBe(request.SystemContext);
+                request.Tools.ShouldNotBeNull().Count.ShouldBe(GetTools(handle).Count);
+            }
+            else request.SystemContext.ShouldNotBeNull().ShouldContain("prior-summary");
+            request.Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>().Count().ShouldBeGreaterThanOrEqualTo(2);
+            concreteProvider.LastOptions.ShouldNotBeNull().PreparedInvocation.ShouldNotBeNull();
+            concreteProvider.LastOptions.ShouldNotBeNull().PreparedRequest.ShouldNotBeNull();
+            concreteProvider.LastOptions.ShouldNotBeNull().MaxTokens.ShouldNotBeNull().ShouldBeLessThanOrEqualTo(1024);
+            builder.Models.ShouldContain("gpt-5");
+            GetAgent(handle).State.Model.ShouldNotBeNull().Id.ShouldBe("synthetic-selection");
+            if (scenario is "snapshot")
+            {
+                inspector.GetContextWindowTokens().ShouldBe(8192);
+                inspector.GetContextBudgetDiagnostics().ShouldNotBeNull().ModelContextWindowTokens.ShouldBe(8192);
+                profile.BuildReport(null).ShouldContain("`gpt-5`");
+                handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldBe(request.SystemContext);
+            }
+            if (scenario is "two-runs" or "denied-new")
+            {
+                try { await GetAgent(handle).PromptAsync("second-user-input"); }
+                catch (Exception ex) { error = ex; }
+                dynamicProvider.Resolutions.ShouldBe(2);
+                if (scenario == "two-runs")
+                {
+                    error.ShouldBeNull();
+                    concreteProvider.Calls.ShouldBe(2);
+                    concreteProvider.LastContext.ShouldNotBeNull().SystemContext.ShouldNotBeNull().ShouldContain("runtime-model:gpt-5.1");
+                    concreteProvider.LastContext.ShouldNotBeNull().SystemContext.ShouldNotBeNull().ShouldContain("prior-summary");
+                    concreteProvider.LastContext.ShouldNotBeNull().Messages.OfType<BotNexus.Agent.Providers.Core.Models.UserMessage>()
+                        .Count(message => !message.IsRequestOnlyContext).ShouldBe(3);
+                    inspector.GetContextWindowTokens().ShouldBe(16384);
+                    profile.BuildReport(null).ShouldContain("`gpt-5.1`");
+                    handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldBe(concreteProvider.LastContext.ShouldNotBeNull().SystemContext);
+                    GetAgent(handle).State.Model.ShouldNotBeNull().Id.ShouldBe("synthetic-selection");
+                }
+                else
+                {
+                    concreteProvider.Calls.ShouldBe(1);
+                    inspector.GetContextWindowTokens().ShouldBeNull();
+                    inspector.GetContextBudgetDiagnostics().ShouldBeNull();
+                    profile.BuildReport(null).ShouldContain("unresolved");
+                    profile.BuildReport(null).ShouldNotContain("`gpt-5`");
+                }
+            }
+        }
+        else
+        {
+            concreteProvider.Calls.ShouldBe(0);
+            if (scenario == "rejected-preparation")
+            {
+                inspector.GetContextWindowTokens().ShouldBeNull();
+                profile.BuildReport(null).ShouldContain("unresolved");
+                handle.ShouldBeOfType<InProcessAgentHandle>().RenderedSystemContext.ShouldBeNull();
+                typeof(BotNexus.Agent.Core.Agent).GetField("_options", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .ShouldNotBeNull().SetValue(GetAgent(handle), originalOptions);
+                await GetAgent(handle).PromptAsync("valid-after-rejection");
+                concreteProvider.Calls.ShouldBe(1);
+                profile.BuildReport(null).ShouldContain("`gpt-5`");
+            }
+            else builder.Models.ShouldNotContain("gpt-5");
+        }
+    }
+
+    private sealed class HostModelContextBuilder : IContextBuilder
+    {
+        public List<string> Models { get; } = [];
+        public Task<string> BuildSystemContextAsync(AgentDescriptor descriptor, AgentExecutionContext? executionContext,
+            EffectiveExecutionSettings? effectiveSettings = null, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Models.Add(effectiveSettings?.Model ?? "missing");
+            return Task.FromResult($"{descriptor.SystemContext}\nruntime-model:{effectiveSettings?.Model}");
+        }
+    }
+
+    private sealed class HostDynamicProvider(LlmModel concrete, string scenario)
+        : IApiProvider, BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
+    {
+        public string Api => "test-dynamic";
+        public int Resolutions { get; private set; }
+        public Task<BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution> ResolveAsync(
+            BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolutionRequest request, CancellationToken cancellationToken)
+        {
+            Resolutions++;
+            if (scenario == "throw" || (scenario == "denied-new" && Resolutions > 1)) throw new InvalidOperationException("synthetic resolver denial");
+            if (scenario == "cancel") throw new OperationCanceledException(new CancellationToken(true));
+            return Task.FromResult(new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution(
+                scenario == "two-runs" && Resolutions > 1 ? concrete with { Id = "gpt-5.1", ContextWindow = 16384 } : concrete));
+        }
+        public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, StreamOptions? options = null)
+            => throw new InvalidOperationException("synthetic selection cannot infer");
+        public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, SimpleStreamOptions? options = null)
+            => throw new InvalidOperationException("synthetic selection cannot infer");
+    }
+
+    private sealed class HostConcreteProvider : IApiProvider
+    {
+        public string Api => "github-copilot-responses";
+        public int Calls { get; private set; }
+        public BotNexus.Agent.Providers.Core.Models.Context? LastContext { get; private set; }
+        public SimpleStreamOptions? LastOptions { get; private set; }
+        public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, StreamOptions? options = null)
+            => throw new InvalidOperationException("simple path required");
+        public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, SimpleStreamOptions? options = null)
+        {
+            Calls++;
+            LastContext = context;
+            LastOptions = options;
+            var stream = new BotNexus.Agent.Providers.Core.Streaming.LlmStream();
+            var message = new AssistantMessage([new TextContent("prepared")], model.Api, model.Provider, model.Id,
+                Usage.Empty(), StopReason.Stop, null, null, 0);
+            stream.Push(new BotNexus.Agent.Providers.Core.Streaming.DoneEvent(StopReason.Stop, message));
+            return stream;
+        }
     }
 
     [Theory]
@@ -1417,7 +1711,8 @@ public sealed class InProcessIsolationStrategyTests
         IReadOnlyList<IAgentToolContributor>? contributors = null,
         IServiceProvider? serviceProvider = null,
         IContextBuilder? contextBuilder = null,
-        IAgentToolFactory? toolFactory = null)
+        IAgentToolFactory? toolFactory = null,
+        ApiProviderRegistry? apiProviders = null)
     {
         var modelRegistry = new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
@@ -1432,7 +1727,7 @@ public sealed class InProcessIsolationStrategyTests
             ContextWindow: 8192,
             MaxTokens: 1024));
 
-        var llmClient = new LlmClient(new ApiProviderRegistry(), modelRegistry);
+        var llmClient = new LlmClient(apiProviders ?? new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
             new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),

@@ -29,6 +29,115 @@ public sealed class GatewayAuthManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecutionIdentity_StableSupplier_IsAuthoritativeAndNonSecret()
+    {
+        WriteIdentityAuth();
+        var manager = CreateManager(new PlatformConfig());
+        var first = (await manager.CreateExecutionOptionsAsync("github-copilot")).AccountIdentity;
+        var second = (await manager.CreateExecutionOptionsAsync("github-copilot")).AccountIdentity;
+        first.ShouldNotBeNull();
+        second.ShouldNotBeNull();
+        first.Instance.ShouldBe("github-copilot");
+        first.Endpoint.ShouldBe("https://api.individual.githubcopilot.com");
+        first.AuthenticationMode.ShouldBe("copilot-exchanged");
+        ReferenceEquals(first.Supplier, second.Supplier).ShouldBeTrue();
+        first.Supplier.ShouldNotBeOfType<string>();
+        first.Generation.ShouldBe(second.Generation);
+        first.Generation.ShouldNotContain("synthetic-secret");
+        first.ToString().ShouldBe("Provider account identity");
+        manager.IsExecutionIdentityCurrent("github-copilot", first).ShouldBeTrue();
+        manager.IsExecutionIdentityCurrent("copilot", first).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ExecutionIdentity_EqualTokenReplacement_InvalidatesOldSupplier()
+    {
+        WriteIdentityAuth();
+        var manager = CreateManager(new PlatformConfig());
+        var first = (await manager.CreateExecutionOptionsAsync("github-copilot")).AccountIdentity;
+        first.ShouldNotBeNull();
+        WriteIdentityAuth();
+        manager.InvalidateCache();
+        var replacement = (await manager.CreateExecutionOptionsAsync("github-copilot")).AccountIdentity;
+        replacement.ShouldNotBeNull();
+        ReferenceEquals(first.Supplier, replacement.Supplier).ShouldBeFalse();
+        manager.IsExecutionIdentityCurrent("github-copilot", first).ShouldBeFalse();
+        manager.IsExecutionIdentityCurrent("github-copilot", replacement).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("endpoint")]
+    [InlineData("mode")]
+    [InlineData("rotation")]
+    public async Task ExecutionIdentity_LivePolicyChange_InvalidatesEarlierIdentity(string change)
+    {
+        WriteIdentityAuth();
+        var config = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>
+            {
+                ["github-copilot"] = new() { Type = "github-copilot" }
+            }
+        };
+        var manager = CreateManager(config);
+        var first = (await manager.CreateExecutionOptionsAsync("github-copilot")).AccountIdentity;
+        first.ShouldNotBeNull();
+        if (change == "endpoint")
+            config.Providers["github-copilot"].BaseUrl = "https://api.business.githubcopilot.com";
+        else if (change == "mode")
+            config.Providers["github-copilot"].Authentication = new ProviderAuthenticationConfig { Type = "unsupported" };
+        else
+        {
+            WriteIdentityAuth("rotated-synthetic-secret");
+            manager.InvalidateCache();
+        }
+        manager.IsExecutionIdentityCurrent("github-copilot", first).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("raw")]
+    [InlineData("ambiguous")]
+    [InlineData("unsupported-endpoint")]
+    public async Task ExecutionIdentity_UnavailableAttribution_ClearsCallerIdentity(string kind)
+    {
+        WriteIdentityAuth();
+        var config = new PlatformConfig();
+        if (kind == "raw")
+        {
+            _fileSystem.File.Delete(_authFilePath);
+            config.Providers = new Dictionary<string, ProviderConfig>
+            {
+                ["github-copilot"] = new() { ApiKey = "synthetic-secret" }
+            };
+        }
+        else if (kind == "ambiguous")
+        {
+            var entries = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(IdentityAuthJson());
+            entries.ShouldNotBeNull();
+            entries["copilot"] = entries["github-copilot"];
+            _fileSystem.File.WriteAllText(_authFilePath, System.Text.Json.JsonSerializer.Serialize(entries));
+        }
+        else
+            _fileSystem.File.WriteAllText(_authFilePath, IdentityAuthJson().Replace("api.individual.githubcopilot.com", "untrusted.example"));
+        var manager = CreateManager(config);
+        var forged = new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity(
+            "github-copilot", new object(), "public-label", "https://api.individual.githubcopilot.com", "copilot-exchanged");
+        var options = await manager.CreateExecutionOptionsAsync("github-copilot", new ProviderExecutionOptions { AccountIdentity = forged });
+        options.AccountIdentity.ShouldBeNull();
+        manager.IsExecutionIdentityCurrent("github-copilot", forged).ShouldBeFalse();
+    }
+
+    private void WriteIdentityAuth(string access = "synthetic-secret")
+        => _fileSystem.File.WriteAllText(_authFilePath, IdentityAuthJson(access));
+
+    private static string IdentityAuthJson(string access = "synthetic-secret") => System.Text.Json.JsonSerializer.Serialize(
+        new Dictionary<string, object>
+        {
+            ["github-copilot"] = new { type = "oauth", refresh = "synthetic-secret-refresh", access,
+                expires = 4102444800000L, endpoint = "https://api.individual.githubcopilot.com/" }
+        });
+
+    [Fact]
     public async Task GetApiKeyAsync_WhenAuthJsonHasValidEntry_ReturnsAccessToken()
     {
         await _fileSystem.File.WriteAllTextAsync(_authFilePath, """
