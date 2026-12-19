@@ -54,6 +54,19 @@ public sealed class CopilotMetadataProjectionTests
             .Id.ShouldBe("copilot-fusion-standard");
     }
 
+    [Theory]
+    [InlineData(""","tier_picker_enabled":false""")]
+    [InlineData("")]
+    public void Projection_MixedMetadata_KeepsSolWithoutExplicitStandardPickerEligibility(string pickerStatus)
+    {
+        var json = MixedMetadata.Replace(""","tier_picker_enabled":true""", pickerStatus, StringComparison.Ordinal);
+        var metadata = CopilotMetadataParser.Parse(json);
+
+        var models = CopilotModelDiscoveryProvider.ProjectModels(metadata, "https://api.enterprise.githubcopilot.com");
+
+        models.Select(m => m.Id).ShouldBe(["gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol"]);
+    }
+
     [Fact]
     public async Task Discovery_UsesMetaWithoutInvokingTheStandardRouter()
     {
