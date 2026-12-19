@@ -133,12 +133,16 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     }
 
     $previousPath = $env:PATH
+    $previousExitCode = $global:LASTEXITCODE
     try {
         $env:PATH = $runtimeBin
         $result = & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
             -Scope core -Environment local-container -WorktreePath $fixture -OutputPath $results
     }
-    finally { $env:PATH = $previousPath }
+    finally {
+        $env:PATH = $previousPath
+        $global:LASTEXITCODE = $previousExitCode
+    }
 
     if ($result.exitCode -ne 37 -or (Get-Content -LiteralPath $result.logPath -Raw) -notmatch 'podman fixture') {
         throw 'With only Podman on PATH, the adapter must preserve its exit code and log.'
