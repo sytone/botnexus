@@ -699,6 +699,13 @@ public static class AgentLoopRunner
                 }
             }
 
+            if (await ProviderPhaseCoordinator.ReviewAsync(config, messages, emit, metrics, cancellationToken)
+                    .ConfigureAwait(false) is { } repairContinuation)
+            {
+                followUpSeed = [repairContinuation];
+                continue;
+            }
+
             break;
         }
 
@@ -1177,18 +1184,23 @@ public static class AgentLoopRunner
         var lastUser = context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().LastOrDefault(user => !string.IsNullOrWhiteSpace(user.Content));
         if (state.Previous is null && lastUser is null) throw new ProviderPreparationException();
         if (lastUser?.Content.Length > 256 * 1024) throw new ProviderPreparationException();
+        var phase = state.PendingPhase;
         var prepared = await config.ProviderExecutionPreparer(new(state.Configured, context, generation, execution,
-            state.Run, state.Previous, lastUser?.Content, context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().Any(user => user.Images is { Count: > 0 })), cancellationToken).ConfigureAwait(false)
+            state.Run, state.Previous, lastUser?.Content, context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().Any(user => user.Images is { Count: > 0 }), phase), cancellationToken).ConfigureAwait(false)
             ?? throw new ProviderPreparationException();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // A reserved phase of the active plan is the only sanctioned model change inside a run.
+            var phaseBound = phase is { } pending && state.Previous?.Invocation is { } primaryBinding
+                && prepared.Invocation is { } phaseBinding && phaseBinding.Phase == pending && phaseBinding.IsPhaseOf(primaryBinding);
             if (!state.Run.IsActive || prepared.Model is null || prepared.Context is null || prepared.Generation is null
+                || (phase is not null && !phaseBound)
                 || prepared.Generation.MaxTokens is <= 0 || prepared.Generation.ContextWindow is <= 0
                 || generation.MaxTokens is <= 0 || generation.ContextWindow is <= 0
                 || (prepared.Invocation is { } binding && !binding.BelongsTo(state.Run))
                 || prepared.Model.ContextWindow <= 0 || prepared.Model.MaxTokens <= 0
-                || (state.Previous is { } previous && (prepared.Model.Id != previous.Model.Id || prepared.Model.Api != previous.Model.Api
+                || (!phaseBound && state.Previous is { } previous && (prepared.Model.Id != previous.Model.Id || prepared.Model.Api != previous.Model.Api
                     || prepared.Model.Provider != previous.Model.Provider || prepared.Model.BaseUrl != previous.Model.BaseUrl)))
                 throw new ProviderPreparationException();
             var bounded = prepared.Generation with
@@ -1235,6 +1247,7 @@ public static class AgentLoopRunner
             config.PreparedContextApplied?.Invoke(activeContext);
             if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
             state.Previous = prepared with { Context = activeContext, Generation = bounded };
+            state.PendingPhase = null;
             return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);
         }
         catch

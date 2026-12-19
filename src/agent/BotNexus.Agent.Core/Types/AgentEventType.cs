@@ -65,4 +65,9 @@ public enum AgentEventType
     /// claims in the agent's final message that lack a backing tool call (#1600).
     /// </summary>
     ClaimAudit,
+
+    /// <summary>
+    /// Signals the outcome of a host-coordinated follow-on provider phase, such as a cascade review.
+    /// </summary>
+    ProviderPhase,
 }

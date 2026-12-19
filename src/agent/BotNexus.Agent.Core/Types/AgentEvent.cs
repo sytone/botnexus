@@ -233,3 +233,35 @@ public sealed record ClaimAuditEvent(
     ClaimAuditResult Result,
     AssistantAgentMessage FinalMessage,
     DateTimeOffset Timestamp) : AgentEvent(AgentEventType.ClaimAudit, Timestamp);
+
+/// <summary>
+/// Raised when a host-coordinated follow-on provider phase settles, for example the review step of a
+/// provider-selected model cascade. The review output itself is never added to the transcript; only
+/// this bounded outcome is published.
+/// </summary>
+/// <param name="Phase">The follow-on phase that ran.</param>
+/// <param name="ModelId">The concrete model that executed the phase.</param>
+/// <param name="Disposition">How the phase settled.</param>
+/// <param name="Issues">Bounded review findings; empty unless a repair was requested.</param>
+/// <param name="Usage">Provider-reported token usage for the phase call, when available.</param>
+/// <param name="Timestamp">The event timestamp.</param>
+public sealed record ProviderPhaseEvent(
+    BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPhaseKind Phase,
+    string ModelId,
+    ProviderPhaseDisposition Disposition,
+    IReadOnlyList<string> Issues,
+    AgentUsage? Usage,
+    DateTimeOffset Timestamp) : AgentEvent(AgentEventType.ProviderPhase, Timestamp);
+
+/// <summary>Outcome of a follow-on provider phase.</summary>
+public enum ProviderPhaseDisposition
+{
+    /// <summary>The reviewer accepted the draft response.</summary>
+    Accepted,
+
+    /// <summary>The reviewer requested a repair of the draft response.</summary>
+    RepairRequested,
+
+    /// <summary>The phase could not produce a usable verdict; the draft response stands.</summary>
+    Unreviewed,
+}
