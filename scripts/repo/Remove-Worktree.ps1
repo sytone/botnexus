@@ -12,7 +12,7 @@
       2. Retries `git worktree remove` a bounded number of times with short
          exponential backoff.
       3. Classifies the OWNER of a git worktree lock before giving up, reusing
-         the shared liveness helpers from ValidationSteps.psm1 (issue #2409).
+         the shared liveness helpers from LockOwner.psm1 (issue #2409).
       4. On persistent failure returns a structured `locked` outcome that
          retains the path, branch, and metadata so callers can record-and-skip
          instead of retrying dozens of times.
@@ -44,14 +44,9 @@
 
 Set-StrictMode -Version Latest
 
-# Reuse the single owner-liveness classifier that issue #2393 added for the
-# validation lock. A second, worktree-local classifier is exactly the drift that
-# issue #2409 describes, so this path deliberately imports rather than
-# reimplements Test-BotNexusLockOwnerAlive / Read-BotNexusLockOwner.
-$script:ValidationStepsModule = Join-Path $PSScriptRoot 'ValidationSteps.psm1'
-if (Test-Path -LiteralPath $script:ValidationStepsModule) {
-    Import-Module $script:ValidationStepsModule -Force -DisableNameChecking
-}
+# Reuse the single owner-liveness classifier (issues #2393, #2409) rather than
+# reimplementing Test-BotNexusLockOwnerAlive / Read-BotNexusLockOwner here.
+Import-Module (Join-Path $PSScriptRoot 'LockOwner.psm1') -Force -DisableNameChecking
 
 function Test-WorktreeLockError {
     <#
@@ -167,7 +162,7 @@ function Get-WorktreeLockOwnerState {
     <#
       Classifies the owner of a worktree lock as 'Alive', 'Dead', 'Reused',
       'Unknown', or 'None' (no lock file at all), delegating entirely to the
-      shared helpers from ValidationSteps.psm1.
+      shared helpers from LockOwner.psm1.
 
       A lock file that exists but carries no readable owner record is 'Unknown',
       never 'Dead': failing closed on an unclassifiable lock is the whole point

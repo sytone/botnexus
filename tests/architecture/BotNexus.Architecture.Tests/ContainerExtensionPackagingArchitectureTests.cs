@@ -22,7 +22,7 @@ namespace BotNexus.Architecture.Tests;
 ///
 /// <para>
 /// <b>Why a static fence.</b> CI cannot run Docker, and the existing gateway boot smoke gate
-/// (<c>BotNexus.Integration.ExtensionBoot.Tests</c>, PR #2277) deploys the extension set itself via
+/// (<c>BotNexus.ExtensionBoot.Integration.Tests</c>, PR #2277) deploys the extension set itself via
 /// <c>ServeCommand.DeployExtensions</c> before booting. That gate proves the extensions <i>load</i>;
 /// it says nothing about whether the <i>image</i> contains them, which is exactly the gap that let
 /// this ship. This fence closes that gap the same way

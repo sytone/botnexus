@@ -79,7 +79,7 @@ if (!result.Succeeded)
 or compare a digest for a file already on disk.
 
 Behaviour is covered by
-`tests/gateway/BotNexus.Cli.Tests/Commands/VerifiedPayloadDownloaderTests.cs`, which
+`tests/unit/gateway/BotNexus.Cli.Tests/Commands/VerifiedPayloadDownloaderTests.cs`, which
 exercises the happy path plus checksum mismatch, non-2xx, truncated body, empty body,
 malformed expected digest, and transport failure.
 

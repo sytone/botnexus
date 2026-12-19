@@ -18,7 +18,7 @@
       <_Parameter1>BotNexus.Extensions.Channels.ServiceBus.Tests</_Parameter1>
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
-      <_Parameter1>BotNexus.Integration.ServiceBusStreaming.Tests</_Parameter1>
+      <_Parameter1>BotNexus.ServiceBusStreaming.Integration.Tests</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
   <ItemGroup>

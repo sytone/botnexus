@@ -78,8 +78,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `design-system.md` | Developer guide |
 | `development/agent-execution.md` | Architecture guide |
 | `development/app-integration-surfaces.md` | Developer guide |
-| `development/autonomous-maintenance-orchestration.md` | Developer guide |
-| `development/azure-build-test-runner.md` | Developer guide |
 | `development/cli-wizard.md` | Developer guide |
 | `development/code-standards.md` | Developer guide |
 | `development/comment-moderation.md` | Developer guide |
@@ -99,7 +97,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `development/inbound-delivery-modes.md` | Architecture guide |
 | `development/issue-conventions.md` | Developer guide |
 | `development/llm-request-lifecycle.md` | Architecture guide |
-| `development/maintenance-pr-footprints.md` | Developer guide |
 | `development/maintenance-pr-freshness.md` | Developer guide |
 | `development/message-flow.md` | Architecture guide |
 | `development/newline-delta-conformance.md` | Developer guide |
@@ -108,10 +105,8 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `development/portal-surface-parity.md` | Developer guide |
 | `development/powershell-test-isolation.md` | Developer guide |
 | `development/pr-and-commit-conventions.md` | Developer guide |
-| `development/pre-commit-gate.md` | Developer guide |
 | `development/context-pipeline.md` | Architecture guide |
 | `development/README.md` | Developer guide |
-| `development/remote-source-snapshots.md` | Developer guide |
 | `development/running-tests.md` | Developer guide |
 | `development/scenario-test-framework-decision.md` | Developer guide |
 | `development/security-sensitive-file-guard.md` | Developer guide |
@@ -122,7 +117,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `development/static-factory-naming.md` | Developer guide |
 | `development/tool-schema-generator-spike.md` | Developer guide |
 | `development/triggers-and-federation.md` | Architecture guide |
-| `development/validation-receipts.md` | Developer guide |
 | `development/web-fetch-destination-policy.md` | Developer guide |
 | `development/webui-connection.md` | Architecture guide |
 | `development/workspace-and-memory.md` | Architecture guide |

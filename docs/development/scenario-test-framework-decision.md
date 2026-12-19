@@ -62,8 +62,8 @@ xUnit and first-class async lifecycle hooks.
 Against:
 
 - **It is a second test framework, not a replacement.** Migrating 13,000 existing tests is
-  not on the table, so adopting TUnit means the solution runs xUnit *and* TUnit. The remote
-  gate (`Invoke-AzureBuildTest.ps1`) aggregates TRX counters across every test project; a
+  not on the table, so adopting TUnit means the solution runs xUnit *and* TUnit. The CI
+  result contract (`Assert-TestResultContract.ps1`) aggregates TRX counters across every test project; a
   second runner is a real risk to the "counters must corroborate" contract that
   `result.json` depends on.
 - **The ceremony it removes is not the ceremony we have.** TUnit's headline win is DI

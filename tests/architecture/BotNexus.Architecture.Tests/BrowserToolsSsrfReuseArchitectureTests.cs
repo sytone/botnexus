@@ -92,7 +92,7 @@ public sealed class BrowserToolsSsrfReuseArchitectureTests : ArchitectureTest
     public void BrowserToolsTests_LaunchNoProcessAndOpenNoSocket()
     {
         var testDirectory = Path.Combine(
-            Repository.Root, "tests", "extensions", "BotNexus.Extensions.BrowserTools.Tests");
+            Repository.Root, "tests", "unit", "extensions", "BotNexus.Extensions.BrowserTools.Tests");
         Directory.Exists(testDirectory).ShouldBeTrue($"expected the guard test project at {testDirectory}.");
 
         var files = Directory.GetFiles(testDirectory, "*.cs", SearchOption.AllDirectories)

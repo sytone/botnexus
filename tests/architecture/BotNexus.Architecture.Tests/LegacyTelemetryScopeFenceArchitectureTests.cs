@@ -59,7 +59,7 @@ public sealed class LegacyTelemetryScopeFenceArchitectureTests : ArchitectureTes
     /// converted tests are deleted or reverted rather than passing vacuously.
     /// </summary>
     private const string ConvertedTestSource =
-        "tests/gateway/BotNexus.Gateway.Tests/Sessions/LegacyConversationTelemetryTests.cs";
+        "tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/LegacyConversationTelemetryTests.cs";
 
     /// <summary>
     /// This fence's own source, excluded from the scan.

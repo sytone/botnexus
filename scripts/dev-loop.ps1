@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $cliProject = Join-Path $repoRoot "src\gateway\BotNexus.Cli\BotNexus.Cli.csproj"
-$gatewayTestsPath = Join-Path $repoRoot "tests\gateway\BotNexus.Gateway.Tests"
+$gatewayTestsPath = Join-Path $repoRoot "tests\unit\gateway\BotNexus.Gateway.Tests"
 
 Push-Location $repoRoot
 try {
