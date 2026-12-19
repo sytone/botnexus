@@ -83,6 +83,39 @@ public sealed class PreparedProviderInvocation : IDisposable
     /// <summary>Checks exact run reference and active lifetime without exposing binding internals.</summary>
     public bool BelongsTo(ProviderInvocationRun run) => ReferenceEquals(_run, run) && _run.IsActive && Volatile.Read(ref _disposed) == 0;
 
+    /// <summary>The follow-on phase this binding executes, or null for the primary execution.</summary>
+    public ProviderPhaseKind? Phase => _resolution.Phase;
+
+    /// <summary>Reports the next unreserved phase of this binding's plan and its concrete model, while the binding is live.</summary>
+    public bool TryGetNextPhase(out ProviderPhaseKind phase, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LlmModel? model)
+    {
+        phase = default;
+        model = null;
+        if (!BelongsTo(_run) || _resolution.Plan is not { } plan || !plan.TryPeek(out var next) || next.Phase is not { } kind)
+            return false;
+        phase = kind;
+        model = next.Model;
+        return true;
+    }
+
+    /// <summary>
+    /// Reserves the next phase of this binding's plan and binds it on the same run and account.
+    /// The reservation is consumed even when binding fails, so a phase runs at most once.
+    /// </summary>
+    public PreparedProviderInvocation BindPhase(ProviderInvocationRun run, ProviderPhaseKind phase, Context context,
+        GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator)
+    {
+        if (!BelongsTo(run) || validator is null || execution is null || _resolution.Plan is not { } plan)
+            throw new ProviderPreparationException();
+        ValidateExecution(execution);
+        return Bind(plan.Reserve(phase), _run, context, generation, execution, validator);
+    }
+
+    /// <summary>True when this binding executes a reserved phase of the same plan as <paramref name="primary"/>.</summary>
+    public bool IsPhaseOf(PreparedProviderInvocation primary)
+        => primary is not null && _resolution.Phase is not null && _resolution.Plan is { } plan
+            && ReferenceEquals(plan, primary._resolution.Plan);
+
     /// <summary>
     /// Lets the provider that minted the resolution lease read lease-scoped wire state (for example a
     /// routing session token) while sending under this live binding. Returns false for another lease

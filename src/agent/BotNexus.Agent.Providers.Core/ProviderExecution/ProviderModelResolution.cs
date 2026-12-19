@@ -36,6 +36,13 @@ public sealed class ProviderModelResolution
     }
     internal object Origin { get; private set; } = new();
     internal void MarkDynamic() { Model = Model with { PreparedOrigin = Origin }; }
+
+    /// <summary>Follow-on phases shared by the primary and every phase resolution; null for a single-model resolution.</summary>
+    internal ProviderExecutionPlan? Plan { get; }
+
+    /// <summary>The phase this resolution executes; null for the primary execution.</summary>
+    internal ProviderPhaseKind? Phase { get; }
+
     /// <summary>Creates provider resolution; a non-null lease marks concrete output as requiring prepared invocation.</summary>
     public ProviderModelResolution(LlmModel model, IProviderExecutionLease? lease = null)
     {
@@ -46,6 +53,26 @@ public sealed class ProviderModelResolution
         Lease = lease;
         Model = lease is null ? model : model with { PreparedOrigin = Origin };
     }
+
+    /// <summary>
+    /// Creates a leased primary resolution with ordered host-coordinated follow-on phases
+    /// (a review, optionally followed by a repair). Each phase is executed only when the host
+    /// reserves it, at most once and in order, on the same run and account as the primary.
+    /// </summary>
+    public ProviderModelResolution(LlmModel model, IProviderExecutionLease lease, IReadOnlyList<ProviderModelPhase> phases)
+        : this(model, lease ?? throw new ProviderPreparationException())
+    {
+        Plan = ProviderExecutionPlan.Create(this, phases);
+    }
+
+    private ProviderModelResolution(ProviderModelPhase phase, ProviderExecutionPlan plan)
+        : this(phase.Model, phase.Lease)
+    {
+        Plan = plan;
+        Phase = phase.Kind;
+    }
+
+    internal static ProviderModelResolution ForPhase(ProviderModelPhase phase, ProviderExecutionPlan plan) => new(phase, plan);
     /// <inheritdoc/>
     public override string ToString() => "Provider model resolution";
 }
