@@ -13,6 +13,8 @@ public sealed class CopilotMetadataProjectionTests
         {
           "models": {"object":"list","data":[
             {"id":"gpt-6-luna-decisions","capabilities":{"type":"decisions","limits":{"max_context_window_tokens":1000000,"max_prompt_tokens":872000}},"supported_endpoints":["/v1/decisions"]},
+            {"id":"gpt-image-2.5-flare","capabilities":{"type":"image","limits":{"max_prompt_tokens":32000}},"supported_endpoints":["/v1/images/generations","/v1/images/edits"]},
+            {"id":"text-embedding-3-small","capabilities":{"type":"embeddings"}},
             {"id":"gpt-41-copilot","capabilities":{"type":"completion"}},
             {"id":"gpt-6-sol","capabilities":{"type":"chat","limits":{"max_context_window_tokens":1000000,"max_prompt_tokens":872000,"max_output_tokens":128000}},"supported_endpoints":["/responses","ws:/responses"]},
             {"id":"gpt-6.1-sol","capabilities":{"type":"chat","limits":{"max_context_window_tokens":1050000,"max_prompt_tokens":922000,"max_output_tokens":128000}},"supported_endpoints":["/responses","ws:/responses"]},

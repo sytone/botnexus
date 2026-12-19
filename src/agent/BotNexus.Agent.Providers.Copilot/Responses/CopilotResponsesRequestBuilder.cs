@@ -32,7 +32,7 @@ internal static class CopilotResponsesRequestBuilder
             {
                 var text = new JsonObject { ["type"] = "input_text", ["text"] = systemPrompt.SanitizeSurrogates() };
                 if ((options?.CacheRetention ?? CacheRetention.Short) != CacheRetention.None)
-                    text["prompt_cache_breakpoint"] = true;
+                    text["prompt_cache_breakpoint"] = new JsonObject { ["mode"] = "explicit" };
                 input.Insert(0, new JsonObject { ["role"] = "system", ["content"] = new JsonArray(text) });
             }
             else
