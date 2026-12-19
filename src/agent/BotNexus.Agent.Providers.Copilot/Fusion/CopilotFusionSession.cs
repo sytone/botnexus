@@ -11,33 +11,45 @@ namespace BotNexus.Agent.Providers.Copilot.Fusion;
 internal static class CopilotFusionSession
 {
     public const string HeaderName = "Copilot-Session-Token";
+    public const string CallRoleHeaderName = "X-Copilot-Fusion-Call-Role";
 
     public static void RejectCallerToken(StreamOptions? options)
     {
-        if (options?.Headers?.Keys.Any(static key => string.Equals(key, HeaderName, StringComparison.OrdinalIgnoreCase)) == true)
+        if (options?.Headers?.Keys.Any(IsSessionHeader) == true)
             throw new ProviderPreparationException();
     }
 
     public static void Apply(HttpRequestMessage request, StreamOptions? options)
     {
         request.Headers.Remove(HeaderName);
-        if (ResolveToken(options) is { } token)
-            request.Headers.TryAddWithoutValidation(HeaderName, token);
+        request.Headers.Remove(CallRoleHeaderName);
+        if (Resolve(options) is not { } session)
+            return;
+        request.Headers.TryAddWithoutValidation(HeaderName, session.Token);
+        if (session.Role is not null)
+            request.Headers.TryAddWithoutValidation(CallRoleHeaderName, session.Role);
     }
 
     public static void Apply(IDictionary<string, string> headers, StreamOptions? options)
     {
-        foreach (var key in headers.Keys.Where(static key => string.Equals(key, HeaderName, StringComparison.OrdinalIgnoreCase)).ToList())
+        foreach (var key in headers.Keys.Where(IsSessionHeader).ToList())
             headers.Remove(key);
-        if (ResolveToken(options) is { } token)
-            headers[HeaderName] = token;
+        if (Resolve(options) is not { } session)
+            return;
+        headers[HeaderName] = session.Token;
+        if (session.Role is not null)
+            headers[CallRoleHeaderName] = session.Role;
     }
 
+    private static bool IsSessionHeader(string key)
+        => string.Equals(key, HeaderName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, CallRoleHeaderName, StringComparison.OrdinalIgnoreCase);
+
     // A Fusion-prepared run whose lease has expired must not fall back to an unattributed request.
-    private static string? ResolveToken(StreamOptions? options)
+    private static (string Token, string? Role)? Resolve(StreamOptions? options)
     {
         if (options?.PreparedInvocation is not { } invocation || !invocation.TryGetLease<CopilotFusionLease>(out var lease))
             return null;
-        return lease.TryGetSessionToken(out var token) ? token : throw new ProviderPreparationException();
+        return lease.TryGetSessionToken(out var token) ? (token, lease.CallRole) : throw new ProviderPreparationException();
     }
 }
