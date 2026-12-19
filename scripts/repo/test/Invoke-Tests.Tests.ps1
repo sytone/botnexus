@@ -118,9 +118,34 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     if ($actual.Count -ne $expected.Count -or (Compare-Object $expected $actual)) {
         throw 'The impacted project list did not reach MSBuild as exactly the two selected projects.'
     }
+
+    $runtimeBin = Join-Path $fixture 'container bin'
+    $results = Join-Path $fixture 'container results'
+    New-Item -ItemType Directory -Path $runtimeBin, $results | Out-Null
+    if ($IsWindows) {
+        Set-Content -LiteralPath (Join-Path $runtimeBin 'podman.cmd') -Value "@echo off`r`necho podman fixture`r`nexit /b 37" -Encoding ascii
+    }
+    else {
+        $shim = Join-Path $runtimeBin 'podman'
+        Set-Content -LiteralPath $shim -Value "#!/bin/sh`necho podman fixture`nexit 37" -Encoding utf8NoBOM
+        & chmod +x $shim
+        if ($LASTEXITCODE -ne 0) { throw 'Could not make the Podman fixture executable.' }
+    }
+
+    $previousPath = $env:PATH
+    try {
+        $env:PATH = $runtimeBin
+        $result = & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
+            -Scope core -Environment local-container -WorktreePath $fixture -OutputPath $results
+    }
+    finally { $env:PATH = $previousPath }
+
+    if ($result.exitCode -ne 37 -or (Get-Content -LiteralPath $result.logPath -Raw) -notmatch 'podman fixture') {
+        throw 'With only Podman on PATH, the adapter must preserve its exit code and log.'
+    }
 }
 finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 4) passed / 0 failed."
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 5) passed / 0 failed."

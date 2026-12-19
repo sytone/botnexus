@@ -1,6 +1,12 @@
 <#
 .SYNOPSIS
 Runs BotNexus tests in an ephemeral local container.
+.DESCRIPTION
+Uses Docker when it is on PATH, otherwise Podman. The engine must be able to mount the
+checkout and the run's results directory. Invoke this adapter through Invoke-Tests.ps1.
+.EXAMPLE
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local-container -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj
+Run the domain suite in the local container engine and collect result.json and TRX under artifacts/testing.
 #>
 [CmdletBinding()]
 param(
@@ -27,13 +33,16 @@ if ($Project) {
     }
 }
 
-$docker = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue
-if (-not $docker) { throw 'The local-container adapter requires Docker.' }
+$engine = Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue
+if (-not $engine) {
+    $engine = Get-Command -Name podman -CommandType Application -ErrorAction SilentlyContinue
+}
+if (-not $engine) { throw 'The local-container adapter requires Docker or Podman on PATH.' }
 $containerProjectsFile = if ($ProjectsFile) { "/results/$([IO.Path]::GetFileName($ProjectsFile))" }
 $dotnetArguments = Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $containerProjectsFile `
     -ResultsDirectory '/results/trx' -Configuration $Configuration -NoBuild:$NoBuild
 $logPath = Join-Path $OutputPath 'test.log'
-& $docker run --rm -v "${WorktreePath}:/src" -v "${OutputPath}:/results" `
+& $engine run --rm -v "${WorktreePath}:/src" -v "${OutputPath}:/results" `
     -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet @dotnetArguments *>&1 |
     Tee-Object -LiteralPath $logPath | Out-Host
 $exitCode = $LASTEXITCODE
