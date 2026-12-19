@@ -12,7 +12,8 @@ namespace BotNexus.Agent.Providers.Core.Logging;
 /// Two layers of secret protection are always applied, regardless of configuration:
 /// </para>
 /// <list type="bullet">
-/// <item>Auth headers (<c>x-api-key</c>, <c>Authorization</c>, <c>Proxy-Authorization</c>) are
+/// <item>Auth headers (<c>x-api-key</c>, <c>Authorization</c>, <c>Proxy-Authorization</c>,
+/// <c>Copilot-Session-Token</c>) are
 /// replaced with <c>[REDACTED]</c> by name before their values are ever formatted.</item>
 /// <item>Request/response bodies and the rendered header string are additionally passed through
 /// an injected secret redactor delegate (the gateway's shared secret-shaped-value redactor) so
@@ -52,6 +53,7 @@ public sealed class ProviderLoggingHandler(
         "x-api-key",
         "Authorization",
         "Proxy-Authorization",
+        "Copilot-Session-Token",
     };
 
     /// <summary>

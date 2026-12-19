@@ -376,6 +376,59 @@ public sealed class CopilotFusionProviderTests
         handler.CallRole.ShouldBe(role);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResponsesSse_EndedBindingDuringPayloadCallback_DoesNotSend(bool disposeRun)
+    {
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var resolution = new ProviderModelResolution(AdapterModel,
+            new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation"));
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        var callbackInvoked = false;
+        var options = new SimpleStreamOptions
+        {
+            MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation),
+            OnPayload = (payload, _) =>
+            {
+                callbackInvoked = true;
+                if (disposeRun) run.Dispose(); else invocation.Dispose();
+                return Task.FromResult<object?>(payload);
+            }
+        };
+
+        _ = await new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance)
+            .StreamSimple(resolution.Model, context, options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        callbackInvoked.ShouldBeTrue();
+        handler.Sends.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ConcreteAdapter_ProviderLoggingRedactsFusionSessionHeader()
+    {
+        var logger = new RecordingLogger<ProviderLoggingHandler>();
+        using var recording = new RecordingHandler();
+        using var logging = new ProviderLoggingHandler(logger, text => text, () => true) { InnerHandler = recording };
+        using var http = new HttpClient(logging);
+        var lease = new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation");
+
+        _ = await SendThroughAdapterAsync(http, new ProviderModelResolution(AdapterModel, lease));
+
+        recording.SessionToken.ShouldBe(SessionToken);
+        var requestLog = logger.Messages.Single(message => message.Contains("Provider HTTP request"));
+        requestLog.ShouldContain("[REDACTED]");
+        requestLog.ShouldNotContain(SessionToken);
+    }
+
     private static readonly LlmModel AdapterModel = Concrete with { Reasoning = false, ContextWindow = 4096, MaxTokens = 1024 };
 
     private static async Task<AssistantMessage> SendThroughAdapterAsync(HttpClient http, ProviderModelResolution resolution,

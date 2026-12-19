@@ -250,6 +250,22 @@ public sealed class PreparedInvocationLifetimeTests
         lease.ShouldBeNull();
     }
 
+    [Fact]
+    public void GetLiveLease_RejectsEndedBindingAndRunWithoutChangingOtherLeaseTypes()
+    {
+        var fixture = new Fixture();
+        using var run = ProviderInvocationRun.Create();
+        using var binding = fixture.Bind(run, fixture.First);
+        binding.GetLiveLease<CountingLease>().ShouldBeSameAs(fixture.Lease);
+        binding.GetLiveLease<OtherLease>().ShouldBeNull();
+
+        binding.Dispose();
+        Should.Throw<ProviderPreparationException>(() => binding.GetLiveLease<OtherLease>());
+        using var successor = fixture.Bind(run, fixture.Second);
+        run.Dispose();
+        Should.Throw<ProviderPreparationException>(() => successor.GetLiveLease<CountingLease>());
+    }
+
     private sealed class Fixture
     {
         public LlmClient Client { get; } = new(new ApiProviderRegistry(), new ModelRegistry());

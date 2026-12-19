@@ -53,7 +53,7 @@ internal static class CopilotFusionSession
     // A Fusion-prepared run whose lease has expired must not fall back to an unattributed request.
     private static (string Token, string? Role)? Resolve(StreamOptions? options)
     {
-        if (options?.PreparedInvocation is not { } invocation || !invocation.TryGetLease<CopilotFusionLease>(out var lease))
+        if (options?.PreparedInvocation is not { } invocation || invocation.GetLiveLease<CopilotFusionLease>() is not { } lease)
             return null;
         return lease.TryGetSessionToken(out var token) ? (token, lease.CallRole) : throw new ProviderPreparationException();
     }
