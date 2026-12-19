@@ -18,6 +18,7 @@ public static class CopilotMetadataParser
     /// <summary>
     /// Parses metadata with depth 32, at most 4096 descriptors and 64 tiers.
     /// Missing or malformed critical fields and duplicate JSON properties/identities deny.
+    /// Known non-chat cards count toward the bounds but do not require chat limits or enter the catalogue.
     /// Bounded unknown fields are ignored, never searched for nested descriptors.
     /// </summary>
     public static CopilotMetadataResponse Parse(string json)
@@ -38,7 +39,12 @@ public static class CopilotMetadataParser
             {
                 Require(entry.ValueKind == JsonValueKind.Object);
                 Require(ids.Add(Text(entry, "id")));
-                ValidateModel(entry);
+                var capabilities = Object(entry, "capabilities");
+                if (capabilities.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                    && type.GetString() is "decisions" or "image" or "embeddings" or "completion")
+                    continue;
+
+                ValidateModel(entry, capabilities);
                 entries.Add(entry.Deserialize<CopilotModelInfo>() ?? throw new InvalidOperationException(ErrorMessage));
             }
             var auto = Object(root, "auto");
@@ -67,9 +73,8 @@ public static class CopilotMetadataParser
         }
     }
 
-    private static void ValidateModel(JsonElement entry)
+    private static void ValidateModel(JsonElement entry, JsonElement capabilities)
     {
-        var capabilities = Object(entry, "capabilities");
         var limits = Object(capabilities, "limits");
         var context = PositiveInteger(limits, "max_context_window_tokens");
         var prompt = PositiveInteger(limits, "max_prompt_tokens");

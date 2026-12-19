@@ -87,7 +87,7 @@ Run `botnexus provider copilot models` to inspect the catalog returned for your 
 
 ### Dynamic Model Discovery
 
-At gateway startup, BotNexus queries Copilot's catalog and overlays discovered models and capabilities onto the built-in registry. Discovery can add IDs or replace metadata for an existing ID. It is best-effort: failures leave the built-in entries available as a fallback. The CLI discovery command also lets you inspect the account catalog.
+At gateway startup, BotNexus queries Copilot's `/meta` catalog and overlays discovered conversation models and capabilities onto the built-in registry. Auxiliary cards for decisions, image generation, embeddings, and legacy text completion are not conversation models. They are not registered and do not prevent discovery of the conversation models in the same response. Discovery can add IDs or replace metadata for an existing ID. It is best-effort: failures leave the built-in entries available as a fallback. The CLI discovery command also lets you inspect the account catalog.
 
 ### API and transport selection
 

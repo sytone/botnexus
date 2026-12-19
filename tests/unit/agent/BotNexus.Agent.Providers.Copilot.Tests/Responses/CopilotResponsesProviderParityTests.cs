@@ -69,7 +69,8 @@ public class CopilotResponsesProviderParityTests
         copilotText["type"].ShouldNotBeNull().GetValue<string>().ShouldBe("input_text");
         copilotText["text"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemContext);
         openAiSystem["content"].ShouldNotBeNull().GetValue<string>().ShouldBe(BuildContext().SystemContext);
-        copilotText["prompt_cache_breakpoint"].ShouldNotBeNull().GetValue<bool>().ShouldBeTrue();
+        copilotText["prompt_cache_breakpoint"].ShouldBeOfType<System.Text.Json.Nodes.JsonObject>()
+            .ToJsonString().ShouldBe("""{"mode":"explicit"}""");
         copilotInput.RemoveAt(0);
         openAiInput.RemoveAt(0);
         Normalise(copilotBody.ToJsonString()).ShouldBe(Normalise(openAiBody.ToJsonString()),
