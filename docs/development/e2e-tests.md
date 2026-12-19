@@ -32,7 +32,7 @@ Per test-run sandbox under `Path.GetTempPath()/botnexus-e2e/<runId>/`:
    the install layout is verified by name before any CLI verb runs, so a bind fault fails at
    the step that produced it rather than as an opaque `exited 1` later.
 
-   **The same defect existed independently in `BotNexus.Integration.Cli.Tests` and was fixed by
+   **The same defect existed independently in `BotNexus.Cli.Integration.Tests` and was fixed by
    #3237.** That project's `LocalCliInstallFixture` packs through `CliPackIsolation`, which was
    still stamping the synthetic value as *both* `Version` and `PackageVersion` after #3388 fixed
    the E2E copy. It produced the same intermittent
@@ -116,7 +116,7 @@ fixture whose success flag gates a collection must also be watched by a test tha
 call in its body — so it fails loudly and by name when provisioning fails.
 
 `BotNexus.Integration.E2E.Tests/FixtureHealthTests.cs` is the reference shape;
-`BotNexus.Integration.ExtensionBoot.Tests/ExtensionBootFixtureHealthTests.cs` is
+`BotNexus.ExtensionBoot.Integration.Tests/ExtensionBootFixtureHealthTests.cs` is
 the same pattern applied to the extension-boot gate.
 
 This is enforced by

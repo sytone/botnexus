@@ -11,7 +11,7 @@
         4. Open the portal with Playwright and assert the rendered UI matches
            the provisioned configuration.
 
-      Why this lives alongside BotNexus.Integration.Cli.Tests:
+      Why this lives alongside BotNexus.Cli.Integration.Tests:
         Both projects exercise the shipped CLI. The CLI project tests the
         binary itself (install, init, provider, copilot device-code).
         This project tests the *workflow* a real user would execute.

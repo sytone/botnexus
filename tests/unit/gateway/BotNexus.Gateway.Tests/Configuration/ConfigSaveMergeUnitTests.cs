@@ -21,7 +21,7 @@ namespace BotNexus.Gateway.Tests.Configuration;
 /// <para>
 /// They are retained here, honestly labelled as unit tests, because the merge algebra they cover
 /// is genuinely worth pinning cheaply and deterministically. The integration acceptance bar lives
-/// in <c>tests/integration/BotNexus.Integration.ConfigDiskE2E.Tests</c>, which drives the same
+/// in <c>tests/integration/BotNexus.ConfigDiskE2E.Integration.Tests</c>, which drives the same
 /// writer against a real filesystem under a temporary <c>BOTNEXUS_HOME</c>. Do not re-promote
 /// these to integration tests.
 /// </para>

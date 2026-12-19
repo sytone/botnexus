@@ -176,6 +176,22 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
     }
 
     [Fact]
+    public void IntegrationProjects_UseMatchingIntegrationTestsFolderAndProjectNames()
+    {
+        var projects = EnumerateCsproj(Path.Combine(Repository.TestsRoot, "integration"));
+        projects.ShouldNotBeEmpty("Expected runnable integration projects under tests/integration.");
+
+        var violations = projects.Where(project =>
+        {
+            var name = Path.GetFileNameWithoutExtension(project);
+            return !name.EndsWith(".Integration.Tests", StringComparison.Ordinal) ||
+                !string.Equals(name, Path.GetFileName(Path.GetDirectoryName(project)), StringComparison.Ordinal);
+        }).Select(ToRepoRelative);
+
+        violations.ShouldBeEmpty("Use matching <Name>.Integration.Tests folder and project names under tests/integration.");
+    }
+
+    [Fact]
     public void MirrorExemptions_AreNotStale_EveryEntryPointsAtAnExistingSrcProject()
     {
         // Keep the allow-list honest: an exemption for a project that no longer exists (or

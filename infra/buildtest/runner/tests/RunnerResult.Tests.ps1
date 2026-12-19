@@ -208,7 +208,7 @@ try {
     # fixtureFailures=1 despite failed=0 across all 62 TRX files, blocking PR #3637.
     #
     # The reason string below is VERBATIM from
-    # tests/integration/BotNexus.Integration.Cli.Tests/LocalCliCopilotSetupTests.cs:59. Keeping
+    # tests/integration/BotNexus.Cli.Integration.Tests/LocalCliCopilotSetupTests.cs:59. Keeping
     # it byte-identical is the point: rewording the guard without extending the pattern must
     # fail here rather than silently reopening the gap in CI.
     $deviceCodeReason = 'GitHub device-code endpoint unreachable from this host.'
