@@ -121,9 +121,24 @@ At the start of each run, BotNexus asks Copilot to route the latest user message
 
 - **Registered models only.** The chosen model must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
 - **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
-- **Single-step plans only.** High and Max run plans with one `generation` step. A plan with several steps or another role stops the run with a preparation error rather than running only part of it.
+- **Single-step plans by default.** High and Max run plans with one `generation` step. A cascade plan (`draft` → `escalation` → optional `repair`) stops the run with a preparation error unless the experimental cascade is enabled (below). Any other plan shape always stops the run rather than running only part of it.
 - **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
-- **Not supported yet:** multi-step hydrafusion plans, and Enterprise (GHE) hosts ([#4789](https://github.com/sytone/botnexus/issues/4789)).
+- **Not supported yet:** Enterprise (GHE) hosts ([#4789](https://github.com/sytone/botnexus/issues/4789)).
+
+#### Experimental cascade plans
+
+Turn on the `CopilotFusionCascade` feature flag (see [Feature flags](../configuration.md#feature-flags-featuremanagement)) to run hydrafusion cascade plans ([#5249](https://github.com/sytone/botnexus/issues/5249)). It is off by default. BotNexus runs a cascade as follows:
+
+1. **Draft.** The run executes normally on the `draft` model, including tool calls.
+2. **Review.** When the draft finishes with a final text answer, BotNexus sends the user request and the draft to the `escalation` model, without tools, and asks for a JSON verdict: `accept`, or `repair` with a list of issues.
+3. **Repair.** If the reviewer asks for a repair and the plan has a `repair` step, the run continues on the `repair` model with the review notes added as a user message. The repair turn has the agent's normal tools and a system prompt rebuilt for the repair model. Otherwise the draft answer stands.
+
+Each step runs at most once and uses the session token and step role that Copilot issued for it. The review and repair models must be registered and permitted like any other Fusion choice. If the review fails or returns something other than a valid verdict, the draft answer stands. A run that ends without a final text answer (for example, one that stops on tool calls or exhausts its continuations) is not reviewed.
+
+The review outcome appears in the live stream as thinking text, for example `Model cascade review (<model>) accepted the draft response.` It is saved to session history only when a repair follows, because it is attached to the repair turn.
+
+> [!WARNING]
+> This is an experimental reconstruction. Captured Copilot traffic shows the cascade roles but not the request and response bodies, so how Copilot itself hands off between the escalation and repair steps is not yet verified. Review prompts and verdict handling may change.
 
 `botnexus provider copilot models` lists only concrete models; the Fusion models appear in the gateway's model registry.
 
