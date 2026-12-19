@@ -66,12 +66,14 @@ $snapshot = Join-Path $OutputPath 'source.tar'
 if ($LASTEXITCODE -ne 0) { throw 'Unable to snapshot the worktree for the container.' }
 
 # The container owns /src; .git points at the read-only metadata mount, and safe.directory
-# accepts host-owned metadata under the container's root user.
-$bootstrap = 'set -e; mkdir -p /src; tar -xf /results/source.tar -C /src; ' +
+# accepts host-owned metadata under the container's root user. It is written to system config
+# because git's local transport strips GIT_CONFIG_COUNT before spawning upload-pack.
+$bootstrap = 'set -e; git config --system --add safe.directory "*"; mkdir -p /src; ' +
+    'tar -xf /results/source.tar -C /src; ' +
     'printf "gitdir: %s\n" "$BOTNEXUS_GITDIR" > /src/.git; cd /src; exec dotnet "$@"'
 try {
     & $engine run --rm -v "${OutputPath}:/results" -v "${commonDir}:/git:ro" `
-        -e "BOTNEXUS_GITDIR=$containerGitDir" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=* `
+        -e "BOTNEXUS_GITDIR=$containerGitDir" `
         mcr.microsoft.com/dotnet/sdk:10.0 sh -c $bootstrap sh @dotnetArguments *>&1 |
         Tee-Object -LiteralPath $logPath | Out-Host
 }
