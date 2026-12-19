@@ -476,8 +476,8 @@ public sealed class InProcessIsolationStrategyTests
 
         await GetAgent(handle).PromptAsync("current-route-input");
 
-        GetAgent(handle).State.ErrorMessage.ShouldBeNull();
         var requests = concreteProvider.Requests;
+        if (scenario != "forbidden-phase") GetAgent(handle).State.ErrorMessage.ShouldBeNull();
         switch (scenario)
         {
             case "accept":
@@ -501,7 +501,8 @@ public sealed class InProcessIsolationStrategyTests
                 handle.ShouldBeAssignableTo<IAgentHandleInspector>().GetContextWindowTokens().ShouldBe(16384);
                 break;
             default:
-                requests.Select(request => request.ModelId).ShouldBe(["gpt-5"]);
+                GetAgent(handle).State.ErrorMessage.ShouldNotBeNull();
+                requests.ShouldBeEmpty();
                 break;
         }
     }

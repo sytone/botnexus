@@ -40,6 +40,12 @@ public sealed class ProviderModelResolution
     /// <summary>Follow-on phases shared by the primary and every phase resolution; null for a single-model resolution.</summary>
     internal ProviderExecutionPlan? Plan { get; }
 
+    /// <summary>
+    /// Models of every follow-on phase in plan order (empty for a single-model resolution), so the
+    /// host can authorize the whole plan before any inference runs.
+    /// </summary>
+    public IReadOnlyList<LlmModel> PhaseModels => Plan?.Models ?? [];
+
     /// <summary>The phase this resolution executes; null for the primary execution.</summary>
     internal ProviderPhaseKind? Phase { get; }
 

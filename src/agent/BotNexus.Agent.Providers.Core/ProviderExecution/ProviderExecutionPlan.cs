@@ -13,6 +13,9 @@ internal sealed class ProviderExecutionPlan
 
     private ProviderExecutionPlan(ProviderModelResolution[] phases) => _phases = phases;
 
+    /// <summary>Every phase model in plan order, regardless of reservation progress.</summary>
+    internal IReadOnlyList<Models.LlmModel> Models => Array.ConvertAll(_phases, static phase => phase.Model);
+
     internal static ProviderExecutionPlan Create(ProviderModelResolution primary, IReadOnlyList<ProviderModelPhase> phases)
     {
         if (phases is null || phases.Count is < 1 or > 2 || phases[0]?.Kind != ProviderPhaseKind.Review

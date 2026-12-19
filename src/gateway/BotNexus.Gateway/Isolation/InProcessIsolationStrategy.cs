@@ -992,6 +992,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 preparation.Generation, preparation.Execution, ct).ConfigureAwait(false);
             var concrete = resolution.Model;
             ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            // Authorize every cascade phase before the draft runs; a phase the agent may not use would
+            // otherwise only fail after the draft settled.
+            foreach (var phaseModel in resolution.PhaseModels)
+                ValidateConcrete(phaseModel, preparation.Execution, preparation.Run);
             var bounded = preparation.Generation with
             {
                 MaxTokens = Math.Min(preparation.Generation.MaxTokens ?? concrete.MaxTokens, concrete.MaxTokens),
