@@ -3,7 +3,7 @@
 .SYNOPSIS
 Runs BotNexus tests through a scope and environment facade.
 .PARAMETER Scope
-Test scope: focused, impacted, unit, integration, architecture, e2e, browser, or core (unit, integration, and architecture).
+Test scope. See the Running tests guide for scope and environment selection.
 .PARAMETER Environment
 Execution environment: local, local-container, remote-container, or sandbox.
 .PARAMETER Project
@@ -20,12 +20,16 @@ Directory that receives result.json and TRX artifacts.
 Build configuration.
 .PARAMETER NoBuild
 Pass --no-build to dotnet test.
+.PARAMETER CompletionPath
+Completion receipt path required by the ci-core scope.
+.PARAMETER CollectCoverage
+Collect coverage in the ci-core scope.
 .OUTPUTS
 System.Management.Automation.PSCustomObject. Standard test result with TRX paths.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core')]
+    [ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core', 'ci-core')]
     [string]$Scope = 'core',
     [Parameter(Mandatory)]
     [ValidateSet('local', 'local-container', 'remote-container', 'sandbox')]
@@ -37,7 +41,9 @@ param(
     [string]$OutputPath,
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [string]$CompletionPath,
+    [switch]$CollectCoverage
 )
 
 Set-StrictMode -Version Latest
@@ -65,6 +71,29 @@ $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 if ((Test-Path -LiteralPath $OutputPath -PathType Leaf) -or
     ((Test-Path -LiteralPath $OutputPath) -and @(Get-ChildItem -LiteralPath $OutputPath -Force).Count -gt 0)) {
     throw "OutputPath must be a new or empty directory: $OutputPath"
+}
+if ($Scope -eq 'ci-core') {
+    if ($Environment -ne 'local' -or !$NoBuild -or $Configuration -ne 'Debug' -or $Project -or $Filter -or !$CompletionPath) {
+        throw 'ci-core requires a prebuilt Debug checkout on the dedicated CI runner, -Environment local, -NoBuild, and -CompletionPath. It does not accept -Project or -Filter.'
+    }
+    $CompletionPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CompletionPath)
+    Push-Location -LiteralPath $repoRoot
+    try {
+        & (Join-Path $PSScriptRoot 'test-library/Invoke-CiCore.ps1') `
+            -ResultsDirectory $OutputPath -CompletionPath $CompletionPath -CollectCoverage:$CollectCoverage | Out-Host
+        $exitCode = $LASTEXITCODE
+    }
+    finally { Pop-Location }
+    $trxPaths = @(Get-ChildItem -LiteralPath $OutputPath -Filter '*.trx' -Recurse -File | Select-Object -ExpandProperty FullName)
+    $result = New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode $exitCode `
+        -OutputPath $OutputPath -TrxPaths $trxPaths -LogPath (Join-Path $OutputPath 'core-test-process.log') `
+        -ValidationComplete ($exitCode -eq 0)
+    Write-BotNexusTestResult -Result $result -OutputPath $OutputPath | Out-Null
+    $result | ConvertTo-Json -Depth 8
+    exit [int]$result.exitCode
+}
+if ($CompletionPath -or $CollectCoverage) {
+    throw '-CompletionPath and -CollectCoverage are only supported by ci-core.'
 }
 $adapterPath = Join-Path $PSScriptRoot 'test-adapters' $Environment.ToLowerInvariant() 'Adapter.ps1'
 if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {

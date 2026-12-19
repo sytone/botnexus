@@ -11,9 +11,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
+$repoRoot = (Get-Location).Path
 . (Join-Path $repoRoot 'infra/buildtest/runner/RunnerTimeout.ps1')
-. (Join-Path $PSScriptRoot 'CoreTestFailureDiagnostics.ps1')
+. (Join-Path $repoRoot 'scripts/repo/CoreTestFailureDiagnostics.ps1')
 
 New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
 $completionParent = Split-Path -Parent $CompletionPath

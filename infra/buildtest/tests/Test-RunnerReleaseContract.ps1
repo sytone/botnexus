@@ -118,7 +118,7 @@ Describe 'Operator-owned release compatibility API' {
         @{ Path = 'infra/buildtest/main.bicep' }
         @{ Path = 'scripts/repo/SourceSnapshot.psm1' }
         @{ Path = 'scripts/repo/Assert-TestResultContract.ps1' }
-        @{ Path = 'scripts/repo/Invoke-BoundedCoreTests.ps1' }
+        @{ Path = 'scripts/repo/test/test-library/Invoke-CiCore.ps1' }
         @{ Path = 'global.json' }
         @{ Path = 'Directory.Packages.props' }
     ) {

@@ -11,15 +11,8 @@ sessions use PR GitHub Actions; configured developer workstations use the reposi
 
 ### Isolated local test runs
 
-For development feedback on a shared machine, use `Invoke-Tests.ps1 -Environment local-container`
-from the task worktree. Docker or Podman runs the test hosts and any test gateways inside an
-ephemeral container. Mount only the checkout and results; do not share the host network, live
-BotNexus home, configuration, or data stores. See [Running tests](docs/development/running-tests.md).
-
-The restriction is on running tests **directly on the shared host**, including `-Environment local`,
-not on running them inside an isolated local container. If isolation is unavailable, do not fall
-back to running on the shared host. Container results are development evidence, not a substitute
-for the required candidate gate below.
+Use [Running tests](docs/development/running-tests.md) to select the test scope and environment.
+Development runs do not replace required candidate validation.
 
 ### Cloud-session validation
 
@@ -150,7 +143,7 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
 
 5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook - commit-time local validation is banned, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). `--no-verify` therefore skips that guard, not a test gate. Use the session-appropriate authoritative validation route for the final candidate instead.
 
-6. **Build on the host; isolate diagnostic test runs.** `dotnet build` starts no test host or gateway. On a shared host or a host with a live gateway, use [isolated local test runs](#isolated-local-test-runs) rather than direct `dotnet test`, `test-impacted.ps1` without `-DryRun`, or the workstation gate's `local` mode. Required validation still follows the route in rule 2.
+6. **Follow the [Running tests guide](docs/development/running-tests.md) for development runs.** Required validation still follows the route in rule 2.
 
 7. **Documentation-only changes do not run the test gate.** If a change touches nothing but `*.md`, `docs/**`, or `mkdocs.yml`, the required validation is the documentation build, not the ~12-minute remote test suite:
 

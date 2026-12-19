@@ -96,11 +96,9 @@ jobs:
         # 128 per-user inotify instances. This changes runner capacity, not test scope.
         run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
 
-      # Canonical CORE scope consumed by Invoke-BoundedCoreTests.ps1:
-      # FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E
       - name: Test (core)
         shell: pwsh
-        run: ./scripts/repo/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json'
 
       # Judge the run by the same fail-closed contract the remote container gate uses (#3602).
       #
@@ -154,17 +152,8 @@ jobs:
         run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
 
       - name: Test
-        # Core scope: everything except the browser/E2E projects. The filter is kept identical to
-        # the core-tests job above and to infra/buildtest/runner/entrypoint.ps1 'core' mode --
-        # three spellings of the same scope is how they drift apart.
-        #
-        # This previously also excluded BotNexus.Integration.* and BotNexus.Conversation.*, which
-        # was over-broad: those projects declare their own environmental skips with stated reasons
-        # ("Dev gateway not running at localhost:5006", "GITHUB_TOKEN not set"), so the runner can
-        # execute them and report honest skips rather than never running them at all.
-        # FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E
         shell: pwsh
-        run: ./scripts/repo/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10 -CollectCoverage
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -CollectCoverage
 
       # Same fail-closed contract as the PR job above (#3602). Main's push run is the safety net;
       # a safety net judged by a weaker standard than the PR gate it backstops is not one.

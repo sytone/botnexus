@@ -2,7 +2,16 @@
 
 ## Select a scope and environment
 
-Run the test entry point from the checkout you want to test, or pass `-WorktreePath` to select another checkout:
+Build on the host as needed with `dotnet build`; compilation does not need environment isolation.
+Run tests through `Invoke-Tests.ps1` from your task worktree, or pass `-WorktreePath` to select another checkout.
+
+| What you need | Scope | Environment |
+| --- | --- | --- |
+| Fast feedback while developing a small, isolated unit test | `focused` with the unit-test project and an optional filter | `local` |
+| A larger run, or a test that can start gateways or use shared services | The narrowest relevant scope below | `local-container` |
+| A provisioned remote browser run | `browser` | `remote-container` |
+| An explicitly configured Windows Sandbox run | A scope supported by the launcher | `sandbox` |
+| Required GitHub CORE verification | `ci-core` (includes scenario tests and preserves CI exclusions and evidence) | `local` on the dedicated CI runner |
 
 ```powershell
 pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope core -Environment local-container
@@ -20,6 +29,7 @@ pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope impacted -Enviro
 | `e2e` | `tests/e2e`, including the live portal and channel suites. |
 | `browser` | `tests/browser`, the isolated Playwright suite. |
 | `core` | `unit`, `integration`, and `architecture`. Use `focused` to select a scenario project. |
+| `ci-core` | Bounded GitHub test execution with the established non-browser filter, completion receipt, and result contract. Not a development scope. |
 
 The shared PowerShell library builds the command and forwards the scope to the MSBuild traversal in `tests/dirs.proj`, which selects projects by folder. `focused` instead uses the requested project and/or test filter.
 
@@ -27,9 +37,9 @@ For `impacted`, the shared library resolves the selection in the chosen worktree
 
 The entry point writes `result.json`, logs, and available TRX files to a new run directory under `artifacts/testing/` (or the empty directory passed to `-OutputPath`). A missing or unsupported runner reports an error instead of switching environments or silently changing the scope.
 
-- `local` runs tests directly on the host. Do not use it on a shared host or a host with a live BotNexus gateway.
+- `local` runs tests directly on the host. Use it for small, self-contained unit tests; do not use it for development tests that launch gateways or touch live services or data.
 - `local-container` is the option for development feedback on a shared machine. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container. Mount only the checkout and results directory. Do not share the host network or mount live BotNexus configuration or data. Browser and live-channel fixtures still need their own prerequisites; selecting a scope does not provision them.
-- `remote-container` maps unfiltered `browser` to the qualified Azure runner's `playwright` mode. Other facade scopes are not available on that runner. Its existing `core` mode includes scenarios and remains available through the [Azure validation script](azure-build-test-runner.md).
+- `remote-container` maps unfiltered `browser` to the qualified Azure runner. Other facade scopes are not available on that runner.
 - `sandbox` requires a Windows Sandbox launcher script configured via `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, runs the selection in the guest, and must return the exit code and write TRX under the supplied output path. For `impacted`, it must map the `-ProjectsFile` path into the guest and run that list, not recompute it.
 
 Docker or Podman runs do not need Azure or the workstation validation script. They provide development feedback, not [required candidate validation](https://github.com/sytone/botnexus/blob/main/AGENTS.md#validation). CI's broader non-browser CORE gate also includes `tests/scenarios` and uses the same result contract as before. The configured workstation gate is separate and defaults to Azure Container Apps.

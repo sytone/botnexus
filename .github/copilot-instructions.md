@@ -9,7 +9,7 @@
 In cloud-hosted or remote coding-agent sessions, **PR GitHub Actions are the required
 candidate gate**. Follow the [cloud-session validation rules](../AGENTS.md#cloud-session-validation).
 For development feedback on a shared machine, use [isolated local test runs](../AGENTS.md#isolated-local-test-runs)
-with `-Environment local-container`, not direct host execution. These runs do not replace PR checks.
+as described in the [Running tests guide](../docs/development/running-tests.md).
 
 ## Git Workflow
 

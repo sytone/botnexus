@@ -5,7 +5,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$runnerPath = Join-Path $repoRoot 'scripts/repo/Invoke-BoundedCoreTests.ps1'
+$runnerPath = Join-Path $repoRoot 'scripts/repo/test/test-library/Invoke-CiCore.ps1'
+$facadePath = Join-Path $repoRoot 'scripts/repo/test/Invoke-Tests.ps1'
 $workflowPath = Join-Path $repoRoot '.github/workflows/ci-build-test.yml'
 $contractPath = Join-Path $repoRoot 'scripts/repo/Assert-TestResultContract.ps1'
 $diagnosticsPath = Join-Path $repoRoot 'scripts/repo/CoreTestFailureDiagnostics.ps1'
@@ -16,6 +17,8 @@ function Assert-True([bool]$Condition, [string]$Message) {
 }
 
 Assert-True (Test-Path -LiteralPath $runnerPath -PathType Leaf) 'The bounded CORE runner script must exist.'
+$facade = Get-Content -LiteralPath $facadePath -Raw
+Assert-True ($facade -match "(?s)\`$Scope -eq 'ci-core'.*test-library/Invoke-CiCore\.ps1") 'The facade must dispatch ci-core to the bounded runner.'
 if (Test-Path -LiteralPath $runnerPath -PathType Leaf) {
     $runner = Get-Content -LiteralPath $runnerPath -Raw
     Assert-True ($runner -match 'Invoke-BoundedProcess') 'The CORE runner must enforce a child-process deadline.'
@@ -74,14 +77,14 @@ if (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) {
 }
 
 $workflow = Get-Content -LiteralPath $workflowPath -Raw
-Assert-True ($workflow -match 'Invoke-BoundedCoreTests\.ps1') 'GitHub CORE must use the bounded runner.'
+Assert-True ($workflow -match 'Invoke-Tests\.ps1 -Scope ci-core -Environment local') 'GitHub CORE must use the bounded scope through the facade.'
 Assert-True ($workflow -notmatch 'run: dotnet test tests/dirs\.proj --no-build --filter') 'GitHub CORE must not invoke an unbounded aggregate test host.'
 Assert-True ($workflow -match "CompletionPath.*completion-core\.json") 'GitHub CORE contract validation must require the completion receipt.'
 $coreJob = [regex]::Match($workflow, '(?ms)^  core-tests:\r?\n(?:(?!^  [a-zA-Z0-9_-]+:).)*').Value
 Assert-True ($coreJob -match '(?ms)^\s+- name: Provision file watcher capacity\r?\n(?:(?!^\s+- name:).)*^\s+run: sudo sysctl -w fs\.inotify\.max_user_instances=8192 fs\.inotify\.max_user_watches=524288\s*$.*^\s+- name: Test \(core\)\s*$') 'GitHub CORE must provision Linux file watcher capacity before running tests.'
 foreach ($jobName in @('core-tests', 'full-tests')) {
     $job = [regex]::Match($workflow, "(?ms)^  ${jobName}:\r?\n(?:(?!^  [a-zA-Z0-9_-]+:).)*").Value
-    Assert-True ($job -match '(?s)sudo sysctl -w fs\.inotify\.max_user_instances=8192 fs\.inotify\.max_user_watches=524288.*Invoke-BoundedCoreTests\.ps1') "$jobName must provision the shared CORE watcher capacity before testing."
+    Assert-True ($job -match '(?s)sudo sysctl -w fs\.inotify\.max_user_instances=8192 fs\.inotify\.max_user_watches=524288.*Invoke-Tests\.ps1 -Scope ci-core -Environment local') "$jobName must provision the shared CORE watcher capacity before testing."
 }
 function Test-CoverageOidcContract([string]$WorkflowText) {
     $fullJob = [regex]::Match($WorkflowText, '(?ms)^  full-tests:\r?\n(?:(?!^  [a-zA-Z0-9_-]+:).)*').Value
