@@ -87,7 +87,6 @@ try {
     New-Item -ItemType Directory -Path $adapter | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Invoke-Tests.ps1') -Destination $facade
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-library') -Destination $facade -Recurse
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../ValidationFreshness.psm1') -Destination (Split-Path -Parent $facade)
     @'
 param($Scope, $ProjectsFile, $Project)
 if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }

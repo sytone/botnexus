@@ -12,7 +12,7 @@
         fatal: this operation must be run in a work tree
 
     Root-cause investigation (2026-06-29) eliminated every in-repo writer: the pre-commit
-    hook, test-impacted.ps1, ci-pr-sync-main.ps1, the E2E fixture (temp-sandboxed) and the
+    hook, the impacted-test runner, ci-pr-sync-main.ps1, the E2E fixture (temp-sandboxed) and the
     product itself (which invokes git zero times) are all clean, and benign concurrency
     provably never produces bare=true. The flip therefore comes from an EXTERNAL writer
     (e.g. an IDE git extension rescanning a worktree-heavy, branch-bloated config). That

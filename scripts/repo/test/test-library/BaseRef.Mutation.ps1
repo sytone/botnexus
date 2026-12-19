@@ -1,42 +1,23 @@
-# Mutation harness for the #2785 freshness guards.
+# Mutation harness for the #2785 base-ref guards.
 #
 # A green suite proves nothing on its own: the whole point of #2785 is that a gate can report
 # success about work it did not do. So each guard is reverted to its PRE-FIX behaviour and the
 # suite must redden BY NAME. A mutation that leaves the suite green means that test is vacuous
 # and does not defend the clause it claims to.
 #
-# Usage: pwsh -NoProfile -File ./ValidationFreshness.Mutation.ps1
+# Usage: pwsh -NoProfile -File ./BaseRef.Mutation.ps1
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$modulePath = Join-Path $PSScriptRoot 'ValidationFreshness.psm1'
-$testPath = Join-Path $PSScriptRoot 'ValidationFreshness.Tests.ps1'
+$modulePath = Join-Path $PSScriptRoot 'BaseRef.psm1'
+$testPath = Join-Path $PSScriptRoot 'BaseRef.Tests.ps1'
 $original = Get-Content -LiteralPath $modulePath -Raw
 
 # Each mutation restores one pre-#2785 behaviour and names the tests that MUST redden.
 $mutations = @(
     @{
-        Name     = 'M1: stale assemblies are treated as fresh (the --no-build defect)'
-        Find     = "        `$state = if (`$assembly.LastWriteTimeUtc -lt `$reference) { 'stale' } else { 'fresh' }"
-        Replace  = "        `$state = 'fresh'"
-        Expected = @(
-            'classifies an assembly compiled BEFORE the validated commit as stale',
-            'reports IsFresh false and names the offender when any assembly predates the commit'
-        )
-    },
-    @{
-        Name     = 'M2: an absent assembly is treated as fresh instead of failing closed'
-        Find     = "                    State            = 'missing'"
-        Replace  = "                    State            = 'fresh'"
-        Expected = @(
-            'classifies an ABSENT assembly as missing, never fresh - absence fails closed',
-            'evaluates freshness per configuration, so a Debug build cannot certify a Release run',
-            'fails closed on a project that was never built at all'
-        )
-    },
-    @{
-        Name     = 'M3: base ref resolves to the tip, not the merge-base (the two-dot diff defect)'
+        Name     = 'M1: base ref resolves to the tip, not the merge-base (the two-dot diff defect)'
         Find     = "    `$mergeBase = `"`$mergeBase`".Trim()"
         Replace  = "    `$mergeBase = `$baseCommit"
         Expected = @(
@@ -45,7 +26,7 @@ $mutations = @(
         )
     },
     @{
-        Name     = 'M4: the base ref is never fetched (the stale-cache defect)'
+        Name     = 'M2: the base ref is never fetched (the stale-cache defect)'
         Find     = "    if (`$isRemoteTracking -and -not `$NoFetch) {"
         Replace  = "    if (`$false) {"
         Expected = @(

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-. (Join-Path $PSScriptRoot '..' 'RunnerResult.ps1')
+. (Join-Path $PSScriptRoot 'RunnerResult.ps1')
 
 function Assert-Equal($Expected, $Actual, [string]$Message) {
     if ($Expected -ne $Actual) { throw "$Message Expected '$Expected', got '$Actual'." }

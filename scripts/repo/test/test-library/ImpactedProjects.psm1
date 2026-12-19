@@ -1,7 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-Import-Module (Join-Path $PSScriptRoot '../../ValidationFreshness.psm1')
+Import-Module (Join-Path $PSScriptRoot 'BaseRef.psm1')
 
 function Get-BotNexusImpactedTestProjects {
     [CmdletBinding()]

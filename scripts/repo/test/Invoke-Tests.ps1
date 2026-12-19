@@ -82,6 +82,12 @@ if ($Scope -eq 'ci-core') {
         & (Join-Path $PSScriptRoot 'test-library/Invoke-CiCore.ps1') `
             -ResultsDirectory $OutputPath -CompletionPath $CompletionPath -CollectCoverage:$CollectCoverage | Out-Host
         $exitCode = $LASTEXITCODE
+        # Always judge the run, even after a red test process: a crashed fixture or missing TRX
+        # can exit 0, and the contract's failure reason is the more useful diagnostic (#3602).
+        & (Join-Path $PSScriptRoot 'test-library/Assert-TestResultContract.ps1') `
+            -ResultsDirectory $OutputPath -CompletionPath $CompletionPath -MinimumTotal 12000 `
+            -SummaryPath (Join-Path $OutputPath 'contract.json') | Out-Host
+        if ($LASTEXITCODE -ne 0 -and $exitCode -eq 0) { $exitCode = $LASTEXITCODE }
     }
     finally { Pop-Location }
     $trxPaths = @(Get-ChildItem -LiteralPath $OutputPath -Filter '*.trx' -Recurse -File | Select-Object -ExpandProperty FullName)

@@ -48,7 +48,7 @@
       via Process.Start. They need the CLI binary to exist before the tests run.
 
       Without this reference, running this test project on its own (e.g. via
-      scripts/repo/test-impacted.ps1 when BotNexus.Cli is not in the impacted set)
+      Invoke-Tests.ps1 -Scope impacted when BotNexus.Cli is not in the impacted set)
       throws FileNotFoundException at fixture startup. The reference guarantees MSBuild
       builds the CLI alongside this test project; ReferenceOutputAssembly=false +
       Private=false stop the Exe's assembly from being copied into the test bin folder

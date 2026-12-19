@@ -5,14 +5,8 @@ They do not connect to a developer gateway, open a TCP listener, or require mode
 
 ## Run the gate
 
-From an isolated repository worktree, use remote CORE validation:
-
-```powershell
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-```
-
-Do not run a test host on a machine hosting the live gateway. A local `dotnet build`
-of this project is safe, but it is not a behavior verdict.
+Run tests only through `scripts/repo/test/Invoke-Tests.ps1`; [Running tests](../../../docs/development/running-tests.md)
+chooses the scope and environment.
 
 ## Boundary and isolation
 

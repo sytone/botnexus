@@ -4,12 +4,12 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $runnerPath = Join-Path $repoRoot 'scripts/repo/test/test-library/Invoke-CiCore.ps1'
 $facadePath = Join-Path $repoRoot 'scripts/repo/test/Invoke-Tests.ps1'
 $workflowPath = Join-Path $repoRoot '.github/workflows/ci-build-test.yml'
-$contractPath = Join-Path $repoRoot 'scripts/repo/Assert-TestResultContract.ps1'
-$diagnosticsPath = Join-Path $repoRoot 'scripts/repo/CoreTestFailureDiagnostics.ps1'
+$contractPath = Join-Path $repoRoot 'scripts/repo/test/test-library/Assert-TestResultContract.ps1'
+$diagnosticsPath = Join-Path $repoRoot 'scripts/repo/test/test-library/CoreTestFailureDiagnostics.ps1'
 $failures = [Collections.Generic.List[string]]::new()
 
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -79,7 +79,9 @@ if (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) {
 $workflow = Get-Content -LiteralPath $workflowPath -Raw
 Assert-True ($workflow -match 'Invoke-Tests\.ps1 -Scope ci-core -Environment local') 'GitHub CORE must use the bounded scope through the facade.'
 Assert-True ($workflow -notmatch 'run: dotnet test tests/dirs\.proj --no-build --filter') 'GitHub CORE must not invoke an unbounded aggregate test host.'
-Assert-True ($workflow -match "CompletionPath.*completion-core\.json") 'GitHub CORE contract validation must require the completion receipt.'
+Assert-True ($workflow -match "CompletionPath.*completion-core\.json") 'GitHub CORE must pass the completion receipt to the facade.'
+Assert-True ($workflow -notmatch 'Assert-TestResultContract') 'GitHub CORE must enter only through the facade; ci-core applies the result contract.'
+Assert-True ($facade -match "(?s)Invoke-CiCore\.ps1.*Assert-TestResultContract\.ps1.*-MinimumTotal 12000") 'ci-core must always apply the fail-closed result contract after the bounded run.'
 $coreJob = [regex]::Match($workflow, '(?ms)^  core-tests:\r?\n(?:(?!^  [a-zA-Z0-9_-]+:).)*').Value
 Assert-True ($coreJob -match '(?ms)^\s+- name: Provision file watcher capacity\r?\n(?:(?!^\s+- name:).)*^\s+run: sudo sysctl -w fs\.inotify\.max_user_instances=8192 fs\.inotify\.max_user_watches=524288\s*$.*^\s+- name: Test \(core\)\s*$') 'GitHub CORE must provision Linux file watcher capacity before running tests.'
 foreach ($jobName in @('core-tests', 'full-tests')) {

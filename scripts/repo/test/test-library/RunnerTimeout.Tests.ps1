@@ -13,7 +13,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-. (Join-Path $PSScriptRoot '..' 'RunnerTimeout.ps1')
+. (Join-Path $PSScriptRoot 'RunnerTimeout.ps1')
 
 $script:failures = @()
 function Assert-True {
