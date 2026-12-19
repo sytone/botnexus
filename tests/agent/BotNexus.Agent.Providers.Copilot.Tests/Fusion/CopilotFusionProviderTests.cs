@@ -308,6 +308,112 @@ public sealed class CopilotFusionProviderTests
         _ = await provider.StreamSimple(model, context, options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    [Fact]
+    public async Task ResolveAsync_CascadePlanWithFlagDisabled_Denies()
+    {
+        using var handler = new Handler(_ => Task.FromResult(Ok(CascadePlan("draft", "escalation", "repair"))));
+        using var http = new HttpClient(handler);
+
+        await Should.ThrowAsync<ProviderPreparationException>(() => CreateProvider(http, AdapterModel).ResolveAsync(
+            Request(new Context("system", [new UserMessage("hello", 1)]), High), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResolveAsync_CascadePlanWithFlagEnabled_RunsEachStepUnderItsRoleAndSharedSession(bool withRepair)
+    {
+        string[] roles = withRepair ? ["draft", "escalation", "repair"] : ["draft", "escalation"];
+        using var handler = new Handler(_ => Task.FromResult(Ok(CascadePlan(roles))));
+        using var http = new HttpClient(handler);
+
+        var resolution = await CreateProvider(http, AdapterModel, cascade: true).ResolveAsync(
+            Request(new Context("system", [new UserMessage("Refactor the router.", 1)]), High), CancellationToken.None);
+
+        resolution.Model.Id.ShouldBe("mai-code-2-flash");
+        using var inference = new RecordingHandler();
+        using var inferenceHttp = new HttpClient(inference);
+        var models = await SendPlanThroughAdapterAsync(inferenceHttp, resolution);
+        inference.CallRoles.ShouldBe(roles);
+        inference.SessionToken.ShouldBe(SessionToken);
+        models.ShouldBe(withRepair
+            ? ["mai-code-2-flash", "escalation-model", "repair-model"]
+            : ["mai-code-2-flash", "escalation-model"]);
+    }
+
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("draft", "repair")]
+    [InlineData("escalation", "draft")]
+    [InlineData("draft", "escalation", "escalation")]
+    [InlineData("draft", "escalation", "repair", "repair")]
+    [InlineData("generation", "escalation")]
+    public async Task ResolveAsync_UnsupportedCascadeShapeWithFlagEnabled_Denies(params string[] roles)
+    {
+        using var handler = new Handler(_ => Task.FromResult(Ok(CascadePlan(roles))));
+        using var http = new HttpClient(handler);
+
+        await Should.ThrowAsync<ProviderPreparationException>(() => CreateProvider(http, AdapterModel, cascade: true).ResolveAsync(
+            Request(new Context("system", [new UserMessage("hello", 1)]), High), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_CascadeWithUnregisteredPhaseModel_DeniesAndEndsSession()
+    {
+        var plan = JsonNode.Parse(CascadePlan("draft", "escalation")).ShouldBeOfType<JsonObject>();
+        plan["steps"].ShouldBeOfType<JsonArray>()[1].ShouldBeOfType<JsonObject>()["model_id"] = "unknown-model";
+        using var handler = new Handler(_ => Task.FromResult(Ok(plan.ToJsonString())));
+        using var http = new HttpClient(handler);
+
+        var error = await Should.ThrowAsync<ProviderPreparationException>(() => CreateProvider(http, AdapterModel, cascade: true).ResolveAsync(
+            Request(new Context("system", [new UserMessage("hello", 1)]), High), CancellationToken.None));
+        error.ToString().ShouldNotContain(SessionToken);
+    }
+
+    [Fact]
+    public void Lease_StepViewSharesOwnerLifetimeAndCannotEndIt()
+    {
+        var time = new ManualTime(Now);
+        var owner = new CopilotFusionLease(SessionToken, Now.AddMinutes(5), time, "draft");
+        var step = owner.ForStep("escalation");
+
+        step.CallRole.ShouldBe("escalation");
+        step.TryGetSessionToken(out var token).ShouldBeTrue();
+        token.ShouldBe(SessionToken);
+        step.Dispose();
+        owner.TryGetSessionToken(out _).ShouldBeTrue();
+        owner.Dispose();
+        step.TryGetSessionToken(out _).ShouldBeFalse();
+    }
+
+    private static async Task<List<string>> SendPlanThroughAdapterAsync(HttpClient http, ProviderModelResolution resolution)
+    {
+        var provider = new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance);
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        var model = resolution.Model;
+        var models = new List<string>();
+        while (true)
+        {
+            models.Add(model.Id);
+            var options = new SimpleStreamOptions
+            {
+                MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+                PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation)
+            };
+            _ = await provider.StreamSimple(model, context, options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            if (!invocation.TryGetNextPhase(out var phase, out var next))
+                return models;
+            invocation = invocation.BindPhase(run, phase, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+            model = next;
+        }
+    }
+
     [Theory]
     [InlineData("Copilot-Session-Token")]
     [InlineData("x-copilot-fusion-call-role")]
@@ -323,12 +429,30 @@ public sealed class CopilotFusionProviderTests
         handler.Sends.ShouldBe(0);
     }
 
-    private static CopilotFusionProvider CreateProvider(HttpClient http, LlmModel? concrete = null)
+    private static CopilotFusionProvider CreateProvider(HttpClient http, LlmModel? concrete = null, bool cascade = false)
     {
         var target = concrete ?? Concrete;
         return new(http, (provider, id) => provider == target.Provider && id == target.Id ? target
+            : provider == target.Provider && id is "escalation-model" or "repair-model" ? target with { Id = id }
             : provider == Standard.Provider && id == Standard.Id ? Standard : null,
-            NullLogger<CopilotFusionProvider>.Instance, new ManualTime(Now));
+            NullLogger<CopilotFusionProvider>.Instance, new ManualTime(Now), () => Task.FromResult(cascade));
+    }
+
+    private static string CascadePlan(params string[] roles)
+    {
+        var plan = JsonNode.Parse(Plan("hydrafusion")).ShouldBeOfType<JsonObject>();
+        plan["fusion_pattern"] = "cascade";
+        var steps = new JsonArray();
+        foreach (var role in roles)
+        {
+            steps.Add(new JsonObject
+            {
+                ["role"] = role,
+                ["model_id"] = role switch { "escalation" => "escalation-model", "repair" => "repair-model", _ => "mai-code-2-flash" }
+            });
+        }
+        plan["steps"] = steps;
+        return plan.ToJsonString();
     }
 
     private static ProviderModelResolutionRequest Request(Context context, LlmModel? selected = null) => new(selected ?? Standard, context,
@@ -383,11 +507,13 @@ public sealed class CopilotFusionProviderTests
         public int Sends { get; private set; }
         public string? SessionToken { get; private set; }
         public string? CallRole { get; private set; }
+        public List<string?> CallRoles { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Sends++;
             SessionToken = request.Headers.TryGetValues("Copilot-Session-Token", out var values) ? values.Single() : null;
             CallRole = request.Headers.TryGetValues("X-Copilot-Fusion-Call-Role", out var roles) ? roles.Single() : null;
+            CallRoles.Add(CallRole);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent("data: [DONE]\n\n", System.Text.Encoding.UTF8, "text/event-stream") });
         }

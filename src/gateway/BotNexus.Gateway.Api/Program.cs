@@ -449,7 +449,10 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
     apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
     // #5179: Fusion (Standard, High, Max) resolves per run to a concrete model already registered by discovery.
-    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>()));
+    // #5249: High/Max cascade plans run only behind the experimental CopilotFusionCascade flag.
+    var featureManager = serviceProvider.GetService<Microsoft.FeatureManagement.IFeatureManager>();
+    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>(),
+        isCascadeEnabled: featureManager is null ? null : () => featureManager.IsEnabledAsync(FeatureFlags.CopilotFusionCascade)));
     apiProviders.Register(new OpenAICompatProvider(httpClient));
     apiProviders.Register(new IntegrationMockProvider());
 

@@ -17,6 +17,14 @@
       "dateRetired": null,
       "ignoreFlagAge": true,
       "$ignoreFlagAgeWhy": "Not a rollout flag on a clock. It stays until every operator has stated their origins, at which point the default flips on and the flag is retired - a staleness warning would just be noise against a decision already made deliberately (#1931)."
+    },
+    {
+      "featureName": "CopilotFusionCascade",
+      "description": "Experimental: runs Copilot Fusion High/Max cascade plans (draft, escalation review, optional repair) as host-coordinated phases instead of denying them. The escalation/repair hand-off is inferred from wire metadata, not confirmed, so the escalation verdict is shown in the transcript (#5249).",
+      "owner": "sytone",
+      "dateAdded": "2026-12-19",
+      "defaultState": false,
+      "dateRetired": null
     }
   ]
 }

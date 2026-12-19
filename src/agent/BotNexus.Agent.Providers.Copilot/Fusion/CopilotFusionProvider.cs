@@ -44,10 +44,14 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     private const string StandardTier = "balance";
     private const string PlanVersion = "2";
     private const string GenerationRole = "generation";
+    private const string DraftRole = "draft";
+    private const string EscalationRole = "escalation";
+    private const string RepairRole = "repair";
     private const long MaxRouteBytes = 1024 * 1024;
 
     private readonly HttpClient _httpClient;
     private readonly Func<string, string, LlmModel?> _concreteLookup;
+    private readonly Func<Task<bool>> _isCascadeEnabled;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
 
@@ -59,16 +63,22 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     /// </param>
     /// <param name="logger">Optional logger; never receives the routing token.</param>
     /// <param name="time">Clock used for lease expiry; defaults to the system clock.</param>
+    /// <param name="isCascadeEnabled">
+    /// Evaluated when a cascade plan is returned; when it yields true, High and Max cascade plans run as host-coordinated
+    /// phases. Defaults to disabled, which denies cascade plans.
+    /// </param>
     public CopilotFusionProvider(
         HttpClient httpClient,
         Func<string, string, LlmModel?> concreteLookup,
         ILogger<CopilotFusionProvider>? logger = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Func<Task<bool>>? isCascadeEnabled = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _concreteLookup = concreteLookup ?? throw new ArgumentNullException(nameof(concreteLookup));
         _logger = logger ?? NullLogger<CopilotFusionProvider>.Instance;
         _time = time ?? TimeProvider.System;
+        _isCascadeEnabled = isCascadeEnabled ?? (static () => Task.FromResult(false));
     }
 
     /// <inheritdoc />
@@ -125,28 +135,53 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new ProviderPreparationException();
 
-        var (modelId, lease) = selected.Id switch
+        var route = selected.Id switch
         {
             StandardModelId => await RouteAutoAsync(selected, apiKey, prompt, hasImage, cancellationToken).ConfigureAwait(false),
             HighModelId => await RoutePlanAsync(selected, apiKey, prompt, HighTier, cancellationToken).ConfigureAwait(false),
             MaxModelId => await RoutePlanAsync(selected, apiKey, prompt, MaxTier, cancellationToken).ConfigureAwait(false),
             _ => throw new ProviderPreparationException()
         };
+        var lease = route.Lease;
 
+        try
+        {
+            var concrete = LookupConcrete(selected, route.ModelId);
+            if (route.Phases.Count == 0)
+            {
+                _logger.LogInformation("Copilot Fusion {Selection} routed {Provider} to {Model}.", selected.Id, selected.Provider, concrete.Id);
+                return new ProviderModelResolution(concrete, lease);
+            }
+
+            var phases = route.Phases
+                .Select(phase => new ProviderModelPhase(phase.Kind, LookupConcrete(selected, phase.ModelId), lease.ForStep(phase.Role)))
+                .ToList();
+            _logger.LogInformation("Copilot Fusion {Selection} routed {Provider} to a {StepCount}-step cascade starting with {Model}.",
+                selected.Id, selected.Provider, phases.Count + 1, concrete.Id);
+            return new ProviderModelResolution(concrete, lease, phases);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    private LlmModel LookupConcrete(LlmModel selected, string modelId)
+    {
         var concrete = _concreteLookup(selected.Provider, modelId);
         if (concrete is null || concrete.Api == FusionApi || concrete.Provider != selected.Provider
             || !string.Equals(concrete.BaseUrl.TrimEnd('/'), selected.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
         {
-            lease.Dispose();
             _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
             throw new ProviderPreparationException();
         }
-
-        _logger.LogInformation("Copilot Fusion {Selection} routed {Provider} to {Model}.", selected.Id, selected.Provider, concrete.Id);
-        return new ProviderModelResolution(concrete, lease);
+        return concrete;
     }
 
-    private async Task<(string ModelId, CopilotFusionLease Lease)> RouteAutoAsync(
+    private sealed record FusionRoute(string ModelId, CopilotFusionLease Lease, IReadOnlyList<(ProviderPhaseKind Kind, string Role, string ModelId)> Phases);
+
+    private async Task<FusionRoute> RouteAutoAsync(
         LlmModel selected, string apiKey, string prompt, bool hasImage, CancellationToken cancellationToken)
     {
         var body = await SendRouteAsync(selected, apiKey, "/auto", new JsonObject
@@ -161,12 +196,14 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         var (token, modelId, expiresAt) = ParseRoute(body);
         if (expiresAt <= _time.GetUtcNow())
             throw new ProviderPreparationException();
-        return (modelId, new CopilotFusionLease(token, expiresAt, _time));
+        return new(modelId, new CopilotFusionLease(token, expiresAt, _time), []);
     }
 
-    // Hydrafusion returns an execution plan. Only single-step generation plans are executed today;
-    // a multi-step plan fails closed rather than silently running one step outside its plan.
-    private async Task<(string ModelId, CopilotFusionLease Lease)> RoutePlanAsync(
+    // Hydrafusion returns an execution plan. Single-step generation plans always run. Cascade plans
+    // (draft, escalation and an optional repair) run only when the experimental cascade flag is on;
+    // the host executes escalation as a review of the settled draft and repair only when asked.
+    // Any other shape fails closed rather than silently running one step outside its plan.
+    private async Task<FusionRoute> RoutePlanAsync(
         LlmModel selected, string apiKey, string prompt, string fusionMode, CancellationToken cancellationToken)
     {
         var body = await SendRouteAsync(selected, apiKey, "/model/fusion", new JsonObject
@@ -176,16 +213,24 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             ["plan_version"] = PlanVersion
         }, requestId: $"fusion-{Guid.NewGuid()}:route", cancellationToken).ConfigureAwait(false);
         var plan = ParsePlan(body, fusionMode);
-        if (plan.Steps.Count != 1 || plan.Steps[0].Role != GenerationRole)
+        var roles = plan.Steps.Select(static step => step.Role).ToList();
+        var isSolo = roles is [GenerationRole];
+        var isCascade = roles is [DraftRole, EscalationRole] or [DraftRole, EscalationRole, RepairRole];
+        if (!isSolo && !(isCascade && await _isCascadeEnabled().ConfigureAwait(false)))
         {
             _logger.LogWarning(
-                "Copilot Fusion {Mode} returned a {StepCount}-step {Pattern} plan for {Provider}; only single-step generation plans are supported.",
-                fusionMode, plan.Steps.Count, plan.Pattern, selected.Provider);
+                "Copilot Fusion {Mode} returned a {StepCount}-step {Pattern} plan for {Provider}; {Supported}.",
+                fusionMode, plan.Steps.Count, plan.Pattern, selected.Provider,
+                isCascade ? "cascade plans require the CopilotFusionCascade feature flag" : "the plan shape is not supported");
             throw new ProviderPreparationException();
         }
         if (plan.ExpiresAt <= _time.GetUtcNow())
             throw new ProviderPreparationException();
-        return (plan.Steps[0].ModelId, new CopilotFusionLease(plan.Token, plan.ExpiresAt, _time, plan.Steps[0].Role));
+
+        var phases = plan.Steps.Skip(1)
+            .Select(static step => (step.Role == EscalationRole ? ProviderPhaseKind.Review : ProviderPhaseKind.Repair, step.Role, step.ModelId))
+            .ToList();
+        return new(plan.Steps[0].ModelId, new CopilotFusionLease(plan.Token, plan.ExpiresAt, _time, plan.Steps[0].Role), phases);
     }
 
     private async Task<string> SendRouteAsync(

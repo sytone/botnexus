@@ -454,6 +454,7 @@ that is genuinely meant to endure. The current inventory:
 | Flag | Default | Effect |
 |------|---------|--------|
 | `GatewayDevOriginEnforcement` | off | Enforces the browser `Origin` header on keyless (dev-mode) requests, protecting the auto-granted `gateway-dev` admin identity from DNS-rebind and CSRF. See [Dev-Mode Origin Guard](./features/dev-origin-guard.md). |
+| `CopilotFusionCascade` | off | Experimental. Runs Copilot Fusion High/Max cascade plans (draft, escalation review, optional repair) instead of denying them. See [Copilot Fusion](providers/github-copilot.md#fusion-automatic-model-selection). |
 
 #### Reading and writing flags
 
