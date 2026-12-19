@@ -110,7 +110,8 @@ public sealed class CopilotModernWireTests
             var text = system["content"].ShouldBeOfType<JsonArray>()[0].ShouldBeOfType<JsonObject>();
             text["type"].ShouldNotBeNull().GetValue<string>().ShouldBe("input_text");
             text["text"].ShouldNotBeNull().GetValue<string>().ShouldBe(HostText);
-            text["prompt_cache_breakpoint"].ShouldNotBeNull().GetValue<bool>().ShouldBeTrue();
+            text["prompt_cache_breakpoint"].ShouldBeOfType<JsonObject>()
+                .ToJsonString().ShouldBe("""{"mode":"explicit"}""");
         }
         body["text"].ShouldBeOfType<JsonObject>()["verbosity"].ShouldNotBeNull().GetValue<string>().ShouldBe("low");
         body["reasoning"].ShouldBeOfType<JsonObject>()["effort"].ShouldNotBeNull().GetValue<string>().ShouldBe("medium");
