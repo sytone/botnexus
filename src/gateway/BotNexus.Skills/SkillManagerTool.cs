@@ -102,7 +102,7 @@ public sealed class SkillManagerTool(
         return Task.FromResult(arguments);
     }
 
-    public Task<AgentToolResult> ExecuteAsync(
+    public async Task<AgentToolResult> ExecuteAsync(
         string toolCallId,
         IReadOnlyDictionary<string, object?> arguments,
         CancellationToken cancellationToken = default,
@@ -111,36 +111,40 @@ public sealed class SkillManagerTool(
         cancellationToken.ThrowIfCancellationRequested();
 
         if (config.ProtectionsEnabled && !config.AllowSkillCreation)
-            return Task.FromResult(Error("Skill management is not enabled for this agent."));
+            return Error("Skill management is not enabled for this agent.");
 
         var action = ReadString(arguments, "action") ?? string.Empty;
         var name = ReadString(arguments, "name") ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(name))
-            return Task.FromResult(Error("'name' is required."));
+            return Error("'name' is required.");
 
         if (!SkillParser.IsValidName(name))
-            return Task.FromResult(Error($"Invalid skill name '{name}'. Must be lowercase alphanumeric + hyphens, no leading/trailing/consecutive hyphens, max 64 chars."));
+            return Error($"Invalid skill name '{name}'. Must be lowercase alphanumeric + hyphens, no leading/trailing/consecutive hyphens, max 64 chars.");
 
         if (!TryResolveScope(arguments, out var scope, out var scopeError))
-            return Task.FromResult(Error(scopeError));
+            return Error(scopeError);
 
         try
         {
+            using var installationLock = await SkillInstallationLocks.AcquireAsync(
+                SkillInstallationLocks.CandidatePaths([agentSkillsDir, workspaceSkillsDir, globalSkillsDir], name),
+                _fs, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             return action.ToLowerInvariant() switch
             {
-                "create" => Task.FromResult(CreateSkill(name, scope, arguments)),
-                "edit" => Task.FromResult(EditSkill(name, arguments)),
-                "patch" => Task.FromResult(PatchSkill(name, arguments)),
-                "delete" => Task.FromResult(DeleteSkill(name)),
-                "write_file" => Task.FromResult(WriteFile(name, arguments)),
-                "remove_file" => Task.FromResult(RemoveFile(name, arguments)),
-                _ => Task.FromResult(Error($"Unknown action: '{action}'. Valid: create, edit, patch, delete, write_file, remove_file."))
+                "create" => CreateSkill(name, scope, arguments),
+                "edit" => EditSkill(name, arguments),
+                "patch" => PatchSkill(name, arguments),
+                "delete" => DeleteSkill(name),
+                "write_file" => WriteFile(name, arguments),
+                "remove_file" => RemoveFile(name, arguments),
+                _ => Error($"Unknown action: '{action}'. Valid: create, edit, patch, delete, write_file, remove_file.")
             };
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
-            return Task.FromResult(Error($"Skill operation failed: {ex.Message}"));
+            return Error($"Skill operation failed: {ex.Message}");
         }
     }
 

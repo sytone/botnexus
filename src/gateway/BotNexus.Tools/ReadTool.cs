@@ -185,6 +185,7 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
         if (_fileSystem.File.Exists(resolvedPath))
         {
             var bytes = _fileSystem.File.ReadAllBytes(resolvedPath);
+            cancellationToken.ThrowIfCancellationRequested();
             if (TryGetImageMimeType(resolvedPath, bytes, out var mimeType))
             {
                 var imagePayload = EncodeImage(bytes, mimeType);
@@ -221,6 +222,7 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
                     new ReadResultDetails(token));
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             _previousReads[sliceKey] = new PreviousRead(token, content.Length);
 
             // #2689 guardrail 1: name offset/limit on an oversized result so the NEXT call is cheap.

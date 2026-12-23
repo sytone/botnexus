@@ -547,15 +547,11 @@ internal static class ToolExecutor
         // Resolve the per-tool cancellation budget from the configured safety cap, the tool's own
         // declared default, and any caller-requested timeout argument the tool declares.
         var effectiveTimeout = ResolveEffectiveTimeout(prepared.Tool, prepared.ValidatedArgs, toolTimeout);
-        // Create a linked CancellationTokenSource for the per-tool timeout if configured.
-        using var timeoutCts = effectiveTimeout.HasValue
-            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
-            : null;
-        if (timeoutCts is not null && effectiveTimeout.HasValue)
-        {
-            timeoutCts.CancelAfter(effectiveTimeout.Value);
-        }
-        var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+        // The outer wait owns expiry and cancellation. Cancel the tool's separate source below
+        // and await its callbacks before releasing the turn; a linked source can still be
+        // running those callbacks when a second CancelAsync call returns.
+        using var executionCts = new CancellationTokenSource();
+        var effectiveToken = executionCts.Token;
         var terminalState = 0;
         Task<AgentToolResult>? executionTask = null;
 
@@ -592,7 +588,7 @@ internal static class ToolExecutor
 
             // ExecuteAsync may block before returning a task. Dispatch that prefix off the
             // caller so it cannot serialize parallel siblings or prevent the deadline below.
-            executionTask = Task.Run(() => toolClass == SatelliteToolClass.RemoteCapable
+            executionTask = ToolStartupDispatcher.Shared.RunAsync(() => toolClass == SatelliteToolClass.RemoteCapable
                 ? ExecuteSatelliteToolAsync(
                     satelliteExecution!,
                     prepared,
@@ -604,9 +600,7 @@ internal static class ToolExecutor
                     : prepared.Tool.ExecuteAsync(prepared.ToolCall.Id, prepared.ValidatedArgs, effectiveToken, EmitUpdate),
                 effectiveToken);
 
-            // CancelAfter only requests cooperative cancellation. WaitAsync supplies the hard
-            // executor-side bound: a tool that blocks or ignores its token can no longer hold the
-            // owning agent turn and conversation queue forever.
+            // Bound the caller independently of cooperative cancellation, including startup.
             result = effectiveTimeout.HasValue
                 ? await executionTask.WaitAsync(effectiveTimeout.Value, cancellationToken).ConfigureAwait(false)
                 : await executionTask.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -615,31 +609,22 @@ internal static class ToolExecutor
         catch (TimeoutException) when (effectiveTimeout.HasValue && !cancellationToken.IsCancellationRequested)
         {
             Interlocked.Exchange(ref terminalState, 1);
-            timeoutCts?.Cancel();
+            await executionCts.CancelAsync().ConfigureAwait(false);
             ObserveAbandonedToolExecution(executionTask);
             result = BuildErrorResult(
                 $"Tool '{prepared.ToolCall.Name}' timed out after {effectiveTimeout.Value.TotalSeconds:0}s. " +
-                "The operation did not complete; an incomplete result was recorded and late output will be ignored.") with { IsIncomplete = true };
-            isError = true;
-        }
-        catch (OperationCanceledException) when (timeoutCts is not null && timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            Interlocked.Exchange(ref terminalState, 1);
-            // Tool cooperated with its timeout. Return the same explicit terminal shape as the hard
-            // wait deadline so callers do not need to distinguish implementation details.
-            result = BuildErrorResult(
-                $"Tool '{prepared.ToolCall.Name}' timed out after {effectiveTimeout!.Value.TotalSeconds:0}s. " +
-                "The operation did not complete.") with { IsIncomplete = true };
+                "The operation did not complete; an incomplete result was recorded and late output will be ignored.") with
+            { IsIncomplete = true };
             isError = true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             Interlocked.Exchange(ref terminalState, 1);
-            // The outer wait can finish before ambient cancellation reaches the linked source.
-            // Forward cancellation before disposal unregisters that link and abandons the tool.
+            // Invalidate synchronous cancellation registrations (including durable live waiters)
+            // before the owning turn can finish, without awaiting non-cooperative tool execution.
             try
             {
-                timeoutCts?.Cancel();
+                await executionCts.CancelAsync().ConfigureAwait(false);
             }
             catch (AggregateException)
             {

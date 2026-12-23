@@ -66,6 +66,23 @@ public static class SkillDiscovery
         bool allowSymlinkedSkills = false,
         bool protectionsEnabled = false,
         IReadOnlyCollection<string>? skillNames = null)
+        => DiscoverCore(globalSkillsDir, agentSkillsDir, workspaceSkillsDir, fileSystem, logger,
+            trustMode, pluginSkillsDirs, securityAcknowledgements, allowSymlinkedSkills,
+            protectionsEnabled, skillNames);
+
+    internal static IReadOnlyList<SkillDefinition> DiscoverCore(
+        string? globalSkillsDir,
+        string? agentSkillsDir,
+        string? workspaceSkillsDir,
+        IFileSystem? fileSystem = null,
+        ILogger? logger = null,
+        SkillTrustMode trustMode = SkillTrustMode.Disabled,
+        IReadOnlyList<string>? pluginSkillsDirs = null,
+        IReadOnlyList<SkillSecurityAcknowledgement>? securityAcknowledgements = null,
+        bool allowSymlinkedSkills = false,
+        bool protectionsEnabled = false,
+        IReadOnlyCollection<string>? skillNames = null,
+        bool installationLocksHeld = false)
     {
         var fs = fileSystem ?? new FileSystem();
         var skills = new Dictionary<string, SkillDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -78,13 +95,13 @@ public static class SkillDiscovery
         {
             foreach (var pluginSkillsDir in pluginSkillsDirs)
             {
-                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
+                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld);
             }
         }
 
-        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
-        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
-        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
+        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld);
+        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld);
+        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld);
 
         return skills.Values.ToList();
     }
@@ -99,7 +116,8 @@ public static class SkillDiscovery
         IReadOnlyList<SkillSecurityAcknowledgement>? securityAcknowledgements,
         bool allowSymlinkedSkills,
         bool protectionsEnabled,
-        IReadOnlySet<string>? requestedNames)
+        IReadOnlySet<string>? requestedNames,
+        bool installationLocksHeld)
     {
         if (string.IsNullOrWhiteSpace(directory) || !fileSystem.Directory.Exists(directory))
             return;
@@ -116,6 +134,7 @@ public static class SkillDiscovery
 
             try
             {
+                using var installationLock = installationLocksHeld ? null : SkillInstallationLocks.Acquire([skillDir], fileSystem);
                 var canonicalRoot = protectionsEnabled
                     ? SkillInstallationValidator.ResolveRoot(skillDir, fileSystem, allowSymlinkedSkills)
                     : skillDir;

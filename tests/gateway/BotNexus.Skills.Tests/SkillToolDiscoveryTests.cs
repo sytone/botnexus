@@ -99,6 +99,54 @@ public sealed class SkillToolDiscoveryTests
     }
 
     [Fact]
+    public async Task Load_CancellationDuringDiscovery_DoesNotSuppressRetry()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var fileSystem = TrackReads(backing);
+        using var cancellation = new CancellationTokenSource();
+        var path = Path.Combine(Root, "requested", "SKILL.md");
+        fileSystem.File.ReadAllText(path).Returns(_ =>
+        {
+            cancellation.Cancel();
+            return backing.File.ReadAllText(path);
+        });
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), fileSystem);
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => tool.ExecuteAsync("cancelled", Args("load", "requested"), cancellation.Token));
+
+        tool.SessionLoadedSkills.ShouldBeEmpty();
+        Text(await tool.ExecuteAsync("retry", Args("load", "requested")))
+            .ShouldContain("requested instructions");
+    }
+
+    [Fact]
+    public async Task Load_SlowDiscovery_DoesNotBlockUnrelatedLoad()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "first");
+        CreateSkill(backing, Root, "second");
+        var fileSystem = TrackReads(backing);
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), fileSystem);
+        Task<AgentToolResult>? competingLoad = null;
+        var completedDuringDiscovery = false;
+        var path = Path.Combine(Root, "first", "SKILL.md");
+        fileSystem.File.ReadAllText(path).Returns(_ =>
+        {
+            competingLoad ??= tool.ExecuteAsync("second", Args("load", "second"));
+            completedDuringDiscovery = competingLoad.IsCompletedSuccessfully;
+            return backing.File.ReadAllText(path);
+        });
+
+        Text(await tool.ExecuteAsync("first", Args("load", "first"))).ShouldContain("first instructions");
+        await competingLoad.ShouldNotBeNull();
+
+        completedDuringDiscovery.ShouldBeTrue();
+        tool.SessionLoadedSkills.Count.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task ViewFile_HigherPriorityInstallationChanges_ResolvesFreshOverrideAndFallback()
     {
         var fileSystem = new MockFileSystem();

@@ -100,6 +100,7 @@ public sealed class AskUserTool(
         CancellationToken cancellationToken = default,
         AgentToolUpdateCallback? onUpdate = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (conversationId is null)
             throw new InvalidOperationException("ask_user requires an active conversation context.");
 
@@ -115,7 +116,26 @@ public sealed class AskUserTool(
             : null;
         var allowMultiple = ReadBool(arguments, "allow_multiple") ?? inputType == AskUserInputType.MultipleChoice;
         var allowFreeForm = inputType is AskUserInputType.FreeForm or AskUserInputType.ChoiceOrFreeForm;
-        var registration = responseRegistry.Register(conversationId.Value, timeout);
+        // Make live registration atomic with invalidation, including cancellation during startup.
+        var registrationGate = new object();
+        string? liveRequestId = null;
+        using var cancellationRegistration = cancellationToken.Register(() =>
+        {
+            lock (registrationGate)
+            {
+                if (liveRequestId is not null)
+                    responseRegistry.Cancel(liveRequestId);
+            }
+        });
+        (string RequestId, Task<AskUserResponse> Task) registration;
+        lock (registrationGate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            registration = responseRegistry.Register(conversationId.Value, timeout);
+            liveRequestId = registration.RequestId;
+            if (cancellationToken.IsCancellationRequested)
+                responseRegistry.Cancel(liveRequestId);
+        }
 
         var request = new AskUserRequest
         {
@@ -145,6 +165,7 @@ public sealed class AskUserTool(
             // Persist before exposing UserInputRequired. Once a channel can observe the event it
             // must also be able to hydrate the same pending prompt from the durable store.
             await PersistPendingPromptAsync(request, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             onUpdate?.Invoke(new AgentToolResult(Array.Empty<AgentToolContent>(), request));
 

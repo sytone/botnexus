@@ -6,11 +6,37 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Services;
 using BotNexus.Gateway.Tools;
+using NSubstitute;
 
 namespace BotNexus.Gateway.Tests.Tools;
 
 public sealed class AskUserToolTests
 {
+    [Fact]
+    public async Task ExecuteAsync_CancelledWhilePersisting_InvalidatesLiveWaitImmediately()
+    {
+        using var registry = new AskUserResponseRegistry();
+        using var cancellation = new CancellationTokenSource();
+        var store = Substitute.For<IConversationStore>();
+        var persistence = new TaskCompletionSource<Conversation?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.GetAsync(ConversationId.From("conversation-cancel"), CancellationToken.None)
+            .ReturnsForAnyArgs(persistence.Task);
+        var tool = CreateTool(registry, "conversation-cancel", store);
+        var execution = tool.ExecuteAsync("ask", new Dictionary<string, object?> { ["prompt"] = "Proceed?" }, cancellation.Token);
+        var conversationId = ConversationId.From("conversation-cancel");
+        registry.TryGetPendingRequestId(conversationId, out var requestId).ShouldBeTrue();
+        try
+        {
+            cancellation.Cancel();
+            registry.TryComplete(conversationId, requestId, CreateResponse(requestId, "late answer")).ShouldBeFalse();
+        }
+        finally
+        {
+            persistence.TrySetResult(null);
+            await Should.ThrowAsync<OperationCanceledException>(() => execution);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_EmitsUserInputRequiredEvent()
     {

@@ -26,7 +26,8 @@ public sealed class SkillTool(
     private readonly IFileSystem _fileSystem = new FileSystem();
     private readonly ConcurrentDictionary<string, string> _contextLoaded = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _evictedLoads = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private readonly object _loadGate = new();
+    private long _loadVersion;
 
     /// <summary>Creates a SkillTool with a static skill list (for testing).</summary>
     internal SkillTool(IReadOnlyList<SkillDefinition> allSkills, SkillsConfig? config, ISkillUsageTelemetry? telemetry = null)
@@ -64,8 +65,8 @@ public sealed class SkillTool(
 
     private readonly IReadOnlyList<SkillDefinition>? _staticSkills;
 
-    private IReadOnlyList<SkillDefinition> DiscoverSkills(IReadOnlyCollection<string>? skillNames = null)
-        => _staticSkills ?? SkillDiscovery.Discover(
+    private IReadOnlyList<SkillDefinition> DiscoverSkills(IReadOnlyCollection<string>? skillNames = null, bool installationLocksHeld = false)
+        => _staticSkills ?? SkillDiscovery.DiscoverCore(
             globalSkillsDir,
             agentSkillsDir,
             workspaceSkillsDir,
@@ -79,7 +80,8 @@ public sealed class SkillTool(
             securityAcknowledgements: config?.SecurityAcknowledgements,
             allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false,
             protectionsEnabled: config?.ProtectionsEnabled ?? false,
-            skillNames: skillNames);
+            skillNames: skillNames,
+            installationLocksHeld: installationLocksHeld);
 
     public IReadOnlyList<SkillDefinition> GetDiscoveredSkills() => DiscoverSkills();
 
@@ -123,10 +125,13 @@ public sealed class SkillTool(
     /// <inheritdoc />
     public void OnContextReplaced()
     {
-        foreach (var skillName in _contextLoaded.Keys)
-            _evictedLoads.TryAdd(skillName, 0);
-
-        _contextLoaded.Clear();
+        lock (_loadGate)
+        {
+            foreach (var skillName in _contextLoaded.Keys)
+                _evictedLoads.TryAdd(skillName, 0);
+            _contextLoaded.Clear();
+            _loadVersion++;
+        }
     }
 
     public bool TryUnload(string skillName)
@@ -134,7 +139,13 @@ public sealed class SkillTool(
         if (string.IsNullOrWhiteSpace(skillName))
             return false;
 
-        return _contextLoaded.TryRemove(skillName, out _);
+        lock (_loadGate)
+        {
+            var removed = _contextLoaded.TryRemove(skillName, out _);
+            if (removed)
+                _loadVersion++;
+            return removed;
+        }
     }
 
     public Task<IReadOnlyDictionary<string, object?>> PrepareArgumentsAsync(
@@ -210,37 +221,58 @@ public sealed class SkillTool(
         if (config is not null && !config.Enabled)
             return TextResult("Skills are disabled for this agent.");
 
-        await _loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        while (true)
         {
-            return await LoadSkillCoreAsync(skillName, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _loadGate.Release();
+            long version;
+            HashSet<string> relevantNames;
+            lock (_loadGate)
+            {
+                version = _loadVersion;
+                relevantNames = _contextLoaded.Keys.Concat(config?.AutoLoad ?? []).Append(skillName)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+
+            var currentSkills = DiscoverSkills(relevantNames);
+            cancellationToken.ThrowIfCancellationRequested();
+            SkillLoadOutcome outcome;
+            lock (_loadGate)
+            {
+                if (version != _loadVersion)
+                    continue;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                outcome = CommitSkillLoad(skillName, currentSkills);
+            }
+
+            if (outcome.SkillName is { } recordedName)
+            {
+                if (outcome.Suppressed)
+                    await RecordAsync(t => t.RecordSuppressedLoadAsync(recordedName, cancellationToken)).ConfigureAwait(false);
+                else
+                {
+                    await RecordAsync(t => t.RecordUseAsync(recordedName, cancellationToken)).ConfigureAwait(false);
+                    if (outcome.Reloaded)
+                        await RecordAsync(t => t.RecordContextReloadAsync(recordedName, cancellationToken)).ConfigureAwait(false);
+                }
+            }
+            return outcome.Result;
         }
     }
 
-    private async Task<AgentToolResult> LoadSkillCoreAsync(string skillName, CancellationToken cancellationToken)
+    private sealed record SkillLoadOutcome(AgentToolResult Result, string? SkillName = null, bool Suppressed = false, bool Reloaded = false);
+
+    private SkillLoadOutcome CommitSkillLoad(string skillName, IReadOnlyList<SkillDefinition> currentSkills)
     {
-        // Budget resolution still needs auto-loaded and context-loaded skills, but unrelated
-        // installations must not turn a named request into a full catalog security scan.
-        var relevantNames = _contextLoaded.Keys
-            .Concat(config?.AutoLoad ?? [])
-            .Append(skillName)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var currentSkills = DiscoverSkills(relevantNames);
         var skill = currentSkills.FirstOrDefault(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase));
         if (skill is null)
-            return TextResult($"Skill '{skillName}' not found. Use action 'list' to see available skills.");
+            return new(TextResult($"Skill '{skillName}' not found. Use action 'list' to see available skills."));
 
         var payload = RenderSkill(skill);
         var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(payload)));
         if (_contextLoaded.TryGetValue(skill.Name, out var loadedFingerprint)
             && string.Equals(loadedFingerprint, fingerprint, StringComparison.Ordinal))
         {
-            await RecordAsync(t => t.RecordSuppressedLoadAsync(skill.Name, cancellationToken)).ConfigureAwait(false);
-            return TextResult($"Skill '{skill.Name}' is already loaded in the current context.");
+            return new(TextResult($"Skill '{skill.Name}' is already loaded in the current context."), skill.Name, Suppressed: true);
         }
 
         // Delegate access checks to the resolver - it handles deny, allow, and limits. Include
@@ -252,29 +284,24 @@ public sealed class SkillTool(
             .ToList();
         var resolution = SkillResolver.Resolve(loadOrder, config, explicitlyLoaded: requestedSkills);
         if (resolution.Denied.Any(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase)))
-            return TextResult($"Skill '{skillName}' is not available for this agent.");
+            return new(TextResult($"Skill '{skillName}' is not available for this agent."));
 
         if (!resolution.Loaded.Any(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase)))
         {
             var rejection = resolution.Rejections.FirstOrDefault(r =>
                 string.Equals(r.Skill.Name, skillName, StringComparison.OrdinalIgnoreCase));
-            return TextResult(rejection is null
+            return new(TextResult(rejection is null
                 ? $"Skill '{skillName}' cannot be loaded."
-                : RenderBudgetRejection(rejection));
+                : RenderBudgetRejection(rejection)));
         }
 
         if (!TryMarkContextLoaded(skill.Name, fingerprint))
         {
-            await RecordAsync(t => t.RecordSuppressedLoadAsync(skill.Name, cancellationToken)).ConfigureAwait(false);
-            return TextResult($"Skill '{skill.Name}' is already loaded in the current context.");
+            return new(TextResult($"Skill '{skill.Name}' is already loaded in the current context."), skill.Name, Suppressed: true);
         }
 
-        // Record the full payload separately from cheap acknowledgements and post-compaction reloads.
-        await RecordAsync(t => t.RecordUseAsync(skill.Name, cancellationToken)).ConfigureAwait(false);
-        if (_evictedLoads.TryRemove(skill.Name, out _))
-            await RecordAsync(t => t.RecordContextReloadAsync(skill.Name, cancellationToken)).ConfigureAwait(false);
-
-        return TextResult(payload);
+        _loadVersion++;
+        return new(TextResult(payload), skill.Name, Reloaded: _evictedLoads.TryRemove(skill.Name, out _));
     }
 
     private bool TryMarkContextLoaded(string skillName, string fingerprint)
@@ -384,6 +411,18 @@ public sealed class SkillTool(
     /// </summary>
     private async Task<AgentToolResult> ViewFileAsync(IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await ViewFileCoreAsync(arguments, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            return TextResult($"Error: skill installation could not be validated: {ex.Message}");
+        }
+    }
+
+    private async Task<AgentToolResult> ViewFileCoreAsync(IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken)
+    {
         var skillName = ReadString(arguments, "skillName");
         if (string.IsNullOrWhiteSpace(skillName))
             return TextResult("Error: skillName is required for view_file action.");
@@ -395,7 +434,15 @@ public sealed class SkillTool(
         if (config is not null && !config.Enabled)
             return TextResult("Skills are disabled for this agent.");
 
-        var currentSkills = DiscoverSkills([skillName]);
+        var paths = SkillInstallationLocks.CandidatePaths(
+            new[] { globalSkillsDir, agentSkillsDir, workspaceSkillsDir }
+                .Concat(PluginSkillRootResolver.Resolve(pluginRootDir, _fileSystem)), skillName);
+        if (_staticSkills is not null)
+            paths = paths.Concat(_staticSkills
+                .Where(skill => string.Equals(skill.Name, skillName, StringComparison.OrdinalIgnoreCase))
+                .Select(skill => skill.SourcePath));
+        using var installationLock = await SkillInstallationLocks.AcquireAsync(paths, _fileSystem, cancellationToken).ConfigureAwait(false);
+        var currentSkills = DiscoverSkills([skillName], installationLocksHeld: true);
         var skill = currentSkills.FirstOrDefault(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase));
         if (skill is null)
             return TextResult($"Skill '{skillName}' not found. Use action 'list' to see available skills.");
@@ -437,7 +484,9 @@ public sealed class SkillTool(
             return TextResult($"Linked file '{relPath}' is too large to load ({info.Length} bytes; limit {MaxLinkedFileBytes}).");
 
         var content = _fileSystem.File.ReadAllText(targetPath);
+        cancellationToken.ThrowIfCancellationRequested();
         var normalized = relPath.Replace('\\', '/');
+        installationLock.Dispose();
 
         // Viewing a support file counts as a view of the owning skill (#1833).
         await RecordAsync(t => t.RecordViewAsync(skill.Name, cancellationToken)).ConfigureAwait(false);
@@ -480,7 +529,7 @@ public sealed class SkillTool(
 
         var normalized = relPath.Replace('\\', '/').TrimStart('/');
 
-        if (Path.IsPathRooted(normalized) || normalized.Contains("../") || normalized.Contains("..\\") || normalized == ".." )
+        if (Path.IsPathRooted(normalized) || normalized.Contains("../") || normalized.Contains("..\\") || normalized == "..")
         {
             reason = "Path traversal is not permitted in filePath.";
             return false;
