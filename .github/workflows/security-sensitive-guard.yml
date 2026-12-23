@@ -28,7 +28,7 @@ concurrency:
 jobs:
   guard:
     name: Sensitive File Guard
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     # On comment events, only run for PR comments that contain the approval command.
     if: >
