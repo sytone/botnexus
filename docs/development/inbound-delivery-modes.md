@@ -3,26 +3,22 @@
 How the gateway decides whether an inbound message **steers** a turn already running, **interrupts**
 it, or **queues** for a turn of its own — and where the two bounded queues on that path sit.
 
-Issue: [#3028](https://github.com/Sytone/botnexus/issues/3028).
+## Why the choice belongs to the gateway
 
-## The problem this replaces
+Without a single seam, the two delivery semantics are implemented through two unrelated mechanisms,
+and the choice between them is made by each *caller*:
 
-Before #3028 the gateway implemented two delivery semantics through two unrelated mechanisms, and the
-choice between them was made by each *caller*:
+- `IInboundMessageOrchestrator` queues FIFO per isolation unit, with no concept of an active turn.
+- `Agent.Steer` / `PendingMessageQueue` injects into a running turn.
 
-- `IInboundMessageOrchestrator` queued FIFO per isolation unit. It had no concept of an active turn
-  and no path to steering at all.
-- `Agent.Steer` / `PendingMessageQueue` injected into a running turn, reachable only through
-  `GatewayHub` and `ChatController`.
-
-The desktop portal picked between them in a Razor component by reading client-side stream state and
-calling a different hub method. Every other surface — the CLI, webhooks, satellites, and the
-`POST /api/agents/{agentId}/conversations/{conversationId}/messages` endpoint — got queue-only
-semantics by construction, whether or not that was what the caller wanted, and nothing said so.
+A caller that picks between them by reading client-side stream state gets steering only on that one
+surface; every other surface — the CLI, webhooks, satellites, and the
+`POST /api/agents/{agentId}/conversations/{conversationId}/messages` endpoint — gets queue-only
+semantics by construction, whether or not that is what the caller wants, and nothing says so.
 
 ## The seam
 
-A caller now states **intent**; the gateway resolves it to a **mechanism**.
+A caller states **intent**; the gateway resolves it to a **mechanism**.
 
 | Type | Role |
 | --- | --- |
@@ -33,7 +29,7 @@ A caller now states **intent**; the gateway resolves it to a **mechanism**.
 
 `DefaultInboundMessageOrchestrator` consults the resolver before it touches the queue. When the
 decision is a live-turn mechanism it hands the message to the deliverer; otherwise the message takes
-the ordinary FIFO path, byte-for-byte as before.
+the ordinary FIFO path unchanged.
 
 ## Modes
 
@@ -47,9 +43,9 @@ the ordinary FIFO path, byte-for-byte as before.
 ### Why `Auto` queues
 
 Steering injects into a turn already in flight, which has ordering and context-window consequences a
-queued message does not. Every pre-#3028 caller reached the orchestrator with no expressed intent, so
-making `Auto` steer would retroactively change the meaning of the webhook path, every channel adapter
-and the conversation-messages endpoint at once. **Steering is opt-in.**
+queued message does not. Callers that express no intent must keep queue semantics, so making `Auto`
+steer would silently change the meaning of the webhook path, every channel adapter and the
+conversation-messages endpoint at once. **Steering is opt-in.**
 
 ### Steer and interrupt are requests, not guarantees
 
@@ -107,7 +103,7 @@ field is ignored when `wake` is `false`, because an append-only write schedules 
 separate dispatch ran and `Dispatches` is empty. It is returned only when a caller explicitly asked
 for `Steer` or `Interrupt` **and** a turn was active; `Auto` never yields it.
 
-`InboundDispatchStatus.Stalled` (#3600) reports that a message reached its queue but the queue did
+`InboundDispatchStatus.Stalled` reports that a message reached its queue but the queue did
 not drain within the orchestrator's bounded observation window, so the caller's await was released
 without a processing result.
 
@@ -116,9 +112,9 @@ the queue clears; only the *await* is bounded. The bound applies solely to the w
 reach the front of its queue - once the worker has handed it to `IInboundMessageProcessor`, the await
 is unbounded again, so a legitimately long agent turn is never truncated.
 
-The status exists because before #3600 "processed" and "stuck behind a head that is not moving" were
-indistinguishable: `AcceptAsync` simply never returned, nothing threw, and nothing was logged. Every
-`Stalled` outcome now carries a warning naming the isolation key, channel, conversation, session and
+The status exists so that "processed" and "stuck behind a head that is not moving" are
+distinguishable; without it `AcceptAsync` simply never returns, nothing throws, and nothing is logged.
+Every `Stalled` outcome carries a warning naming the isolation key, channel, conversation, session and
 agent, plus user-visible channel feedback via the same seam that reports `Busy`.
 
 The bound is `DefaultInboundMessageOrchestrator.DefaultQueueWaitTimeout` (10 seconds) and is
@@ -128,5 +124,5 @@ overridable per host through the constructor's `queueWaitTimeout` argument.
 
 `GatewayHubApplicationService.AcceptAsync` logs the resolved `InboundIsolationKey` and the terminal
 `InboundDispatchStatus` for **every** inbound message - at Debug for `Accepted`/`Steered`, at Warning
-for everything else. Before #3600 this method was a bare forward, which is why a message that never
-reached `GatewayHost.ProcessAsync` produced no line of its own and the drop was invisible.
+for everything else, so a message that never reaches `GatewayHost.ProcessAsync` still produces a line
+of its own and a drop is never invisible.

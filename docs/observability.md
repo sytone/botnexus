@@ -478,8 +478,8 @@ A client going away mid-request is routine, not a server fault, and BotNexus kee
 
 | Transport | Seam | Behaviour on client abort |
 |---|---|---|
-| HTTP | `RequestCancellationMiddleware` (#2387) | Absorbs the cancellation, logs at `Debug`, responds `499 Client Closed Request` |
-| SignalR hub | `ConnectionAbortHubFilter` (#3679) | Absorbs the cancellation, logs at `Debug`, returns no completion |
+| HTTP | `RequestCancellationMiddleware` | Absorbs the cancellation, logs at `Debug`, responds `499 Client Closed Request` |
+| SignalR hub | `ConnectionAbortHubFilter` | Absorbs the cancellation, logs at `Debug`, returns no completion |
 
 Both seams thread the request/connection cancellation token all the way down to the store, which is
 deliberate — an abandoned client should not keep a SQLite read alive. What they change is only the
@@ -489,7 +489,7 @@ deliberate — an abandoned client should not keep a SQLite read alive. What the
 exception's own token matches the abort token, or when no other token was signalled at all. An
 internal timeout, a distinct linked token, or any non-cancellation exception is rethrown untouched
 and still surfaces at `Error` with its stack attached. That distinction is what keeps a genuine
-session-store outage visible: before #3679, a normal portal reconnect produced an `ERR` line
+session-store outage visible: without it, a normal portal reconnect would produce an `ERR` line
 byte-identical to a real `SqliteSessionStore` failure.
 
 `ConnectionAbortHubFilter` is registered as a **global** hub filter for `GatewayHub`, so every hub
@@ -514,7 +514,7 @@ When a provider returns an unexpected response (empty content, refusal, or trans
 BotNexus can log the full HTTP-level exchange with each model provider (Anthropic, OpenAI,
 Copilot, and every adapter that flows through the shared provider `HttpClient`). This is
 implemented by `ProviderLoggingHandler`, a `DelegatingHandler` registered on the shared
-`"BotNexus"` typed `HttpClient` (see issue #453).
+`"BotNexus"` typed `HttpClient`.
 
 ### Enabling
 
@@ -545,7 +545,7 @@ botnexus config set gateway.logLevel Debug
 
 ### Toggling on a running gateway
 
-Both settings take effect **at runtime — no restart required** (issue #3282). The handler is
+Both settings take effect **at runtime — no restart required**. The handler is
 attached to the provider `HttpClient` unconditionally and re-reads
 `gateway.enableProviderRequestLogging` on every request, while `gateway.logLevel` drives a Serilog
 `LoggingLevelSwitch` that is updated from an `IOptionsMonitor<PlatformConfig>.OnChange`
@@ -581,8 +581,7 @@ Two independent layers protect secrets and both run unconditionally whenever the
 1. **Header-name redaction** — `x-api-key`, `Authorization`, and `Proxy-Authorization` are
    replaced with `[REDACTED]` before their values are ever formatted.
 2. **Body/text redaction** — request bodies, response bodies, and the rendered header string
-   are passed through the gateway's shared `SecretRedactor` (the same redactor expanded in
-   #2222), so any API key, bearer token, or provider key shape that leaks into a body is
+   are passed through the gateway's shared `SecretRedactor`, so any API key, bearer token, or provider key shape that leaks into a body is
    scrubbed too.
 
 Bodies are truncated to 4 KB in the log to keep entries manageable.

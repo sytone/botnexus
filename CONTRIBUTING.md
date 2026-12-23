@@ -62,7 +62,7 @@ dotnet run --project src/gateway/BotNexus.Cli -- serve
 The WebUI and REST API serve at `http://localhost:5005`. For a fuller walkthrough
 see the [Developer Setup guide](docs/getting-started-dev.md).
 
-Install the versioned git hooks (the #1602 `core.bare` guard runs on push; there
+Install the versioned git hooks (the `core.bare` guard runs on push; there
 is deliberately no pre-commit hook - see [Validation](#validation)):
 
 ```powershell

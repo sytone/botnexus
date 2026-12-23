@@ -1,23 +1,21 @@
 # SignalR keep-alive & timeout tuning for the mobile hub path
 
-> Issue: [#1840](https://github.com/Sytone/botnexus/issues/1840) (parent [#1836](https://github.com/Sytone/botnexus/issues/1836), PBI3)
-
 ## Problem
 
 The mobile PWA reaches the gateway SignalR hub (`/hub/gateway`) through the
-`n.netbird.sytone.net` netbird tunnel. Gateway logs showed connection lifetimes
-swinging between ~800 ms and ~128 s — constant reconnect churn rather than one
-stable long-lived connection. Two mismatches drove this:
+`n.netbird.sytone.net` netbird tunnel. With framework defaults, connections over the
+tunnel churn through repeated reconnects rather than holding one stable long-lived
+connection. Two mismatches cause this:
 
 1. **Keep-alive vs. tunnel idle cutoff.** A netbird (WireGuard-based) tunnel drops
    the NAT/idle mapping for a flow that goes quiet for longer than its idle window.
-   When SignalR did not ping often enough (or the server timeout fired before a
-   ping round-tripped over the higher-latency tunnel), the connection was torn down
+   When SignalR does not ping often enough (or the server timeout fires before a
+   ping round-trips over the higher-latency tunnel), the connection is torn down
    and immediately renegotiated.
 2. **Reconnect budget too short for mobile.** Blazor WASM's default
    `WithAutomaticReconnect()` retries only ~5 times at 3 s (~15 s total) and then
    gives up. An iOS standalone PWA can be backgrounded far longer than 15 s, so a
-   transient background drop became a terminal disconnect instead of self-healing on
+   transient background drop becomes a terminal disconnect instead of self-healing on
    return.
 
 ## Chosen values

@@ -166,7 +166,7 @@ public record AgentOptions(
 | `FollowUpMode` | `QueueMode.All` or `QueueMode.OneAtATime` (Phase 4: configurable via setter) |
 | `SessionId` | Optional session identifier for logging and persistence |
 | `DiagnosticObserver` | Optional callback for non-fatal runtime diagnostics (e.g., swallowed listener exceptions — Phase 4) |
-| `MaxRetryDelayMs` | Max delay (ms) for transient retry backoff and the ceiling applied to a server-supplied `Retry-After`. Defaults to 60,000ms (#3035); null is normalised to that same ceiling, never uncapped |
+| `MaxRetryDelayMs` | Max delay (ms) for transient retry backoff and the ceiling applied to a server-supplied `Retry-After`. Defaults to 60,000ms; null is normalised to that same ceiling, never uncapped |
 
 > **Key takeaway:** `AgentOptions` is set-once wiring. To change behavior at runtime, modify `AgentState` properties instead.
 
@@ -253,7 +253,7 @@ Before Phase 5, the transform ran once and wasn't re-triggered on overflow recov
 
 **Step 6 — Add to timeline:** The completed assistant message is appended to `AgentState.Messages`.
 
-**Step 7 - Terminal conditions:** If the assistant's `FinishReason` is `Error` or `Aborted`, the loop takes an early-return branch: it emits `TurnEndEvent` and `AgentEndEvent` and stops immediately, without dispatching tools or auditing claims. `Refusal` and `Sensitive` are **not** on this branch. A refused or content-filtered turn is a model/safety outcome rather than an infrastructure failure, so it settles through the ordinary turn-completion path (step 9) and is recorded with its own stop reason; it still cannot continue the run, because tool dispatch is gated on `ToolUse`. (#3296 - this doc previously described `Refusal` and `Sensitive` as terminal, which the runner has never implemented.)
+**Step 7 - Terminal conditions:** If the assistant's `FinishReason` is `Error` or `Aborted`, the loop takes an early-return branch: it emits `TurnEndEvent` and `AgentEndEvent` and stops immediately, without dispatching tools or auditing claims. `Refusal` and `Sensitive` are **not** on this branch. A refused or content-filtered turn is a model/safety outcome rather than an infrastructure failure, so it settles through the ordinary turn-completion path (step 9) and is recorded with its own stop reason; it still cannot continue the run, because tool dispatch is gated on `ToolUse`.
 
 **Step 8 — Tool calls:** If the assistant message contains `ToolCalls`, the `ToolExecutor` runs them (see [Tool execution pipeline](#tool-execution-pipeline)). Results are appended to the timeline. Steering messages are drained again, and the loop repeats from step 1.
 

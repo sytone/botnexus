@@ -1,7 +1,7 @@
 # Conversation-scoped event emission
 
 Every event the gateway emits that concerns a conversation must **name** that conversation in its
-payload. This page records the audit behind issue #3065 and the invariant it established.
+payload. This page records the emit-site audit and the invariant it established.
 
 ## The invariant
 
@@ -25,7 +25,7 @@ decided by the only party that actually knows the answer — the gateway.
 ## Emit-site audit
 
 Every gateway-side emit site for a conversation-scoped event, and whether it set a conversation id
-before #3065.
+before the invariant was enforced.
 
 | # | Emit site | Event(s) | Set an id before? | Source of the id now |
 |---|---|---|---|---|
@@ -40,7 +40,7 @@ before #3065.
 | 9 | `SignalRCanvasNotifier` | `CanvasUpdated`, `CanvasStateChanged` | Yes — required parameter | caller |
 | 10 | `SignalRTodoNotifier` | `TodoUpdated` | Yes — required parameter | caller |
 | 11 | `SignalRConversationChangeNotifier` | `ConversationChanged` | Yes — required parameter | caller |
-| 12 | `SubAgentSignalRBridge` | sub-agent lifecycle | Yes — stamped since #682 | caller |
+| 12 | `SubAgentSignalRBridge` | sub-agent lifecycle | Yes — stamped | caller |
 
 Sites 5, 6 and 7 were the gaps. Sites 1–4 already carried the id; site 8 is the boundary where the
 invariant is now enforced.

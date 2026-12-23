@@ -57,8 +57,8 @@ for the authoritative signatures and per-member contracts.
 persists **only if** the on-disk row still matches the run identity captured in the
 `SessionWriteFence` at run start. When the row was deleted, sealed by a competing reset, or
 rebound to a different conversation while the run was in flight, the write is skipped and
-`SessionSaveOutcome.Rebound` is returned rather than resurrecting or clobbering the row
-(issue #1518). The unfenced `SaveAsync` keeps unconditional create-or-update semantics for
+`SessionSaveOutcome.Rebound` is returned rather than resurrecting or clobbering the row.
+The unfenced `SaveAsync` keeps unconditional create-or-update semantics for
 pre-run write-ahead saves that must be able to create the row.
 
 The default implementation re-reads via `GetAsync` and applies the fence before delegating.

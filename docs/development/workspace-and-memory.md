@@ -1,6 +1,5 @@
 # Agent Workspace and Memory Model
 
-**Version:** 1.0  
 **Lead Architect:** Leela
 
 ---
@@ -817,7 +816,7 @@ The system prompt is built in this order (separated by `\n\n---\n\n`):
 `MEMORY.md`, `USER.md` and the daily notes under the memory root are **owner-private**: `MEMORY.md`
 is the agent's consolidated long-term memory and `USER.md` is the owner's personal profile (name,
 timezone, working preferences). In a conversation the owner does not exclusively occupy, injecting
-them discloses that content to participants with no claim on it (issue #2846).
+them discloses that content to participants with no claim on it.
 
 The prompt builder therefore takes a **conversation scope**:
 

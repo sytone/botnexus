@@ -148,20 +148,20 @@ sequenceDiagram
 
 ## Strong Types — Status
 
-All channel-addressing fields have been migrated to strong types (completed in PR #171/#172/#173).
+All channel-addressing fields use strong types.
 
 | Field / Parameter | Type | Notes |
 |---|---|---|
 | `ChannelBinding.ChannelAddress` | `ChannelAddress` | Value type; `ChannelAddress.Empty` for addressless channels (e.g. portal SignalR). Channels with sub-addresses (Telegram forum topics) encode them into the value (e.g. `12345/topic:67`); the core treats it as opaque. |
 | `InboundMessage.ChannelAddress` | `ChannelAddress` | Required on all inbound messages |
 | `OutboundMessage.ChannelAddress` | `ChannelAddress` | Required on all outbound messages |
-| `StaleChannelConnectionException.ConversationId` | `ConversationId` | Was `string` — now strong type |
+| `StaleChannelConnectionException.ConversationId` | `ConversationId` | Strong type |
 
 ### Remaining string boundaries
 
 | Field | Location | Note |
 |---|---|---|
-| `InboundMessage.SenderId` | `InboundMessage` | Wire-level audit/allow-list token (channel-native, e.g. SignalR connection id). Phase 2c (#526) added the companion `InboundMessage.Sender` of typed `CitizenId`; the legacy hand-rolled `SenderId` value-object struct was deleted in the same change since the typed identity now lives on `Sender`. |
+| `InboundMessage.SenderId` | `InboundMessage` | Wire-level audit/allow-list token (channel-native, e.g. SignalR connection id). The companion `InboundMessage.Sender` carries the typed `CitizenId`, so there is no `SenderId` value-object struct. |
 | `CrossWorldRelayRequest.ChannelAddress` | DTO | Intentionally string for HTTP wire format |
 | Streaming `conversationId` | `IStreamEventChannelAdapter` | Channel-specific encoding; strong type would need format changes |
 
@@ -169,7 +169,7 @@ All channel-addressing fields have been migrated to strong types (completed in P
 
 ## Conversation.Initiator (provenance)
 
-Phase 2b (#529) added `Conversation.Initiator` of type `CitizenId?` to record **who first
+`Conversation.Initiator` of type `CitizenId?` records **who first
 caused the conversation to be created**. Distinct from `Conversation.AgentId` (current
 agent owner): `Initiator` is **write-once at creation time** and never overwritten — even
 when an archived conversation is re-opened or the agent assignment changes.
@@ -181,7 +181,7 @@ when an archived conversation is re-opened or the agent assignment changes.
 | Channel-driven inbound (SignalR, Telegram, ServiceBus, TUI, ...) | `inbound.Sender` (always a `CitizenId`) | `DefaultConversationRouter` via `GatewayHost` / `DefaultConversationDispatcher` |
 | `ConversationTool.NewAsync` (agent-initiated) | `CitizenId.Of(agentId)` | `ConversationTool` |
 | `HeartbeatTrigger` / `CronTrigger` (system-initiated for an agent) | `CitizenId.Of(agentId)` | trigger code |
-| `ConversationsController.Create` (REST admin path) | `null` (no trustworthy citizen until #527 lands) | controller; left explicit with `// pending SignalR claims-based auth (#527)` |
+| `ConversationsController.Create` (REST admin path) | `null` (the endpoint is unauthenticated, so there is no trustworthy citizen) | controller; left explicit until claims-based auth populates it from the request principal |
 
 **Write-once discipline:** the router only stamps `Initiator` on the create-new-conversation
 branch (Diagram 2 box F). Existing conversations — including the archived-reopen and

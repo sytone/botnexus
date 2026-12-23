@@ -27,7 +27,7 @@ bounded, in-memory sink -- `RingBufferSecurityEventSink` -- which keeps a recent
 without unbounded memory growth.
 
 This page documents the trusted-only READ path that lets an administrator review those buffered
-events. It is the final step (Step 5/5) of the security-event taxonomy (issue #1526).
+events. It is the read side of the security-event taxonomy.
 
 ## Why a Separate Stream
 

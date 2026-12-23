@@ -128,7 +128,7 @@ user script runs. It has six verbs — five state verbs plus `submitToAgent`:
 
 All six return Promises.
 
-### `submitToAgent` (issue #2449)
+### `submitToAgent`
 
 The five state verbs are write-only from the agent's point of view: a user can fill in a canvas form
 and nothing tells the agent about it. `submitToAgent` closes that loop. It injects a **user message**
@@ -174,7 +174,7 @@ deliberately narrow:
   and is never treated as trusted instruction.
 - **Provenance.** The submission is routed through a dedicated `SubmitCanvasPrompt` hub verb, and
   the **server** stamps `MessageKind.CanvasSubmission` on the resulting turn from the verb that was
-  invoked. This reuses the issue #2300 provenance vocabulary at the message level - the same way a
+  invoked. This reuses the conversation provenance vocabulary at the message level - the same way a
   cron run is identified by `ConversationSource.Cron` - so the transcript can answer "why does this
   message exist?" with a typed field. Provenance is deliberately **not** a marker in the message
   text: any message can contain any literal, so a text marker proves nothing and is unverifiable.
@@ -182,13 +182,10 @@ deliberately narrow:
   **arbitrary guardrails, not a contract** - sensible values that comfortably fit instruction text
   and would only be hit by someone inlining a data dump. Longer values are rejected rather than
   truncated.
-- **Mid-turn behaviour (degraded, pending #2438).** If the conversation already has an active agent
-  turn, the submission is **rejected** (the Promise rejects with `Agent is already running; try
-  again when the current turn finishes.`) rather than queued. Inbound messages arriving mid-run are
-  currently dropped by the gateway (issue #2388), and the follow-up queue that would defer the click
-  (issue #2438) does not exist yet - so queueing today would silently lose the user's click. An
-  explicit rejection lets the canvas show a retry affordance instead. Once #2438 lands this path
-  should enqueue rather than refuse, and the behaviour improves without a canvas-side change.
+- **Mid-turn behaviour.** Client stream state is a projection and may be stale, so the client never
+  rejects a submission locally because a turn appears to be running. The submission uses the
+  automatic delivery intent, and the gateway's inbound orchestrator decides against authoritative
+  state whether the turn starts, queues, steers or is rejected.
 
 Rejections surface as a rejected Promise, so wrap the call:
 
