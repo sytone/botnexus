@@ -668,6 +668,9 @@ public sealed class CopilotResponsesTransportTests
 
         events.OfType<ErrorEvent>().ShouldBeEmpty();
         events.OfType<DoneEvent>().ShouldHaveSingleItem();
+        // The abandoned attempt's StartEvent must not leak: a second start opens a second
+        // assistant message in the agent loop and in the client.
+        AssistantMessageEventOrdering.Validate(events).ShouldBeEmpty();
         (await stream.GetResultAsync()).Content.OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe("hello\n");
         handler.RequestCount.ShouldBe(websocket ? 1 : 2);
         socket.ConnectCount.ShouldBe(websocket ? 1 : 0);
@@ -707,6 +710,7 @@ public sealed class CopilotResponsesTransportTests
         errorMessage.ShouldNotBeNull();
         errorMessage.ShouldContain("input item ID");
         events.OfType<DoneEvent>().ShouldBeEmpty();
+        AssistantMessageEventOrdering.Validate(events).ShouldBeEmpty();
         (await stream.GetResultAsync()).StopReason.ShouldBe(StopReason.Error);
     }
 
