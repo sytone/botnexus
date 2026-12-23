@@ -5,21 +5,14 @@ lands; this one governs what gets asked for.
 
 ## Why these templates exist
 
-A heading census of the first 1,248 issues in this repo found:
+Without a shared template, issues drift: many omit acceptance criteria entirely, and the same
+idea appears under many headings ("fix", "proposed fix", "suggested fix", "proposed design", and
+so on), which makes issues hard to scan and impossible to check mechanically.
 
-| Finding | Measurement |
-|---|---|
-| Issues with **no acceptance criteria at all** | **47%** (596 / 1,248) |
-| Distinct headings meaning "fix" | 8 (`proposed fix`, `fix`, `suggested fix`, `recommended fix`, `proposed solution`, `proposed design`, `design`, `proposed shape`) |
-| Distinct headings meaning "evidence" | 9 |
-| Distinct headings meaning "problem" | 7 |
-
-Sections present on **closed** (actioned) issues materially more often than on open ones:
-`Impact` +6.0pp, `Files` +4.1pp, `Why it matters` +3.7pp, `Evidence` +2.4pp, `Out of scope` +2.1pp.
-
-Those are the sections that made an issue actionable, so they are required rather than suggested.
-The canonical section names are the *winners* of the census — adopting them renames the minority,
-it does not impose a new vocabulary.
+The required sections are the ones that make an issue actionable - `Impact`, `Files`,
+`Why it matters`, `Evidence` and `Out of scope` appear far more often on issues that were
+actioned than on ones that stalled. The canonical section names are the most widely used
+existing variants, so adopting them renames the minority rather than imposing a new vocabulary.
 
 ## The shared spine
 
