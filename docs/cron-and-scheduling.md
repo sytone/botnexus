@@ -1,7 +1,6 @@
 # BotNexus Cron and Scheduling Guide
 
 **Version:** 1.0  
-**Last Updated:** 2026-04-01  
 **Lead Architect:** Leela
 
 ---
@@ -1241,7 +1240,7 @@ A cron run that throws is visible and retried. A cron run that **completes havin
 not: before #2985 a job of action type `agent-prompt` whose turn produced one text reply and made no
 tool calls recorded `status: ok`, `error: null` -- byte-identical to a healthy run.
 
-That is not hypothetical. On 2026-08-11 the autonomous-maintenance job had **four consecutive runs**
+That is not hypothetical. The autonomous-maintenance job once had **four consecutive runs**
 of 9-11 seconds (healthy runs of the same job take 200-550s) that made zero tool calls, each recorded
 as a success, each emitting a detailed report of PR rebases and dispatches that never happened. The
 discrepancy was found days later only by hand-counting `session_history` rows. Because run status is

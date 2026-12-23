@@ -21,7 +21,7 @@ The nastiest manifestation: a flip during a *timed-out pre-commit hook* relocate
 branch tip onto another open PR's commit and leaked its files — an integrity risk, not
 just a nuisance.
 
-## Root cause (investigated 2026-06-29)
+## Root cause
 
 Every in-repo writer was eliminated with file:line evidence and reproductions:
 

@@ -1,7 +1,6 @@
 # Agent Workspace and Memory Model
 
 **Version:** 1.0  
-**Last Updated:** 2026-04-02  
 **Lead Architect:** Leela
 
 ---
@@ -689,7 +688,7 @@ During normal turns, treat workspace `MEMORY.md` as read-only. Use `memory_save`
 
 ### Future Consolidation (Planned)
 
-As of 2026-10-10, [#1803](https://github.com/sytone/botnexus/issues/1803) owns the future canonical per-agent memory architecture. [#3843](https://github.com/sytone/botnexus/issues/3843) owns verified Markdown migration and authority cutover; [#3890](https://github.com/sytone/botnexus/issues/3890) owns bounded long-term curation and recent context. These are planned delivery boundaries, not proof that SQL authority or completed long-term consolidation has shipped.
+[#1803](https://github.com/sytone/botnexus/issues/1803) owns the future canonical per-agent memory architecture. [#3843](https://github.com/sytone/botnexus/issues/3843) owns verified Markdown migration and authority cutover; [#3890](https://github.com/sytone/botnexus/issues/3890) owns bounded long-term curation and recent context. These are planned delivery boundaries, not proof that SQL authority or completed long-term consolidation has shipped.
 
 ---
 

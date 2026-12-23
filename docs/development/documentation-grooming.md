@@ -10,7 +10,7 @@ incrementally; a grooming pass does not certify the whole documentation set.
 
 ## Why this exists
 
-On 2026-08-07 one writer read the docset cold and found twelve defects. None required running code
+A single cold read of the docset once found twelve defects. None required running code
 or special access. Several were two statements contradicting each other **on the same page**. One
 sent every new user to `http://localhost:18790` on `getting-started-release.md` — the
 highest-traffic page in the docset — while `GatewayBindAddress.LoopbackListenUrl` declares

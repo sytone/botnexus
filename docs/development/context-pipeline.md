@@ -5,9 +5,6 @@ instruction producers into versioned snapshots, orders them, and refreshes activ
 replacing chronological history. Read [Agent execution](agent-execution.md) for handle and session
 ownership, and [LLM request lifecycle](llm-request-lifecycle.md) for provider transport.
 
-**Main branch:** source-verified at `667623f` on `main`, including the December 6, 2026 context
-migration. This describes that source, not a released version or an upgraded running platform.
-
 ## What is context, and what is a turn?
 
 The model request has three separate inputs: **system context** (the text assembled here),

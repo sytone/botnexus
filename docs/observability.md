@@ -1,7 +1,6 @@
 # Observability Architecture
 
 **Version:** 1.0  
-**Last Updated:** 2026-05-15  
 **Owner:** Kif (Documentation Engineer)
 
 The BotNexus platform uses **Serilog** for structured logging and **OpenTelemetry** for distributed tracing. This guide covers the observability stack, local development setup, and how to add instrumentation to new code.

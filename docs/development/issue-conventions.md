@@ -5,7 +5,7 @@ lands; this one governs what gets asked for.
 
 ## Why these templates exist
 
-A heading census of all 1,248 issues in this repo (2026-07-29) found:
+A heading census of the first 1,248 issues in this repo found:
 
 | Finding | Measurement |
 |---|---|
@@ -112,7 +112,7 @@ Five namespaces with enforced cardinality:
 | `status:` | zero or more | blocked, needs-jon-decision, in-progress |
 | `source:` | zero or more | opencode, team-servicebus, build-validation, user-feedback, dependabot |
 
-The `squad:` namespace was retired on 2026-07-29 along with the multi-agent squad workflow it served. Ownership is expressed by assignee, not by label.
+The `squad:` namespace is retired along with the multi-agent squad workflow it served. Ownership is expressed by assignee, not by label.
 
 `type:` maps 1:1 to conventional-commit types, which is what makes PR labelling mechanical:
 `fix`→bug, `feat`→feature, `perf`→improvement, `refactor`→refactor, `test`→test, `docs`→docs,
@@ -125,7 +125,7 @@ behaviour at all (dependencies, CI, build).
 Maintainer automation writes labels through `Set-BotNexusLabels.ps1`, against a closed allow-list.
 Other filers select labels through an issue form or `gh issue create --label` and must follow the
 same cardinality rules. Bare legacy names (`bug`, `enhancement`, `documentation`, …) were migrated
-and deleted on 2026-07-29 and no longer exist.
+and deleted and no longer exist.
 
 ## Existing issues
 

@@ -1,7 +1,6 @@
 # Shell Execution
 
 **Version:** 1.0  
-**Last Updated:** 2026-06-08  
 **Status:** Stable
 
 ---

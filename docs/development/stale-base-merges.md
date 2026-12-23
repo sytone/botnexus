@@ -2,7 +2,7 @@
 
 ## Why this exists
 
-On 2026-08-14 `main` went red without any single pull request being wrong.
+`main` once went red without any single pull request being wrong.
 
 - `8fa88a1f` (PR #3148, 07:44:32 -0700) introduced the primitive-ID parameter fence from
   issue #3099 — a **tree-wide** architecture rule that scans every non-boundary source file.
@@ -52,8 +52,8 @@ every rule class that a stale base can defeat.
 ### Main health is reported by the primary CI workflow
 
 The former `main-health` job subscribed to `CI: Build & Test` completion and ran hourly to
-repeat its latest conclusion. It did not run tests or diagnose failures. On 2026-10-05, the
-probe [reported `main` red](https://github.com/sytone/botnexus/actions/runs/37365824998)
+repeat its latest conclusion. It did not run tests or diagnose failures. The
+probe once [reported `main` red](https://github.com/sytone/botnexus/actions/runs/37365824998)
 for an underlying [CI run](https://github.com/sytone/botnexus/actions/runs/37364221497)
 whose `full-tests` job was cancelled. Its conclusion was a duplicated workflow failure, not
 proof of a product-test failure. A separate probe even reported success while the preceding

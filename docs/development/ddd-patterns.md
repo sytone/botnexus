@@ -1,7 +1,6 @@
 # DDD Patterns Guide
 
 **Version:** 1.0  
-**Last Updated:** 2026-04-12  
 **Status:** Phase 1 — Foundation
 
 ---
@@ -471,7 +470,7 @@ This table tracks all DDD types being introduced in BotNexus. Follow this roadma
 
 ## 6. Wave 2-3 Implementation Summary
 
-**Status:** ✅ Complete (2026-04-12)
+**Status:** ✅ Complete
 
 Wave 2-3 delivered the full session model redesign and completed the DDD foundation layer. All 11 Phase 1 value objects and 3 Phase 2-3 smart enums are now implemented and in use across the codebase.
 
