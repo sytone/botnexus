@@ -50,6 +50,10 @@ public static class SkillDiscovery
     /// <param name="protectionsEnabled">
     /// Enables scanning, trust enforcement, size limits and filesystem boundaries. Defaults to false.
     /// </param>
+    /// <param name="skillNames">
+    /// Optional case-insensitive name filter applied before reading or validating installations.
+    /// Null discovers the full catalog; selected skills retain the same validation and scope precedence.
+    /// </param>
     public static IReadOnlyList<SkillDefinition> Discover(
         string? globalSkillsDir,
         string? agentSkillsDir,
@@ -60,10 +64,12 @@ public static class SkillDiscovery
         IReadOnlyList<string>? pluginSkillsDirs = null,
         IReadOnlyList<SkillSecurityAcknowledgement>? securityAcknowledgements = null,
         bool allowSymlinkedSkills = false,
-        bool protectionsEnabled = false)
+        bool protectionsEnabled = false,
+        IReadOnlyCollection<string>? skillNames = null)
     {
         var fs = fileSystem ?? new FileSystem();
         var skills = new Dictionary<string, SkillDefinition>(StringComparer.OrdinalIgnoreCase);
+        var requestedNames = skillNames?.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Plugin skills are scanned before the global directory rather than merged into it: they
         // share the global tier but must LOSE a name collision with operator-authored shared
@@ -72,13 +78,13 @@ public static class SkillDiscovery
         {
             foreach (var pluginSkillsDir in pluginSkillsDirs)
             {
-                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
+                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
             }
         }
 
-        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
-        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
-        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled);
+        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
+        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
+        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames);
 
         return skills.Values.ToList();
     }
@@ -92,18 +98,22 @@ public static class SkillDiscovery
         SkillTrustMode trustMode,
         IReadOnlyList<SkillSecurityAcknowledgement>? securityAcknowledgements,
         bool allowSymlinkedSkills,
-        bool protectionsEnabled)
+        bool protectionsEnabled,
+        IReadOnlySet<string>? requestedNames)
     {
         if (string.IsNullOrWhiteSpace(directory) || !fileSystem.Directory.Exists(directory))
             return;
 
         foreach (var skillDir in fileSystem.Directory.GetDirectories(directory))
         {
+            var dirName = Path.GetFileName(skillDir);
+            if (requestedNames is not null && !requestedNames.Contains(dirName))
+                continue;
+
             var skillMdPath = Path.Combine(skillDir, SkillFileName);
             if (!fileSystem.File.Exists(skillMdPath))
                 continue;
 
-            var dirName = Path.GetFileName(skillDir);
             try
             {
                 var canonicalRoot = protectionsEnabled

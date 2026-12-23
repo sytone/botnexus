@@ -26,6 +26,7 @@ public sealed class SkillTool(
     private readonly IFileSystem _fileSystem = new FileSystem();
     private readonly ConcurrentDictionary<string, string> _contextLoaded = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _evictedLoads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _loadGate = new(1, 1);
 
     /// <summary>Creates a SkillTool with a static skill list (for testing).</summary>
     internal SkillTool(IReadOnlyList<SkillDefinition> allSkills, SkillsConfig? config, ISkillUsageTelemetry? telemetry = null)
@@ -42,6 +43,17 @@ public sealed class SkillTool(
         _fileSystem = fileSystem;
     }
 
+    internal SkillTool(
+        string? globalSkillsDir,
+        string? agentSkillsDir,
+        string? workspaceSkillsDir,
+        SkillsConfig? config,
+        IFileSystem fileSystem)
+        : this(globalSkillsDir, agentSkillsDir, workspaceSkillsDir, config)
+    {
+        _fileSystem = fileSystem;
+    }
+
     // Support sub-directories whose files are exposed as load-on-demand linked context.
     private static readonly HashSet<string> AllowedLinkedDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -52,7 +64,7 @@ public sealed class SkillTool(
 
     private readonly IReadOnlyList<SkillDefinition>? _staticSkills;
 
-    private IReadOnlyList<SkillDefinition> DiscoverSkills()
+    private IReadOnlyList<SkillDefinition> DiscoverSkills(IReadOnlyCollection<string>? skillNames = null)
         => _staticSkills ?? SkillDiscovery.Discover(
             globalSkillsDir,
             agentSkillsDir,
@@ -66,7 +78,8 @@ public sealed class SkillTool(
             // #3355: scoped operator acknowledgements let a skill that legitimately shells out load.
             securityAcknowledgements: config?.SecurityAcknowledgements,
             allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false,
-            protectionsEnabled: config?.ProtectionsEnabled ?? false);
+            protectionsEnabled: config?.ProtectionsEnabled ?? false,
+            skillNames: skillNames);
 
     public IReadOnlyList<SkillDefinition> GetDiscoveredSkills() => DiscoverSkills();
 
@@ -197,7 +210,26 @@ public sealed class SkillTool(
         if (config is not null && !config.Enabled)
             return TextResult("Skills are disabled for this agent.");
 
-        var currentSkills = DiscoverSkills();
+        await _loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await LoadSkillCoreAsync(skillName, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _loadGate.Release();
+        }
+    }
+
+    private async Task<AgentToolResult> LoadSkillCoreAsync(string skillName, CancellationToken cancellationToken)
+    {
+        // Budget resolution still needs auto-loaded and context-loaded skills, but unrelated
+        // installations must not turn a named request into a full catalog security scan.
+        var relevantNames = _contextLoaded.Keys
+            .Concat(config?.AutoLoad ?? [])
+            .Append(skillName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var currentSkills = DiscoverSkills(relevantNames);
         var skill = currentSkills.FirstOrDefault(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase));
         if (skill is null)
             return TextResult($"Skill '{skillName}' not found. Use action 'list' to see available skills.");
@@ -363,7 +395,7 @@ public sealed class SkillTool(
         if (config is not null && !config.Enabled)
             return TextResult("Skills are disabled for this agent.");
 
-        var currentSkills = DiscoverSkills();
+        var currentSkills = DiscoverSkills([skillName]);
         var skill = currentSkills.FirstOrDefault(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase));
         if (skill is null)
             return TextResult($"Skill '{skillName}' not found. Use action 'list' to see available skills.");

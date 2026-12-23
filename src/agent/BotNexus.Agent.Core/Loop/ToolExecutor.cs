@@ -590,7 +590,9 @@ internal static class ToolExecutor
                 return (result, isError);
             }
 
-            executionTask = toolClass == SatelliteToolClass.RemoteCapable
+            // ExecuteAsync may block before returning a task. Dispatch that prefix off the
+            // caller so it cannot serialize parallel siblings or prevent the deadline below.
+            executionTask = Task.Run(() => toolClass == SatelliteToolClass.RemoteCapable
                 ? ExecuteSatelliteToolAsync(
                     satelliteExecution!,
                     prepared,
@@ -599,14 +601,15 @@ internal static class ToolExecutor
                     EmitUpdate)
                 : prepared.Tool is IContextAwareAgentTool contextAware
                     ? contextAware.ExecuteAsync(prepared.ExecutionContext, effectiveToken, EmitUpdate)
-                    : prepared.Tool.ExecuteAsync(prepared.ToolCall.Id, prepared.ValidatedArgs, effectiveToken, EmitUpdate);
+                    : prepared.Tool.ExecuteAsync(prepared.ToolCall.Id, prepared.ValidatedArgs, effectiveToken, EmitUpdate),
+                effectiveToken);
 
             // CancelAfter only requests cooperative cancellation. WaitAsync supplies the hard
             // executor-side bound: a tool that blocks or ignores its token can no longer hold the
             // owning agent turn and conversation queue forever.
             result = effectiveTimeout.HasValue
                 ? await executionTask.WaitAsync(effectiveTimeout.Value, cancellationToken).ConfigureAwait(false)
-                : await executionTask.ConfigureAwait(false);
+                : await executionTask.WaitAsync(cancellationToken).ConfigureAwait(false);
             Interlocked.Exchange(ref terminalState, 1);
         }
         catch (TimeoutException) when (effectiveTimeout.HasValue && !cancellationToken.IsCancellationRequested)
