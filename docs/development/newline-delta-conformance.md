@@ -2,7 +2,7 @@
 
 ## Contract under test
 
-`tests/agent/BotNexus.Providers.Conformance.Tests/StreamingProviderConformanceTests.cs`
+`tests/unit/agent/BotNexus.Providers.Conformance.Tests/StreamingProviderConformanceTests.cs`
 adds two inherited Facts to the existing provider suite:
 
 - `Stream_NewlineOnlyText_EmitsExactTextDelta` calls
@@ -26,7 +26,7 @@ harness remain unchanged.
 
 ## Concrete fixture and parser map
 
-Fixture files below are under `tests/agent/`. Production paths are under
+Fixture files below are under `tests/unit/agent/`. Production paths are under
 `src/agent/`.
 
 | Concrete fixture file | Provider constructed | Parser path exercised |
@@ -61,7 +61,7 @@ parser. Neither `ResponsesStreamParser` nor `CopilotMessagesStreamParser` is
 currently exercised by a concrete fixture inheriting these Facts.
 
 The separate
-`tests/agent/BotNexus.Agent.Providers.Core.Tests/Streaming/ResponsesStreamAssemblyConformanceTests.cs`
+`tests/unit/agent/BotNexus.Agent.Providers.Core.Tests/Streaming/ResponsesStreamAssemblyConformanceTests.cs`
 has `NewlineOnlyDelta_IsPreserved`. Its helper returns concatenated final
 `TextContent`, and the test checks the assembled `"para one\n\npara two"` text.
 That is useful assembly coverage, but it does not assert the payload of an

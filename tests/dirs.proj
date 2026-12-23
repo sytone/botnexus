@@ -21,9 +21,28 @@
 -->
 <Project Sdk="Microsoft.Build.Traversal">
 
+  <PropertyGroup>
+    <_TestProjectScope Condition="'$(BotNexusTestScope)' == ''">**\*.csproj</_TestProjectScope>
+    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'core'">unit\**\*.csproj;integration\**\*.csproj;architecture\**\*.csproj</_TestProjectScope>
+    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'unit' Or '$(BotNexusTestScope)' == 'integration' Or '$(BotNexusTestScope)' == 'architecture' Or '$(BotNexusTestScope)' == 'e2e' Or '$(BotNexusTestScope)' == 'browser'">$(BotNexusTestScope)\**\*.csproj</_TestProjectScope>
+    <_ImpactedTestProjects Condition="'$(BotNexusTestScope)' == 'impacted' And '$(BotNexusTestProjectsFile)' != ''">$([System.IO.File]::ReadAllText('$(BotNexusTestProjectsFile)'))</_ImpactedTestProjects>
+  </PropertyGroup>
+
   <ItemGroup>
-    <ProjectReference Include="$(MSBuildThisFileDirectory)**\*.csproj"
+    <ProjectReference Include="$(_TestProjectScope)"
                       Exclude="$(MSBuildThisFileDirectory)**\bin\**\*.csproj;$(MSBuildThisFileDirectory)**\obj\**\*.csproj" />
   </ItemGroup>
+
+  <ItemGroup Condition="'$(BotNexusTestScope)' == 'impacted' And '$(BotNexusTestProjectsFile)' != ''">
+    <ProjectReference Include="$(_ImpactedTestProjects.Split('%0A'))" />
+  </ItemGroup>
+
+  <Target Name="ValidateImpactedTestProjects" BeforeTargets="Build;Restore;VSTest" Condition="'$(BotNexusTestScope)' == 'impacted' And '@(ProjectReference)' == ''">
+    <Error Text="Impacted scope requires a nonempty project list (BotNexusTestProjectsFile)." />
+  </Target>
+
+  <Target Name="ValidateBotNexusTestScope" BeforeTargets="Build;Restore;VSTest" Condition="'$(BotNexusTestScope)' != 'impacted' And '$(_TestProjectScope)' == ''">
+    <Error Text="Unsupported BotNexusTestScope: $(BotNexusTestScope)." />
+  </Target>
 
 </Project>

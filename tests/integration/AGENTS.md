@@ -42,24 +42,23 @@ temporary `BOTNEXUS_HOME`.
 
 - Seam tests live under `tests/integration/`.
 - One clearly-named project **per seam**, named
-  `BotNexus.Integration.<Seam>.Tests` (folder-per-seam is equivalent).
+  `BotNexus.<Seam>.Integration.Tests`, with a matching folder and `.csproj` filename.
 - The `<Seam>` segment names the boundary, not a class:
   - `ConfigDiskE2E` - config mutation through the real writer onto a real disk
   - `SessionStore` - session persistence through the real store
   - `Conversation` - conversation REST + SignalR through the real pipeline/hub
   - `ProviderHttp`  - provider client through a real HTTP pipeline
-- Place every new test project under `tests/` so `tests/dirs.proj` discovers it under the
-  `/tests/integration/` solution folder.
+- Place every new integration project here so `tests/dirs.proj` discovers it.
 
 When a future seam needs a regression home, add a new
-`BotNexus.Integration.<Seam>.Tests` project here rather than smuggling the test
+`BotNexus.<Seam>.Integration.Tests` project here rather than smuggling the test
 into an unrelated unit-test project.
 
 ## Current seams
 
 | Seam        | Project                                     | Real component under test | Out-of-scope stand-in |
 |-------------|---------------------------------------------|---------------------------|-----------------------|
-| config-disk | `BotNexus.Integration.ConfigDiskE2E.Tests`  | `PlatformConfigWriter`, `PlatformConfigAgentWriter`, `ConfigBackupService`, the JSON configuration provider and `IOptionsMonitor<PlatformConfig>` | none - real disk, real watcher |
+| config-disk | `BotNexus.ConfigDiskE2E.Integration.Tests`  | `PlatformConfigWriter`, `PlatformConfigAgentWriter`, `ConfigBackupService`, the JSON configuration provider and `IOptionsMonitor<PlatformConfig>` | none - real disk, real watcher |
 
 The config-disk seam is the canonical example. It drives every production config
 mutation entry point across the full chain:
@@ -79,5 +78,5 @@ unknown/extension JSON, `agents.defaults`, collections, and concurrent writers.
 This project replaced `BotNexus.Integration.ConfigSave.Tests`, which described
 itself as a real round trip but ran on `MockFileSystem`. Those tests were not
 deleted: they were migrated to
-`tests/gateway/BotNexus.Gateway.Tests/Configuration/ConfigSaveMergeUnitTests.cs`
+`tests/unit/gateway/BotNexus.Gateway.Tests/Configuration/ConfigSaveMergeUnitTests.cs`
 and relabelled as the unit tests they always were. Do not re-promote them.

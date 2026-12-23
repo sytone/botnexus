@@ -71,12 +71,8 @@ introduced.
 
 ## Validation and remaining work
 
-Compile the architecture test project locally, but execute child-process and .NET
-tests only through the remote repository gate on a live-gateway workstation:
-
-```powershell
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-```
+Compile the architecture test project locally and run its tests through `scripts/repo/test/Invoke-Tests.ps1`,
+choosing the environment from [Running tests](running-tests.md).
 
 Read `result.json` test counters and named TRX results, not merely the wrapper exit
 code. The original failed container's cache bytes were never captured, so historical
