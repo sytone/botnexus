@@ -9,7 +9,7 @@ Other documents link here instead of restating it. The guidance will be refined 
 - **Run tests only through `Invoke-Tests.ps1`.** `scripts/repo/test/Invoke-Tests.ps1` is the only entry point. Do not call `dotnet test` directly or add another wrapper.
 - **Small unit tests run locally.** While you develop a small, isolated unit test, run it with `-Environment local`.
 - **Bigger runs use `local-container`.** For anything larger than a focused unit-test loop, or for any test that can start a gateway or touch shared services, use `-Environment local-container`.
-- **Pull requests are verified by CI.** GitHub Actions runs `-Scope ci-core` on every code PR. A PR is not ready until its required checks pass on the current head.
+- **Pull requests are verified by CI.** GitHub Actions runs `-Scope ci-core` and `-Scope pester` on every code PR. A PR is not ready until its required checks pass on the current head.
 
 ## Choose a scope and environment
 
@@ -20,7 +20,8 @@ Other documents link here instead of restating it. The guidance will be refined 
 | A broader run, or tests that can start gateways or use shared services | The narrowest scope below that covers the change | `local-container` |
 | The browser (Playwright) suite | `browser` | `remote-container` |
 | An explicitly configured Windows Sandbox run | A scope supported by the launcher | `sandbox` |
-| Required PR verification | `ci-core` | `local` on the GitHub runner (CI only) |
+| Script (`*.Tests.ps1`) tests | `pester` | `local` |
+| Required PR verification | `ci-core` and `pester` | `local` on the GitHub runner (CI only) |
 
 ```powershell
 pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj -Filter 'FullyQualifiedName~ConversationTitle'
@@ -43,6 +44,7 @@ Run from your task worktree, or pass `-WorktreePath` to select another checkout.
 | `browser` | `tests/browser`, the isolated Playwright suite. |
 | `core` | `unit`, `integration`, and `architecture`. Use `focused` to select a scenario project. |
 | `ci-core` | The bounded CI run: the non-browser filter, completion receipt, and fail-closed result contract. Not a development scope. |
+| `pester` | Every `scripts/**/*.Tests.ps1` file, each in its own `pwsh` process: Pester suites through Pester 5, plain scripts by exit code. Runs with `-Environment local` and records one TRX per file. CI runs it on every code PR. |
 
 The shared library in `scripts/repo/test/test-library/` builds the command and forwards the scope to the MSBuild traversal in `tests/dirs.proj`, which selects projects by folder. `focused` uses the requested project, filter, or both.
 

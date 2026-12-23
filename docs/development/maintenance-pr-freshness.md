@@ -54,8 +54,10 @@ Dot-sourcing loads functions without executing the board or exiting the caller.
 ## Offline regression suite
 
 ```powershell
-Invoke-Pester -Path scripts/ci-pr-status.Tests.ps1
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope pester -Environment local
 ```
+
+This runs every script test, including `scripts/ci-pr-status.Tests.ps1`.
 
 The suite retains the check-state and maintainer-ack assertions and adds actual
 collector behavior with a fake `gh`, plus child-PowerShell entrypoint tests. No

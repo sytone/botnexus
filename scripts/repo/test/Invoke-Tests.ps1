@@ -29,7 +29,7 @@ System.Management.Automation.PSCustomObject. Standard test result with TRX paths
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core', 'ci-core')]
+    [ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core', 'ci-core', 'pester')]
     [string]$Scope = 'core',
     [Parameter(Mandatory)]
     [ValidateSet('local', 'local-container', 'remote-container', 'sandbox')]
@@ -100,6 +100,20 @@ if ($Scope -eq 'ci-core') {
 }
 if ($CompletionPath -or $CollectCoverage) {
     throw '-CompletionPath and -CollectCoverage are only supported by ci-core.'
+}
+if ($Scope -eq 'pester') {
+    if ($Environment -ne 'local' -or $Project -or $Filter) {
+        throw 'pester runs scripts/**/*.Tests.ps1 with -Environment local and does not accept -Project or -Filter.'
+    }
+    $trxPaths = @(& (Join-Path $PSScriptRoot 'test-library/Invoke-ScriptTests.ps1') `
+            -RepositoryRoot $repoRoot -ResultsDirectory $OutputPath)
+    $failedFiles = @($trxPaths | Where-Object { ([xml](Get-Content -LiteralPath $_ -Raw)).TestRun.ResultSummary.outcome -ne 'Passed' })
+    $exitCode = if ($failedFiles.Count -eq 0) { 0 } else { 1 }
+    $result = New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode $exitCode `
+        -OutputPath $OutputPath -TrxPaths $trxPaths -ValidationComplete ($exitCode -eq 0)
+    Write-BotNexusTestResult -Result $result -OutputPath $OutputPath | Out-Null
+    $result | ConvertTo-Json -Depth 8
+    exit [int]$result.exitCode
 }
 $adapterPath = Join-Path $PSScriptRoot 'test-adapters' $Environment.ToLowerInvariant() 'Adapter.ps1'
 if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {

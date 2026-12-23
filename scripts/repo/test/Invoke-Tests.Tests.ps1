@@ -199,4 +199,44 @@ finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 6) passed / 0 failed."
+# Script tests mix Pester suites with plain scripts that signal failure through their exit code,
+# which Invoke-Pester alone would report as passing. Each file must be judged on its own.
+$scriptFixture = [IO.Directory]::CreateTempSubdirectory('botnexus-pester-').FullName
+try {
+    git -C $scriptFixture init -q
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the pester fixture.' }
+    $scriptTests = @{
+        'scripts/Pass.Tests.ps1' = "Describe 'fixture' { It 'passes' { 1 | Should -Be 1 } }"
+        'scripts/repo/nested/Plain.Tests.ps1' = 'exit 0'
+        'scripts/repo/Ignored.ps1' = 'exit 1'
+    }
+    foreach ($relative in $scriptTests.Keys) {
+        $path = Join-Path $scriptFixture $relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        Set-Content -LiteralPath $path -Value $scriptTests[$relative]
+    }
+    function Invoke-PesterScope([string]$Output) {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-Tests.ps1') -Scope pester -Environment local `
+            -WorktreePath $scriptFixture -OutputPath $Output *> $null
+        $exitCode = $LASTEXITCODE
+        $result = Get-Content -LiteralPath (Join-Path $Output 'result.json') -Raw | ConvertFrom-Json
+        [pscustomobject]@{ ExitCode = $exitCode; Passed = $result.passed; Failed = $result.failed }
+    }
+
+    $green = Invoke-PesterScope (Join-Path $scriptFixture 'out green')
+    if ($green.ExitCode -ne 0 -or $green.Passed -ne 2 -or $green.Failed -ne 0) {
+        throw "The pester scope must run every scripts/**/*.Tests.ps1 file and only those. Actual: $green"
+    }
+
+    Set-Content -LiteralPath (Join-Path $scriptFixture 'scripts/Fail.Tests.ps1') -Value "Describe 'fixture' { It 'fails' { 1 | Should -Be 2 } }"
+    Set-Content -LiteralPath (Join-Path $scriptFixture 'scripts/repo/nested/Plain.Tests.ps1') -Value 'exit 3'
+    $red = Invoke-PesterScope (Join-Path $scriptFixture 'out red')
+    if ($red.ExitCode -eq 0 -or $red.Passed -ne 1 -or $red.Failed -ne 2) {
+        throw "The pester scope must fail both a failing Pester suite and a plain script's nonzero exit. Actual: $red"
+    }
+}
+finally {
+    Remove-Item -LiteralPath $scriptFixture -Recurse -Force
+}
+
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 8) passed / 0 failed."
