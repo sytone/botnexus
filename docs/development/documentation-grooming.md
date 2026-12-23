@@ -22,10 +22,10 @@ number in the third code fence of a long page. Issue #2865 added the mechanical 
 
 ## What is automated
 
-`scripts/repo/docs-lint.ps1`. One command, runnable locally and in CI:
+`scripts/repo/docs/docs-lint.ps1`. One command, runnable locally and in CI:
 
 ```powershell
-pwsh -NoProfile -File scripts/repo/docs-lint.ps1
+pwsh -NoProfile -File scripts/repo/docs/docs-lint.ps1
 ```
 
 Exit code `0` is clean, `1` is findings, `2` is a usage error (including the lint's own
@@ -72,7 +72,7 @@ path filters. It checks the candidate merge checkout using read-only repository 
 not configure, upload, or deploy GitHub Pages. The separate `deploy-docs.yml` workflow still
 publishes the site after relevant changes merge to `main`.
 
-The classifier, `scripts/repo/Get-DocsSiteImpact.ps1`, compares the PR head with its merge base.
+The classifier, `scripts/repo/docs/Get-DocsSiteImpact.ps1`, compares the PR head with its merge base.
 It includes additions, deletions, and both sides of a rename. Changes only on the base branch do
 not count as PR changes. Relevant inputs are `docs/**` (including VitePress configuration and
 assets), `package.json`, `package-lock.json`, the site and deployment workflows, and the classifier
@@ -112,11 +112,11 @@ required validation of code changes.
 
 ### Tuning the rules
 
-- **Fact registry** — `scripts/repo/docs-lint-facts.json`. Each entry carries an `id`, the `defect`
+- **Fact registry** — `scripts/repo/docs/docs-lint-facts.json`. Each entry carries an `id`, the `defect`
   it prevents, and a regex with a named `value` group. Add a fact when a page states a
   documented default, a port, an enum value list or a config path that a future edit could
   contradict.
-- **Allow-list** — `scripts/repo/docs-lint-allow.json`. For literals that are legitimately absent
+- **Allow-list** — `scripts/repo/docs/docs-lint-allow.json`. For literals that are legitimately absent
   from `src/`: Jaeger's `16686`, Ollama's `11434`, an OTLP collector's `4317`. **Every entry must
   carry a written justification.** An unexplained suppression is how a gate gets hollowed out one
   entry at a time.

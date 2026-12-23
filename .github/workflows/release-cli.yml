@@ -250,7 +250,7 @@ jobs:
             ReleaseUrl = 'https://github.com/${{ github.repository }}/releases/tag/${{ steps.version.outputs.tag }}'
             DocumentationUrl = 'https://sytone.github.io/botnexus/releases/${{ steps.version.outputs.tag }}/'
           }
-          ./scripts/repo/New-ReleaseHistoryManifest.ps1 @arguments
+          ./scripts/repo/release/New-ReleaseHistoryManifest.ps1 @arguments
 
       - name: Commit release artifacts
         run: |

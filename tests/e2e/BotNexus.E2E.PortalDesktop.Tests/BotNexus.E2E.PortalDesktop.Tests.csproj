@@ -5,10 +5,10 @@
 
     Playwright end-to-end tests targeting the Blazor Server *desktop* portal.
     These are the browser-driven counterpart to the bUnit component tests in
-    tests/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests.
+    tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests.
 
     Relationship to BotNexus.Integration.E2E.Tests:
-      The existing Playwright suite under tests/integration/BotNexus.Integration.E2E.Tests
+      The existing Playwright suite under tests/browser/BotNexus.Integration.E2E.Tests
       remains the source of truth for the full provisioning + portal journey and is
       NOT moved here (moving it would churn history and risk breaking a large,
       working suite). This project is the new, purpose-built home for portal

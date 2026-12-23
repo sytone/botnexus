@@ -50,7 +50,7 @@ The following do **not** satisfy the repair policy:
 - Converting a required failure into a passing warning or optional check.
 - Repeating unchanged validation until one run passes.
 
-A targeted ordering or isolation change must explain why it removes the actual race; its presence alone is not proof. Follow the repository's [validation rules](../../AGENTS.md#validation) and [validation receipt contract](validation-receipts.md). Do not start gateway-backed test infrastructure on a host running the live gateway.
+A targeted ordering or isolation change must explain why it removes the actual race; its presence alone is not proof. Follow the repository's [validation rules](../../AGENTS.md#validation) and run tests as described in [Running tests](running-tests.md).
 
 ## Closure checklist
 

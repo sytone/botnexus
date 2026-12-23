@@ -4,17 +4,11 @@
 
 **All compiler warnings must be fixed before tasks are complete.** Warnings will be treated as errors via `TreatWarningsAsErrors=true` in `Directory.Build.props`. Do not ignore, suppress, or work around warnings — fix the underlying issue (nullable checks, async/await, unused code, etc.).
 
-## Cloud Session Validation
+## Testing and Validation
 
-In cloud-hosted or remote coding-agent sessions, **PR GitHub Actions replace Azure
-Container Apps, remote/container test scripts and workstation pre-push validation**.
-Push the committed feature branch and open or update its PR to trigger CI; missing host
-Azure tooling or credentials is not a blocker. Keep validation pending until the current
-candidate's required checks pass, inspect failures and record run links and numeric results.
-Do not run local tests on the shared host or claim readiness from a local build.
-Follow the authoritative [cloud-session validation rules](../AGENTS.md#cloud-session-validation);
-configured developer workstations retain their existing gate.
-
+Run tests only through `scripts/repo/test/Invoke-Tests.ps1`, choosing scope and environment from the
+[Running tests guide](../docs/development/running-tests.md). Required validation is the PR's GitHub
+Actions run; see [Validation](../AGENTS.md#validation).
 ## Git Workflow
 
 - **Agents must make repository modifications and commits in a dedicated worktree by default.** A human may explicitly direct an agent to work directly on `main` for a specific task; that is the only exception. Keep local `main` clean and aligned to `origin/main` except while carrying out that explicitly authorized work.

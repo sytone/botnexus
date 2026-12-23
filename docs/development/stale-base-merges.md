@@ -104,5 +104,4 @@ point of the fence.
 
 - Issue #3173 (this mechanism), #3099 (the fence), #3148, #3164, #2977 (a previous round of
   inherited-red PRs), #2855.
-- [`pre-commit-gate.md`](pre-commit-gate.md) — the local/remote validation gate.
 - [`running-tests.md`](running-tests.md) — test scopes and what `core` means.

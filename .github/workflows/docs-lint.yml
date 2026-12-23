@@ -17,17 +17,17 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'scripts/repo/docs-lint.ps1'
-      - 'scripts/repo/docs-lint-facts.json'
-      - 'scripts/repo/docs-lint-allow.json'
+      - 'scripts/repo/docs/docs-lint.ps1'
+      - 'scripts/repo/docs/docs-lint-facts.json'
+      - 'scripts/repo/docs/docs-lint-allow.json'
       - '.github/workflows/docs-lint.yml'
   push:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'scripts/repo/docs-lint.ps1'
-      - 'scripts/repo/docs-lint-facts.json'
-      - 'scripts/repo/docs-lint-allow.json'
+      - 'scripts/repo/docs/docs-lint.ps1'
+      - 'scripts/repo/docs/docs-lint-facts.json'
+      - 'scripts/repo/docs/docs-lint-allow.json'
   workflow_dispatch:
 
 concurrency:
@@ -48,4 +48,4 @@ jobs:
 
       - name: Run docs-lint
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/repo/docs-lint.ps1
+        run: pwsh -NoProfile -File scripts/repo/docs/docs-lint.ps1
