@@ -147,13 +147,16 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
         }
     }
 
-    function Invoke-ContainerFixture([string]$Worktree, [string]$Output) {
+    function Invoke-ContainerFixture(
+        [string]$Worktree, [string]$Output, [string]$Scope = 'core',
+        [string]$Project, [string]$ProjectsFile) {
         $previousPath = $env:PATH
         $previousExitCode = $global:LASTEXITCODE
         try {
             $env:PATH = $runtimeBin
             & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
-                -Scope core -Environment local-container -WorktreePath $Worktree -OutputPath $Output
+                -Scope $Scope -Project $Project -ProjectsFile $ProjectsFile `
+                -Environment local-container -WorktreePath $Worktree -OutputPath $Output
         }
         finally {
             $env:PATH = $previousPath
@@ -175,6 +178,29 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     $commonGit = Join-Path $fixture '.git'
     if ($log -notmatch [regex]::Escape("${commonGit}:/git:ro") -or $log -notmatch 'BOTNEXUS_GITDIR=/git(\s|$)') {
         throw "A main checkout must mount its git directory read-only. Log: $log"
+    }
+
+    foreach ($case in @(
+        @{ Name = 'focused managed'; Scope = 'focused'; Project = "tests/$working"; Projects = @(); RequiresNode = $false },
+        @{ Name = 'focused javascript'; Scope = 'focused'; Project = 'tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests.csproj'; Projects = @(); RequiresNode = $true },
+        @{ Name = 'impacted managed'; Scope = 'impacted'; Project = $null; Projects = $selected; RequiresNode = $false },
+        @{ Name = 'impacted javascript'; Scope = 'impacted'; Project = $null; Projects = @('unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Mobile.Tests/BotNexus.Extensions.Channels.SignalR.BlazorClient.Mobile.Tests.csproj'); RequiresNode = $true }
+    )) {
+        $caseResults = Join-Path $fixture $case.Name
+        New-Item -ItemType Directory -Path $caseResults | Out-Null
+        $caseProjectsFile = $null
+        if ($case.Projects.Count -gt 0) {
+            $caseProjectsFile = Join-Path $caseResults 'projects.txt'
+            Set-Content -LiteralPath $caseProjectsFile -Value $case.Projects
+        }
+        $result = Invoke-ContainerFixture -Worktree $fixture -Output $caseResults -Scope $case.Scope `
+            -Project $case.Project -ProjectsFile $caseProjectsFile
+        $caseLog = Get-Content -LiteralPath $result.logPath -Raw
+        if ($result.exitCode -ne 37 -or
+            $caseLog.Contains('apt-get install') -ne $case.RequiresNode -or
+            $caseLog.Contains('node --version') -ne $case.RequiresNode) {
+            throw "Node provisioning must match the selected JavaScript fixtures for '$($case.Name)'. Log: $caseLog"
+        }
     }
 
     # A linked worktree's .git file names a host path the container cannot resolve, so the
@@ -239,4 +265,4 @@ finally {
     Remove-Item -LiteralPath $scriptFixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 8) passed / 0 failed."
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 12) passed / 0 failed."

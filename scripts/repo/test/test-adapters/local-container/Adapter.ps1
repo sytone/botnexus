@@ -6,11 +6,15 @@ Uses Docker when it is on PATH, otherwise Podman. The worktree's tracked and unt
 non-ignored files are copied into the container as a snapshot, so the container never
 writes bin/obj into the host checkout and file-heavy tests avoid the slow host bind mount.
 The git directory is mounted read-only for tests that inspect the repository. Node.js is
-installed inside the ephemeral SDK container for JavaScript unit fixtures. Invoke this adapter
-through Invoke-Tests.ps1.
+installed inside the ephemeral SDK container only when the selected projects include the
+SignalR JavaScript fixtures. Managed-only selections do not contact a package mirror.
+Invoke this adapter through Invoke-Tests.ps1.
 .EXAMPLE
 pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local-container -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj
 Run the domain suite in the local container engine and collect result.json and TRX under artifacts/testing.
+.EXAMPLE
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local-container -Project tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests/BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests.csproj
+Run the SignalR client suite, provisioning Node.js inside the container if the SDK image lacks it.
 #>
 [CmdletBinding()]
 param(
@@ -66,12 +70,32 @@ $snapshot = Join-Path $OutputPath 'source.tar'
 & tar -cf $snapshot -C $WorktreePath -T $fileList
 if ($LASTEXITCODE -ne 0) { throw 'Unable to snapshot the worktree for the container.' }
 
+# Only these test projects launch the external Node runtime; other mentions of Node in tests
+# exercise parsing or launch configuration without starting it.
+$nodeTestProjects = @(
+    'BotNexus.Extensions.Channels.SignalR.BlazorClient.Tests.csproj'
+    'BotNexus.Extensions.Channels.SignalR.BlazorClient.Mobile.Tests.csproj'
+)
+$requiresNode = if ($Project -or $ProjectsFile) {
+    $selectedProjects = if ($Project) { @($Project) } else { @(Get-Content -LiteralPath $ProjectsFile) }
+    @($selectedProjects | Where-Object {
+        [IO.Path]::GetFileName($_.Replace('\', '/')) -in $nodeTestProjects
+    }).Count -gt 0
+}
+else {
+    $Scope -in @('unit', 'core', 'focused')
+}
+$nodeBootstrap = if ($requiresNode) {
+    'if ! command -v node >/dev/null 2>&1; then ' +
+    'apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs; fi; ' +
+    'node --version; '
+}
+
 # The container owns /src; .git points at the read-only metadata mount, and safe.directory
 # accepts host-owned metadata under the container's root user. It is written to system config
 # because git's local transport strips GIT_CONFIG_COUNT before spawning upload-pack.
-$bootstrap = 'set -e; if ! command -v node >/dev/null 2>&1; then ' +
-    'apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs; fi; ' +
-    'node --version; git config --system --add safe.directory "*"; mkdir -p /src; ' +
+$bootstrap = 'set -e; ' + $nodeBootstrap +
+    'git config --system --add safe.directory "*"; mkdir -p /src; ' +
     'tar -xf /results/source.tar -C /src; ' +
     'printf "gitdir: %s\n" "$BOTNEXUS_GITDIR" > /src/.git; cd /src; exec dotnet "$@"'
 try {
