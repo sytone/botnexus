@@ -58,7 +58,7 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
                     return Task.FromResult<ToolResultTransformResult?>(new ToolResultTransformResult(
                         Content: [new AgentToolContent(AgentToolContentType.Text, "redacted child result " + new string('x', 8192))]));
                 }
-                : null
+            : null
         };
         var agent = new BotNexus.Agent.Core.Agent(options);
         var run = agent.PromptAsync("await the child and use its result");
@@ -112,17 +112,17 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
 
     [Fact]
     public Task PromptAsync_CancelledWhileAwaitingTool_StopsWithoutSecondProviderCall()
-        => AssertCancellationAsync(holdLinkedPropagation: false);
+        => AssertCancellationAsync(holdAmbientCallback: false);
 
     [Fact]
-    public Task PromptAsync_CancelledBeforeLinkedPropagation_CancelsToolBeforeParentStops()
-        => AssertCancellationAsync(holdLinkedPropagation: true);
+    public Task AbortAsync_WhileAmbientCallbackBlocked_CancelsToolBeforeParentStops()
+        => AssertCancellationAsync(holdAmbientCallback: true);
 
     [Fact]
-    public Task PromptAsync_CancelledBeforeLinkedPropagation_ThrowingToolCallbackStillAborts()
-        => AssertCancellationAsync(holdLinkedPropagation: true, throwOnCancellation: true);
+    public Task AbortAsync_WhileAmbientCallbackBlocked_ThrowingToolCallbackStillAborts()
+        => AssertCancellationAsync(holdAmbientCallback: true, throwOnCancellation: true);
 
-    private async Task AssertCancellationAsync(bool holdLinkedPropagation, bool throwOnCancellation = false)
+    private async Task AssertCancellationAsync(bool holdAmbientCallback, bool throwOnCancellation = false)
     {
         var api = $"awaited-tool-cancel-{Guid.NewGuid():N}";
         var tool = new AwaitedResultTool { ThrowOnCancellation = throwOnCancellation };
@@ -142,12 +142,12 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
         var callbackEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationTokenRegistration propagationBarrier = default;
         Task cancel = Task.CompletedTask;
-        if (holdLinkedPropagation)
+        if (holdAmbientCallback)
         {
-            tool.BeforeAwait = () => propagationBarrier = tool.AmbientToken.Register(() =>
+            tool.AfterPrepare = () => propagationBarrier = tool.AmbientToken.Register(() =>
             {
-                // Registered after the tool's linked source but before the executor's WaitAsync.
-                // Hold the older linked callback until the parent has reached its terminal boundary.
+                // Preparation precedes the executor's cancellation wait; worker startup does not.
+                // Hold this older ambient callback until the parent reaches its terminal boundary.
                 callbackEntered.TrySetResult(true);
                 releasePropagation.Wait(DiagnosticDeadline).ShouldBeTrue();
             });
@@ -157,9 +157,11 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
         await WithFailureDiagnosticsAsync(async () =>
         {
             await tool.Entered.Task.WaitAsync(DiagnosticDeadline);
-            if (holdLinkedPropagation)
+            if (holdAmbientCallback)
             {
-                cancel = Task.Run(() => cancellation.Cancel());
+                // Cancel the owned source directly: blocking caller-token propagation would also
+                // block disposal of the agent's linked registration, independently of the tool.
+                cancel = Task.Run(agent.AbortAsync);
                 await callbackEntered.Task.WaitAsync(DiagnosticDeadline);
                 _ = await run.WaitAsync(DiagnosticDeadline);
                 output.WriteLine(JsonSerializer.Serialize(new
@@ -167,7 +169,7 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
                     AmbientCancelled = tool.AmbientToken.IsCancellationRequested,
                     ExecutionCancelled = tool.ExecutionToken.IsCancellationRequested,
                     ParentCompleted = run.IsCompleted,
-                    LinkedPropagationHeld = !releasePropagation.IsSet
+                    AmbientCallbackHeld = !releasePropagation.IsSet
                 }));
                 tool.AmbientToken.IsCancellationRequested.ShouldBeTrue();
                 tool.ExecutionToken.IsCancellationRequested.ShouldBeTrue();
@@ -374,7 +376,7 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
         public int ArgumentsPrepared => Volatile.Read(ref _argumentsPrepared);
         public CancellationToken AmbientToken { get; private set; }
         public CancellationToken ExecutionToken { get; private set; }
-        public Action? BeforeAwait { get; set; }
+        public Action? AfterPrepare { get; set; }
         public string Name => "await_child_result";
         public string Label => "Await child result";
         public Tool Definition => new(Name, "Signal-driven awaited result test seam", Schema);
@@ -386,6 +388,7 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
         {
             Interlocked.Increment(ref _argumentsPrepared);
             AmbientToken = cancellationToken;
+            AfterPrepare?.Invoke();
             return Task.FromResult(arguments);
         }
 
@@ -397,7 +400,6 @@ public sealed class AwaitedToolParentLoopTests(ITestOutputHelper output)
         {
             Interlocked.Increment(ref _executions);
             ExecutionToken = cancellationToken;
-            BeforeAwait?.Invoke();
             var pendingResult = _result.Task.WaitAsync(cancellationToken);
             // Register last so cancellation invokes this before completing the tool's wait;
             // otherwise the resumed tool could dispose the callback before it is invoked.
