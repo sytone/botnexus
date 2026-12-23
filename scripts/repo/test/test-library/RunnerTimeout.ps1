@@ -100,14 +100,29 @@ function Get-CompletedTestAssemblies {
 
 <#
 .SYNOPSIS
-    Enumerates the test projects the run was supposed to cover.
+    Asks MSBuild which projects a tests/dirs.proj scope selects.
 .DESCRIPTION
-    Mirrors the wildcard in tests/dirs.proj, including its bin/obj exclusion: those
-    directories are being created and deleted concurrently by the very run doing the walk,
-    and #2666 showed that racing them can evaluate to an empty set.
+    tests/dirs.proj is the only definition of a scope. Evaluating it, rather than re-walking
+    folders here, means the timeout attribution can never disagree with what `dotnet test`
+    was actually told to run. The traversal's own bin/obj exclusion (#2666) applies too.
+#>
+function Get-TraversalProjectPaths {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $TraversalPath,
+        [Parameter(Mandatory)][string] $Scope
+    )
 
-    Only projects that CAN produce a TRX are counted. `tests/` also holds shared harnesses and
-    support libraries -- measured on a real green run, three of them: BotNexus.Scenarios.Harness
+    $json = & dotnet msbuild $TraversalPath "-p:BotNexusTestScope=$Scope" '-getItem:ProjectReference' -nologo
+    if ($LASTEXITCODE -ne 0) { throw "Could not evaluate $TraversalPath for scope '$Scope'." }
+    return @(($json | Out-String | ConvertFrom-Json).Items.ProjectReference | ForEach-Object { $_.FullPath })
+}
+
+<#
+.SYNOPSIS
+    Reduces selected project paths to the projects that can produce a TRX.
+.DESCRIPTION
+    `tests/` also holds shared harnesses and support libraries -- BotNexus.Scenarios.Harness
     and BotNexus.Integration.Tests reference no test SDK, and BotNexus.Providers.Conformance.Tests
     sets IsTestProject=false. `dotnet test` never runs those, so their absence from the results
     is normal and naming them as unfinished would be a false accusation on every timeout.
@@ -115,18 +130,15 @@ function Get-CompletedTestAssemblies {
 function Get-ExpectedTestProjects {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string] $TestsRoot
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ProjectPaths
     )
 
-    if (-not (Test-Path -LiteralPath $TestsRoot -PathType Container)) { return @() }
-
-    return @(Get-ChildItem -LiteralPath $TestsRoot -Recurse -File -Filter '*.csproj' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName.Replace('\', '/') -notmatch '/(bin|obj)/' } |
+    return @($ProjectPaths |
         Where-Object {
-            $text = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue
+            $text = Get-Content -LiteralPath $_ -Raw -ErrorAction SilentlyContinue
             $text -and ($text -match 'Microsoft\.NET\.Test\.Sdk') -and ($text -notmatch '<IsTestProject>\s*false')
         } |
-        ForEach-Object { $_.BaseName } |
+        ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } |
         Sort-Object -Unique)
 }
 
@@ -134,61 +146,22 @@ function Get-ExpectedTestProjects {
 .SYNOPSIS
     Names the projects that had not produced results when the deadline expired.
 .DESCRIPTION
-    This is the answer to "which project was the run still in", which the old empty-artifact
-    outcome could not give at any price. It deliberately reports a SET rather than a single
-    project: `dotnet test` runs assemblies concurrently, so more than one can be in flight,
-    and naming just one of them would be a guess presented as a measurement.
-
-    A filtered run (core excludes the browser/E2E projects) legitimately never produces
-    results for the excluded projects, so the caller passes them in ExcludedProjects and they
-    are not reported as unfinished. Reporting a project the run never intended to execute
-    would be a false accusation, and a wrong attribution is worse than none.
+    This is the answer to "which project was the run still in". It deliberately reports a SET
+    rather than a single project: `dotnet test` runs assemblies concurrently, so more than one
+    can be in flight, and naming just one of them would be a guess presented as a measurement.
 #>
-function Get-ExpectedProjectsForMode {
-    <#
-    .SYNOPSIS
-        Narrows the repository-wide test-project inventory to the projects a runner mode starts.
-    .DESCRIPTION
-        Timeout attribution must use the selected command's candidate set. A single-project
-        playwright run that has not closed its TRX otherwise appears to leave every repository test
-        project unfinished, which is confident but false attribution.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Mode,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ExpectedProjects,
-        [Parameter(Mandatory)][string] $E2EProject
-    )
-
-    switch ($Mode) {
-        'playwright' { return @($ExpectedProjects | Where-Object { $_ -eq $E2EProject }) }
-        'core' {
-            return @($ExpectedProjects | Where-Object {
-                $_ -notlike '*BotNexus.Integration.E2E*' -and $_ -notlike '*BotNexus.E2E*'
-            })
-        }
-        default { return @($ExpectedProjects) }
-    }
-}
-
 function Get-UnfinishedTestProjects {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ExpectedProjects,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $CompletedAssemblies,
-        [AllowEmptyCollection()][string[]] $ExcludedProjects = @()
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $CompletedAssemblies
     )
 
     $completed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($item in $CompletedAssemblies) { if ($item) { [void]$completed.Add($item) } }
 
     return @($ExpectedProjects |
-        Where-Object { $_ } |
-        Where-Object { -not $completed.Contains($_) } |
-        Where-Object {
-            $candidate = $_
-            -not ($ExcludedProjects | Where-Object { $_ -and $candidate -like "*$_*" })
-        } |
+        Where-Object { $_ -and -not $completed.Contains($_) } |
         Sort-Object -Unique)
 }
 

@@ -23,7 +23,7 @@
 
   <PropertyGroup>
     <_TestProjectScope Condition="'$(BotNexusTestScope)' == ''">**\*.csproj</_TestProjectScope>
-    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'core'">unit\**\*.csproj;integration\**\*.csproj;architecture\**\*.csproj</_TestProjectScope>
+    <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'core'">unit\**\*.csproj;integration\**\*.csproj;architecture\**\*.csproj;scenarios\**\*.csproj</_TestProjectScope>
     <_TestProjectScope Condition="'$(BotNexusTestScope)' == 'unit' Or '$(BotNexusTestScope)' == 'integration' Or '$(BotNexusTestScope)' == 'architecture' Or '$(BotNexusTestScope)' == 'e2e' Or '$(BotNexusTestScope)' == 'browser'">$(BotNexusTestScope)\**\*.csproj</_TestProjectScope>
     <_ImpactedTestProjects Condition="'$(BotNexusTestScope)' == 'impacted' And '$(BotNexusTestProjectsFile)' != ''">$([System.IO.File]::ReadAllText('$(BotNexusTestProjectsFile)'))</_ImpactedTestProjects>
   </PropertyGroup>

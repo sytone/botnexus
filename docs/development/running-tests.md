@@ -43,8 +43,8 @@ Run from your task worktree, or pass `-WorktreePath` to select another checkout.
 | `architecture` | `tests/architecture` |
 | `e2e` | `tests/e2e`, including the live portal and channel suites. |
 | `browser` | `tests/browser`, the isolated Playwright suite. |
-| `core` | `unit`, `integration`, and `architecture`. Use `focused` to select a scenario project. |
-| `ci-core` | The bounded CI run: the non-browser filter, completion receipt, and fail-closed result contract. Not a development scope. |
+| `core` | `unit`, `integration`, `architecture`, and `scenarios`: everything except the quarantined `e2e` and `browser` suites. |
+| `ci-core` | The `core` selection under CI's bounds: a completion receipt and the fail-closed result contract. Not a development scope. |
 | `pester` | Every `scripts/**/*.Tests.ps1` file, each in its own `pwsh` process: Pester suites through Pester 5, plain scripts by exit code. Runs with `-Environment local` and records one TRX per file. CI runs it on every code PR. |
 
 The shared library in `scripts/repo/test/test-library/` builds the command and forwards the scope to the MSBuild traversal in `tests/dirs.proj`, which selects projects by folder. `focused` uses the requested project, filter, or both.

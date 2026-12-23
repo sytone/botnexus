@@ -108,76 +108,50 @@ Assert-True ($renamedSet -contains 'BotNexus.Agent.Core.Tests') `
     "7b: an AssemblyName-renamed project was not attributed to its directory: $($renamedSet -join ',')"
 Assert-True ($renamedSet -contains 'BotNexus.AgentCore.Tests') '7b: the dll name itself was dropped'
 
-# --- Get-ExpectedTestProjects --------------------------------------------------------------
+# --- Get-TraversalProjectPaths / Get-ExpectedTestProjects -----------------------------------
 
 $tests = Join-Path $root 'tests'
-foreach ($p in @('gateway/BotNexus.Gateway.Tests', 'e2e/BotNexus.Integration.E2E.Tests', 'gateway/BotNexus.Gateway.Tests/obj/Debug', 'harness/BotNexus.Scenarios.Harness', 'conformance/BotNexus.Providers.Conformance.Tests')) {
+foreach ($p in @('gateway/BotNexus.Gateway.Tests', 'e2e/BotNexus.Integration.E2E.Tests', 'harness/BotNexus.Scenarios.Harness', 'conformance/BotNexus.Providers.Conformance.Tests')) {
     New-Item -ItemType Directory -Path (Join-Path $tests $p) -Force | Out-Null
 }
 $testSdk = '<Project><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" /></ItemGroup></Project>'
 Set-Content -Path (Join-Path $tests 'gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj') -Value $testSdk
 Set-Content -Path (Join-Path $tests 'e2e/BotNexus.Integration.E2E.Tests/BotNexus.Integration.E2E.Tests.csproj') -Value $testSdk
-Set-Content -Path (Join-Path $tests 'gateway/BotNexus.Gateway.Tests/obj/Debug/Ghost.csproj') -Value $testSdk
 # Real shapes measured in tests/: a shared harness with no test SDK, and a support library
 # that explicitly opts out. dotnet test never runs either, so neither may be accused.
 Set-Content -Path (Join-Path $tests 'harness/BotNexus.Scenarios.Harness/BotNexus.Scenarios.Harness.csproj') -Value '<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>'
 Set-Content -Path (Join-Path $tests 'conformance/BotNexus.Providers.Conformance.Tests/BotNexus.Providers.Conformance.Tests.csproj') -Value '<Project><PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" /></ItemGroup></Project>'
 
-$expected = @(Get-ExpectedTestProjects -TestsRoot $tests)
+$paths = @(Get-ChildItem -LiteralPath $tests -Recurse -Filter '*.csproj' | Select-Object -ExpandProperty FullName)
+$expected = @(Get-ExpectedTestProjects -ProjectPaths ($paths + (Join-Path $root 'absent/Missing.csproj')))
+# 8. Only runnable test projects are expected. A non-test project produces no TRX by design, so
+#    counting it would name it as unfinished on EVERY timeout; a missing path is ignored.
 Assert-Equal 2 $expected.Count "8: expected 2 runnable projects, got $($expected -join ',')"
-# 8. obj/ is excluded, matching tests/dirs.proj. Those directories are being written by the
-#    very run doing the walk (#2666); a generated .csproj under obj is not a test project.
-Assert-True ($expected -notcontains 'Ghost') '8: an obj/ project leaked into the expected set'
-# 8b. FALSE-ACCUSATION REGRESSION: a non-test project in tests/ produces no TRX by design, so
-#     counting it as expected would name it as unfinished on EVERY timeout.
 Assert-True ($expected -notcontains 'BotNexus.Scenarios.Harness') '8b: a project with no test SDK was treated as expected'
 Assert-True ($expected -notcontains 'BotNexus.Providers.Conformance.Tests') '8b: IsTestProject=false was ignored'
 
-# 9. A missing root returns empty rather than throwing -- same failure-path rule as 7.
-Assert-Equal 0 @(Get-ExpectedTestProjects -TestsRoot (Join-Path $root 'absent')).Count '9: missing root did not return empty.'
+# 9. The real core scope is evaluated from tests/dirs.proj, so attribution matches what dotnet
+#    test was told to run: scenarios are in, the quarantined browser/E2E suites are out.
+$repoTraversal = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '../../../..')) 'tests/dirs.proj'
+$coreNames = @(Get-TraversalProjectPaths -TraversalPath $repoTraversal -Scope 'core' | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+Assert-True ($coreNames -contains 'BotNexus.Scenarios.Tests') '9: core scope does not include the scenarios.'
+Assert-True ($coreNames -contains 'BotNexus.Architecture.Tests') '9: core scope does not include architecture.'
+Assert-True (-not ($coreNames | Where-Object { $_ -like '*E2E.Tests' -and $_ -notlike '*.Integration.Tests' })) "9: core scope selected an E2E project: $($coreNames -join ',')"
 
 # --- Get-UnfinishedTestProjects ------------------------------------------------------------
 
-# 10. The projects that produced no results are named. This is the capability the empty
-#     artifact directory could not provide at any price.
+# 10. The projects that produced no results are named.
 $unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies @('BotNexus.Gateway.Tests'))
 Assert-Equal 1 $unfinished.Count "10: expected 1 unfinished project, got $($unfinished -join ',')"
 Assert-Equal 'BotNexus.Integration.E2E.Tests' $unfinished[0] '10: wrong project attributed.'
 
-# 11. Excluded projects are NOT accused. `core` filters the browser/E2E projects out, so their
-#     absence from the results is by design; reporting them would be a false attribution, and
-#     a confident wrong answer is worse than none.
-$coreUnfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies @('BotNexus.Gateway.Tests') -ExcludedProjects @('BotNexus.Integration.E2E', 'BotNexus.E2E'))
-Assert-Equal 0 $coreUnfinished.Count "11: an excluded project was accused: $($coreUnfinished -join ',')"
-
-# 12. A fully reported run has nothing outstanding -- the negative case, without which 10
+# 11. A fully reported run has nothing outstanding -- the negative case, without which 10
 #     could pass by always returning a non-empty set.
-Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies @('BotNexus.Gateway.Tests', 'BotNexus.Integration.E2E.Tests')).Count '12: complete run reported outstanding projects.'
+Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies @('BotNexus.Gateway.Tests', 'BotNexus.Integration.E2E.Tests')).Count '11: complete run reported outstanding projects.'
 
-# 13. Matching is case-insensitive: assembly casing on a case-sensitive Linux filesystem must
+# 12. Matching is case-insensitive: assembly casing on a case-sensitive Linux filesystem must
 #     not manufacture a phantom unfinished project.
-Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects @('BotNexus.Gateway.Tests') -CompletedAssemblies @('botnexus.gateway.tests')).Count '13: casing produced a phantom unfinished project.'
-
-# 13b. A single-project mode must name only that project when it has not emitted a TRX. The
-#      playwright lane used the repository-wide expected set and falsely accused every test project
-#      when its one E2E process timed out before closing the TRX.
-$playwrightExpected = @(Get-ExpectedProjectsForMode `
-    -Mode 'playwright' `
-    -ExpectedProjects $expected `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
-Assert-Equal 1 $playwrightExpected.Count `
-    "13b: playwright expected set is not singular: $($playwrightExpected -join ',')"
-Assert-Equal 'BotNexus.Integration.E2E.Tests' $playwrightExpected[0] `
-    '13b: playwright mode selected the wrong expected project.'
-
-# 13c. Core still expects the non-E2E set. This negative control stops the mode helper from making
-#      every timeout look like playwright merely to satisfy 13b.
-$coreExpected = @(Get-ExpectedProjectsForMode `
-    -Mode 'core' `
-    -ExpectedProjects $expected `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
-Assert-Equal 1 $coreExpected.Count "13c: core expected set is wrong: $($coreExpected -join ',')"
-Assert-Equal 'BotNexus.Gateway.Tests' $coreExpected[0] '13c: core retained an excluded E2E project.'
+Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects @('BotNexus.Gateway.Tests') -CompletedAssemblies @('botnexus.gateway.tests')).Count '12: casing produced a phantom unfinished project.'
 
 # --- New-RunnerTimeoutRecord ---------------------------------------------------------------
 

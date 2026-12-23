@@ -20,10 +20,8 @@ $completionParent = Split-Path -Parent $CompletionPath
 if ($completionParent) { New-Item -ItemType Directory -Path $completionParent -Force | Out-Null }
 
 $logPath = Join-Path $ResultsDirectory 'core-test-process.log'
-$coreFilter = 'FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E'
 $arguments = @(
-    'test', 'tests/dirs.proj', '--no-build', '--nologo', '--tl:off',
-    '--filter', $coreFilter,
+    'test', 'tests/dirs.proj', '-p:BotNexusTestScope=core', '--no-build', '--nologo', '--tl:off',
     '--logger', 'trx;LogFilePrefix=ci', '--results-directory', $ResultsDirectory,
     '--blame-hang', '--blame-hang-dump-type', 'none',
     '--blame-hang-timeout', "$HangTimeoutMinutes`m"
@@ -36,9 +34,7 @@ $run = Invoke-BoundedProcess -FilePath 'dotnet' -ArgumentList $arguments `
 $trxPaths = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty FullName)
 $completed = @(Get-CompletedTestAssemblies -TrxPaths $trxPaths)
-$expected = @(Get-ExpectedProjectsForMode -Mode 'core' `
-    -ExpectedProjects @(Get-ExpectedTestProjects -TestsRoot (Join-Path $repoRoot 'tests')) `
-    -E2EProject 'BotNexus.Integration.E2E.Tests')
+$expected = @(Get-ExpectedTestProjects -ProjectPaths @(Get-TraversalProjectPaths -TraversalPath (Join-Path $repoRoot 'tests/dirs.proj') -Scope 'core'))
 $unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies $completed)
 
 $receipt = [ordered]@{
