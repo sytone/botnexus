@@ -67,7 +67,7 @@ jobs:
   # test-result contract (#3602), so a crashed fixture or missing TRX cannot certify green.
   core-tests:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -123,7 +123,7 @@ jobs:
   # Push to main: full test suite with coverage (safety net)
   full-tests:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 45
     permissions:
       contents: read
