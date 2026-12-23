@@ -1,33 +1,22 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Applies the remote container gate's fail-closed test-result contract to a CI test run.
+    Applies the fail-closed test-result contract to the CI core run (#3602).
 
 .DESCRIPTION
-    WHY THIS EXISTS (#3602).
+    The `dotnet test` exit code only answers "did any test that ran fail?". It is silent on
+    "did the tests run at all?": a run that discovers nothing, skips everything on a crashed
+    fixture, or emits no TRX exits 0. On 2026-08-06 the E2E project carried 265 result rows
+    with outcome="NotExecuted" -- 15 of 280 tests executed -- and the gate still exited 0.
 
-    Until this script, CI and the remote container gate ran the SAME tests but judged them by
-    DIFFERENT standards, and only one of those standards is trustworthy.
+    This script first requires the completion receipt written by Invoke-CiCore.ps1 to show a
+    clean, fully attributed exit, then judges the TRX with `Get-RunnerTestResult` from
+    RunnerResult.ps1. That contract fails closed on unrecognised skip reasons, uncorroborated or
+    impossible counters, and a collapsed total. It is dot-sourced rather than copied so there
+    is one definition of a trustworthy result.
 
-    CI trusted the `dotnet test` exit code. That exit code answers exactly one question -- "did
-    any test that ran report a failure?" -- and is silent on the question that actually matters:
-    "did the tests run at all?" A run that discovers nothing, skips everything on a crashed
-    fixture, or emits no TRX exits 0 and paints the check green.
-
-    That is not hypothetical. On 2026-08-06 the E2E project emitted notExecuted=0 while carrying
-    265 result rows with outcome="NotExecuted": 15 of 280 tests actually executed and the gate
-    exited 0. The container grew `RunnerResult.ps1` in response (#2851), which fails CLOSED on
-    unrecognised skip reasons, uncorroborated counters, arithmetically impossible counters and a
-    collapsed total. CI never got that treatment, so a PR could be certified green by a standard
-    the repo had already concluded was inadequate.
-
-    This script closes that gap by DOT-SOURCING the container's contract rather than
-    reimplementing it. That is the entire point: `entrypoint.ps1` already warns that three
-    spellings of one scope is how they drift apart, and the core filter has to be maintained
-    identically in three places today. A second implementation of the result contract would
-    reproduce that problem in a place where the consequence is a silently weaker gate. One
-    definition, two callers.
-
+.PARAMETER CompletionPath
+    The completion receipt written by Invoke-CiCore.ps1.
 .PARAMETER ResultsDirectory
     Directory containing the TRX files emitted by `dotnet test --logger trx`.
 

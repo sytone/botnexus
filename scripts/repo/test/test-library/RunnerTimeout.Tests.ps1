@@ -1,14 +1,11 @@
 # Tests for the runner's self-imposed deadline and per-project attribution (#3305).
 #
-# WHY THIS EXISTS: `-Mode full` reached the 20-minute platform replica ceiling twice on one
-# worktree and was killed by the platform, so the entrypoint's finally block never ran and the
-# artifact directory was EMPTY. No result.json, no TRX, no way to name the project that was
-# still executing. These tests pin the pure logic that replaces that outcome: a deadline that
-# lands inside the platform budget, and attribution derived from whatever TRX exist at that
-# moment.
+# A run killed from outside leaves no result and cannot name the project still executing.
+# These tests pin the logic that replaces that outcome: attribution derived from whatever TRX
+# exist when the deadline expires, and a bounded child process that is killed on time.
 #
-# No Azure, no container, no test run required: every function under test is pure, apart from
-# Invoke-BoundedProcess which is exercised against a real short-lived pwsh child.
+# Every function under test is pure, apart from MSBuild evaluation of tests/dirs.proj and
+# Invoke-BoundedProcess, which is exercised against a real short-lived pwsh child.
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -41,29 +38,6 @@ $rows
 </TestRun>
 "@ | Set-Content -Path $Path
 }
-
-# --- Get-RunnerDeadlineSeconds -------------------------------------------------------------
-
-# 1. The deadline is strictly INSIDE the platform budget. Landing on it reproduces the defect:
-#    the platform destroys the replica before the upload can complete.
-$d = Get-RunnerDeadlineSeconds -BudgetSeconds 1200
-Assert-True ($d -lt 1200) "1: deadline $d is not inside the 1200s platform budget"
-Assert-Equal 1110 $d '1: default reserve is not 90s.'
-
-# 2. The reserve is honoured as given, so retuning the platform budget cannot silently change
-#    how much finalisation time the runner keeps.
-Assert-Equal 900 (Get-RunnerDeadlineSeconds -BudgetSeconds 1200 -ReserveSeconds 300) '2: explicit reserve ignored.'
-
-# 3. NON-VACUITY / floor: an absurd budget must still yield a POSITIVE deadline. A negative
-#    deadline would abort the run before a single test executed while reporting a timeout,
-#    which is a worse lie than the original empty directory.
-$tiny = Get-RunnerDeadlineSeconds -BudgetSeconds 10
-Assert-True ($tiny -gt 0) "3: tiny budget produced a non-positive deadline ($tiny)"
-Assert-Equal 30 $tiny '3: floor is not applied.'
-
-# 4. The deadline is SENSITIVE to the budget. A constant would pass tests 1-3 vacuously.
-Assert-True ((Get-RunnerDeadlineSeconds -BudgetSeconds 2400) -ne (Get-RunnerDeadlineSeconds -BudgetSeconds 1200)) `
-    '4: deadline does not vary with the budget -- the derivation is constant'
 
 # --- Get-CompletedTestAssemblies -----------------------------------------------------------
 
@@ -152,27 +126,6 @@ Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects $expected -Complet
 # 12. Matching is case-insensitive: assembly casing on a case-sensitive Linux filesystem must
 #     not manufacture a phantom unfinished project.
 Assert-Equal 0 @(Get-UnfinishedTestProjects -ExpectedProjects @('BotNexus.Gateway.Tests') -CompletedAssemblies @('botnexus.gateway.tests')).Count '12: casing produced a phantom unfinished project.'
-
-# --- New-RunnerTimeoutRecord ---------------------------------------------------------------
-
-$record = New-RunnerTimeoutRecord -Phase 'test' -ElapsedSeconds 1110.4 -DeadlineSeconds 1110 -UnfinishedProjects @('BotNexus.Integration.E2E.Tests') -CompletedAssemblies @('BotNexus.Gateway.Tests')
-
-# 14. The record is STRUCTURED and carries the timeout flag, so the client can read the outcome
-#     out of result.json instead of inferring it from an absence (#3244's shape).
-Assert-Equal $true $record.timedOut '14: timedOut flag not set.'
-Assert-Equal 'test' $record.phase '15: phase not recorded.'
-Assert-Equal 1110 $record.deadlineSeconds '16: deadline not recorded.'
-
-# 17. AC2: the message NAMES the outstanding project.
-Assert-True ($record.attribution -match 'BotNexus\.Integration\.E2E\.Tests') `
-    "17: attribution does not name the outstanding project: $($record.attribution)"
-
-# 18. HONESTY: when nothing was outstanding the record says so rather than inventing a culprit.
-#     "Everything reported and it still overran" is a real and different finding.
-$noneOutstanding = New-RunnerTimeoutRecord -Phase 'test' -ElapsedSeconds 1110 -DeadlineSeconds 1110
-Assert-True ($noneOutstanding.attribution -match 'No test project was outstanding') `
-    "18: an empty outstanding set did not produce an explicit statement: $($noneOutstanding.attribution)"
-Assert-Equal 0 @($noneOutstanding.unfinishedProjects).Count '18: empty set was not preserved.'
 
 # --- Invoke-BoundedProcess -----------------------------------------------------------------
 

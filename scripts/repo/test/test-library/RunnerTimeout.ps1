@@ -2,53 +2,14 @@ Set-StrictMode -Version Latest
 
 # RUNNER TIMEOUT AND ATTRIBUTION (#3305)
 #
-# WHY THIS EXISTS. The Container Apps replica timeout is enforced by the platform: when it
-# expires the replica is destroyed, the entrypoint's `finally` block never executes, and the
-# artifact upload that lives in that block never happens. The observable outcome of a `full`
-# run that overruns is therefore an EMPTY artifact directory -- no result.json, no TRX, no
-# timing log -- which cannot distinguish a genuine hang from a suite that is merely slow, and
-# cannot name the project that was still running. Three measured runs on one worktree
-# (#3305) produced exactly that: two 20.1-minute kills with zero bytes of evidence.
+# A test run that is killed from outside leaves no evidence: no result, no TRX, and no way to
+# tell a genuine hang from a suite that is merely slow, or to name the project still running.
+# The runner therefore imposes its OWN deadline on the child process, so the run always ends
+# on a path it controls, with time left to write a completion receipt naming the projects that
+# never produced results. A longer budget would only hide the defect.
 #
-# THE FIX IS NOT A LONGER BUDGET. A bigger number would hide the defect rather than remove
-# it, because the failure mode is "killed, no evidence", not "killed too early". Instead the
-# runner imposes its OWN deadline strictly INSIDE the platform budget, so the run ends on a
-# path we control, with time left to write a result and upload it.
-#
-# Deliberately signal-free: it must not matter whether the platform sends SIGTERM before
-# SIGKILL, because that behaviour is undocumented for Container Apps jobs and would be
-# untestable here. Landing first, by our own clock, is the only mechanism that does not
-# depend on the platform's courtesy.
-#
-# Everything below is PURE so it can be tested without Azure, a container, or a test run.
-# `tests/RunnerTimeout.Tests.ps1` pins each function.
-
-<#
-.SYNOPSIS
-    Derives the runner's self-imposed deadline from the platform replica budget.
-.DESCRIPTION
-    The reserve is time deliberately left unspent so the runner can finalise: write
-    result.json over whatever TRX exist, and complete the azcopy upload. Landing exactly on
-    the platform budget would reproduce the very defect this closes, because the finalisation
-    itself takes measurable time (artifact-upload has been measured at 6-9 seconds, and a
-    partial TRX set is larger than a complete one is small).
-
-    The floor exists so a misconfigured or absurdly small budget still yields a positive
-    deadline rather than a negative one that would abort the run before it began.
-#>
-function Get-RunnerDeadlineSeconds {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][int] $BudgetSeconds,
-        [int] $ReserveSeconds = 90,
-        [int] $FloorSeconds = 30
-    )
-
-    $deadline = $BudgetSeconds - $ReserveSeconds
-    if ($deadline -lt $FloorSeconds) { return $FloorSeconds }
-    return $deadline
-}
-
+# The helpers are pure apart from process launch and MSBuild evaluation, and
+# RunnerTimeout.Tests.ps1 pins each of them.
 <#
 .SYNOPSIS
     Lists the test assemblies that produced results, read from the TRX rows themselves.
@@ -257,46 +218,3 @@ function Invoke-BoundedProcess {
         ElapsedSeconds = $stopwatch.Elapsed.TotalSeconds
     }
 }
-
-<#
-.SYNOPSIS
-    Builds the timeout record embedded in result.json and rendered into the failure message.
-.DESCRIPTION
-    Structured, not merely a log line: the client reads result.json to decide whether a run
-    passed, so the timeout has to be representable THERE or the client is once again left
-    inferring an outcome from an absence. This is the same shape as #3244 -- a bound that is
-    enforced but not reported leaves the caller unable to tell "no results" from "results
-    truncated".
-#>
-function New-RunnerTimeoutRecord {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Phase,
-        [Parameter(Mandatory)][double] $ElapsedSeconds,
-        [Parameter(Mandatory)][int] $DeadlineSeconds,
-        [AllowEmptyCollection()][string[]] $UnfinishedProjects = @(),
-        [AllowEmptyCollection()][string[]] $CompletedAssemblies = @()
-    )
-
-    $unfinished = @($UnfinishedProjects)
-    $attribution = if ($unfinished.Count -eq 0) {
-        # Honest about not knowing. Every project having reported while the phase still
-        # overran is a real, different finding (the overrun is after the tests, e.g. in
-        # result aggregation), and inventing a culprit to fill the field would hide it.
-        'No test project was outstanding when the deadline expired; the overrun is outside test execution.'
-    }
-    else {
-        "Outstanding when the deadline expired: $($unfinished -join ', ')."
-    }
-
-    return [ordered]@{
-        timedOut = $true
-        phase = $Phase
-        elapsedSeconds = [Math]::Round($ElapsedSeconds, 2)
-        deadlineSeconds = $DeadlineSeconds
-        unfinishedProjects = $unfinished
-        completedAssemblies = @($CompletedAssemblies)
-        attribution = $attribution
-    }
-}
-
