@@ -127,20 +127,24 @@ public sealed class SkillManagerTool(
 
         try
         {
+            var rejected = new HashSet<string>(StringComparer.Ordinal);
             using var installationLock = await SkillInstallationLocks.AcquireAsync(
                 SkillInstallationLocks.CandidatePaths([agentSkillsDir, workspaceSkillsDir, globalSkillsDir], name),
-                _fs, cancellationToken).ConfigureAwait(false);
+                _fs, cancellationToken,
+                (path, error) => rejected.Add($"Skipped unsafe skill candidate '{path}': {error.Message}")).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return action.ToLowerInvariant() switch
+            var result = action.ToLowerInvariant() switch
             {
-                "create" => CreateSkill(name, scope, arguments),
-                "edit" => EditSkill(name, arguments),
-                "patch" => PatchSkill(name, arguments),
-                "delete" => DeleteSkill(name),
-                "write_file" => WriteFile(name, arguments),
-                "remove_file" => RemoveFile(name, arguments),
+                "create" => CreateSkill(name, scope, arguments, installationLock, cancellationToken),
+                "edit" => EditSkill(name, arguments, installationLock, cancellationToken),
+                "patch" => PatchSkill(name, arguments, installationLock, cancellationToken),
+                "delete" => DeleteSkill(name, installationLock, cancellationToken),
+                "write_file" => WriteFile(name, arguments, installationLock, cancellationToken),
+                "remove_file" => RemoveFile(name, arguments, installationLock, cancellationToken),
                 _ => Error($"Unknown action: '{action}'. Valid: create, edit, patch, delete, write_file, remove_file.")
             };
+            return rejected.Count == 0 ? result
+                : Ok(string.Concat(result.Content.Select(content => content.Value)) + "\n" + string.Join("\n", rejected));
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
@@ -150,7 +154,8 @@ public sealed class SkillManagerTool(
 
     // ──────────────────────────── create ────────────────────────────────────
 
-    private AgentToolResult CreateSkill(string name, SkillSource scope, IReadOnlyDictionary<string, object?> arguments)
+    private AgentToolResult CreateSkill(string name, SkillSource scope, IReadOnlyDictionary<string, object?> arguments,
+        SkillInstallationLocks.Lease installationLock, CancellationToken cancellationToken)
     {
         var content = ReadString(arguments, "content");
         if (string.IsNullOrWhiteSpace(content))
@@ -167,6 +172,9 @@ public sealed class SkillManagerTool(
         var skillDir = Path.Combine(targetDir, name);
         var skillMdPath = Path.Combine(skillDir, "SKILL.md");
 
+        if (!installationLock.CanAccess(skillDir))
+            return Error("The target skill installation could not be locked safely.");
+
         if (_fs.Directory.Exists(skillDir))
             return Error($"Skill '{name}' already exists at '{skillDir}'. Use 'edit' to update it.");
 
@@ -181,11 +189,13 @@ public sealed class SkillManagerTool(
         if (!string.Equals(parsed.Name, name, StringComparison.Ordinal))
             return Error($"Frontmatter 'name' field ('{parsed.Name}') must match the skill directory name '{name}'.");
 
-        _fs.Directory.CreateDirectory(skillDir);
-        _fs.File.WriteAllText(skillMdPath, content);
-
         // Security scan post-write - roll back on critical finding
-        var scan = ScanSkill(skillDir);
+        var scan = MutateAndScan(skillDir, () =>
+        {
+            _fs.Directory.CreateDirectory(skillDir);
+            cancellationToken.ThrowIfCancellationRequested();
+            _fs.File.WriteAllText(skillMdPath, content);
+        }, () => _fs.Directory.Delete(skillDir, recursive: true), cancellationToken);
         if (scan is { Critical: > 0 })
         {
             _fs.Directory.Delete(skillDir, recursive: true);
@@ -193,20 +203,21 @@ public sealed class SkillManagerTool(
         }
 
         // Stamp provenance so a later curator can identify agent-created skills (#1833).
-        RecordTelemetry(t => t.RecordCreatedAsync(name, createdBy ?? "unknown"));
+        RecordTelemetry(t => t.RecordCreatedAsync(name, createdBy ?? "unknown", cancellationToken), cancellationToken);
 
         return Ok($"Skill '{name}' created at '{skillDir}'.\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── edit ──────────────────────────────────────
 
-    private AgentToolResult EditSkill(string name, IReadOnlyDictionary<string, object?> arguments)
+    private AgentToolResult EditSkill(string name, IReadOnlyDictionary<string, object?> arguments,
+        SkillInstallationLocks.Lease installationLock, CancellationToken cancellationToken)
     {
         var content = ReadString(arguments, "content");
         if (string.IsNullOrWhiteSpace(content))
             return Error("'content' is required for edit.");
 
-        var skillDir = FindSkillDir(name, out var source);
+        var skillDir = FindSkillDir(name, installationLock, out var source);
         if (skillDir is null)
             return Error($"Skill '{name}' not found in any configured skill directory.");
 
@@ -228,29 +239,32 @@ public sealed class SkillManagerTool(
         // Read backup before overwrite
         var backup = _fs.File.Exists(skillMdPath) ? _fs.File.ReadAllText(skillMdPath) : null;
 
-        _fs.File.WriteAllText(skillMdPath, content);
-
-        var scan = ScanSkill(skillDir);
-        if (scan is { Critical: > 0 })
+        void RestoreBackup()
         {
-            // Roll back
             if (backup is not null)
                 _fs.File.WriteAllText(skillMdPath, backup);
             else
                 _fs.File.Delete(skillMdPath);
+        }
 
+        var scan = MutateAndScan(skillDir, () => _fs.File.WriteAllText(skillMdPath, content),
+            RestoreBackup, cancellationToken);
+        if (scan is { Critical: > 0 })
+        {
+            RestoreBackup();
             return Error($"Skill edit blocked: security scan found {scan.Critical} critical finding(s). Rolled back.\n{FormatFindings(scan)}");
         }
 
         // A full-body edit is a mutation; count it toward the skill's patch telemetry (#1833).
-        RecordTelemetry(t => t.RecordPatchAsync(name));
+        RecordTelemetry(t => t.RecordPatchAsync(name, cancellationToken), cancellationToken);
 
         return Ok($"Skill '{name}' updated at '{skillDir}'.\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── patch ─────────────────────────────────────
 
-    private AgentToolResult PatchSkill(string name, IReadOnlyDictionary<string, object?> arguments)
+    private AgentToolResult PatchSkill(string name, IReadOnlyDictionary<string, object?> arguments,
+        SkillInstallationLocks.Lease installationLock, CancellationToken cancellationToken)
     {
         var oldText = ReadString(arguments, "oldText");
         var newText = ReadString(arguments, "newText");
@@ -260,7 +274,7 @@ public sealed class SkillManagerTool(
         if (newText is null)
             return Error("'newText' is required for patch.");
 
-        var skillDir = FindSkillDir(name, out var source);
+        var skillDir = FindSkillDir(name, installationLock, out var source);
         if (skillDir is null)
             return Error($"Skill '{name}' not found in any configured skill directory.");
 
@@ -278,6 +292,7 @@ public sealed class SkillManagerTool(
             return Error($"File '{relPath}' not found in skill '{name}'.");
 
         var current = _fs.File.ReadAllText(targetPath);
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (!current.Contains(oldText, StringComparison.Ordinal))
             return Error($"'oldText' not found in '{relPath}'. No changes made.");
@@ -296,10 +311,9 @@ public sealed class SkillManagerTool(
         }
 
         var backup = current;
-        _fs.File.WriteAllText(targetPath, updated);
-
         // Security scan
-        var scan = ScanSkill(skillDir);
+        var scan = MutateAndScan(skillDir, () => _fs.File.WriteAllText(targetPath, updated),
+            () => _fs.File.WriteAllText(targetPath, backup), cancellationToken);
         if (scan is { Critical: > 0 })
         {
             _fs.File.WriteAllText(targetPath, backup);
@@ -307,7 +321,7 @@ public sealed class SkillManagerTool(
         }
 
         // Count the patch toward the skill's telemetry (#1833).
-        RecordTelemetry(t => t.RecordPatchAsync(name));
+        RecordTelemetry(t => t.RecordPatchAsync(name, cancellationToken), cancellationToken);
 
         var occurrences = replaceAll ? CountOccurrences(current, oldText) : 1;
         return Ok($"Patched '{relPath}' in skill '{name}' ({occurrences} replacement(s)).\n{FormatScanStatus(scan)}");
@@ -315,26 +329,29 @@ public sealed class SkillManagerTool(
 
     // ──────────────────────────── delete ────────────────────────────────────
 
-    private AgentToolResult DeleteSkill(string name)
+    private AgentToolResult DeleteSkill(string name, SkillInstallationLocks.Lease installationLock,
+        CancellationToken cancellationToken)
     {
         if (config.ProtectionsEnabled && !config.AllowSkillDeletion)
             return Error("Skill deletion is not enabled for this agent (AllowSkillDeletion = false).");
 
         // Removing a linked installation must remove the link, never its repository target.
-        var skillDir = FindSkillDir(name, out var source, resolveRoot: false);
+        var skillDir = FindSkillDir(name, installationLock, out var source, resolveRoot: false);
         if (skillDir is null)
             return Error($"Skill '{name}' not found.");
 
         if (CheckSourceWritable(source) is { } gate)
             return gate;
 
+        cancellationToken.ThrowIfCancellationRequested();
         _fs.Directory.Delete(skillDir, recursive: true);
         return Ok($"Skill '{name}' deleted from '{skillDir}'.");
     }
 
     // ──────────────────────────── write_file ────────────────────────────────
 
-    private AgentToolResult WriteFile(string name, IReadOnlyDictionary<string, object?> arguments)
+    private AgentToolResult WriteFile(string name, IReadOnlyDictionary<string, object?> arguments,
+        SkillInstallationLocks.Lease installationLock, CancellationToken cancellationToken)
     {
         var relPath = ReadString(arguments, "filePath");
         if (string.IsNullOrWhiteSpace(relPath))
@@ -351,7 +368,7 @@ public sealed class SkillManagerTool(
         if (config.ProtectionsEnabled && content.Length > MaxSupportingFileBytes)
             return Error($"File content exceeds maximum size of {MaxSupportingFileBytes / 1024} KB.");
 
-        var skillDir = FindSkillDir(name, out var source);
+        var skillDir = FindSkillDir(name, installationLock, out var source);
         if (skillDir is null)
         {
             // Skill must exist before writing supporting files
@@ -364,34 +381,41 @@ public sealed class SkillManagerTool(
         if (!TryResolveFilePath(skillDir, relPath, out var targetPath, out var writeSymlinkError))
             return Error(writeSymlinkError ?? "Skill path validation failed.");
 
-        // Ensure the supporting sub-directory exists
-        var targetDir = Path.GetDirectoryName(targetPath);
-        if (!string.IsNullOrEmpty(targetDir))
-            _fs.Directory.CreateDirectory(targetDir);
-
         var backup = _fs.File.Exists(targetPath) ? _fs.File.ReadAllText(targetPath) : null;
-        _fs.File.WriteAllText(targetPath, content);
-
-        // Security scan
-        var scan = ScanSkill(skillDir);
-        if (scan is { Critical: > 0 })
+        void RestoreBackup()
         {
             if (backup is null)
                 _fs.File.Delete(targetPath);
             else
                 _fs.File.WriteAllText(targetPath, backup);
+        }
+
+        var scan = MutateAndScan(skillDir, () =>
+        {
+            var targetDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(targetDir))
+            {
+                _fs.Directory.CreateDirectory(targetDir);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            _fs.File.WriteAllText(targetPath, content);
+        }, RestoreBackup, cancellationToken);
+        if (scan is { Critical: > 0 })
+        {
+            RestoreBackup();
             return Error($"File write blocked: security scan found {scan.Critical} critical finding(s). Rolled back.\n{FormatFindings(scan)}");
         }
 
         // Writing a support file is a mutation of the skill; count it as a patch (#1833).
-        RecordTelemetry(t => t.RecordPatchAsync(name));
+        RecordTelemetry(t => t.RecordPatchAsync(name, cancellationToken), cancellationToken);
 
         return Ok($"Wrote '{relPath}' in skill '{name}'.\n{FormatScanStatus(scan)}");
     }
 
     // ──────────────────────────── remove_file ───────────────────────────────
 
-    private AgentToolResult RemoveFile(string name, IReadOnlyDictionary<string, object?> arguments)
+    private AgentToolResult RemoveFile(string name, IReadOnlyDictionary<string, object?> arguments,
+        SkillInstallationLocks.Lease installationLock, CancellationToken cancellationToken)
     {
         if (config.ProtectionsEnabled && !config.AllowSkillDeletion)
             return Error("Skill deletion is not enabled for this agent (AllowSkillDeletion = false).");
@@ -406,7 +430,7 @@ public sealed class SkillManagerTool(
         if (config.ProtectionsEnabled && !IsAllowedFilePath(relPath, out var reason))
             return Error(reason);
 
-        var skillDir = FindSkillDir(name, out var source);
+        var skillDir = FindSkillDir(name, installationLock, out var source);
         if (skillDir is null)
             return Error($"Skill '{name}' not found.");
 
@@ -419,11 +443,32 @@ public sealed class SkillManagerTool(
         if (!_fs.File.Exists(targetPath))
             return Error($"File '{relPath}' not found in skill '{name}'.");
 
+        cancellationToken.ThrowIfCancellationRequested();
         _fs.File.Delete(targetPath);
         return Ok($"Removed '{relPath}' from skill '{name}'.");
     }
 
     // ──────────────────────────── helpers ───────────────────────────────────
+
+    private ScanSummary? MutateAndScan(
+        string skillDir, Action mutate, Action rollback, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            mutate();
+            cancellationToken.ThrowIfCancellationRequested();
+            var scan = ScanSkill(skillDir);
+            cancellationToken.ThrowIfCancellationRequested();
+            return scan;
+        }
+        catch (OperationCanceledException)
+        {
+            // Rollback stays under the installation lease and deliberately ignores cancellation.
+            rollback();
+            throw;
+        }
+    }
 
     private ScanSummary? ScanSkill(string skillDir)
         => config.ProtectionsEnabled
@@ -527,7 +572,8 @@ public sealed class SkillManagerTool(
     /// Mirrors SkillDiscovery priority (workspace overrides agent overrides global). Global is included
     /// so shared skills are discoverable; write operations gate Global via AllowSharedSkillManagement.
     /// </summary>
-    private string? FindSkillDir(string name, out SkillSource source, bool resolveRoot = true)
+    private string? FindSkillDir(string name, SkillInstallationLocks.Lease installationLock,
+        out SkillSource source, bool resolveRoot = true)
     {
         foreach (var (dir, src) in new[] {
             (workspaceSkillsDir, SkillSource.Workspace),
@@ -537,6 +583,8 @@ public sealed class SkillManagerTool(
             if (string.IsNullOrWhiteSpace(dir))
                 continue;
             var candidate = Path.Combine(dir, name);
+            if (!installationLock.CanAccess(candidate))
+                continue;
             if (_fs.Directory.Exists(candidate) && _fs.File.Exists(Path.Combine(candidate, "SKILL.md")))
             {
                 source = src;
@@ -648,8 +696,9 @@ public sealed class SkillManagerTool(
     /// any failure: skill management must never break because the telemetry sink is unavailable or a
     /// transient SQLite lock occurs. No-ops when no telemetry sink is configured.
     /// </summary>
-    private void RecordTelemetry(Func<ISkillUsageTelemetry, Task> record)
+    private void RecordTelemetry(Func<ISkillUsageTelemetry, Task> record, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (telemetry is null)
             return;
 

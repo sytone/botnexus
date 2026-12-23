@@ -96,7 +96,8 @@ public sealed class SkillContextHookHandler
             // that already gates the skills system, so remediation is config-driven and auditable.
             securityAcknowledgements: config?.SecurityAcknowledgements,
             allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false,
-            protectionsEnabled: config?.ProtectionsEnabled ?? false);
+            protectionsEnabled: config?.ProtectionsEnabled ?? false,
+            cancellationToken: ct);
 
         if (allSkills.Count == 0)
             return Task.FromResult<BeforePromptBuildResult?>(null);

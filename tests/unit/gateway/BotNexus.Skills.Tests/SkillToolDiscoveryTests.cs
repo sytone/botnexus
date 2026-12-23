@@ -11,6 +11,241 @@ public sealed class SkillToolDiscoveryTests
     private static readonly string Root = Path.Combine(Path.GetTempPath(), "skill-tool-discovery-tests");
 
     [Theory]
+    [InlineData("../requested")]
+    [InlineData(@"..\requested")]
+    [InlineData(@"\\server\share\requested")]
+    [InlineData("C:\\requested")]
+    public async Task ViewFile_InvalidSkillName_RejectsBeforeAccessingFileSystem(string skillName)
+    {
+        var fileSystem = Substitute.For<IFileSystem>();
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), fileSystem);
+
+        var result = await tool.ExecuteAsync("invalid", Args("view_file", skillName));
+
+        Text(result).ShouldContain("Error: invalid skillName");
+        fileSystem.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(1)]
+    public async Task Load_DiscoveryRetries_ReuseScannedNamesAndRespectSharedBudget(int limit)
+    {
+        var backing = new MockFileSystem();
+        var names = Enumerable.Range(0, 6).Select(index => $"skill-{index}").ToArray();
+        foreach (var name in names)
+            CreateSkill(backing, Root, name);
+        var fileSystem = TrackReads(backing);
+        var tool = new SkillTool(Root, null, null, new SkillsConfig
+        {
+            ProtectionsEnabled = true,
+            MaxLoadedSkills = limit
+        }, fileSystem);
+        var started = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var competingLoads = new List<Task<AgentToolResult>>();
+        for (var index = 0; index < names.Length - 1; index++)
+        {
+            var name = names[index];
+            var nextName = names[index + 1];
+            var path = Path.Combine(Root, name, "SKILL.md");
+            fileSystem.File.ReadAllText(path).Returns(_ =>
+            {
+                if (started.Add(nextName))
+                    competingLoads.Add(tool.ExecuteAsync(nextName, Args("load", nextName)));
+                return backing.File.ReadAllText(path);
+            });
+        }
+
+        var first = await tool.ExecuteAsync(names[0], Args("load", names[0]));
+        var results = (await Task.WhenAll(competingLoads)).Append(first).ToArray();
+
+        tool.SessionLoadedSkills.Count.ShouldBe(limit);
+        results.Count(result => Text(result).Contains("reason=count_limit")).ShouldBe(names.Length - limit);
+        // The outer request must never rescan its own unchanged installation after contention.
+        fileSystem.File.Received(1).ReadAllText(Path.Combine(Root, names[0], "SKILL.md"));
+    }
+
+    [Fact]
+    public async Task Load_PendingResult_IsNotLoadedUntilAccepted()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            Text(await tool.ExecuteAsync("pending", Args("load", "requested")))
+                .ShouldContain("requested instructions");
+            tool.SessionLoadedSkills.ShouldBeEmpty();
+
+            scope.Accept();
+            tool.SessionLoadedSkills.ShouldContain("requested");
+        }
+
+        Text(await tool.ExecuteAsync("repeat", Args("load", "requested")))
+            .ShouldContain("already loaded");
+    }
+
+    [Fact]
+    public async Task Load_AbandonedResult_ReleasesReservationAndDoesNotSuppressRetry()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", Args("load", "requested"));
+            scope.Abandon();
+        }
+
+        tool.SessionLoadedSkills.ShouldBeEmpty();
+        Text(await tool.ExecuteAsync("retry", Args("load", "requested")))
+            .ShouldContain("requested instructions");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Load_OldAbandon_DoesNotRemoveLaterAcceptedLoad(bool replaceContext)
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+        using (var oldScope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("old", Args("load", "requested"));
+            if (replaceContext)
+                tool.OnContextReplaced();
+            using (var newerScope = ToolExecutionScope.Begin())
+            {
+                Text(await tool.ExecuteAsync("newer", Args("load", "requested")))
+                    .ShouldContain("requested instructions");
+                newerScope.Accept();
+            }
+            oldScope.Abandon();
+        }
+
+        tool.SessionLoadedSkills.ShouldContain("requested");
+        Text(await tool.ExecuteAsync("repeat", Args("load", "requested")))
+            .ShouldContain("already loaded");
+    }
+
+    [Fact]
+    public async Task Load_ContextReplacedBeforeAcceptance_DoesNotRestoreStaleLoadedState()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", Args("load", "requested"));
+            tool.OnContextReplaced();
+            scope.Accept();
+        }
+
+        tool.SessionLoadedSkills.ShouldBeEmpty();
+        Text(await tool.ExecuteAsync("reload", Args("load", "requested")))
+            .ShouldContain("requested instructions");
+    }
+
+    [Fact]
+    public async Task Load_PendingResult_ReservesSharedBudgetUntilAbandoned()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "first");
+        CreateSkill(backing, Root, "second");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig
+        {
+            ProtectionsEnabled = true,
+            MaxLoadedSkills = 1
+        }, backing);
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("first", Args("load", "first"));
+            using (var competingScope = ToolExecutionScope.Begin())
+            {
+                Text(await tool.ExecuteAsync("second", Args("load", "second")))
+                    .ShouldContain("reason=count_limit");
+                competingScope.Accept();
+            }
+            scope.Abandon();
+        }
+
+        Text(await tool.ExecuteAsync("retry", Args("load", "second")))
+            .ShouldContain("second instructions");
+        tool.SessionLoadedSkills.ShouldBe(["second"]);
+    }
+
+    [Fact]
+    public async Task Load_UnloadedBeforeAcceptance_DoesNotResurrectReservation()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", Args("load", "requested"));
+            tool.TryUnload("requested");
+            scope.Accept();
+        }
+
+        tool.SessionLoadedSkills.ShouldBeEmpty();
+        Text(await tool.ExecuteAsync("reload", Args("load", "requested")))
+            .ShouldContain("requested instructions");
+    }
+
+    [Fact]
+    public async Task Load_OlderAcceptance_DoesNotOverwriteNewerAcceptedContent()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested", "older instructions");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+        using (var older = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("older", Args("load", "requested"));
+            CreateSkill(backing, Root, "requested", "newer instructions");
+            using (var newer = ToolExecutionScope.Begin())
+            {
+                Text(await tool.ExecuteAsync("newer", Args("load", "requested")))
+                    .ShouldContain("newer instructions");
+                newer.Accept();
+            }
+            older.Accept();
+        }
+
+        Text(await tool.ExecuteAsync("repeat", Args("load", "requested")))
+            .ShouldContain("already loaded");
+    }
+
+    [Fact]
+    public async Task Load_PendingContentChanges_KeepLargerReservationInSharedBudget()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "first", new string('x', 90));
+        CreateSkill(backing, Root, "second", new string('y', 20));
+        var tool = new SkillTool(Root, null, null, new SkillsConfig
+        {
+            ProtectionsEnabled = true,
+            MaxSkillContentChars = 100
+        }, backing);
+        using (var pending = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("first", Args("load", "first"));
+            CreateSkill(backing, Root, "first", "short");
+            using (var competing = ToolExecutionScope.Begin())
+            {
+                Text(await tool.ExecuteAsync("second", Args("load", "second")))
+                    .ShouldContain("reason=content_limit");
+                competing.Accept();
+            }
+            pending.Abandon();
+        }
+
+        Text(await tool.ExecuteAsync("retry", Args("load", "second")))
+            .ShouldContain(new string('y', 20));
+    }
+
+    [Theory]
     [InlineData("load")]
     [InlineData("view_file")]
     public async Task ExecuteAsync_NamedRequest_DoesNotReadUnrelatedInstallations(string action)

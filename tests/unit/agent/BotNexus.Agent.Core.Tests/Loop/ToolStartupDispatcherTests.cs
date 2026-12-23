@@ -6,6 +6,43 @@ namespace BotNexus.Agent.Core.Tests.Loop;
 public sealed class ToolStartupDispatcherTests
 {
     [Fact]
+    public async Task RunAsync_SaturatedOwner_FailsBoundedlyWithoutBlockingAnotherOwner()
+    {
+        var saturated = new ToolStartupDispatcher(1);
+        var unrelated = new ToolStartupDispatcher(1);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = saturated.RunAsync(() =>
+        {
+            entered.TrySetResult();
+            release.Wait();
+            return Task.FromResult(new AgentToolResult([]));
+        }, CancellationToken.None);
+        Task<AgentToolResult>? queued = null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            queued = saturated.RunAsync(() => Task.FromResult(new AgentToolResult([])), CancellationToken.None);
+            await unrelated.RunAsync(() => Task.FromResult(new AgentToolResult([])), CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            var failure = await Should.ThrowAsync<InvalidOperationException>(
+                () => queued.WaitAsync(TimeSpan.FromSeconds(10)));
+            failure.Message.ShouldContain("capacity");
+            release.IsSet.ShouldBeFalse();
+        }
+        finally
+        {
+            release.Set();
+            await first.WaitAsync(TimeSpan.FromSeconds(10));
+            if (queued is not null)
+            {
+                try { await queued.WaitAsync(TimeSpan.FromSeconds(10)); }
+                catch (InvalidOperationException) { }
+            }
+        }
+    }
+
+    [Fact]
     public async Task RunAsync_AbandonedStartup_RetainsAdmissionUntilWorkerReturns()
     {
         var dispatcher = new ToolStartupDispatcher(1);

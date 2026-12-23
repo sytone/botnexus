@@ -14,16 +14,23 @@ internal static class SkillInstallationLocks
         => roots.OfType<string>().Where(root => !string.IsNullOrWhiteSpace(root))
             .Select(root => Path.Combine(root, name.ToLowerInvariant()));
 
-    internal static Lease Acquire(IEnumerable<string> paths, IFileSystem fileSystem)
+    internal static Lease Acquire(
+        IEnumerable<string> paths, IFileSystem fileSystem, CancellationToken cancellationToken = default)
     {
-        var lease = Reserve(paths, fileSystem);
+        cancellationToken.ThrowIfCancellationRequested();
+        var lease = Reserve(paths, fileSystem, cancellationToken: cancellationToken);
         try
         {
             foreach (var (_, entry) in lease.Reserved)
             {
-                entry.Semaphore.Wait();
+                if (!entry.Semaphore.Wait(0, cancellationToken))
+                    throw new TimeoutException("Skill installation is busy.");
                 lease.Acquired++;
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!lease.TargetsUnchanged(fileSystem))
+                throw new IOException("Skill installation link changed during lock admission.");
+            cancellationToken.ThrowIfCancellationRequested();
             return lease;
         }
         catch
@@ -34,30 +41,61 @@ internal static class SkillInstallationLocks
     }
 
     internal static async Task<Lease> AcquireAsync(
-        IEnumerable<string> paths, IFileSystem fileSystem, CancellationToken cancellationToken)
+        IEnumerable<string> paths, IFileSystem fileSystem, CancellationToken cancellationToken,
+        Action<string, Exception>? onRejected = null)
     {
-        var lease = Reserve(paths, fileSystem);
-        try
+        var candidates = paths.ToArray();
+        for (var attempt = 0; attempt < 8; attempt++)
         {
-            foreach (var (_, entry) in lease.Reserved)
+            cancellationToken.ThrowIfCancellationRequested();
+            var lease = Reserve(candidates, fileSystem, onRejected, cancellationToken);
+            try
             {
-                await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-                lease.Acquired++;
+                foreach (var (_, entry) in lease.Reserved)
+                {
+                    await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    lease.Acquired++;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                // A queued operation must not authorize the old target of a replaced link.
+                if (lease.TargetsUnchanged(fileSystem, onRejected))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return lease;
+                }
             }
-            return lease;
-        }
-        catch
-        {
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
             lease.Dispose();
-            throw;
         }
+        throw new IOException("Skill installation links changed repeatedly during lock admission.");
     }
 
-    private static Lease Reserve(IEnumerable<string> paths, IFileSystem fileSystem)
+    private static Lease Reserve(
+        IEnumerable<string> paths, IFileSystem fileSystem, Action<string, Exception>? onRejected = null,
+        CancellationToken cancellationToken = default)
     {
-        // Canonical keys coordinate aliases; deterministic ordering prevents cross-scope deadlocks.
-        var keys = paths.Select(path => Path.TrimEndingDirectorySeparator(SkillPathValidator.ResolvePath(path, fileSystem)))
-            .Distinct(PathComparer).Order(PathComparer).ToArray();
+        var targets = new Dictionary<string, string>(PathComparer);
+        foreach (var path in paths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                targets[Normalize(path, fileSystem)] = Normalize(SkillPathValidator.ResolvePath(path, fileSystem), fileSystem);
+            }
+            catch (Exception ex) when (onRejected is not null &&
+                ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                onRejected(path, ex);
+            }
+        }
+        // Logical keys survive link replacement; target keys serialize aliases. Acquire their
+        // union in one order so overlapping multi-root requests cannot deadlock.
+        var keys = targets.Keys.Concat(targets.Values).Distinct(PathComparer).Order(PathComparer).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
         lock (Gate)
         {
             var reserved = keys.Select(key =>
@@ -67,9 +105,12 @@ internal static class SkillInstallationLocks
                 entry.Users++;
                 return (key, entry);
             }).ToArray();
-            return new Lease(reserved);
+            return new Lease(reserved, targets);
         }
     }
+
+    private static string Normalize(string path, IFileSystem fileSystem)
+        => Path.TrimEndingDirectorySeparator(fileSystem.Path.GetFullPath(path));
 
     internal sealed class Entry
     {
@@ -77,11 +118,33 @@ internal static class SkillInstallationLocks
         internal int Users { get; set; }
     }
 
-    internal sealed class Lease((string Key, Entry Entry)[] reserved) : IDisposable
+    internal sealed class Lease(
+        (string Key, Entry Entry)[] reserved, Dictionary<string, string> targets) : IDisposable
     {
         private bool _disposed;
         internal (string Key, Entry Entry)[] Reserved { get; } = reserved;
         internal int Acquired { get; set; }
+
+        internal bool CanAccess(string path) => targets.ContainsKey(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+
+        internal bool TargetsUnchanged(IFileSystem fileSystem, Action<string, Exception>? onRejected = null)
+        {
+            foreach (var (path, target) in targets)
+            {
+                try
+                {
+                    if (!PathComparer.Equals(target, Normalize(SkillPathValidator.ResolvePath(path, fileSystem), fileSystem)))
+                        return false;
+                }
+                catch (Exception ex) when (onRejected is not null &&
+                    ex is InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    onRejected(path, ex);
+                    return false;
+                }
+            }
+            return true;
+        }
 
         public void Dispose()
         {

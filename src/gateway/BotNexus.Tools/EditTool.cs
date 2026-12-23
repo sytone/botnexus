@@ -182,6 +182,7 @@ public sealed class EditTool : IAgentTool
         CancellationToken cancellationToken = default,
         AgentToolUpdateCallback? onUpdate = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var rawPath = arguments["path"]?.ToString()
                       ?? throw new ArgumentException("Missing required argument: path.");
         var edits = arguments["edits"] as IReadOnlyList<EditEntry> ?? ReadEdits(arguments);
@@ -203,6 +204,7 @@ public sealed class EditTool : IAgentTool
         return await _fileMutationQueue.WithFileLockAsync(fullPath, async () =>
         {
             var originalBytes = _fileSystem.File.ReadAllBytes(fullPath);
+            cancellationToken.ThrowIfCancellationRequested();
             var hasUtf8Bom = HasUtf8Bom(originalBytes);
             // UTF-8 first with a system-code-page fallback so editing a legacy windows-1252 / shift_jis
             // file matches against readable text (not mojibake). DecodeBytes already strips a leading
@@ -260,6 +262,7 @@ public sealed class EditTool : IAgentTool
             var updatedNormalized = ApplyReplacements(normalizedOriginal, effective);
             var updatedText = ApplyLineEnding(updatedNormalized, originalLineEnding);
 
+            cancellationToken.ThrowIfCancellationRequested();
             _fileSystem.File.WriteAllText(fullPath, updatedText, new UTF8Encoding(hasUtf8Bom));
 
             var diff = BuildUnifiedDiff(relativePath, normalizedOriginal, updatedNormalized);
@@ -285,7 +288,7 @@ public sealed class EditTool : IAgentTool
             return new AgentToolResult(
                 [new AgentToolContent(AgentToolContentType.Text, message)],
                 details);
-        }).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static IReadOnlyList<EditEntry> ReadEdits(IReadOnlyDictionary<string, object?> arguments)

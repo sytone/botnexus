@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using BotNexus.Agent.Core.ExtensionPoints.ToolExecution;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Agent.Providers.Core.Models;
@@ -117,24 +118,16 @@ public sealed class AskUserTool(
         var allowMultiple = ReadBool(arguments, "allow_multiple") ?? inputType == AskUserInputType.MultipleChoice;
         var allowFreeForm = inputType is AskUserInputType.FreeForm or AskUserInputType.ChoiceOrFreeForm;
         // Make live registration atomic with invalidation, including cancellation during startup.
-        var registrationGate = new object();
-        string? liveRequestId = null;
-        using var cancellationRegistration = cancellationToken.Register(() =>
-        {
-            lock (registrationGate)
-            {
-                if (liveRequestId is not null)
-                    responseRegistry.Cancel(liveRequestId);
-            }
-        });
+        var liveCancellation = new LiveRequestCancellation(responseRegistry);
+        using var cancellationRegistration = ToolExecutionScope.RegisterCancellation(liveCancellation, cancellationToken);
         (string RequestId, Task<AskUserResponse> Task) registration;
-        lock (registrationGate)
+        lock (liveCancellation.Gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
             registration = responseRegistry.Register(conversationId.Value, timeout);
-            liveRequestId = registration.RequestId;
+            liveCancellation.RequestId = registration.RequestId;
             if (cancellationToken.IsCancellationRequested)
-                responseRegistry.Cancel(liveRequestId);
+                liveCancellation.Cancel();
         }
 
         var request = new AskUserRequest
@@ -209,6 +202,21 @@ public sealed class AskUserTool(
                 // CancellationToken.None because the caller's token may already be cancelled and the
                 // clear must still run.
                 await ClearPendingPromptAsync(conversationId.Value, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private sealed class LiveRequestCancellation(IAskUserResponseRegistry registry) : IToolExecutionCancellation
+    {
+        internal object Gate { get; } = new();
+        internal string? RequestId { get; set; }
+
+        public void Cancel()
+        {
+            lock (Gate)
+            {
+                if (RequestId is not null)
+                    registry.Cancel(RequestId);
             }
         }
     }

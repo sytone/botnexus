@@ -13,6 +13,44 @@ namespace BotNexus.Gateway.Tests.Tools;
 public sealed class AskUserToolTests
 {
     [Fact]
+    public async Task ExecuteAsync_AbandonedWhileCancellationCallbackBlocks_InvalidatesLiveWait()
+    {
+        using var scope = ToolExecutionScope.Begin();
+        using var registry = new AskUserResponseRegistry();
+        using var cancellation = new CancellationTokenSource();
+        var store = Substitute.For<IConversationStore>();
+        var persistence = new TaskCompletionSource<Conversation?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.GetAsync(ConversationId.From("conversation-blocked-callback"), CancellationToken.None)
+            .ReturnsForAnyArgs(persistence.Task);
+        var tool = CreateTool(registry, "conversation-blocked-callback", store);
+        var execution = tool.ExecuteAsync("ask", new Dictionary<string, object?> { ["prompt"] = "Proceed?" }, cancellation.Token);
+        var conversationId = ConversationId.From("conversation-blocked-callback");
+        registry.TryGetPendingRequestId(conversationId, out var requestId).ShouldBeTrue();
+        using var releaseCallback = new ManualResetEventSlim();
+        var callbackEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var blockingCallback = cancellation.Token.Register(() =>
+        {
+            callbackEntered.TrySetResult();
+            releaseCallback.Wait();
+        });
+        var cleanup = cancellation.CancelAsync();
+        try
+        {
+            await callbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            scope.Abandon();
+            registry.TryComplete(conversationId, requestId, CreateResponse(requestId, "late answer")).ShouldBeFalse();
+            releaseCallback.IsSet.ShouldBeFalse();
+        }
+        finally
+        {
+            releaseCallback.Set();
+            await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+            persistence.TrySetResult(null);
+            await Should.ThrowAsync<OperationCanceledException>(() => execution);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAsync_CancelledWhilePersisting_InvalidatesLiveWaitImmediately()
     {
         using var registry = new AskUserResponseRegistry();

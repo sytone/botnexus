@@ -21,6 +21,73 @@ using AgentUserMessage = BotNexus.Agent.Core.Types.UserMessage;
 public sealed class ReadToolContextReplacementTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task ExecuteAsync_PendingRead_OnlySuppressesAfterAcceptance()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-pending");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [Path.Combine(workingDirectory, "file.txt")] = new("accepted content")
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+        using (var pending = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", arguments);
+            using (var newer = ToolExecutionScope.Begin())
+            {
+                var second = await tool.ExecuteAsync("newer", arguments);
+                second.Content.ShouldHaveSingleItem().Value.ShouldBe("accepted content");
+                newer.Accept();
+            }
+            pending.Abandon();
+        }
+
+        var repeat = await tool.ExecuteAsync("repeat", arguments);
+        repeat.Content.ShouldHaveSingleItem().Value.ShouldContain("Unchanged since your earlier read");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AbandonedRead_DoesNotSuppressRetry()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-abandoned");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [Path.Combine(workingDirectory, "file.txt")] = new("unseen content")
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("abandoned", arguments);
+            scope.Abandon();
+        }
+
+        var retry = await tool.ExecuteAsync("retry", arguments);
+        retry.Content.ShouldHaveSingleItem().Value.ShouldBe("unseen content");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ContextReplacedBeforeAcceptance_DoesNotRestoreStaleSuppression()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-pending-context");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [Path.Combine(workingDirectory, "file.txt")] = new("restored content")
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", arguments);
+            tool.OnContextReplaced();
+            scope.Accept();
+        }
+
+        var retry = await tool.ExecuteAsync("retry", arguments);
+        retry.Content.ShouldHaveSingleItem().Value.ShouldBe("restored content");
+    }
+
+    [Fact]
     public async Task RunAsync_TimedOutSynchronousRead_RetryReturnsUnseenContent()
     {
         var workingDirectory = Path.GetFullPath("read-tool-timeout");

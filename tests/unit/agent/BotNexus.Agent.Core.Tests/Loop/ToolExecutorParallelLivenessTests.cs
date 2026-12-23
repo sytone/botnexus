@@ -19,6 +19,60 @@ public sealed class ToolExecutorParallelLivenessTests
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromMilliseconds(100);
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ExecuteAsync_CancellationCallback_DoesNotBlockOrReplaceTerminalOutcome(
+        bool cancelCaller, bool throwingCallback)
+    {
+        using var tool = new CancellationCallbackTool(throwingCallback);
+        using var cancellation = new CancellationTokenSource();
+        var execution = ToolExecutor.ExecuteAsync(
+            new AgentContext(null, [], [tool]),
+            CreateAssistant(("callback-call", tool.Name)),
+            TestHelpers.CreateTestConfig(toolTimeout: cancelCaller ? null : ToolTimeout),
+            _ => Task.CompletedTask,
+            cancellation.Token);
+
+        try
+        {
+            await tool.Entered.Task.WaitAsync(LivenessBound);
+            if (cancelCaller)
+                cancellation.Cancel();
+            await tool.CallbackEntered.Task.WaitAsync(LivenessBound);
+
+            if (cancelCaller)
+            {
+                await Should.ThrowAsync<OperationCanceledException>(
+                    () => execution.WaitAsync(LivenessBound));
+            }
+            else
+            {
+                var result = (await execution.WaitAsync(LivenessBound)).ShouldHaveSingleItem();
+                result.IsError.ShouldBeTrue();
+                result.Result.IsIncomplete.ShouldBeTrue();
+                result.Result.Content.ShouldHaveSingleItem().Value.ShouldContain("timed out");
+            }
+            tool.Released.ShouldBeFalse();
+        }
+        finally
+        {
+            tool.Release();
+            await tool.Exited.Task.WaitAsync(LivenessBound);
+            await tool.CallbackExited.Task.WaitAsync(LivenessBound);
+            try
+            {
+                _ = await execution.WaitAsync(LivenessBound);
+            }
+            catch (Exception) when (execution.IsCompleted)
+            {
+                // The assertion above owns the original outcome; still drain the fixture.
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ExecuteAsync_ParallelNonCooperativeTool_FastSiblingTerminalEventIsObservableBeforeRelease(bool synchronousStartup)
@@ -362,4 +416,62 @@ public sealed class ToolExecutorParallelLivenessTests
                 [new AgentToolContent(AgentToolContentType.Text, value)]));
         }
     }
+
+        private sealed class CancellationCallbackTool(bool throwingCallback) : IAgentTool, IDisposable
+        {
+            private readonly ManualResetEventSlim _callbackRelease = new();
+            private readonly TaskCompletionSource _executionRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource CallbackEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource CallbackExited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public bool Released { get; private set; }
+            public string Name => "callback_tool";
+            public string Label => Name;
+            public Tool Definition => new(Name, "Cancellation callback fixture",
+                JsonDocument.Parse("""{"type":"object"}""").RootElement.Clone());
+
+            public Task<IReadOnlyDictionary<string, object?>> PrepareArgumentsAsync(
+                IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default)
+                => Task.FromResult(arguments);
+
+            public async Task<AgentToolResult> ExecuteAsync(
+                string toolCallId, IReadOnlyDictionary<string, object?> arguments,
+                CancellationToken cancellationToken = default, AgentToolUpdateCallback? onUpdate = null)
+            {
+                using var registration = cancellationToken.Register(() =>
+                {
+                    CallbackEntered.TrySetResult();
+                    try
+                    {
+                        if (throwingCallback)
+                            throw new InvalidOperationException("callback failure");
+                        _callbackRelease.Wait();
+                    }
+                    finally
+                    {
+                        CallbackExited.TrySetResult();
+                    }
+                });
+                Entered.TrySetResult();
+                try
+                {
+                    await _executionRelease.Task;
+                    return new AgentToolResult([]);
+                }
+                finally
+                {
+                    Exited.TrySetResult();
+                }
+            }
+
+            public void Release()
+            {
+                Released = true;
+                _callbackRelease.Set();
+                _executionRelease.TrySetResult();
+            }
+
+            public void Dispose() => _callbackRelease.Dispose();
+        }
 }
