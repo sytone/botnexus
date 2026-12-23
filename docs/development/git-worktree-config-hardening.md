@@ -26,7 +26,6 @@ just a nuisance.
 Every in-repo writer was eliminated with file:line evidence and reproductions:
 
 - **pre-commit hook** — only `dotnet build`/`dotnet test`; no `git config`, no worktree, no clone.
-- **`test-impacted.ps1`** — no `git config`.
 - **`ci-pr-sync-main.ps1`** — worktree add/remove target a `GetTempPath()` dir, all `-C`-correct.
 - **E2E `NewUserExperienceFixture`** — a temp `BOTNEXUS_HOME` sandbox; never touches `Q:\repos\botnexus/.git`.
 - **Product code** — invokes `git` **zero** times; `UpdateCommand`'s runner is read-only (`fetch`/`rev-list`/`log`/`pull`/`rev-parse`) and always `-C "{repoRoot}"`.
