@@ -60,7 +60,6 @@ These are deeper explanations, also grouped under **Architecture → Runtime and
 - **[running-tests.md](running-tests.md)** — Impacted-test selection and Windows testhost firewall pre-authorization
 - **[required-gate-flakes.md](required-gate-flakes.md)** — Evidence threshold, P0 triage, recurrence attribution, and closure requirements for flaky required-gate tests
 - **[persistence-seam-testing.md](persistence-seam-testing.md)** — Write classification and deterministic lost-update seam tests for aggregate stores
-- **[azure-build-test-runner.md](azure-build-test-runner.md)** — Selectable strict validation and optional Azure Container Apps execution
 - **[stale-base-merges.md](stale-base-merges.md)** — #3173 base-freshness gate: why a green PR on a stale base can still redden `main`, and how inherited red is told apart from introduced red
 - **[git-worktree-config-hardening.md](git-worktree-config-hardening.md)** — #1602 core.bare guard, hooks, and worktree config hygiene
 - **[release-history-manifest.md](release-history-manifest.md)** — Canonical release-history producer, schema, consumer, and missing-artifact contract

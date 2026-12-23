@@ -53,7 +53,7 @@ then restated by hand in at least three places:
 | Restatement | File | Members |
 |---|---|---:|
 | Blazor client registration | `src/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Core/Services/GatewayHubConnection.cs` | 24 |
-| Integration harness | `tests/integration/BotNexus.Conversation.Tests/TestSignalRClient.cs` (`AllHubEvents`) | 13 |
+| Integration harness | `tests/integration/BotNexus.Conversation.Integration.Tests/TestSignalRClient.cs` (`AllHubEvents`) | 13 |
 | Scenario harness | `tests/scenarios/BotNexus.Integration.Tests/TestSignalRClient.cs` (`AllHubEvents`) | 13 |
 
 **Measured drift, today, on `main`.** The Blazor client matches the interface exactly — 24/24, zero

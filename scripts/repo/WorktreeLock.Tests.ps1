@@ -53,7 +53,14 @@ BeforeAll {
 
     function Get-DeadPid {
         # Start and immediately kill a real process so the PID is genuinely gone.
-        $p = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 60' -PassThru -WindowStyle Hidden
+        $startArgs = @{
+            FilePath     = (Get-Process -Id $PID).Path
+            ArgumentList = '-NoProfile', '-Command', 'Start-Sleep 60'
+            PassThru     = $true
+        }
+        # -WindowStyle is Windows-only; Start-Process rejects it on Linux/macOS.
+        if ($IsWindows) { $startArgs.WindowStyle = 'Hidden' }
+        $p = Start-Process @startArgs
         Start-Sleep -Milliseconds 200
         $deadPid = $p.Id
         Stop-Process -Id $deadPid -Force

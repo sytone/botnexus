@@ -78,7 +78,7 @@ identity-based reconciliation: they update known rows and may delete only previo
 row IDs recorded as removed, leaving a concurrent append outside that deletion authority. See
 [`SqliteSessionStore.SaveAsync` and `PersistHistoryAsync`](https://github.com/Sytone/botnexus/blob/main/src/gateway/BotNexus.Gateway.Sessions/SqliteSessionStore.cs)
 and the executable
-[`SessionWriteInventoryTests`](https://github.com/Sytone/botnexus/blob/main/tests/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionWriteInventoryTests.cs).
+[`SessionWriteInventoryTests`](https://github.com/Sytone/botnexus/blob/main/tests/unit/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionWriteInventoryTests.cs).
 
 | Entry point | Class | Owns |
 | --- | --- | --- |
@@ -110,7 +110,7 @@ The protections have distinct scopes:
   when the row was deleted, sealed by a competing reset, or rebound to another conversation while
   the run was in flight.
 
-[`SessionLostUpdateSeamTests.StaleUnfencedSave_PreservesAConcurrentAppend`](https://github.com/Sytone/botnexus/blob/main/tests/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionLostUpdateSeamTests.cs)
+[`SessionLostUpdateSeamTests.StaleUnfencedSave_PreservesAConcurrentAppend`](https://github.com/Sytone/botnexus/blob/main/tests/unit/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionLostUpdateSeamTests.cs)
 now asserts both that the stale unfenced save is **accepted** and that the concurrent turn
 **survives**, verified through a fresh store. It supersedes the original characterisation of
 transcript erasure; it does not assert that the session-row upsert has gained a guard.
@@ -174,7 +174,7 @@ concurrently committed state when read through a fresh store.
 
 ## The harness
 
-`tests/persistence/BotNexus.Persistence.Seam.Tests` provides two reusable pieces:
+`tests/unit/persistence/BotNexus.Persistence.Seam.Tests` provides two reusable pieces:
 
 **`SeamGate`** — a single-shot rendezvous for ordering two concurrent arms. Its timeout is a
 **deadlock detector, not a synchroniser**: firing it means the test is mis-wired, and it throws
