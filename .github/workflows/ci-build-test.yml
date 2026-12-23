@@ -67,7 +67,7 @@ jobs:
   # CI and the remote container gate agree on what core means.
   core-tests:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -126,7 +126,7 @@ jobs:
   # Push to main: full test suite with coverage (safety net)
   full-tests:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 45
     permissions:
       contents: read
