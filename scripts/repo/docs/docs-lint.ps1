@@ -44,11 +44,11 @@
     Defaults to 'src'.
 
 .PARAMETER FactsPath
-    Rule 2 fact registry. Defaults to scripts/repo/docs-lint-facts.json.
+    Rule 2 fact registry. Defaults to scripts/repo/docs/docs-lint-facts.json.
 
 .PARAMETER AllowListPath
     Rule 1 allow-list of literals that are legitimately docs-only (external services,
-    illustrative examples). Defaults to scripts/repo/docs-lint-allow.json.
+    illustrative examples). Defaults to scripts/repo/docs/docs-lint-allow.json.
 
 .PARAMETER Rule
     Restrict the run to named rules. Defaults to all three.
@@ -61,10 +61,10 @@
     Exit code 0 when clean, 1 when any rule reports a finding, 2 on a usage error.
 
 .EXAMPLE
-    pwsh -NoProfile -File scripts/repo/docs-lint.ps1
+    pwsh -NoProfile -File scripts/repo/docs/docs-lint.ps1
 
 .EXAMPLE
-    pwsh -NoProfile -File scripts/repo/docs-lint.ps1 -AsJson | ConvertFrom-Json
+    pwsh -NoProfile -File scripts/repo/docs/docs-lint.ps1 -AsJson | ConvertFrom-Json
 #>
 [CmdletBinding()]
 param(
@@ -82,7 +82,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if (-not $RepoRoot) {
-    $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 }
 $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
 

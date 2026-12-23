@@ -2,7 +2,7 @@ param([string]$ScratchRoot = [System.IO.Path]::GetTempPath())
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-$classifier = Join-Path $root 'scripts/repo/Get-DocsSiteImpact.ps1'
+$classifier = Join-Path $root 'scripts/repo/docs/Get-DocsSiteImpact.ps1'
 $workflowPath = Join-Path $root '.github/workflows/docs-site.yml'
 $scratch = Join-Path ([IO.Path]::GetFullPath($ScratchRoot)) ('docs-site-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
@@ -73,7 +73,7 @@ try {
     $preflight = Run 'pwsh' @('-NoProfile', '-Command', 'exit 0') $scratch
     Assert ($preflight.Code -eq 0) 'PowerShell harness cannot start'
     Fixture
-    foreach ($path in @('docs/guide.md', 'docs/.vitepress/config.mts', 'docs/public/image.svg', 'package.json', 'package-lock.json', '.github/workflows/docs-site.yml', '.github/workflows/deploy-docs.yml', 'scripts/repo/Get-DocsSiteImpact.ps1', 'tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1')) {
+    foreach ($path in @('docs/guide.md', 'docs/.vitepress/config.mts', 'docs/public/image.svg', 'package.json', 'package-lock.json', '.github/workflows/docs-site.yml', '.github/workflows/deploy-docs.yml', 'scripts/repo/docs/Get-DocsSiteImpact.ps1', 'tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1')) {
         Case "relevant $path" { Fixture; Put $path; $script:head = Commit; Check 'true' }
     }
     Case 'deletion' { Fixture; Remove-Item (Join-Path $repo 'docs/existing.md'); $script:head = Commit; Check 'true' }
@@ -131,7 +131,7 @@ try {
         Assert ($yaml -notmatch '(?m)^          ref:') 'Use default candidate merge checkout, not head checkout'
         Assert ($yaml -match 'fetch-depth: 0' -and $yaml -match 'persist-credentials: false') 'Full history and no persisted token required'
         Assert ($yaml -match 'BASE_SHA: \$\{\{ github.event.pull_request.base.sha \}\}' -and $yaml -match 'HEAD_SHA: \$\{\{ github.event.pull_request.head.sha \}\}') 'SHAs must enter through env'
-        Assert ($yaml -match 'shell: pwsh' -and $yaml -match 'run: ./scripts/repo/Get-DocsSiteImpact.ps1') 'Real classifier must run'
+        Assert ($yaml -match 'shell: pwsh' -and $yaml -match 'run: ./scripts/repo/docs/Get-DocsSiteImpact.ps1') 'Real classifier must run'
         Assert ($yaml -notmatch 'run:.*\$\{\{') 'No expression interpolation in shell'
     }
     Case 'workflow conditional install and site build match deployment' {

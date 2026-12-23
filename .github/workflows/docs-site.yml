@@ -28,7 +28,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: ./scripts/repo/Get-DocsSiteImpact.ps1
+        run: ./scripts/repo/docs/Get-DocsSiteImpact.ps1
 
       - uses: actions/setup-node@v4
         if: steps.impact.outputs.relevant == 'true'

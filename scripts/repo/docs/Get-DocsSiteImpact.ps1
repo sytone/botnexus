@@ -36,7 +36,7 @@ try {
     $inputs = @(
         'package.json', 'package-lock.json',
         '.github/workflows/docs-site.yml', '.github/workflows/deploy-docs.yml',
-        'scripts/repo/Get-DocsSiteImpact.ps1',
+        'scripts/repo/docs/Get-DocsSiteImpact.ps1',
         'tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1',
         'tests/architecture/BotNexus.Architecture.Tests/DocsSiteWorkflowArchitectureTests.cs'
     )
