@@ -141,7 +141,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             _logger.LogWarning("Copilot Fusion selected a model that is not registered for {Provider}.", selected.Provider);
             throw new ProviderPreparationException();
         }
-        if (hasImage && !ImageModalityGuard.SupportsImages(concrete))
+        if (CopilotHeaders.HasVisionInput(request.Context.Messages) && !ImageModalityGuard.SupportsImages(concrete))
         {
             lease.Dispose();
             _logger.LogWarning("Copilot Fusion selected a model without image input for {Provider}.", selected.Provider);

@@ -92,6 +92,45 @@ public sealed class CopilotFusionProviderTests
     }
 
     [Theory]
+    [InlineData(CopilotFusionProvider.StandardModelId, "balance", false)]
+    [InlineData(CopilotFusionProvider.HighModelId, "hydrafusion", false)]
+    [InlineData(CopilotFusionProvider.MaxModelId, "hydrafusion-max", false)]
+    [InlineData(CopilotFusionProvider.HighModelId, "hydrafusion", true)]
+    [InlineData(CopilotFusionProvider.MaxModelId, "hydrafusion-max", true)]
+    public async Task ResolveAsync_PriorImageWithTextFollowup_RejectsTextOnlyModel(
+        string modelId, string mode, bool toolImage)
+    {
+        JsonObject? routeBody = null;
+        using var handler = new Handler(async request =>
+        {
+            routeBody = JsonNode.Parse(await request.Content.ShouldNotBeNull().ReadAsStringAsync())?.AsObject();
+            return Ok(modelId == CopilotFusionProvider.StandardModelId ? Route() : Plan(mode));
+        });
+        using var http = new HttpClient(handler);
+        Message earlier = toolImage
+            ? new ToolResultMessage("call", "tool", [new ImageContent("AAAA", "image/png")], false, 1)
+            : new UserMessage(new UserMessageContent([new TextContent("describe"), new ImageContent("AAAA", "image/png")]), 1);
+        var context = new Context("system", [earlier, new UserMessage("follow up", 2)]);
+        var selected = modelId switch
+        {
+            CopilotFusionProvider.StandardModelId => Standard,
+            CopilotFusionProvider.HighModelId => High,
+            _ => Max
+        };
+
+        await Should.ThrowAsync<ProviderPreparationException>(() =>
+            CreateProvider(http).ResolveAsync(Request(context, selected), CancellationToken.None));
+
+        routeBody.ShouldNotBeNull()["prompt"]?.GetValue<string>().ShouldBe("follow up");
+        if (modelId == CopilotFusionProvider.StandardModelId)
+            routeBody["has_image"]?.GetValue<bool>().ShouldBe(false);
+
+        var vision = Concrete with { Input = ["text", "image"] };
+        var resolution = await CreateProvider(http, vision).ResolveAsync(Request(context, selected), CancellationToken.None);
+        resolution.Model.Input.ShouldContain("image");
+    }
+
+    [Theory]
     [InlineData("multi-step")]
     [InlineData("unknown-role")]
     [InlineData("no-steps")]
