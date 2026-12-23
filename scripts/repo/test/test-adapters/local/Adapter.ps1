@@ -46,14 +46,4 @@ finally {
     Pop-Location
 }
 
-$trxPaths = @(Get-ChildItem -LiteralPath $trxDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty FullName)
-
-New-BotNexusTestResult `
-    -Scope $Scope `
-    -Environment $Environment `
-    -ExitCode ([int]$exitCode) `
-    -OutputPath $OutputPath `
-    -TrxPaths $trxPaths `
-    -LogPath $logPath `
-    -ValidationComplete ($exitCode -eq 0)
+exit [int]$exitCode

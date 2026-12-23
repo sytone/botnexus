@@ -53,99 +53,6 @@ function Get-BotNexusDefaultTestEnvironment {
     return 'local-container'
 }
 
-function New-BotNexusTestResult {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$Scope,
-        [Parameter(Mandatory)][string]$Environment,
-        [Parameter(Mandatory)][int]$ExitCode,
-        [Parameter(Mandatory)][string]$OutputPath,
-        [string[]]$TrxPaths = @(),
-        [string]$LogPath,
-        [bool]$ValidationComplete = $false
-    )
-
-    $counts = Get-BotNexusTrxCounts -TrxPaths $TrxPaths
-    if ($ExitCode -eq 0 -and ($counts.Passed + $counts.Failed -eq 0 -or $counts.Failed -gt 0 -or $counts.Invalid)) {
-        Write-Warning 'The runner exited successfully but the TRX did not establish a passing test run.'
-        $ExitCode = 1
-        $ValidationComplete = $false
-    }
-    [pscustomobject][ordered]@{
-        version = 1
-        scope = $Scope
-        environment = $Environment
-        exitCode = $ExitCode
-        passed = $counts.Passed
-        failed = $counts.Failed
-        skipped = $counts.Skipped
-        total = $counts.Total
-        validationComplete = $ValidationComplete
-        outputPath = $OutputPath
-        trxPaths = @($TrxPaths)
-        logPath = $LogPath
-    }
-}
-
-function Get-BotNexusTrxCounts {
-    [CmdletBinding()]
-    param([string[]]$TrxPaths = @())
-
-    $passed = 0
-    $failed = 0
-    $skipped = 0
-    $total = 0
-    $invalid = $false
-
-    foreach ($trxPath in @($TrxPaths)) {
-        if (-not (Test-Path -LiteralPath $trxPath -PathType Leaf)) {
-            Write-Warning "Missing TRX: $trxPath"
-            $invalid = $true
-            continue
-        }
-
-        try {
-            [xml]$trx = Get-Content -LiteralPath $trxPath -Raw
-            $counters = $trx.TestRun.ResultSummary.Counters
-            if ($null -ne $counters) {
-                $passed += [int]$counters.GetAttribute('passed')
-                $failed += [int]$counters.GetAttribute('failed')
-                $skipped += ([int]$counters.GetAttribute('notExecuted') + [int]$counters.GetAttribute('inconclusive'))
-                $total += [int]$counters.GetAttribute('total')
-                continue
-            }
-        }
-        catch {
-            Write-Warning "Unable to parse TRX '$trxPath': $($_.Exception.Message)"
-            $invalid = $true
-            continue
-        }
-        Write-Warning "Missing counters in TRX: $trxPath"
-        $invalid = $true
-    }
-
-    [pscustomobject][ordered]@{
-        Passed = $passed
-        Failed = $failed
-        Skipped = $skipped
-        Total = $total
-        Invalid = $invalid
-    }
-}
-
-function Write-BotNexusTestResult {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][pscustomobject]$Result,
-        [Parameter(Mandatory)][string]$OutputPath
-    )
-
-    New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
-    $jsonPath = Join-Path $OutputPath 'result.json'
-    $Result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
-    return $jsonPath
-}
-
 function New-BotNexusMinimalTrx {
     [CmdletBinding()]
     param(
@@ -175,4 +82,4 @@ function New-BotNexusMinimalTrx {
     return $TrxPath
 }
 
-Export-ModuleMember -Function Get-BotNexusTestArguments, Get-BotNexusDefaultTestEnvironment, New-BotNexusTestResult, Write-BotNexusTestResult, New-BotNexusMinimalTrx
+Export-ModuleMember -Function Get-BotNexusTestArguments, Get-BotNexusDefaultTestEnvironment, New-BotNexusMinimalTrx

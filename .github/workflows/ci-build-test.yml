@@ -94,7 +94,7 @@ jobs:
 
       - name: Test (core)
         shell: pwsh
-        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json'
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results'
 
       - name: Test (script tests)
         # Runs every scripts/**/*.Tests.ps1, including the Invoke-Tests contract. It runs even when
@@ -148,7 +148,7 @@ jobs:
 
       - name: Test
         shell: pwsh
-        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -CollectCoverage
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CollectCoverage
 
 
       - name: Upload test results

@@ -36,8 +36,4 @@ if ($NoBuild) { $arguments += '-NoBuild' }
 & pwsh -NoProfile -File $launcher @arguments *>&1 |
     Tee-Object -LiteralPath $logPath | Out-Host
 $exitCode = $LASTEXITCODE
-$trxPaths = @(Get-ChildItem -LiteralPath $OutputPath -Filter '*.trx' -Recurse -File |
-    Select-Object -ExpandProperty FullName)
-
-New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode ([int]$exitCode) `
-    -OutputPath $OutputPath -TrxPaths $trxPaths -LogPath $logPath -ValidationComplete ($exitCode -eq 0)
+exit [int]$exitCode

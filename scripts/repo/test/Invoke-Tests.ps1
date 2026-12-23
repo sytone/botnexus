@@ -21,12 +21,11 @@ Directory that receives result.json and TRX artifacts.
 Build configuration.
 .PARAMETER NoBuild
 Pass --no-build to dotnet test.
-.PARAMETER CompletionPath
-Completion receipt path required by the ci-core scope.
 .PARAMETER CollectCoverage
 Collect coverage in the ci-core scope.
 .OUTPUTS
-System.Management.Automation.PSCustomObject. Standard test result with TRX paths.
+System.String. The result JSON, also written to result.json in the output directory. Every scope's
+TRX is judged by the fail-closed contract in test-library/RunnerResult.ps1; the exit code is the verdict.
 #>
 [CmdletBinding()]
 param(
@@ -43,7 +42,6 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
     [switch]$NoBuild,
-    [string]$CompletionPath,
     [switch]$CollectCoverage
 )
 
@@ -77,80 +75,78 @@ if ((Test-Path -LiteralPath $OutputPath -PathType Leaf) -or
     ((Test-Path -LiteralPath $OutputPath) -and @(Get-ChildItem -LiteralPath $OutputPath -Force).Count -gt 0)) {
     throw "OutputPath must be a new or empty directory: $OutputPath"
 }
+$minimumTotal = 0
 if ($Scope -eq 'ci-core') {
-    if ($Environment -ne 'local' -or !$NoBuild -or $Configuration -ne 'Debug' -or $Project -or $Filter -or !$CompletionPath) {
-        throw 'ci-core requires a prebuilt Debug checkout on the dedicated CI runner, -Environment local, -NoBuild, and -CompletionPath. It does not accept -Project or -Filter.'
+    if ($Environment -ne 'local' -or !$NoBuild -or $Configuration -ne 'Debug' -or $Project -or $Filter) {
+        throw 'ci-core requires a prebuilt Debug checkout on the CI runner, -Environment local, and -NoBuild. It does not accept -Project or -Filter.'
     }
-    $CompletionPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CompletionPath)
+    # A collapsed run is invisible to a pass/fail check, so CI also requires a plausible total.
+    $minimumTotal = 12000
     Push-Location -LiteralPath $repoRoot
     try {
         & (Join-Path $PSScriptRoot 'test-library/Invoke-CiCore.ps1') `
-            -ResultsDirectory $OutputPath -CompletionPath $CompletionPath -CollectCoverage:$CollectCoverage | Out-Host
+            -ResultsDirectory $OutputPath -CollectCoverage:$CollectCoverage | Out-Host
         $exitCode = $LASTEXITCODE
-        # Always judge the run, even after a red test process: a crashed fixture or missing TRX
-        # can exit 0, and the contract's failure reason is the more useful diagnostic (#3602).
-        & (Join-Path $PSScriptRoot 'test-library/Assert-TestResultContract.ps1') `
-            -ResultsDirectory $OutputPath -CompletionPath $CompletionPath -MinimumTotal 12000 `
-            -SummaryPath (Join-Path $OutputPath 'contract.json') | Out-Host
-        if ($LASTEXITCODE -ne 0 -and $exitCode -eq 0) { $exitCode = $LASTEXITCODE }
     }
     finally { Pop-Location }
-    $trxPaths = @(Get-ChildItem -LiteralPath $OutputPath -Filter '*.trx' -Recurse -File | Select-Object -ExpandProperty FullName)
-    $result = New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode $exitCode `
-        -OutputPath $OutputPath -TrxPaths $trxPaths -LogPath (Join-Path $OutputPath 'core-test-process.log') `
-        -ValidationComplete ($exitCode -eq 0)
-    Write-BotNexusTestResult -Result $result -OutputPath $OutputPath | Out-Null
-    $result | ConvertTo-Json -Depth 8
-    exit [int]$result.exitCode
 }
-if ($CompletionPath -or $CollectCoverage) {
-    throw '-CompletionPath and -CollectCoverage are only supported by ci-core.'
+elseif ($CollectCoverage) {
+    throw '-CollectCoverage is only supported by ci-core.'
 }
-if ($Scope -eq 'pester') {
+elseif ($Scope -eq 'pester') {
     if ($Environment -ne 'local' -or $Project -or $Filter) {
         throw 'pester runs scripts/**/*.Tests.ps1 with -Environment local and does not accept -Project or -Filter.'
     }
-    $trxPaths = @(& (Join-Path $PSScriptRoot 'test-library/Invoke-ScriptTests.ps1') `
-            -RepositoryRoot $repoRoot -ResultsDirectory $OutputPath)
-    $failedFiles = @($trxPaths | Where-Object { ([xml](Get-Content -LiteralPath $_ -Raw)).TestRun.ResultSummary.outcome -ne 'Passed' })
-    $exitCode = if ($failedFiles.Count -eq 0) { 0 } else { 1 }
-    $result = New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode $exitCode `
-        -OutputPath $OutputPath -TrxPaths $trxPaths -ValidationComplete ($exitCode -eq 0)
-    Write-BotNexusTestResult -Result $result -OutputPath $OutputPath | Out-Null
-    $result | ConvertTo-Json -Depth 8
-    exit [int]$result.exitCode
+    & (Join-Path $PSScriptRoot 'test-library/Invoke-ScriptTests.ps1') -RepositoryRoot $repoRoot -ResultsDirectory $OutputPath | Out-Host
+    $exitCode = $LASTEXITCODE
 }
-$adapterPath = Join-Path $PSScriptRoot 'test-adapters' $Environment.ToLowerInvariant() 'Adapter.ps1'
-if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {
-    throw "No test adapter exists for environment '$Environment': $adapterPath"
+else {
+    $adapterPath = Join-Path $PSScriptRoot 'test-adapters' $Environment.ToLowerInvariant() 'Adapter.ps1'
+    if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {
+        throw "No test adapter exists for environment '$Environment': $adapterPath"
+    }
+
+    $projectsFile = if ($Scope -eq 'impacted') { Join-Path $OutputPath 'projects.txt' }
+    Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $projectsFile -ResultsDirectory '.' | Out-Null
+    if ($projectsFile) {
+        Import-Module (Join-Path $PSScriptRoot 'test-library/ImpactedProjects.psm1')
+        $projects = @(Get-BotNexusImpactedTestProjects -WorktreePath $repoRoot -From $From)
+    }
+    New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
+    if ($projectsFile) {
+        Set-Content -LiteralPath $projectsFile -Value ($projects -join "`n") -NoNewline -Encoding utf8NoBOM
+    }
+
+    # Adapters run the tests, leave TRX and test.log under OutputPath, and exit with the runner's code.
+    & $adapterPath -Scope $Scope -Environment $Environment -Project $Project -ProjectsFile $projectsFile `
+        -Filter $Filter -WorktreePath $repoRoot -OutputPath $OutputPath -Configuration $Configuration -NoBuild:$NoBuild
+    $exitCode = $LASTEXITCODE
 }
 
-$projectsFile = if ($Scope -eq 'impacted') { Join-Path $OutputPath 'projects.txt' }
-Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $projectsFile -ResultsDirectory '.' | Out-Null
-if ($projectsFile) {
-    Import-Module (Join-Path $PSScriptRoot 'test-library/ImpactedProjects.psm1')
-    $projects = @(Get-BotNexusImpactedTestProjects -WorktreePath $repoRoot -From $From)
+# One verdict for every scope: a zero exit only stands when the TRX prove a complete, passing run.
+. (Join-Path $PSScriptRoot 'test-library/RunnerResult.ps1')
+$trxPaths = @(Get-ChildItem -LiteralPath $OutputPath -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty FullName)
+$verdict = Get-RunnerTestResult -TrxPaths $trxPaths -MinimumTotal $minimumTotal
+if ($exitCode -eq 0 -and -not $verdict.isComplete) {
+    Write-Warning "The runner exited successfully but its results were rejected: $($verdict.failureReason)."
+    $exitCode = 1
 }
-New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
-if ($projectsFile) {
-    Set-Content -LiteralPath $projectsFile -Value ($projects -join "`n") -NoNewline -Encoding utf8NoBOM
-}
-
-$result = & $adapterPath `
-    -Scope $Scope `
-    -Environment $Environment `
-    -Project $Project `
-    -ProjectsFile $projectsFile `
-    -Filter $Filter `
-    -WorktreePath $repoRoot `
-    -OutputPath $OutputPath `
-    -Configuration $Configuration `
-    -NoBuild:$NoBuild
-
-if ($null -eq $result) {
-    throw "Test adapter '$Environment' returned no result."
-}
-
-Write-BotNexusTestResult -Result $result -OutputPath $OutputPath | Out-Null
-$result | ConvertTo-Json -Depth 8
-exit [int]$result.exitCode
+$logPath = Join-Path $OutputPath 'test.log'
+$json = [ordered]@{
+    version = 1
+    scope = $Scope
+    environment = $Environment
+    exitCode = [int]$exitCode
+    failureReason = $verdict.failureReason
+    passed = $verdict.passed
+    failed = $verdict.failed
+    skipped = $verdict.skipped
+    total = $verdict.total
+    outputPath = $OutputPath
+    trxPaths = $trxPaths
+    logPath = if (Test-Path -LiteralPath $logPath -PathType Leaf) { $logPath } else { $null }
+} | ConvertTo-Json -Depth 4
+Set-Content -LiteralPath (Join-Path $OutputPath 'result.json') -Value $json -Encoding utf8NoBOM
+$json
+exit [int]$exitCode

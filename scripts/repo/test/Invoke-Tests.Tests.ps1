@@ -10,7 +10,7 @@ $scopeFolders = [ordered]@{
     architecture = @('architecture')
     e2e = @('e2e')
     browser = @('browser')
-    core = @('unit', 'integration', 'architecture')
+    core = @('unit', 'integration', 'architecture', 'scenarios')
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $testsRoot = Join-Path $repoRoot 'tests'
@@ -105,16 +105,26 @@ try {
     New-Item -ItemType Directory -Path $adapter | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Invoke-Tests.ps1') -Destination $facade
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-library') -Destination $facade -Recurse
+    # A runner that exits 0 without proving its results must not pass; one with a TRX must.
+    'exit 0' | Set-Content -LiteralPath (Join-Path $adapter 'Adapter.ps1')
+    $results = Join-Path $fixture 'unproven results'
+    $verdict = & (Join-Path $facade 'Invoke-Tests.ps1') -Scope impacted -Environment local `
+        -WorktreePath $fixture -From 'HEAD~1' -OutputPath $results 3> $null
+    if ($LASTEXITCODE -ne 1 -or ($verdict | ConvertFrom-Json).failureReason -ne 'missing-test-results') {
+        throw 'A zero exit without test results must fail the run.'
+    }
     @'
-param($Scope, $ProjectsFile, $Project)
+param($Scope, $OutputPath)
 if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
-[pscustomobject]@{ exitCode = 0; selection = @(Get-Content -LiteralPath $ProjectsFile) }
+Import-Module (Join-Path $PSScriptRoot '../../test-library/Testing.psm1')
+New-BotNexusMinimalTrx -TrxPath (Join-Path $OutputPath 'fixture.trx') -TestName fixture -ExitCode 0 | Out-Null
+exit 0
 '@ | Set-Content -LiteralPath (Join-Path $adapter 'Adapter.ps1')
     $results = Join-Path $fixture 'dispatch results'
-    $facadeOutput = & (Join-Path $facade 'Invoke-Tests.ps1') -Scope impacted -Environment local `
-        -WorktreePath $fixture -From 'HEAD~1' -OutputPath $results
+    & (Join-Path $facade 'Invoke-Tests.ps1') -Scope impacted -Environment local `
+        -WorktreePath $fixture -From 'HEAD~1' -OutputPath $results | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'The impacted facade failed before dispatching its project list.' }
-    $actual = @(($facadeOutput | ConvertFrom-Json).selection)
+    $actual = @(Get-Content -LiteralPath (Join-Path $results 'projects.txt'))
     $expected = @($committed, $working, $architecture, $scenario)
     if ($actual.Count -ne $expected.Count -or (Compare-Object $expected $actual)) {
         throw "Impacted selection must combine branch and working changes with both safety nets, excluding unchanged projects. Actual: $actual"
@@ -172,6 +182,7 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
             $env:PATH = $runtimeBin
             & (Join-Path $PSScriptRoot 'test-adapters/local-container/Adapter.ps1') `
                 -Scope core -Environment local-container -WorktreePath $Worktree -OutputPath $Output
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Log = Get-Content -LiteralPath (Join-Path $Output 'test.log') -Raw }
         }
         finally {
             $env:PATH = $previousPath
@@ -180,8 +191,8 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     }
 
     $result = Invoke-ContainerFixture $fixture $results
-    $log = Get-Content -LiteralPath $result.logPath -Raw
-    if ($result.exitCode -ne 37 -or $log -notmatch 'podman fixture') {
+    $log = $result.Log
+    if ($result.ExitCode -ne 37 -or $log -notmatch 'podman fixture') {
         throw 'With only Podman on PATH, the adapter must preserve its exit code and log.'
     }
     $snapshotFiles = @(Get-Content -LiteralPath $listing)
@@ -203,7 +214,7 @@ if ($Scope -ne 'impacted') { throw "Expected impacted scope, received $Scope." }
     try {
         $linkedResults = Join-Path $fixture 'linked results'
         New-Item -ItemType Directory -Path $linkedResults | Out-Null
-        $log = Get-Content -LiteralPath (Invoke-ContainerFixture $linked $linkedResults).logPath -Raw
+        $log = (Invoke-ContainerFixture $linked $linkedResults).Log
         $name = [IO.Path]::GetFileName($linked)
         if ($log -notmatch [regex]::Escape("${commonGit}:/git:ro") -or $log -notmatch [regex]::Escape("BOTNEXUS_GITDIR=/git/worktrees/$name")) {
             throw "A linked worktree must mount the common git directory and target its own git directory. Log: $log"
@@ -257,4 +268,4 @@ finally {
     Remove-Item -LiteralPath $scriptFixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 9) passed / 0 failed."
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 10) passed / 0 failed."

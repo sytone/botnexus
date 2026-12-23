@@ -44,7 +44,7 @@ Run from your task worktree, or pass `-WorktreePath` to select another checkout.
 | `e2e` | `tests/e2e`, including the live portal and channel suites. |
 | `browser` | `tests/browser`, the isolated Playwright suite. |
 | `core` | `unit`, `integration`, `architecture`, and `scenarios`: everything except the quarantined `e2e` and `browser` suites. |
-| `ci-core` | The `core` selection under CI's bounds: a completion receipt and the fail-closed result contract. Not a development scope. |
+| `ci-core` | The `core` selection under CI's bounds: a deadline, a completion receipt, and a minimum test count. Not a development scope. |
 | `pester` | Every `scripts/**/*.Tests.ps1` file, each in its own `pwsh` process: Pester suites through Pester 5, plain scripts by exit code. Runs with `-Environment local` and records one TRX per file. CI runs it on every code PR. |
 
 The shared library in `scripts/repo/test/test-library/` builds the command and forwards the scope to the MSBuild traversal in `tests/dirs.proj`, which selects projects by folder. `focused` uses the requested project, filter, or both.
@@ -60,7 +60,7 @@ For `impacted`, the shared library resolves the selection on the host before the
 
 ## Results
 
-Each run writes `result.json`, logs, and available TRX files to a new directory under `artifacts/testing/`, or to the empty directory passed with `-OutputPath`. A missing or unsupported runner reports an error; the entry point never switches environment or silently changes scope.
+Each run writes `result.json`, `test.log`, and TRX files to a new directory under `artifacts/testing/`, or to the empty directory passed with `-OutputPath`. Every scope and environment is judged by the same fail-closed contract in `test-library/RunnerResult.ps1`: a zero exit only passes when the TRX files prove a complete run with no failures, so missing, empty, or contradictory results fail with a `failureReason`. The exit code is the verdict. A missing or unsupported runner reports an error; the entry point never switches environment or silently changes scope.
 
 ## Related documentation
 

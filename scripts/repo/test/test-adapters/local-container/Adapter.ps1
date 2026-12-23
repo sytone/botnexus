@@ -76,13 +76,9 @@ try {
         -e "BOTNEXUS_GITDIR=$containerGitDir" `
         mcr.microsoft.com/dotnet/sdk:10.0 sh -c $bootstrap sh @dotnetArguments *>&1 |
         Tee-Object -LiteralPath $logPath | Out-Host
+    $exitCode = $LASTEXITCODE
 }
 finally {
     Remove-Item -LiteralPath $snapshot, $fileList -Force -ErrorAction SilentlyContinue
-}$exitCode = $LASTEXITCODE
-$trxDirectory = Join-Path $OutputPath 'trx'
-$trxPaths = @(Get-ChildItem -LiteralPath $trxDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty FullName)
-
-New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode ([int]$exitCode) `
-    -OutputPath $OutputPath -TrxPaths $trxPaths -LogPath $logPath -ValidationComplete ($exitCode -eq 0)
+}
+exit [int]$exitCode

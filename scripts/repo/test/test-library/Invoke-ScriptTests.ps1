@@ -15,7 +15,7 @@ Directory that receives one TRX and one log per script test file.
 ./Invoke-ScriptTests.ps1 -RepositoryRoot . -ResultsDirectory artifacts/pester
 Runs all script tests in the current checkout. Normally reached through Invoke-Tests.ps1 -Scope pester.
 .OUTPUTS
-System.String. Paths of the TRX files written.
+None. Exits 1 when any script test file fails.
 #>
 [CmdletBinding()]
 param(
@@ -46,6 +46,7 @@ if ($result.Result -ne 'Passed' -or $result.FailedCount -gt 0 -or $result.Failed
 New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
 $runnerPath = Join-Path $ResultsDirectory 'pester-runner.ps1'
 Set-Content -LiteralPath $runnerPath -Value $pesterRunner -Encoding utf8NoBOM
+$failed = 0
 Push-Location -LiteralPath $RepositoryRoot
 try {
     $index = 0
@@ -62,11 +63,13 @@ try {
         if ($isPester) { & pwsh -NoProfile -File $runnerPath -Path $path *> $logPath }
         else { & pwsh -NoProfile -File $path *> $logPath }
         $exitCode = $LASTEXITCODE
+        if ($exitCode -ne 0) { $failed++ }
         Write-Host ("{0} {1}" -f $(if ($exitCode -eq 0) { 'PASS' } else { "FAIL ($exitCode)" }), $relative)
-        New-BotNexusMinimalTrx -TrxPath (Join-Path $ResultsDirectory "$stem.trx") -TestName $relative -ExitCode $exitCode
+        New-BotNexusMinimalTrx -TrxPath (Join-Path $ResultsDirectory "$stem.trx") -TestName $relative -ExitCode $exitCode | Out-Null
     }
 }
 finally {
     Pop-Location
     Remove-Item -LiteralPath $runnerPath -Force -ErrorAction SilentlyContinue
 }
+exit [int]($failed -gt 0)
