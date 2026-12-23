@@ -403,7 +403,7 @@ ALWAYS commit after a related set of changes, do not wait until the end of the s
 ```
 feat(cli): add serve command with gateway and probe subcommands
 fix(gateway): prevent duplicate session writes on concurrent requests
-refactor(scripts): simplify start-gateway.ps1 to delegate to CLI
+refactor(scripts): delegate gateway startup to the CLI
 docs(planning): archive completed provider-routing spec
 test(domain): add missing edge case for session expiry
 ```

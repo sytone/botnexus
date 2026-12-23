@@ -279,7 +279,7 @@ $env:OpenTelemetry__OtlpEndpoint = "http://localhost:4317"
 
 ```powershell
 # From repository root
-.\scripts\start-gateway.ps1
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source .
 ```
 
 The Gateway starts at `http://localhost:5005`.
