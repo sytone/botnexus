@@ -43,7 +43,7 @@ repo, so the durable fix makes the symptom **impossible to persist** rather than
 
 | Component | Role |
 |-----------|------|
-| `scripts/repo/guard-bare.ps1` | Idempotent detect/repair: resets `core.bare`, drops spurious `core.worktree`, repairs `test@example.com`/`test` identity (to `BOTNEXUS_GIT_EMAIL`/`BOTNEXUS_GIT_NAME`), `-Prune` removes stale `[branch]` stanzas. Exit 1 only if unrepairable. Leaves *real* bare repos alone. |
+| `scripts/repo/worktree/guard-bare.ps1` | Idempotent detect/repair: resets `core.bare`, drops spurious `core.worktree`, repairs `test@example.com`/`test` identity (to `BOTNEXUS_GIT_EMAIL`/`BOTNEXUS_GIT_NAME`), `-Prune` removes stale `[branch]` stanzas. Exit 1 only if unrepairable. Leaves *real* bare repos alone. |
 | `scripts/repo/githooks/pre-commit` | Runs the guard **before** building a commit (so a bare flip can't capture another branch's tip), then build + unit tests. |
 | `scripts/repo/githooks/pre-push` | Runs the guard before a push touches the shared config — the path a bare flip would ride. |
 | `scripts/repo/install-hooks.ps1` | Points `core.hooksPath` at the in-tree hooks (versioned, reviewed, shared by all worktrees). |
@@ -53,5 +53,5 @@ Automation calls `guard-bare.ps1` as a first-class step before git work, so a fl
 
 ```powershell
 pwsh -NoProfile -File scripts/repo/install-hooks.ps1   # once per clone
-pwsh -NoProfile -File scripts/repo/guard-bare.ps1 -Prune  # guard + shrink rewrite surface
+pwsh -NoProfile -File scripts/repo/worktree/guard-bare.ps1 -Prune  # guard + shrink rewrite surface
 ```

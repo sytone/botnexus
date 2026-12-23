@@ -149,10 +149,10 @@ on commits containing code changes.
 - **Local `main` must remain clean except while carrying out a human-authorized main-branch task.** After a worktree is merged and the PR closes,
   remove the worktree through the hardened helper - never with a raw `git worktree remove`:
   ```powershell
-  pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-N -DeleteBranch
+  pwsh -NoProfile -File scripts/repo/worktree/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-N -DeleteBranch
   cd ../botnexus; git checkout main; git pull origin main
   ```
-  Use the hardened helper `scripts/repo/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded. Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
+  Use the hardened helper `scripts/repo/worktree/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded. Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
 
 - **If you find local changes on `main` outside an explicitly authorized main-branch task:** Move them to a worktree immediately before continuing work:
   1. `git worktree add ../botnexus-recover -b <type>/<recovery-slug>`

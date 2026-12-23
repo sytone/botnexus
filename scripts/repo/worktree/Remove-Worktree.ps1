@@ -26,12 +26,12 @@
     Remove the worktree even when it has uncommitted changes.
 
 .EXAMPLE
-    pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-5253 -DeleteBranch
+    pwsh -NoProfile -File scripts/repo/worktree/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-5253 -DeleteBranch
 
     After the PR for issue 5253 merged: remove its worktree and branch.
 
 .EXAMPLE
-    pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-5253
+    pwsh -NoProfile -File scripts/repo/worktree/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-5253
 
     Remove the worktree but keep the branch, for example to resume it later in a new worktree.
 

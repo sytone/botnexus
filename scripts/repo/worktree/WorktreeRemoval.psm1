@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Worktree removal logic behind scripts/repo/Remove-Worktree.ps1: removes a
+    Worktree removal logic behind scripts/repo/worktree/Remove-Worktree.ps1: removes a
     git worktree safely on Windows, handling transient file locks without retry
     storms or unsafe branch deletion.
 
