@@ -45,11 +45,11 @@
     Do not prompt before launching Copilot (assume yes).
 
 .EXAMPLE
-    pwsh -File scripts/recover-gateway.ps1
+    pwsh -File scripts/ops/recover-gateway.ps1
     Gathers diagnostics, prints a summary, and offers to launch Copilot interactively.
 
 .EXAMPLE
-    pwsh -File scripts/recover-gateway.ps1 -NoCopilot
+    pwsh -File scripts/ops/recover-gateway.ps1 -NoCopilot
     Just produces the diagnostic report (no Copilot handoff).
 #>
 [CmdletBinding()]
@@ -73,7 +73,7 @@ function Write-Section([string]$Title) {
 
 # --- Resolve paths -----------------------------------------------------------
 if (-not $RepoPath) {
-    $RepoPath = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+    $RepoPath = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 }
 if (-not $ConfigDir) {
     $userHome = [Environment]::GetFolderPath('UserProfile')

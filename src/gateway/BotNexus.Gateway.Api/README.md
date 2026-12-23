@@ -156,7 +156,7 @@ The API starts at `http://localhost:5005` by default.
 The API is fully documented with OpenAPI annotations. XML documentation from source code appears in Swagger. To export the spec:
 
 ```powershell
-.\scripts\export-openapi.ps1
+.\scripts\dev\export-openapi.ps1
 # Saves to docs/api/openapi.json
 ```
 

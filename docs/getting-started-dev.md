@@ -323,7 +323,7 @@ All scripts live in `scripts/`.
 
 | Script | Purpose | Key flags |
 |--------|---------|-----------|
-| `export-openapi.ps1` | Export OpenAPI spec to `docs/api/openapi.json` | `-Port`, `-OutputPath`, `-SkipBuild` |
+| `dev/export-openapi.ps1` | Export OpenAPI spec to `docs/api/openapi.json` | `-Port`, `-OutputPath`, `-SkipBuild` |
 | `repo/install-hooks.ps1` | Install versioned git hooks (run once) | - |
 
 ---

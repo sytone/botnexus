@@ -17,8 +17,8 @@
     Skip the build step if the API was already built.
 
 .EXAMPLE
-    ./scripts/export-openapi.ps1
-    ./scripts/export-openapi.ps1 -Port 15200 -SkipBuild
+    ./scripts/dev/export-openapi.ps1
+    ./scripts/dev/export-openapi.ps1 -Port 15200 -SkipBuild
 #>
 [CmdletBinding()]
 param(
@@ -28,7 +28,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $projectPath = Join-Path $repoRoot 'src\gateway\BotNexus.Gateway.Api\BotNexus.Gateway.Api.csproj'
 
 if (-not $OutputPath) {
