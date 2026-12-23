@@ -97,7 +97,6 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `development/inbound-delivery-modes.md` | Architecture guide |
 | `development/issue-conventions.md` | Developer guide |
 | `development/llm-request-lifecycle.md` | Architecture guide |
-| `development/maintenance-pr-freshness.md` | Developer guide |
 | `development/message-flow.md` | Architecture guide |
 | `development/newline-delta-conformance.md` | Developer guide |
 | `development/normalized-llm-event-audit.md` | Developer guide |

@@ -259,7 +259,6 @@ export default defineConfig({
             collapsed: true,
             items: [
               { text: "Comment Moderation", link: "/development/comment-moderation" },
-              { text: "Maintenance PR freshness", link: "/development/maintenance-pr-freshness" },
             ],
           },
           {
