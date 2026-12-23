@@ -7,26 +7,27 @@ Other documents link here instead of restating it. The guidance will be refined 
 
 - **Build freely.** Run `dotnet build` on the host whenever you need to. Compilation needs no environment isolation.
 - **Run tests only through `Invoke-Tests.ps1`.** `scripts/repo/test/Invoke-Tests.ps1` is the only entry point. Do not call `dotnet test` directly or add another wrapper.
-- **Small unit tests run locally.** While you develop a small, isolated unit test, run it with `-Environment local`.
-- **Bigger runs use `local-container`.** For anything larger than a focused unit-test loop, or for any test that can start a gateway or touch shared services, use `-Environment local-container`.
+- **`local-container` is the default.** When you omit `-Environment`, every run uses `local-container` except the cases allowed on the host: `pester`, `ci-core`, and a `focused` run of a project under `tests/unit/`, which default to `local`.
+- **Small unit tests run locally.** While you develop a small, isolated unit test, run it with `focused` and its `tests/unit/` project.
+- **Bigger runs use `local-container`.** Anything larger than a focused unit-test loop, or any test that can start a gateway or touch shared services, runs in `local-container`. Do not override it with `-Environment local`.
 - **Pull requests are verified by CI.** GitHub Actions runs `-Scope ci-core` and `-Scope pester` on every code PR. A PR is not ready until its required checks pass on the current head.
 
 ## Choose a scope and environment
 
-| What you need | Scope | Environment |
+| What you need | Scope | Default environment |
 | --- | --- | --- |
-| Fast feedback on a small, isolated unit test | `focused` with the unit-test project and an optional filter | `local` |
+| Fast feedback on a small, isolated unit test | `focused` with the `tests/unit/` project and an optional filter | `local` |
 | Everything your branch affects | `impacted` | `local-container` |
 | A broader run, or tests that can start gateways or use shared services | The narrowest scope below that covers the change | `local-container` |
-| The browser (Playwright) suite | `browser` | `remote-container` |
-| An explicitly configured Windows Sandbox run | A scope supported by the launcher | `sandbox` |
+| The browser (Playwright) suite | `browser` | `local-container` (pass `-Environment remote-container` for the provisioned Azure runner) |
+| An explicitly configured Windows Sandbox run | A scope supported by the launcher | `sandbox`, passed explicitly |
 | Script (`*.Tests.ps1`) tests | `pester` | `local` |
 | Required PR verification | `ci-core` and `pester` | `local` on the GitHub runner (CI only) |
 
 ```powershell
-pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj -Filter 'FullyQualifiedName~ConversationTitle'
-pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope impacted -Environment local-container -From origin/main
-pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope core -Environment local-container
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/unit/domain/BotNexus.Domain.Tests/BotNexus.Domain.Tests.csproj -Filter 'FullyQualifiedName~ConversationTitle'
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope impacted -From origin/main
+pwsh -NoProfile -File scripts/repo/test/Invoke-Tests.ps1 -Scope core
 ```
 
 Run from your task worktree, or pass `-WorktreePath` to select another checkout.
@@ -52,8 +53,8 @@ For `impacted`, the shared library resolves the selection on the host before the
 
 ## Environments
 
-- `local` runs tests directly on the host. Use it only for small, self-contained unit tests, never for tests that launch gateways or touch live services or data.
-- `local-container` is the main path for larger runs. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container. It copies a snapshot of your tracked and untracked, non-ignored files into the container, so uncommitted edits are tested and no container build output lands in your checkout. Only the results directory and the read-only git metadata are mounted. It does not share the host network or mount live BotNexus configuration or data. Browser and live-channel fixtures still need their own prerequisites.
+- `local` runs tests directly on the host. It is the default only for `pester`, `ci-core`, and `focused` runs of a `tests/unit/` project. Never use it for tests that launch gateways or touch live services or data.
+- `local-container` is the default for every other run. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container. It copies a snapshot of your tracked and untracked, non-ignored files into the container, so uncommitted edits are tested and no container build output lands in your checkout. Only the results directory and the read-only git metadata are mounted. It does not share the host network or mount live BotNexus configuration or data. Browser and live-channel fixtures still need their own prerequisites.
 - `remote-container` runs the unfiltered `browser` scope on the provisioned Azure runner. Its adapter is self-contained in `scripts/repo/test/test-adapters/remote-container/` and reads its settings from `BOTNEXUS_BUILDTEST_*` environment variables.
 - `sandbox` requires a Windows Sandbox launcher configured with `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, must return the exit code, and must write TRX under the supplied output path. For `impacted`, it must map the `-ProjectsFile` path into the guest instead of recomputing the list.
 

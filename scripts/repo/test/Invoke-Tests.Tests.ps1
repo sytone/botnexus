@@ -51,6 +51,24 @@ catch {
 }
 if (-not $rejected) { throw 'A project override must not turn CORE into a focused run.' }
 
+$defaults = @(
+    @('pester', $null, 'local'),
+    @('ci-core', $null, 'local'),
+    @('focused', $project, 'local'),
+    @('focused', 'tests\unit\domain\BotNexus.Domain.Tests\BotNexus.Domain.Tests.csproj', 'local'),
+    @('focused', 'tests/integration/BotNexus.Gateway.Integration.Tests/BotNexus.Gateway.Integration.Tests.csproj', 'local-container'),
+    @('focused', $null, 'local-container'),
+    @('unit', $null, 'local-container'),
+    @('impacted', $null, 'local-container'),
+    @('browser', $null, 'local-container'),
+    @('core', $null, 'local-container'))
+foreach ($case in $defaults) {
+    $actualEnvironment = Get-BotNexusDefaultTestEnvironment -Scope $case[0] -Project $case[1]
+    if ($actualEnvironment -ne $case[2]) {
+        throw "Scope '$($case[0])' with project '$($case[1])' defaulted to '$actualEnvironment' instead of '$($case[2])'."
+    }
+}
+
 $fixture = [IO.Directory]::CreateTempSubdirectory('botnexus-impacted-').FullName
 try {
     Push-Location -LiteralPath $fixture
@@ -239,4 +257,4 @@ finally {
     Remove-Item -LiteralPath $scriptFixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 8) passed / 0 failed."
+Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 9) passed / 0 failed."

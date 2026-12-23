@@ -5,7 +5,8 @@ Runs BotNexus tests through a scope and environment facade.
 .PARAMETER Scope
 Test scope. See the Running tests guide for scope and environment selection.
 .PARAMETER Environment
-Execution environment: local, local-container, remote-container, or sandbox.
+Execution environment: local, local-container, remote-container, or sandbox. When omitted, pester,
+ci-core, and focused runs of a tests/unit project use local; every other run uses local-container.
 .PARAMETER Project
 Optional project or script target for focused runs.
 .PARAMETER Filter
@@ -31,7 +32,7 @@ System.Management.Automation.PSCustomObject. Standard test result with TRX paths
 param(
     [ValidateSet('focused', 'impacted', 'unit', 'integration', 'architecture', 'e2e', 'browser', 'core', 'ci-core', 'pester')]
     [string]$Scope = 'core',
-    [Parameter(Mandatory)]
+    [Parameter()]
     [ValidateSet('local', 'local-container', 'remote-container', 'sandbox')]
     [string]$Environment,
     [string]$Project,
@@ -56,6 +57,10 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
 $repoRoot = $repoRoot.Trim()
 
 Import-Module (Join-Path $PSScriptRoot 'test-library/Testing.psm1')
+
+if (-not $Environment) {
+    $Environment = Get-BotNexusDefaultTestEnvironment -Scope $Scope -Project $Project
+}
 
 if ($Scope -ne 'impacted' -and $PSBoundParameters.ContainsKey('From')) {
     throw '-From can only be used with impacted scope.'

@@ -33,6 +33,26 @@ function Get-BotNexusTestArguments {
     return $arguments
 }
 
+function Get-BotNexusDefaultTestEnvironment {
+    <#
+    .SYNOPSIS
+    Chooses the environment Invoke-Tests uses when -Environment is omitted.
+    .DESCRIPTION
+    Only pester, ci-core, and focused runs of a tests/unit project run on the host by default.
+    Everything else defaults to local-container so test hosts and gateways stay isolated.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Scope,
+        [string]$Project
+    )
+
+    if ($Scope -in @('pester', 'ci-core')) { return 'local' }
+    if ($Scope -eq 'focused' -and $Project -and ($Project -replace '\\', '/') -match '^(\./)?tests/unit/') { return 'local' }
+    return 'local-container'
+}
+
 function New-BotNexusTestResult {
     [CmdletBinding()]
     param(
@@ -155,4 +175,4 @@ function New-BotNexusMinimalTrx {
     return $TrxPath
 }
 
-Export-ModuleMember -Function Get-BotNexusTestArguments, New-BotNexusTestResult, Write-BotNexusTestResult, New-BotNexusMinimalTrx
+Export-ModuleMember -Function Get-BotNexusTestArguments, Get-BotNexusDefaultTestEnvironment, New-BotNexusTestResult, Write-BotNexusTestResult, New-BotNexusMinimalTrx
