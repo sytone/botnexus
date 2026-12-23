@@ -8,6 +8,21 @@ namespace BotNexus.Skills.Tests;
 public sealed class SkillInstallationConcurrencyTests
 {
     [Fact]
+    public async Task Patch_RelativeRoot_UsesInjectedFileSystemWorkingDirectoryForLeaseMembership()
+    {
+        var currentDirectory = Path.Combine(Path.GetTempPath(), $"skill-installation-working-directory-{Guid.NewGuid():N}");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>(), currentDirectory);
+        const string root = "agent-skills";
+        var path = Path.Combine(root, "sample", "SKILL.md");
+        fileSystem.AddFile(path, new MockFileData("---\nname: sample\ndescription: Test skill\n---\nalpha beta"));
+        var manager = new SkillManagerTool(root, null, new SkillsConfig(), fileSystem);
+
+        Text(await manager.ExecuteAsync("patch", Patch("alpha", "ALPHA"))).ShouldContain("Patched");
+
+        fileSystem.File.ReadAllText(path).ShouldContain("ALPHA beta");
+    }
+
+    [Fact]
     public async Task Patch_RejectedCandidateRecoversBeforeSelection_RemainsExcludedWithoutLease()
     {
         var (backing, fileSystem, root) = CreateInstallation();
@@ -192,15 +207,25 @@ public sealed class SkillInstallationConcurrencyTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Discover_BusyInstallation_SkipsWithoutReadingUnlockedBytes(bool healthyFallback)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Discover_BusyInstallation_SkipsWithoutReadingUnlockedBytes(
+        bool healthyFallback, bool independentFileSystem)
     {
         var (backing, fileSystem, root) = CreateInstallation();
         var fallbackRoot = Path.Combine(root, "fallback");
         if (healthyFallback)
             backing.AddFile(Path.Combine(fallbackRoot, "sample", "SKILL.md"),
                 new MockFileData("---\nname: sample\ndescription: Healthy fallback\n---\nFallback instructions"));
+        IFileSystem discoveryFileSystem = fileSystem;
+        if (independentFileSystem)
+        {
+            var independent = new MockFileSystem();
+            independent.AddFile(Path.Combine(root, "sample", "SKILL.md"),
+                new MockFileData("---\nname: sample\ndescription: Independent fixture\n---\nSeparate mock storage"));
+            discoveryFileSystem = independent;
+        }
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var path = Path.Combine(root, "sample", "SKILL.md");
@@ -214,7 +239,7 @@ public sealed class SkillInstallationConcurrencyTests
         var patch = Task.Run(() => manager.ExecuteAsync("patch", Patch("alpha", "ALPHA")));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var discovery = Task.Run(() => SkillDiscovery.Discover(
-            healthyFallback ? fallbackRoot : null, null, root, fileSystem, skillNames: ["sample"]));
+            healthyFallback ? fallbackRoot : null, null, root, discoveryFileSystem, skillNames: ["sample"]));
         try
         {
             var skills = await discovery.WaitAsync(TimeSpan.FromSeconds(2));
@@ -229,6 +254,8 @@ public sealed class SkillInstallationConcurrencyTests
             await patch;
             await discovery;
         }
+        SkillDiscovery.Discover(null, null, root, discoveryFileSystem, skillNames: ["sample"])
+            .ShouldHaveSingleItem();
     }
 
     [Theory]

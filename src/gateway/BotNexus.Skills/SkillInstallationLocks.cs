@@ -105,7 +105,7 @@ internal static class SkillInstallationLocks
                 entry.Users++;
                 return (key, entry);
             }).ToArray();
-            return new Lease(reserved, targets);
+            return new Lease(reserved, targets, fileSystem);
         }
     }
 
@@ -119,13 +119,13 @@ internal static class SkillInstallationLocks
     }
 
     internal sealed class Lease(
-        (string Key, Entry Entry)[] reserved, Dictionary<string, string> targets) : IDisposable
+        (string Key, Entry Entry)[] reserved, Dictionary<string, string> targets, IFileSystem leaseFileSystem) : IDisposable
     {
         private bool _disposed;
         internal (string Key, Entry Entry)[] Reserved { get; } = reserved;
         internal int Acquired { get; set; }
 
-        internal bool CanAccess(string path) => targets.ContainsKey(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+        internal bool CanAccess(string path) => targets.ContainsKey(Normalize(path, leaseFileSystem));
 
         internal bool TargetsUnchanged(IFileSystem fileSystem, Action<string, Exception>? onRejected = null)
         {

@@ -265,4 +265,4 @@ finally {
     Remove-Item -LiteralPath $scriptFixture -Recurse -Force
 }
 
-Write-Host "Invoke-Tests contract: $($scopeFolders.Count + 12) passed / 0 failed."
+Write-Output "Invoke-Tests contract: $($scopeFolders.Count + 12) passed / 0 failed."
