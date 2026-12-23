@@ -145,7 +145,7 @@ botnexus config set providers.openai.defaultModel gpt-4o-mini
 | `streamIdleTimeoutMs` | `int?` | Maximum idle time between streaming response chunks. Omit for the 30,000 ms default, set a positive override per provider, or set `0` to disable the deadline. |
 | `defaultModel` | `string?` | Default model id used when an agent does not specify one. |
 | `models` | `string[]?` | Allowed model ids. `null` means all registered models; `[]` means none. |
-| `input` | `string[]?` | Explicit input modalities (e.g. `["text","image"]`) for models registered from `models`. `null`/`[]` infers modalities from the model family; an explicit declaration always wins. Without it a vision-capable local model would be treated as text-only and silently discard every image. |
+| `input` | `string[]?` | Explicit input modalities (e.g. `["text","image"]`) for models registered from `models`. `null`/`[]` infers modalities from the model family; an explicit declaration always wins. Declare it for vision-capable models whose ID does not let the family be inferred; otherwise they are treated as text-only and images are dropped. |
 | `api` | `string?` | Wire-contract identifier. One of `openai-completions` (default), `openai-responses`, `anthropic-messages`, `integration-mock`. Required when the provider speaks a non-OpenAI-completions contract. |
 | `chat` | `object?` | Chat-capability settings. See [Per-capability provider configuration](#per-capability-provider-configuration). |
 | `embeddings` | `object?` | Embeddings-capability settings. See [Per-capability provider configuration](#per-capability-provider-configuration). |
@@ -398,8 +398,8 @@ botnexus config set cron.webhookBlockedHosts '["internal-api.example.com","admin
 - **Exact match only.** `internal-api.example.com` does not block `sub.internal-api.example.com`.
   List each host you mean to block.
 
-> The list applies to the cron webhook path as well as `web_fetch` and the browser tools, so a
-> configured block is enforced on every outbound surface rather than accepted and ignored on one.
+> This list covers cron webhook authoring only. `web_fetch` and the browser tools have their own
+> `additionalBlockedHosts` settings; configure each surface you want blocked.
 
 ---
 

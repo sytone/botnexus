@@ -184,8 +184,8 @@ deliberately narrow:
   truncated.
 - **Mid-turn behaviour.** Client stream state is a projection and may be stale, so the client never
   rejects a submission locally because a turn appears to be running. The submission uses the
-  automatic delivery intent, and the gateway's inbound orchestrator decides against authoritative
-  state whether the turn starts, queues, steers or is rejected.
+  automatic delivery intent, which the gateway always resolves to **queue**: it starts a turn when
+  idle and waits for the next turn when one is running. It never steers the running turn.
 
 Rejections surface as a rejected Promise, so wrap the call:
 

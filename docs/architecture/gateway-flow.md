@@ -181,7 +181,7 @@ when an archived conversation is re-opened or the agent assignment changes.
 | Channel-driven inbound (SignalR, Telegram, ServiceBus, TUI, ...) | `inbound.Sender` (always a `CitizenId`) | `DefaultConversationRouter` via `GatewayHost` / `DefaultConversationDispatcher` |
 | `ConversationTool.NewAsync` (agent-initiated) | `CitizenId.Of(agentId)` | `ConversationTool` |
 | `HeartbeatTrigger` / `CronTrigger` (system-initiated for an agent) | `CitizenId.Of(agentId)` | trigger code |
-| `ConversationsController.Create` (REST admin path) | `null` (the endpoint is unauthenticated, so there is no trustworthy citizen) | controller; left explicit until claims-based auth populates it from the request principal |
+| `ConversationsController.Create` (REST admin path) | `null` (the endpoint sits behind `GatewayAuthMiddleware`, but the caller identity is not mapped to a `CitizenId`) | controller; left explicit until the request principal is mapped to a citizen |
 
 **Write-once discipline:** the router only stamps `Initiator` on the create-new-conversation
 branch (Diagram 2 box F). Existing conversations — including the archived-reopen and
