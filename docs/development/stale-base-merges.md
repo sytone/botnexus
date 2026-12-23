@@ -91,3 +91,5 @@ point of the fence.
 ## Related
 
 - [`running-tests.md`](running-tests.md) — test scopes and what `core` means.
+- Provenance: #3173 holds the evidence trail (failing run and commits) for this mechanism.
+  `BaseFreshnessGateArchitectureTests` requires this citation.
