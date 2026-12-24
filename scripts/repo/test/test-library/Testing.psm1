@@ -57,6 +57,44 @@ function Get-BotNexusDefaultTestEnvironment {
     return 'local-container'
 }
 
+function New-BotNexusSourceSnapshot {
+    <#
+    .SYNOPSIS
+    Archives the worktree for an isolated environment that builds its own copy.
+    .DESCRIPTION
+    Captures what the developer would commit (tracked plus untracked, non-ignored files, minus
+    tracked files deleted in the working tree) into OutputPath/source.tar, so a container or
+    Sandbox never writes bin/obj into the host checkout. Also returns the git common directory
+    and the worktree's git directory relative to it, which the guest mounts read-only and
+    points its .git file at.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$WorktreePath,
+        [Parameter(Mandatory)][string]$OutputPath
+    )
+
+    $git = Get-Command -Name git -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $gitPaths = @(& $git -C $WorktreePath rev-parse --path-format=absolute --git-dir --git-common-dir)
+    if ($LASTEXITCODE -ne 0 -or $gitPaths.Count -ne 2) { throw "'$WorktreePath' is not a git worktree." }
+    $commonDir = [IO.Path]::GetFullPath($gitPaths[1])
+    $relativeGitDir = [IO.Path]::GetRelativePath($commonDir, [IO.Path]::GetFullPath($gitPaths[0])).Replace('\', '/')
+
+    $deleted = @((& $git -C $WorktreePath ls-files --deleted -z) -split "`0" | Where-Object { $_ })
+    $files = @((& $git -C $WorktreePath ls-files --cached --others --exclude-standard --deduplicate -z) -split "`0" |
+        Where-Object { $_ -and $deleted -notcontains $_ })
+    if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "Unable to list the files in '$WorktreePath'." }
+    $fileList = Join-Path $OutputPath 'source-files.txt'
+    $archive = Join-Path $OutputPath 'source.tar'
+    [IO.File]::WriteAllLines($fileList, [string[]]$files)
+    try {
+        & tar -cf $archive -C $WorktreePath -T $fileList
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to snapshot the worktree.' }
+    }
+    finally { Remove-Item -LiteralPath $fileList -Force -ErrorAction SilentlyContinue }
+    [pscustomobject]@{ Archive = $archive; GitCommonDir = $commonDir; RelativeGitDir = $relativeGitDir }
+}
+
 function New-BotNexusMinimalTrx {
     [CmdletBinding()]
     param(
@@ -86,4 +124,4 @@ function New-BotNexusMinimalTrx {
     return $TrxPath
 }
 
-Export-ModuleMember -Function Get-BotNexusTestArguments, Get-BotNexusDefaultTestEnvironment, New-BotNexusMinimalTrx
+Export-ModuleMember -Function Get-BotNexusTestArguments, Get-BotNexusDefaultTestEnvironment, New-BotNexusSourceSnapshot, New-BotNexusMinimalTrx

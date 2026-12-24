@@ -56,25 +56,9 @@ $selection = @{ Scope = $Scope; Project = $Project; Filter = $Filter; ProjectsFi
     ResultsDirectory = '/results/trx'; Configuration = $Configuration }
 $commands = @(if (-not $NoBuild) { , (Get-BotNexusTestArguments @selection -Build) }) + @(, (Get-BotNexusTestArguments @selection -NoBuild))
 $logPath = Join-Path $OutputPath 'test.log'
-$git = Get-Command -Name git -CommandType Application -ErrorAction Stop | Select-Object -First 1
-$gitPaths = @(& $git -C $WorktreePath rev-parse --path-format=absolute --git-dir --git-common-dir)
-if ($LASTEXITCODE -ne 0 -or $gitPaths.Count -ne 2) { throw "'$WorktreePath' is not a git worktree." }
-$gitDir = [IO.Path]::GetFullPath($gitPaths[0])
-$commonDir = [IO.Path]::GetFullPath($gitPaths[1])
-$relativeGitDir = [IO.Path]::GetRelativePath($commonDir, $gitDir).Replace('\', '/')
-$containerGitDir = if ($relativeGitDir -eq '.') { '/git' } else { "/git/$relativeGitDir" }
-
-# Snapshot what the developer would commit: tracked plus untracked files, minus ignored
-# build output and tracked files deleted in the working tree.
-$deleted = @((& $git -C $WorktreePath ls-files --deleted -z) -split "`0" | Where-Object { $_ })
-$files = @((& $git -C $WorktreePath ls-files --cached --others --exclude-standard --deduplicate -z) -split "`0" |
-    Where-Object { $_ -and $deleted -notcontains $_ })
-if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "Unable to list the files in '$WorktreePath'." }
-$fileList = Join-Path $OutputPath 'source-files.txt'
-$snapshot = Join-Path $OutputPath 'source.tar'
-[IO.File]::WriteAllLines($fileList, [string[]]$files)
-& tar -cf $snapshot -C $WorktreePath -T $fileList
-if ($LASTEXITCODE -ne 0) { throw 'Unable to snapshot the worktree for the container.' }
+$snapshot = New-BotNexusSourceSnapshot -WorktreePath $WorktreePath -OutputPath $OutputPath
+$commonDir = $snapshot.GitCommonDir
+$containerGitDir = if ($snapshot.RelativeGitDir -eq '.') { '/git' } else { "/git/$($snapshot.RelativeGitDir)" }
 
 # The container owns /src; .git points at the read-only metadata mount, and safe.directory
 # accepts host-owned metadata under the container's root user. It is written to system config
@@ -96,6 +80,6 @@ try {
 finally {
     # An interrupted run would otherwise leave the container running; after a normal exit --rm already removed it.
     & $engine rm --force --ignore $containerName *> $null
-    Remove-Item -LiteralPath $snapshot, $fileList, $runScript -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $snapshot.Archive, $runScript -Force -ErrorAction SilentlyContinue
 }
 exit [int]$exitCode
