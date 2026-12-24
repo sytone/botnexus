@@ -23,9 +23,14 @@ public sealed class ReadOnlySqliteTests : IDisposable
         }
 
         using var connection = ReadOnlySqlite.Open(path);
-        using var query = connection.CreateCommand();
-        query.CommandText = "SELECT count(*) FROM sqlite_master WHERE name = 'marker';";
-        Convert.ToInt64(query.ExecuteScalar()).ShouldBe(1);
+        using (var query = connection.CreateCommand())
+        {
+            query.CommandText = "SELECT count(*) FROM sqlite_master WHERE name = 'marker';";
+            Convert.ToInt64(query.ExecuteScalar()).ShouldBe(1);
+        }
+
+        // Release only this test's pooled handle so the temp directory can be deleted.
+        SqliteConnection.ClearPool(connection);
     }
 
     [Fact]
@@ -38,9 +43,5 @@ public sealed class ReadOnlySqliteTests : IDisposable
         Directory.EnumerateFileSystemEntries(_directory).ShouldBeEmpty();
     }
 
-    public void Dispose()
-    {
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_directory, recursive: true);
-    }
+    public void Dispose() => Directory.Delete(_directory, recursive: true);
 }
