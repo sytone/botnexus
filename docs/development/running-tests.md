@@ -20,7 +20,7 @@ Other documents link here instead of restating it. The guidance will be refined 
 | Everything your branch affects | `impacted` | `local-container` |
 | A broader run, or tests that can start gateways or use shared services | The narrowest scope below that covers the change | `local-container` |
 | The browser (Playwright) suite | `browser` | `local-container` (pass `-Environment remote-container` for the provisioned Azure runner) |
-| An explicitly configured Windows Sandbox run | A scope supported by the launcher | `sandbox`, passed explicitly |
+| Repeatable install or Windows UI testing on a clean Windows guest | Any .NET scope | `sandbox`, passed explicitly |
 | Script (`*.Tests.ps1`) tests | `pester` | `local` |
 | Required PR verification | `ci-core` and `pester` | `local` on the GitHub runner (CI only) |
 
@@ -56,7 +56,7 @@ For `impacted`, the shared library resolves the selection on the host before the
 - `local` runs tests directly on the host. It is the default only for `pester`, `ci-core`, and `focused` runs of a `tests/unit/` project. Never use it for tests that launch gateways or touch live services or data.
 - `local-container` is the default for every other run. It uses Docker when it is on `PATH`, otherwise Podman, and runs test hosts in an ephemeral container. It copies a snapshot of your tracked and untracked, non-ignored files into the container, so uncommitted edits are tested and no container build output lands in your checkout. Only the results directory and the read-only git metadata are mounted. It does not share the host network or mount live BotNexus configuration or data. The runner image is built from `scripts/repo/test/test-adapters/local-container/Containerfile` (the CI toolchain: .NET, Node and Playwright Chromium) and cached by content hash; NuGet packages persist in the `botnexus-nuget` volume. The selection is built first and then tested with `--no-build`, the same order CI uses.
 - `remote-container` runs the unfiltered `browser` scope on the provisioned Azure runner. Its adapter is self-contained in `scripts/repo/test/test-adapters/remote-container/` and reads its settings from `BOTNEXUS_BUILDTEST_*` environment variables.
-- `sandbox` requires a Windows Sandbox launcher configured with `BOTNEXUS_SANDBOX_TEST_COMMAND`. The launcher receives the scope and worktree, must return the exit code, and must write TRX under the supplied output path. For `impacted`, it must map the `-ProjectsFile` path into the guest instead of recomputing the list.
+- `sandbox` runs in a disposable [Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/) guest, a clean Windows that is discarded when the run ends, for repeatable install and Windows UI testing without maintaining a VM. It needs the Windows Sandbox optional feature (`Containers-DisposableClientVM`), and only one Sandbox can run at a time. The same worktree snapshot is built inside the guest with the host's .NET SDK and Git, mapped read-only with the git metadata and the host NuGet cache (a read-only fallback folder). Only the run directory is writable. The guest has no Node or Playwright, so use `local-container` for `browser`. The first boot of the day can take several minutes; a focused unit project then takes about a minute.
 
 ## Results
 
