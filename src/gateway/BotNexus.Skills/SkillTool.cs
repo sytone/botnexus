@@ -338,7 +338,8 @@ public sealed class SkillTool(
             .GroupBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.MaxBy(candidate => candidate.Content.Length)
                 ?? throw new InvalidOperationException("A skill budget group cannot be empty."))
-            .OrderByDescending(candidate => occupiedNames.Contains(candidate.Name))
+            .OrderByDescending(candidate => occupiedNames.Contains(candidate.Name)
+                && !string.Equals(candidate.Name, skill.Name, StringComparison.OrdinalIgnoreCase))
             .ToList();
         var resolution = SkillResolver.Resolve(loadOrder, config, explicitlyLoaded: requestedSkills);
         if (resolution.Denied.Any(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase)))

@@ -394,6 +394,34 @@ public sealed class SkillToolDiscoveryTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Load_Replacement_DoesNotDisplaceOtherOccupiedBudget(bool acceptOther)
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "first", new string('x', 20));
+        CreateSkill(backing, Root, "other", new string('y', 60));
+        var tool = new SkillTool(Root, null, null, new SkillsConfig
+        {
+            ProtectionsEnabled = true,
+            MaxSkillContentChars = 100
+        }, backing);
+        using var first = ToolExecutionScope.Begin();
+        Text(await tool.ExecuteAsync("first", Args("load", "first")))
+            .ShouldContain(new string('x', 20));
+        using var other = ToolExecutionScope.Begin();
+        Text(await tool.ExecuteAsync("other", Args("load", "other")))
+            .ShouldContain(new string('y', 60));
+        if (acceptOther)
+            other.Accept();
+        CreateSkill(backing, Root, "first", new string('x', 80));
+        using var replacement = ToolExecutionScope.Begin();
+
+        Text(await tool.ExecuteAsync("replacement", Args("load", "first")))
+            .ShouldContain("reason=content_limit");
+    }
+
+    [Theory]
     [InlineData("load")]
     [InlineData("view_file")]
     public async Task ExecuteAsync_InstallationChanges_RevalidatesBeforeReturningContent(string action)
