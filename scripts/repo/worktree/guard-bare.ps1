@@ -39,9 +39,9 @@
     Suppress non-incident output.
 
 .EXAMPLE
-    pwsh -NoProfile -File scripts/repo/guard-bare.ps1
+    pwsh -NoProfile -File scripts/repo/worktree/guard-bare.ps1
 .EXAMPLE
-    pwsh -NoProfile -File scripts/repo/guard-bare.ps1 -Prune
+    pwsh -NoProfile -File scripts/repo/worktree/guard-bare.ps1 -Prune
 #>
 [CmdletBinding()]
 param(
@@ -54,7 +54,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if (-not $RepoPath) {
-    $RepoPath = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
+    $RepoPath = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
 }
 
 function Note([string]$m, [string]$lvl = 'INFO') {

@@ -10,7 +10,10 @@ function Get-BotNexusTestArguments {
         [string]$Filter,
         [Parameter(Mandatory)][string]$ResultsDirectory,
         [string]$Configuration = 'Debug',
-        [switch]$NoBuild
+        [switch]$NoBuild,
+        # Returns the matching build command instead. Building the selection before testing it, as
+        # CI does, avoids a static-web-assets race when one dotnet test builds the Blazor projects.
+        [switch]$Build
     )
 
     if ($Scope -eq 'focused' -and -not $Project -and -not $Filter) {
@@ -24,106 +27,72 @@ function Get-BotNexusTestArguments {
     }
 
     $target = if ($Project) { $Project } else { 'tests/dirs.proj' }
-    $arguments = @('test', $target, '--nologo', '--tl:off', '-c', $Configuration,
-        '--logger', 'trx;LogFilePrefix=tests', '--results-directory', $ResultsDirectory)
+    $arguments = @(if ($Build) { 'build' } else { 'test' }) + @($target, '--nologo', '--tl:off', '-c', $Configuration)
     if ($Scope -ne 'focused') { $arguments += "-p:BotNexusTestScope=$Scope" }
     if ($Scope -eq 'impacted') { $arguments += "-p:BotNexusTestProjectsFile=$ProjectsFile" }
+    if ($Build) { return $arguments }
+    $arguments += @('--logger', 'trx;LogFilePrefix=tests', '--results-directory', $ResultsDirectory)
     if ($Filter) { $arguments += @('--filter', $Filter) }
     if ($NoBuild) { $arguments += '--no-build' }
     return $arguments
 }
 
-function New-BotNexusTestResult {
+function Get-BotNexusDefaultTestEnvironment {
+    <#
+    .SYNOPSIS
+    Chooses the environment Invoke-Tests uses when -Environment is omitted.
+    .DESCRIPTION
+    Only pester, ci-core, and focused runs of a tests/unit project run on the host by default.
+    Everything else defaults to local-container so test hosts and gateways stay isolated.
+    #>
     [CmdletBinding()]
+    [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$Scope,
-        [Parameter(Mandatory)][string]$Environment,
-        [Parameter(Mandatory)][int]$ExitCode,
-        [Parameter(Mandatory)][string]$OutputPath,
-        [string[]]$TrxPaths = @(),
-        [string]$LogPath,
-        [bool]$ValidationComplete = $false
+        [string]$Project
     )
 
-    $counts = Get-BotNexusTrxCounts -TrxPaths $TrxPaths
-    if ($ExitCode -eq 0 -and ($counts.Passed + $counts.Failed -eq 0 -or $counts.Failed -gt 0 -or $counts.Invalid)) {
-        Write-Warning 'The runner exited successfully but the TRX did not establish a passing test run.'
-        $ExitCode = 1
-        $ValidationComplete = $false
-    }
-    [pscustomobject][ordered]@{
-        version = 1
-        scope = $Scope
-        environment = $Environment
-        exitCode = $ExitCode
-        passed = $counts.Passed
-        failed = $counts.Failed
-        skipped = $counts.Skipped
-        total = $counts.Total
-        validationComplete = $ValidationComplete
-        outputPath = $OutputPath
-        trxPaths = @($TrxPaths)
-        logPath = $LogPath
-    }
+    if ($Scope -in @('pester', 'ci-core')) { return 'local' }
+    if ($Scope -eq 'focused' -and $Project -and ($Project -replace '\\', '/') -match '^(\./)?tests/unit/') { return 'local' }
+    return 'local-container'
 }
 
-function Get-BotNexusTrxCounts {
-    [CmdletBinding()]
-    param([string[]]$TrxPaths = @())
-
-    $passed = 0
-    $failed = 0
-    $skipped = 0
-    $total = 0
-    $invalid = $false
-
-    foreach ($trxPath in @($TrxPaths)) {
-        if (-not (Test-Path -LiteralPath $trxPath -PathType Leaf)) {
-            Write-Warning "Missing TRX: $trxPath"
-            $invalid = $true
-            continue
-        }
-
-        try {
-            [xml]$trx = Get-Content -LiteralPath $trxPath -Raw
-            $counters = $trx.TestRun.ResultSummary.Counters
-            if ($null -ne $counters) {
-                $passed += [int]$counters.GetAttribute('passed')
-                $failed += [int]$counters.GetAttribute('failed')
-                $skipped += ([int]$counters.GetAttribute('notExecuted') + [int]$counters.GetAttribute('inconclusive'))
-                $total += [int]$counters.GetAttribute('total')
-                continue
-            }
-        }
-        catch {
-            Write-Warning "Unable to parse TRX '$trxPath': $($_.Exception.Message)"
-            $invalid = $true
-            continue
-        }
-        Write-Warning "Missing counters in TRX: $trxPath"
-        $invalid = $true
-    }
-
-    [pscustomobject][ordered]@{
-        Passed = $passed
-        Failed = $failed
-        Skipped = $skipped
-        Total = $total
-        Invalid = $invalid
-    }
-}
-
-function Write-BotNexusTestResult {
+function New-BotNexusSourceSnapshot {
+    <#
+    .SYNOPSIS
+    Archives the worktree for an isolated environment that builds its own copy.
+    .DESCRIPTION
+    Captures what the developer would commit (tracked plus untracked, non-ignored files, minus
+    tracked files deleted in the working tree) into OutputPath/source.tar, so a container or
+    Sandbox never writes bin/obj into the host checkout. Also returns the git common directory
+    and the worktree's git directory relative to it, which the guest mounts read-only and
+    points its .git file at.
+    #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][pscustomobject]$Result,
+        [Parameter(Mandatory)][string]$WorktreePath,
         [Parameter(Mandatory)][string]$OutputPath
     )
 
-    New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
-    $jsonPath = Join-Path $OutputPath 'result.json'
-    $Result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
-    return $jsonPath
+    $git = Get-Command -Name git -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $gitPaths = @(& $git -C $WorktreePath rev-parse --path-format=absolute --git-dir --git-common-dir)
+    if ($LASTEXITCODE -ne 0 -or $gitPaths.Count -ne 2) { throw "'$WorktreePath' is not a git worktree." }
+    $commonDir = [IO.Path]::GetFullPath($gitPaths[1])
+    $relativeGitDir = [IO.Path]::GetRelativePath($commonDir, [IO.Path]::GetFullPath($gitPaths[0])).Replace('\', '/')
+
+    $deleted = @((& $git -C $WorktreePath ls-files --deleted -z) -split "`0" | Where-Object { $_ })
+    $files = @((& $git -C $WorktreePath ls-files --cached --others --exclude-standard --deduplicate -z) -split "`0" |
+        Where-Object { $_ -and $deleted -notcontains $_ })
+    if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "Unable to list the files in '$WorktreePath'." }
+    $fileList = Join-Path $OutputPath 'source-files.txt'
+    $archive = Join-Path $OutputPath 'source.tar'
+    [IO.File]::WriteAllLines($fileList, [string[]]$files)
+    try {
+        & tar -cf $archive -C $WorktreePath -T $fileList
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to snapshot the worktree.' }
+    }
+    finally { Remove-Item -LiteralPath $fileList -Force -ErrorAction SilentlyContinue }
+    [pscustomobject]@{ Archive = $archive; GitCommonDir = $commonDir; RelativeGitDir = $relativeGitDir }
 }
 
 function New-BotNexusMinimalTrx {
@@ -155,4 +124,4 @@ function New-BotNexusMinimalTrx {
     return $TrxPath
 }
 
-Export-ModuleMember -Function Get-BotNexusTestArguments, New-BotNexusTestResult, Write-BotNexusTestResult, New-BotNexusMinimalTrx
+Export-ModuleMember -Function Get-BotNexusTestArguments, Get-BotNexusDefaultTestEnvironment, New-BotNexusSourceSnapshot, New-BotNexusMinimalTrx

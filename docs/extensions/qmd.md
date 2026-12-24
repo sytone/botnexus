@@ -6,9 +6,8 @@ The QMD extension integrates a local knowledge base into BotNexus agents, provid
 > process starts unless an agent explicitly sets `extensions.botnexus-qmd.enabled: true`. Missing,
 > empty, or malformed configuration fails closed to disabled (malformed config logs a diagnostic).
 >
-> **Changed default (issue #2116):** earlier builds treated an omitted `botnexus-qmd` block as
-> *enabled*. That is no longer the case. Installs that relied on omission to mean "enabled" must now
-> add an explicit `"enabled": true` to keep QMD active.
+> **Omission does not enable QMD:** an omitted `botnexus-qmd` block is treated as disabled. Add an
+> explicit `"enabled": true` to keep QMD active.
 
 ## Overview
 

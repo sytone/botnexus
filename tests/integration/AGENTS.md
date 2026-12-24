@@ -28,7 +28,7 @@ seam *when the disk is genuinely out of scope*: it is a deterministic stand-in,
 and the component under test is still the real production type running its real
 logic.
 
-> **But when the disk IS the seam, `MockFileSystem` does not qualify.** (#2066)
+> **But when the disk IS the seam, `MockFileSystem` does not qualify.**
 
 If the behaviour under test depends on OS semantics - atomic replace, temp-file
 staging and cleanup, file locking, last-write timestamps, physical backups,
@@ -70,7 +70,7 @@ UI/API/CLI/tool/service -> production writer -> physical config.json
 
 Each scenario seeds a maximal realistic config, performs one mutation, and diffs
 the whole before/after document so that **only the intended semantic delta** is
-permitted - which is how collateral-damage bugs (#1954 dropped subtrees, #1955
+permitted - which is how collateral-damage bugs (dropped subtrees,
 clobbered secrets) get caught rather than hoped away. It also covers backups,
 temp-file cleanup, reload acknowledgement, rejected validation, secrets,
 unknown/extension JSON, `agents.defaults`, collections, and concurrent writers.

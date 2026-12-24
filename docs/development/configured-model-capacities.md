@@ -1,6 +1,6 @@
 # Config-defined model capacities
 
-Developer reference for the registration/provenance slice of #4738. This applies to config-defined chat catalogues, including Microsoft Foundry. It does not change discovered-provider limits or the working-budget and compaction policies tracked in #4736.
+Developer reference for how configured model capacities are registered and how their provenance is reported. This applies to config-defined chat catalogues, including Microsoft Foundry. It does not change discovered-provider limits or the working-budget and compaction policies.
 
 ## Configuration
 
@@ -52,4 +52,4 @@ The selected working window follows conversation override → agent override →
 
 The snapshot describes the active handle's binding, not a live resampling after configuration changes. Unknown capacities and origins remain null. Inspectors without budget provenance retain legacy window reporting and return null `contextBudget`. When no scoped window is available, compaction still uses its configured global options; the endpoint does not invent a global window for an unresolvable binding.
 
-Registration-to-scoped-compaction regressions cover configured context/output separation, agent/conversation precedence, fallback model metadata and missing-model global fallback. This diagnostic slice does not redesign output reservation, prompt allocation, provider request construction, overflow recovery, or compaction thresholds. Verified-hard-limit enforcement and output-reserve policy remain outside this bounded #4738 slice; #4736 separately owns coordinator budget propagation.
+Registration-to-scoped-compaction regressions cover configured context/output separation, agent/conversation precedence, fallback model metadata and missing-model global fallback. Configured capacities do not redesign output reservation, prompt allocation, provider request construction, overflow recovery, or compaction thresholds. Verified-hard-limit enforcement, output-reserve policy and coordinator budget propagation are outside this registration path.

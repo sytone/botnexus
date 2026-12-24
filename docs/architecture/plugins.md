@@ -344,7 +344,7 @@ because the test harness restarts the process on every run. Copying that trigger
 plugin system that silently stops updating and looks healthy while doing it.
 
 The extension therefore contributes an agentless **`plugin-update` cron action** and provisions one
-platform-wide job for it (#2683). The relevant properties:
+platform-wide job for it. The relevant properties:
 
 | Property | Value | Why |
 |---|---|---|
@@ -430,13 +430,13 @@ connection, so "start it and reconsider" would already have done the damage. Und
 failure is logged and registration proceeds; under `Disabled` no verification happens.
 
 `PluginTrustMode` mirrors `SkillTrustMode` member for member, pinned by an architecture fence.
-Plugins reuse the skills trust model (#2682) rather than introducing a second vocabulary,
+Plugins reuse the skills trust model rather than introducing a second vocabulary,
 because two vocabularies is how the enforced set and the reported set drift apart.
 
 ## Skill discovery
 
 A plugin's `skills/` directory participates in the existing skill merge at the **global/shared
-tier** (#2684). `SkillSource` gained a `Plugin` member and `SkillDiscovery` scans plugin skill
+tier**. `SkillSource` has a `Plugin` member and `SkillDiscovery` scans plugin skill
 roots immediately *before* the global directory, which is how the merge dictionary expresses
 "lower priority".
 
@@ -524,7 +524,7 @@ so an author whose declaration did not fully take effect can find out.
 Grant entries and their ceiling entries must be **fully qualified absolute paths**. Relative
 entries (including drive-relative or current-drive-rooted paths on Windows) are dropped: without
 an explicit origin, resolving a grant against the process directory for admission and then the
-agent workspace for use could authorize a different directory (#3941). Use absolute paths even
+agent workspace for use could authorize a different directory. Use absolute paths even
 when the two directories happen to coincide today.
 
 Non-glob denied paths must also be fully qualified, in both the plugin declaration and the
@@ -549,8 +549,8 @@ members and classifies them as *declarable* or *narrowed*; the **fenced set is t
 complement**, never a literal list. A member added tomorrow is fenced tomorrow, and the failure
 mode of forgetting is "the new member is rejected", not "the new member is granted".
 
-`PluginAgentPrivilegeFenceArchitectureTests` pins that structure, in the shape of the #2588
-fingerprint fence: widening the declarable set fails the architecture test until the same
+`PluginAgentPrivilegeFenceArchitectureTests` pins that structure, in the shape of a fingerprint
+fence: widening the declarable set fails the architecture test until the same
 decision is mirrored in it. Growing the plugin privilege surface therefore cannot happen as a
 quiet one-line edit - it requires editing a test whose whole purpose is to be read.
 
@@ -567,7 +567,7 @@ may **declare**.
 
 A plugin ships executable content, so it is a supply-chain surface. Install therefore records a
 SHA-256 **trust catalog** at `<plugin>/trust.json`, generated over the content install actually
-materialised (#2682).
+materialised.
 
 ```json
 {
@@ -583,7 +583,7 @@ materialised (#2682).
 This is the **same catalog format and the same hasher** the skills trust model uses. There is one
 implementation in the platform, `ContentTrustCatalog`; `SkillTrustVerifier` is a documented
 forwarding shim over it. A second hashing mechanism is how the enforced set and the reported set
-drift apart, which is the defect #2682 exists to prevent.
+drift apart, which is the defect a single trust model exists to prevent.
 
 ### Modes
 

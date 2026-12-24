@@ -5,8 +5,8 @@ enterprise responses. Used by `CopilotWireReplayTests` to assert that today's
 provider parsers (`AnthropicProvider`, `OpenAIResponsesProvider`,
 `OpenAICompletionsProvider`) accept every wire shape Copilot returns.
 
-These fixtures are the **baseline contract** that the upcoming Copilot
-carve-out (#810) must preserve. Each fixture file pair is a regression anchor:
+These fixtures are the **baseline contract** that the dedicated Copilot
+provider must preserve. Each fixture file pair is a regression anchor:
 the new dedicated `CopilotProvider` must produce the same `StreamResult` from
 the same body.
 
@@ -52,7 +52,7 @@ plan):
 - `responses/`    — `/responses`   (OpenAI Responses schema), gpt-5.x + MAI  (NOT YET COMMITTED)
 - `completions/`  — `/chat/completions`, gpt-4o-mini, gpt-4.1, Gemini, Grok   (NOT YET COMMITTED)
 
-`responses/` and `completions/` are tracked in #810 but ship in a follow-up PR
+`responses/` and `completions/` are not committed; they can ship only
 once the redaction pipeline can shrink them below the 30 KB-per-fixture target
 (raw `/responses` bodies embed a full tool catalogue and are ~1.3 MB).
 

@@ -6,7 +6,7 @@ specification of the citizen → conversation → session model documented in `p
 
 ## Why this exists
 
-The user's directive (2026-05-22) is the charter:
+The maintainer's directive is the charter:
 
 > "I want good TDD validation and emulation of the platform using virtual test channel
 > adapters to emulate the different citizen scenarios in agent creation, conversation

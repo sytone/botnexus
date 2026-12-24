@@ -68,7 +68,7 @@ function Get-CoreTestFailureDiagnostics {
         $content = @('Failed tests from TRX:') + @($lines)
     }
     else {
-        $content = @('TRX failure details unavailable; bounded tail of core-test-process.log:')
+        $content = @('TRX failure details unavailable; bounded tail of test.log:')
         if (Test-Path -LiteralPath $LogPath -PathType Leaf) {
             $stream = $null
             try {

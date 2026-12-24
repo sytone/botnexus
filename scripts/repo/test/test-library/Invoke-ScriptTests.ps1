@@ -5,7 +5,7 @@ Runs every tracked or new scripts/**/*.Tests.ps1 file and records one TRX result
 .DESCRIPTION
 Script tests mix Pester suites with plain scripts that signal failure only through their exit
 code. Invoke-Pester treats a plain script's exit code as success, so each file runs in its own
-pwsh process: files that declare Describe blocks run through Pester 5, the rest run directly.
+pwsh process, in parallel: files that declare Describe blocks run through Pester 5, the rest run directly.
 A file passes only when its process exits zero.
 .PARAMETER RepositoryRoot
 Repository or worktree root whose scripts folder is searched.
@@ -15,7 +15,7 @@ Directory that receives one TRX and one log per script test file.
 ./Invoke-ScriptTests.ps1 -RepositoryRoot . -ResultsDirectory artifacts/pester
 Runs all script tests in the current checkout. Normally reached through Invoke-Tests.ps1 -Scope pester.
 .OUTPUTS
-System.String. Paths of the TRX files written.
+None. Exits 1 when any script test file fails.
 #>
 [CmdletBinding()]
 param(
@@ -46,27 +46,32 @@ if ($result.Result -ne 'Passed' -or $result.FailedCount -gt 0 -or $result.Failed
 New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
 $runnerPath = Join-Path $ResultsDirectory 'pester-runner.ps1'
 Set-Content -LiteralPath $runnerPath -Value $pesterRunner -Encoding utf8NoBOM
-Push-Location -LiteralPath $RepositoryRoot
-try {
-    $index = 0
-    foreach ($relative in $files) {
-        $index++
-        $path = Join-Path $RepositoryRoot $relative
-        $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
-        $isPester = $null -ne $ast.Find({
-                param($node)
-                $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Describe'
-            }, $true)
-        $stem = '{0:d3}-{1}' -f $index, [IO.Path]::GetFileNameWithoutExtension($relative)
-        $logPath = Join-Path $ResultsDirectory "$stem.log"
-        if ($isPester) { & pwsh -NoProfile -File $runnerPath -Path $path *> $logPath }
-        else { & pwsh -NoProfile -File $path *> $logPath }
-        $exitCode = $LASTEXITCODE
-        Write-Host ("{0} {1}" -f $(if ($exitCode -eq 0) { 'PASS' } else { "FAIL ($exitCode)" }), $relative)
-        New-BotNexusMinimalTrx -TrxPath (Join-Path $ResultsDirectory "$stem.trx") -TestName $relative -ExitCode $exitCode
-    }
+# Files are independent processes, so they run concurrently; numbering is fixed first so
+# result names stay stable whatever order the files finish in.
+$index = 0
+$jobs = foreach ($relative in $files) {
+    $index++
+    [pscustomobject]@{ Relative = $relative; Stem = '{0:d3}-{1}' -f $index, [IO.Path]::GetFileNameWithoutExtension($relative) }
 }
-finally {
-    Pop-Location
-    Remove-Item -LiteralPath $runnerPath -Force -ErrorAction SilentlyContinue
+$results = $jobs | ForEach-Object -ThrottleLimit ([Environment]::ProcessorCount) -Parallel {
+    Set-Location -LiteralPath $using:RepositoryRoot
+    $path = Join-Path $using:RepositoryRoot $_.Relative
+    $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+    $isPester = $null -ne $ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Describe'
+        }, $true)
+    $logPath = Join-Path $using:ResultsDirectory "$($_.Stem).log"
+    if ($isPester) { & pwsh -NoProfile -File $using:runnerPath -Path $path *> $logPath }
+    else { & pwsh -NoProfile -File $path *> $logPath }
+    [pscustomobject]@{ Relative = $_.Relative; Stem = $_.Stem; ExitCode = $LASTEXITCODE }
 }
+Remove-Item -LiteralPath $runnerPath -Force -ErrorAction SilentlyContinue
+
+$failed = 0
+foreach ($result in $results | Sort-Object Stem) {
+    if ($result.ExitCode -ne 0) { $failed++ }
+    Write-Host ("{0} {1}" -f $(if ($result.ExitCode -eq 0) { 'PASS' } else { "FAIL ($($result.ExitCode))" }), $result.Relative)
+    New-BotNexusMinimalTrx -TrxPath (Join-Path $ResultsDirectory "$($result.Stem).trx") -TestName $result.Relative -ExitCode $result.ExitCode | Out-Null
+}
+exit [int]($failed -gt 0)

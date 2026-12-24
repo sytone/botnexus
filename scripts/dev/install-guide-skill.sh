@@ -6,7 +6,7 @@
 # user data rather than build output, so this cannot be an MSBuild target — it is a
 # deliberate install step, re-run after upgrading to pick up documentation changes.
 #
-# Usage: scripts/install-guide-skill.sh [--home <dir>]
+# Usage: scripts/dev/install-guide-skill.sh [--home <dir>]
 set -euo pipefail
 
 BOTNEXUS_HOME="${BOTNEXUS_HOME:-$HOME/.botnexus}"
@@ -14,7 +14,7 @@ if [ "${1:-}" = "--home" ] && [ -n "${2:-}" ]; then
     BOTNEXUS_HOME="$2"
 fi
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SRC_DOCS="$REPO_ROOT/docs/user-guide"
 SRC_SKILL="$REPO_ROOT/docs/skills.md"
 SKILL_SRC="$REPO_ROOT/docs/guide-skill/SKILL.md"

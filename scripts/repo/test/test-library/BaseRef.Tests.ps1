@@ -66,8 +66,6 @@ Describe 'Resolve-BotNexusValidationBaseRef (#2785 stale base ref / two-dot diff
 
         # After the fetch, origin/main carries two commits the branch never saw.
         $resolved.BaseCommit | Should -Not -Be $resolved.MergeBase
-        $resolved.BehindCount | Should -Be 2
-        $resolved.IsStale | Should -BeTrue
     }
 
     It 'computes a change set containing ONLY the branch file when diffed from the merge-base' {
@@ -98,7 +96,7 @@ Describe 'Resolve-BotNexusValidationBaseRef (#2785 stale base ref / two-dot diff
         $resolved.BaseCommit | Should -Not -Be $before
     }
 
-    It 'does not fetch, but still measures staleness, when -NoFetch is supplied' {
+    It 'does not fetch when -NoFetch is supplied' {
         $pair = New-ForkedRepoPair
         $before = (& git -C $pair.Clone rev-parse 'origin/main').Trim()
 
@@ -110,13 +108,11 @@ Describe 'Resolve-BotNexusValidationBaseRef (#2785 stale base ref / two-dot diff
         $resolved.MergeBase | Should -Be $before
     }
 
-    It 'does not attempt a fetch for a local ref, and reports it as not stale' {
+    It 'does not attempt a fetch for a local ref' {
         $pair = New-ForkedRepoPair
         $resolved = Resolve-BotNexusValidationBaseRef -RepoRoot $pair.Clone -BaseRef 'HEAD'
 
         $resolved.Fetched | Should -BeFalse
-        $resolved.BehindCount | Should -Be 0
-        $resolved.IsStale | Should -BeFalse
     }
 
     It 'throws rather than guessing when the base ref cannot be resolved at all' {

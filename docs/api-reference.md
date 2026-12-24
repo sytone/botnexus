@@ -231,7 +231,7 @@ GET /api/agents?includeSubAgents=true&includeBuiltin=true
 
 **Response:** 200 OK
 
-A **lean list projection** (`AgentListItem`), not the full `AgentDescriptor` (#2755). Fields
+A **lean list projection** (`AgentListItem`), not the full `AgentDescriptor`. Fields
 such as `systemContext`, `fileAccess`, `toolPolicy`, and `extensionConfig` are deliberately **not**
 returned here - this call is unauthenticated by default and the portal reads at most seven
 fields. Use `GET /api/agents/{agentId}` for the full descriptor.
@@ -881,9 +881,8 @@ X-Api-Key: your-api-key
 **Description:** Reports how many *configured* channel adapters actually reached the *started*
 state, naming any that did not. Adapter startup is retried with bounded backoff for transient
 failures (5xx, timeout, socket) and abandoned immediately for terminal ones (invalid token,
-malformed config). Previously the gateway logged `Gateway started with N channel adapter(s)`
-using the configured count even after a failure, so a permanently dead channel was invisible to
-operators - the only symptom was silence on that channel. See issue #2447.
+malformed config). Reporting the started count rather than the configured count keeps a
+permanently dead channel visible to operators instead of surfacing only as silence on that channel.
 
 **Request:**
 ```http
@@ -2294,7 +2293,7 @@ one is required**.
 - `404 Not Found` — the section does not exist (on update, or when assigning a conversation to it)
 
 > **Authorization.** Sections are scoped to an agent's sidebar within a world. The portal transport is
-> currently unauthenticated (#527), so the effective boundary is the agent + world stamped by the
+> unauthenticated by default, so the effective boundary is the agent + world stamped by the
 > store; mutating endpoints resolve the owning agent from the section row.
 
 ---
@@ -2568,8 +2567,8 @@ revision token it was read at. Pair with `PATCH /api/config` to save with optimi
 
 The revision is an **opaque token**, not a digest of the document: it is keyed to the running
 gateway process, so clients must treat it as a value to round-trip verbatim and must not attempt to
-recompute or interpret it. It was previously a bare SHA-256 of the *unredacted* document, which let
-a caller authorised only for this redacted view confirm a guessed secret offline (#3469).
+recompute or interpret it. It is deliberately not a digest of the *unredacted* document, which would
+let a caller authorised only for this redacted view confirm a guessed secret offline.
 
 Because the key is per-process and never persisted, a revision does **not** survive a gateway
 restart: a patch quoting a token minted before a restart returns `409 Conflict` and the client
@@ -3833,8 +3832,8 @@ and the specific delegation surface rather than translating the retired knobs in
 
 ## Secrets
 
-A write-only REST surface over the [file-backed secrets directory](./features/file-backed-secrets)
-(#3528). Each secret is one file under `~/.botnexus/secrets/`: the file name is the key, the file
+A write-only REST surface over the [file-backed secrets directory](./features/file-backed-secrets).
+Each secret is one file under `~/.botnexus/secrets/`: the file name is the key, the file
 content is the value.
 
 **There is deliberately no read-by-key action.** That is the feature, not a gap. The

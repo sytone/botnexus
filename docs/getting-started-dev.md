@@ -20,19 +20,19 @@ The single guide for building, running, and developing BotNexus from source. If 
 ```powershell
 git clone https://github.com/sytone/botnexus.git
 cd botnexus
-.\scripts\dev-loop.ps1 -SkipTests
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source .
 ```
 
-`dev-loop.ps1 -SkipTests` builds the solution and starts a development Gateway, stopping if the build fails. Without `-SkipTests`, the script runs local Gateway tests before startup; always include the switch for this workflow and use [remote validation](#running-tests) for tests.
+`serve` builds the solution and starts a development Gateway in the foreground, stopping if the build fails. Run tests separately through [`Invoke-Tests.ps1`](#running-tests).
 
-> Run this only on a dedicated development host without a live Gateway. `-SkipTests` suppresses tests, not Gateway startup; a different port alone does not isolate shared runtime state.
+> Run this only on a dedicated development host without a live Gateway. A different port alone does not isolate shared runtime state.
 
 The Gateway starts at `http://localhost:5005` with the WebUI at the root URL.
 
 > **First run?** BotNexus auto-creates `~/.botnexus/` with a default `config.json`. No manual setup needed.
 
 Install the versioned git hooks (once, after cloning). This activates the
-`pre-push` `core.bare` guard (#1602); there is deliberately no pre-commit hook,
+`pre-push` `core.bare` guard; there is deliberately no pre-commit hook,
 because commit-time local validation is banned:
 
 ```powershell
@@ -84,17 +84,18 @@ Key features:
 
 ## 4. Development workflow
 
-Use `dev-loop.ps1 -SkipTests` for the local edit → build → run cycle on a dedicated development host. Run tests separately through the remote validation gate:
+Use the CLI's `serve` command for the local edit → build → run cycle on a dedicated development host. Run tests separately through `Invoke-Tests.ps1`:
 
 ```powershell
-# Build + run, without local tests
-.\scripts\dev-loop.ps1 -SkipTests
+# Build + run
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source .
 
-# Watch mode — auto-rebuild on source changes, without local tests
-.\scripts\dev-loop.ps1 -Watch -SkipTests
+# Watch mode — auto-rebuild on source changes
+$env:ASPNETCORE_ENVIRONMENT = 'Development'; $env:ASPNETCORE_URLS = 'http://localhost:5005'
+dotnet watch --project src/gateway/BotNexus.Gateway.Api run --no-launch-profile
 
-# Custom port, without local tests (not runtime-state isolation)
-.\scripts\dev-loop.ps1 -Port 9090 -SkipTests
+# Custom port (not runtime-state isolation)
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source . --port 9090
 ```
 
 ### What changes need a restart?
@@ -322,9 +323,7 @@ All scripts live in `scripts/`.
 
 | Script | Purpose | Key flags |
 |--------|---------|-----------|
-| `dev-loop.ps1` | Build + test + run cycle | `-Watch`, `-Port`, `-SkipBuild`, `-SkipTests` |
-| `start-gateway.ps1` | Build and start the Gateway | `-Port`, `-SkipBuild` |
-| `export-openapi.ps1` | Export OpenAPI spec to `docs/api/openapi.json` | `-Port`, `-OutputPath`, `-SkipBuild` |
+| `dev/export-openapi.ps1` | Export OpenAPI spec to `docs/api/openapi.json` | `-Port`, `-OutputPath`, `-SkipBuild` |
 | `repo/install-hooks.ps1` | Install versioned git hooks (run once) | - |
 
 ---
@@ -335,10 +334,10 @@ All scripts live in `scripts/`.
 |---|---|
 | `dotnet: command not found` | Install .NET 10+ SDK from https://dotnet.microsoft.com/download |
 | Build fails | `dotnet clean dirs.proj; dotnet build dirs.proj` |
-| Port 5005 already in use | On a dedicated development host only: `.\scripts\dev-loop.ps1 -Port 8080 -SkipTests`. A different port does not isolate shared runtime state. |
+| Port 5005 already in use | On a dedicated development host only: `dotnet run --project src/gateway/BotNexus.Cli -- serve --source . --port 8080`. A different port does not isolate shared runtime state. |
 | Config file not found | Run the Gateway once — it auto-creates `~/.botnexus/` |
 | OAuth code expired | Send another message to trigger a fresh device code |
-| WebUI shows "Disconnected" | Check the gateway first. On a dedicated development host, stop the previous development instance before running `.\scripts\dev-loop.ps1 -SkipTests`; do not start a second instance against a live home. |
+| WebUI shows "Disconnected" | Check the gateway first. On a dedicated development host, stop the previous development instance before running `serve` again; do not start a second instance against a live home. |
 | Config changes ignored | Most settings hot-reload. `listenUrl` changes require restart. |
 | Tests fail | `dotnet clean dirs.proj; dotnet build dirs.proj --nologo --tl:off`, then rerun through `scripts/repo/test/Invoke-Tests.ps1` |
 

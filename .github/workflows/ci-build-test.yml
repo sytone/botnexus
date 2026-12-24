@@ -63,8 +63,8 @@ jobs:
   # E2E is excluded on purpose and temporarily: on 2026-08-06 a full run reported exit 0 with
   # 265 of 280 E2E tests NotExecuted, which is neither passed nor failed, so a fixture crash
   # certified a green gate that had silently skipped them. Core must be trustworthy before E2E
-  # is folded back in. Invoke-Tests.ps1 -Scope ci-core owns the filter and also applies the fail-closed
-  # test-result contract (#3602), so a crashed fixture or missing TRX cannot certify green.
+  # is folded back in. Invoke-Tests.ps1 -Scope ci-core runs the tests/dirs.proj core scope and applies the
+  # fail-closed test-result contract (#3602), so a crashed fixture or missing TRX cannot certify green.
   core-tests:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
@@ -94,7 +94,7 @@ jobs:
 
       - name: Test (core)
         shell: pwsh
-        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json'
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results'
 
       - name: Test (script tests)
         # Runs every scripts/**/*.Tests.ps1, including the Invoke-Tests contract. It runs even when
@@ -148,7 +148,7 @@ jobs:
 
       - name: Test
         shell: pwsh
-        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -CollectCoverage
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CollectCoverage
 
 
       - name: Upload test results

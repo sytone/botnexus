@@ -47,22 +47,22 @@
     Defaults to <ConfigDir>/watchdog-state.json when not provided.
 
 .EXAMPLE
-    ./scripts/botnexus-watchdog.ps1
+    ./scripts/ops/botnexus-watchdog.ps1
 
     Runs watchdog checks with defaults.
 
 .EXAMPLE
-    ./scripts/botnexus-watchdog.ps1 -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120
+    ./scripts/ops/botnexus-watchdog.ps1 -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120
 
     Uses less frequent repository and CLI update checks.
 
 .EXAMPLE
-    ./scripts/botnexus-watchdog.ps1 -RepoPath ''
+    ./scripts/ops/botnexus-watchdog.ps1 -RepoPath ''
 
     Runs health monitoring only and skips repository update checks.
 
 .EXAMPLE
-    ./scripts/botnexus-watchdog.ps1 -RepoPath 'D:\botnexus' -ConfigDir 'D:\botnexus-home'
+    ./scripts/ops/botnexus-watchdog.ps1 -RepoPath 'D:\botnexus' -ConfigDir 'D:\botnexus-home'
 
     Uses custom source and home paths.
 
