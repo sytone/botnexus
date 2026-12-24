@@ -119,20 +119,24 @@ public sealed class SqliteWalMaintenanceTests : IDisposable
         result.Applied.ShouldBeFalse();
     }
 
-    [Fact]
-    public async Task ApplyJournalMode_InMemoryConnection_ReportsMismatchWarningViaResult()
+    [Theory]
+    [InlineData("Data Source=:memory:")]
+    [InlineData("Data Source=file:/bn-wal-test?vfs=memdb")]
+    public async Task ApplyJournalMode_InMemoryDatabase_KeepsMemoryJournalWithoutConsultingThePath(string connectionString)
     {
-        // A shared in-memory database ignores journal_mode=wal (stays "memory"), exercising the
-        // real effective-mode verification path end-to-end and proving Applied == false.
-        await using var connection = new SqliteConnection("Data Source=:memory:");
+        // An in-memory database has no file to journal: requesting WAL would only be reported as a
+        // failed mode, and the path argument is not a file the network detector could judge.
+        await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync();
-        var helper = CreateHelper(isNetwork: false);
+        var detector = new Mock<INetworkPathDetector>(MockBehavior.Strict);
+        var helper = new SqliteWalMaintenance(detector.Object);
 
-        var result = await helper.ApplyJournalModeAsync(connection, "/tmp/in-memory-placeholder.db");
+        var result = await helper.ApplyJournalModeAsync(connection, connection.DataSource);
 
-        result.RequestedMode.ShouldBe("wal");
+        result.RequestedMode.ShouldBe("memory");
         result.EffectiveMode.ShouldBe("memory");
-        result.Applied.ShouldBeFalse();
+        result.Applied.ShouldBeTrue();
+        result.WalAutocheckpoint.ShouldBeNull();
     }
 
     [Fact]

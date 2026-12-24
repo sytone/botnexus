@@ -73,7 +73,8 @@ public sealed class SqliteMemoryStore(
             if (_initialized)
                 return;
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+            if (!SqliteDataSource.IsInMemory(_connectionString))
+                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
             await SqliteRetryHelper.ExecuteWithRetryAsync(async token =>
             {
                 await using var connection = CreateConnection();

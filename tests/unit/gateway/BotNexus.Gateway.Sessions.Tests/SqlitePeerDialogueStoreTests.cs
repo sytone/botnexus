@@ -23,6 +23,14 @@ public sealed class SqlitePeerDialogueStoreTests : IDisposable
     private static PeerDialogueMessageRequest Message(PeerDialogueSpecification spec, string content = "hello") =>
         new(PeerDialogueMessageId.From(Guid.NewGuid()), spec.DialogueConversationId, A, B, null, content);
 
+    [Theory]
+    [InlineData("Data Source=:memory:")]
+    [InlineData("Data Source=peers.db;Mode=Memory")]
+    [InlineData("Data Source=file:/peers?vfs=memdb")]
+    [InlineData("Data Source=peers.db;Mode=ReadOnly")]
+    public void Constructor_RejectsStoresThatCannotDurablyAdmitMessages(string connectionString)
+        => Should.Throw<ArgumentException>(() => new SqlitePeerDialogueStore(connectionString, TimeProvider.System));
+
     [Fact]
     public async Task Admission_Reopen_ReconcilesStablePendingWithoutSecondReservation()
     {
