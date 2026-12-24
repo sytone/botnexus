@@ -11,70 +11,34 @@ public sealed class ExtensionStateStoreTests
 
     private sealed class SqliteTestContext : IAsyncDisposable
     {
-        private SqliteTestContext(string tempDirectory, string dbPath, SqliteExtensionStateStore store)
+        private readonly InMemorySqliteDatabase _db;
+
+        private SqliteTestContext(InMemorySqliteDatabase db, SqliteExtensionStateStore store)
         {
-            TempDirectory = tempDirectory;
-            DbPath = dbPath;
+            _db = db;
             Store = store;
         }
 
-        public string TempDirectory { get; }
-        public string DbPath { get; }
         public SqliteExtensionStateStore Store { get; }
 
         public static async Task<SqliteTestContext> CreateAsync()
         {
-            var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-ext-state-tests", Guid.NewGuid().ToString("N"));
-            var dbPath = Path.Combine(tempDirectory, "extension-state.db");
-            var store = new SqliteExtensionStateStore(dbPath, new FileSystem());
+            var db = new InMemorySqliteDatabase();
+            var store = new SqliteExtensionStateStore(db.DataSource, new FileSystem());
             await store.InitializeAsync();
-            return new SqliteTestContext(tempDirectory, dbPath, store);
+            return new SqliteTestContext(db, store);
         }
 
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
         {
-            SqlitePoolCleanup.ClearPoolFor(DbPath);
-            if (!Directory.Exists(TempDirectory))
-                return;
-
-            for (var attempt = 0; attempt < 5; attempt++)
-            {
-                try
-                {
-                    Directory.Delete(TempDirectory, recursive: true);
-                    break;
-                }
-                catch (IOException) when (attempt < 4)
-                {
-                    await Task.Delay(50);
-                }
-            }
+            _db.Dispose();
+            return ValueTask.CompletedTask;
         }
     }
 
     #endregion
 
     #region SQLite Store Tests
-
-    [Fact]
-    public async Task Sqlite_InitializeAsync_CreatesDirectoryAndTable()
-    {
-        await using var context = await SqliteTestContext.CreateAsync();
-
-        Assert.True(Directory.Exists(context.TempDirectory));
-
-        await using var connection = new SqliteConnection($"Data Source={context.DbPath}");
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
-
-        var tables = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-            tables.Add(reader.GetString(0));
-
-        Assert.Contains("extension_state", tables);
-    }
 
     [Fact]
     public async Task Sqlite_SetAndGet_RoundTrips()

@@ -349,30 +349,14 @@ public sealed class ToolResultRowArgumentsPersistenceTests
 
     private sealed class StoreFixture : IDisposable
     {
-        public StoreFixture()
-        {
-            DirectoryPath = Path.Combine(
-                AppContext.BaseDirectory,
-                "ToolResultRowArgumentsPersistenceTests",
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(DirectoryPath);
-            DatabasePath = Path.Combine(DirectoryPath, "sessions.db");
-            ConnectionString = $"Data Source={DatabasePath};Pooling=False";
-            Conversations = new InMemoryConversationStore();
-        }
+        private readonly InMemorySqliteDatabase _db = new();
 
-        public string DirectoryPath { get; }
-        public string DatabasePath { get; }
-        public string ConnectionString { get; }
-        public InMemoryConversationStore Conversations { get; }
+        public string ConnectionString => _db.ConnectionString;
+        public InMemoryConversationStore Conversations { get; } = new();
 
         public SqliteSessionStore CreateStore(IConversationStore? conversationStore = null)
             => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore ?? Conversations);
 
-        public void Dispose()
-        {
-            if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
-        }
+        public void Dispose() => _db.Dispose();
     }
 }

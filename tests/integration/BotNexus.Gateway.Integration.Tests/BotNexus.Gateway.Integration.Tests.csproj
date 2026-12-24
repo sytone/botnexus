@@ -34,5 +34,6 @@
     <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\GlobalUsings.Domain.cs" Link="Shared\GlobalUsings.Domain.cs" />
     <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\ToolInvocationSchemaProbes.cs" Link="Shared\ToolInvocationSchemaProbes.cs" />
     <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\Sessions\TemporaryFileLogicalFootprintVfs.cs" Link="Shared\TemporaryFileLogicalFootprintVfs.cs" />
+    <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\Agents\AgentProposalStoreTestData.cs" Link="Shared\AgentProposalStoreTestData.cs" />
   </ItemGroup>
 </Project>

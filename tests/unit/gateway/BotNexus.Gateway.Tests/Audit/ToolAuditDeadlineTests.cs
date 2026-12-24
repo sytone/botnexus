@@ -196,12 +196,10 @@ public sealed class ToolAuditDeadlineTests
     public async Task PersistStartAsync_LockedSqlite_SideEffectingToolFailsClosedWithoutLateAuditRow(
         string toolName)
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, nameof(ToolAuditDeadlineTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
-            var databasePath = Path.Combine(directory, "sessions.db");
-            var connectionString = $"Data Source={databasePath};Pooling=False";
+            var connectionString = db.ConnectionString;
             var conversations = new InMemoryConversationStore();
             await conversations.CreateAsync(new Conversation
             {
@@ -243,7 +241,7 @@ public sealed class ToolAuditDeadlineTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 

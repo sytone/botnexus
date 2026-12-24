@@ -56,7 +56,6 @@ tests/unit/gateway/BotNexus.Gateway.Tests/DefaultAgentSupervisorTests.cs|2
 tests/unit/gateway/BotNexus.Gateway.Tests/Diagnostics/MemoryPressureMonitorTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/DockerSandboxIsolationStrategyTests.cs|3
 tests/unit/gateway/BotNexus.Gateway.Tests/Extensions/ExtensionLoaderTests.cs|2
-tests/unit/gateway/BotNexus.Gateway.Tests/Extensions/ExtensionStateStoreTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/GatewayHostProvisionalTitleTests.cs|2
 tests/unit/gateway/BotNexus.Gateway.Tests/GatewaySessionBehaviorSnapshotTests.cs|2
 tests/unit/gateway/BotNexus.Gateway.Tests/InProcessAgentHandleTests.cs|2
@@ -74,7 +73,6 @@ tests/unit/gateway/BotNexus.Gateway.Tests/Satellites/InMemorySatelliteRegistryTe
 tests/unit/gateway/BotNexus.Gateway.Tests/SessionLifecycleTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/CompactionModelTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/LlmSessionCompactorResilienceTests.cs|1
-tests/unit/gateway/BotNexus.Gateway.Tests/SqliteToolStoreTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/Steering/GatewaySteeringTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/StreamingPipelineTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/StreamingSessionHelperTests.cs|1

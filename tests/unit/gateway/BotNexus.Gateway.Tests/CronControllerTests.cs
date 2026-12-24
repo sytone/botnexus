@@ -220,9 +220,8 @@ public sealed partial class CronControllerTests
     [Fact]
     public async Task Update_RacingSchedulerRuntimeWrites_PreservesRuntimeAndConversation()
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cron-ctrl-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDir, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem());
+        var db = new InMemorySqliteDatabase();
+        var store = new SqliteCronStore(db.DataSource, new FileSystem());
         try
         {
             await store.InitializeAsync();
@@ -264,11 +263,7 @@ public sealed partial class CronControllerTests
         }
         finally
         {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
-            }
+            db.Dispose();
         }
     }
 

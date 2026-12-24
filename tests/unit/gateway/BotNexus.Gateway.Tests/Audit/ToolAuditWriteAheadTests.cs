@@ -252,11 +252,10 @@ public sealed class ToolAuditWriteAheadTests
     [Fact]
     public async Task PersistStartAsync_RoundTripsThroughSqliteBeforeReturning()
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, "ToolAuditWriteAheadTests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
-            var connectionString = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            var connectionString = db.ConnectionString;
             var conversations = new InMemoryConversationStore();
             await conversations.CreateAsync(new Conversation
             {
@@ -279,18 +278,17 @@ public sealed class ToolAuditWriteAheadTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 
     [Fact]
     public async Task PersistStartAsync_ThenDuplicateStreamingStarts_WithStaleSession_PersistsOneStartAndOneResult()
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, "ToolAuditWriteAheadTests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
-            var connectionString = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            var connectionString = db.ConnectionString;
             var conversations = new InMemoryConversationStore();
             await conversations.CreateAsync(new Conversation
             {
@@ -348,7 +346,7 @@ public sealed class ToolAuditWriteAheadTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 

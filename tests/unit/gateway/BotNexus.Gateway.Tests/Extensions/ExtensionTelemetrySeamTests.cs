@@ -16,15 +16,7 @@ namespace BotNexus.Gateway.Tests.Extensions;
 /// </summary>
 public sealed class ExtensionTelemetrySeamTests : IDisposable
 {
-    private readonly string _dir;
-    private readonly string _dbPath;
-
-    public ExtensionTelemetrySeamTests()
-    {
-        _dir = Path.Combine(Path.GetTempPath(), "botnexus-ext-telemetry-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_dir);
-        _dbPath = Path.Combine(_dir, "usage.db");
-    }
+    private readonly InMemorySqliteDatabase _db = new();
 
     // --- Namespace-prefix enforcement -------------------------------------------------------
 
@@ -99,7 +91,7 @@ public sealed class ExtensionTelemetrySeamTests : IDisposable
     [Fact]
     public async Task Extension_RecordsDurableUsage_IsolatedToItsNamespace()
     {
-        await using var store = new SqliteUsageTelemetryStore(_dbPath);
+        await using var store = new SqliteUsageTelemetryStore(_db.DataSource);
         IExtensionTelemetryFactory factory = new ExtensionTelemetryFactory(new BotNexusMetrics(), store);
         var usage = factory.UsageFor("skills");
 
@@ -122,11 +114,7 @@ public sealed class ExtensionTelemetrySeamTests : IDisposable
         raw!.Namespace.ShouldBe("skills");
     }
 
-    public void Dispose()
-    {
-        try { Directory.Delete(_dir, recursive: true); }
-        catch (IOException) { }
-    }
+    public void Dispose() => _db.Dispose();
 
     // Minimal IUsageTelemetry that records nothing; used where only the metrics path is exercised.
     private sealed class NoopUsage : IUsageTelemetry
