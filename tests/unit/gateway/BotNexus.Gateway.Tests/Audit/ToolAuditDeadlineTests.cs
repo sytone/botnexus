@@ -12,12 +12,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 
+using static BotNexus.Gateway.Tests.Audit.ToolAuditWriteAheadTestFactory;
+
 namespace BotNexus.Gateway.Tests.Audit;
 
 public sealed class ToolAuditDeadlineTests
 {
-    private static readonly TimeSpan Deadline = TimeSpan.FromMilliseconds(100);
-
     [Fact]
     public async Task PersistStartAsync_StoreIgnoresCancellation_ReadReturnsWithinHardDeadline()
     {
@@ -193,62 +193,6 @@ public sealed class ToolAuditDeadlineTests
     [InlineData("exec")]
     [InlineData("shell")]
     [InlineData("process")]
-    public async Task PersistStartAsync_LockedSqlite_SideEffectingToolFailsClosedWithoutLateAuditRow(
-        string toolName)
-    {
-        var db = new InMemorySqliteDatabase();
-        try
-        {
-            var connectionString = db.ConnectionString;
-            var conversations = new InMemoryConversationStore();
-            await conversations.CreateAsync(new Conversation
-            {
-                ConversationId = ConversationId.From("conv"),
-                AgentId = AgentId.From("agent-a")
-            });
-            var store = new SqliteSessionStore(connectionString, NullLogger<SqliteSessionStore>.Instance, conversations);
-            var session = await store.GetOrCreateAsync(SessionId.From("session-a"), AgentId.From("agent-a"));
-            session.ConversationId = ConversationId.From("conv");
-            await store.SaveAsync(session);
-
-            await using var lockConnection = new SqliteConnection(connectionString);
-            await lockConnection.OpenAsync();
-            await using var lockCommand = lockConnection.CreateCommand();
-            lockCommand.CommandText = "BEGIN EXCLUSIVE;";
-            await lockCommand.ExecuteNonQueryAsync();
-
-            var error = await Should.ThrowAsync<InvalidOperationException>(() =>
-                Create(store).PersistStartAsync(
-                    $"call-{toolName}", toolName, Args("command", "danger"), CancellationToken.None));
-
-            // The bounded store returns only after its write attempt has definitively failed.
-            // Runner scheduling is not part of the persistence deadline contract.
-            var boundedFailure = error.InnerException.ShouldBeOfType<BoundedSessionAppendException>();
-            boundedFailure.Reason.ShouldBe(BoundedSessionAppendFailureReason.Locked);
-            boundedFailure.InnerException.ShouldBeOfType<SqliteException>().SqliteErrorCode.ShouldBeOneOf(5, 6);
-            error.Message.ShouldContain(toolName);
-            error.Message.ShouldContain("audit unavailable", Case.Insensitive);
-            error.Message.ShouldContain("lock", Case.Insensitive);
-
-            lockCommand.CommandText = "ROLLBACK;";
-            await lockCommand.ExecuteNonQueryAsync();
-
-            var reloaded = await new SqliteSessionStore(
-                    connectionString, NullLogger<SqliteSessionStore>.Instance, conversations)
-                .GetAsync(SessionId.From("session-a"));
-            reloaded.ShouldNotBeNull().GetHistorySnapshot()
-                .ShouldNotContain(entry => entry.ToolCallId == $"call-{toolName}");
-        }
-        finally
-        {
-            db.Dispose();
-        }
-    }
-
-    [Theory]
-    [InlineData("exec")]
-    [InlineData("shell")]
-    [InlineData("process")]
     public async Task PersistStartAsync_BoundedStore_SideEffectingToolPassesDeadlineAndAwaitsDefinitiveFailure(
         string toolName)
     {
@@ -364,20 +308,6 @@ public sealed class ToolAuditDeadlineTests
             .ShouldNotContain("do-not-emit-this-argument");
     }
 
-    private static ToolAuditWriteAhead Create(
-        ISessionStore store,
-        Func<Func<Task<SessionAppendMutationResult>>, Task<SessionAppendMutationResult>>? dispatchReadAppend = null,
-        TimeProvider? timeProvider = null) => new(
-        store,
-        DefaultToolAuditSink.Instance,
-        new SecretRedactor(),
-        AgentId.From("agent-a"),
-        SessionId.From("session-a"),
-        NullLogger.Instance,
-        Deadline,
-        dispatchReadAppend,
-        timeProvider);
-
     // ManualTimeProvider controls reads only. Delegate to the existing scheduler-aware fake,
     // counting callback delivery separately from the async continuation observed by the test.
     private sealed class AuditDeadlineClock : TimeProvider
@@ -397,7 +327,4 @@ public sealed class ToolAuditDeadlineTests
                 callback(value);
             }, state, dueTime, period);
     }
-
-    private static IReadOnlyDictionary<string, object?> Args(string name, string value) =>
-        new Dictionary<string, object?> { [name] = value };
 }

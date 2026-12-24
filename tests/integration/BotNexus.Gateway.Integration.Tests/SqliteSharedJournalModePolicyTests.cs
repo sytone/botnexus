@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Gateway.Integration.Tests;
 
 public sealed class SqliteSharedJournalModePolicyTests : IDisposable
 {
