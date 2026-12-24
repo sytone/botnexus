@@ -14,28 +14,9 @@ namespace BotNexus.Gateway.Configuration.Tests;
 /// the document the file would have produced, rather than asserting the store "worked".
 /// </para>
 /// </summary>
-public sealed class ConfigStoreReadPathTests : IDisposable
+public sealed class ConfigStoreReadPathTests
 {
-    private readonly string _dbPath = Path.Combine(
-        Path.GetTempPath(),
-        $"botnexus-config-read-{Guid.NewGuid():N}.db");
-
-    private SqliteConfigStore CreateStore() => new($"Data Source={_dbPath}");
-
     private static JsonObject Obj(string raw) => JsonNode.Parse(raw)!.AsObject();
-
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (File.Exists(path))
-            {
-                try { File.Delete(path); } catch (IOException) { /* best effort in temp */ }
-            }
-        }
-    }
 
     // ---------------------------------------------------------------------------------------------
     // Rehydration

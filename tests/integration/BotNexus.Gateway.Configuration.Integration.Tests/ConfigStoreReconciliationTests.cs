@@ -4,7 +4,7 @@ using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 public sealed class ConfigStoreReconciliationTests : IDisposable
 {

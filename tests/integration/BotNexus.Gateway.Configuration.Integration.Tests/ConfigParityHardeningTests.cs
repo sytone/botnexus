@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration.Store;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 public sealed class ConfigParityHardeningTests : IDisposable
 {

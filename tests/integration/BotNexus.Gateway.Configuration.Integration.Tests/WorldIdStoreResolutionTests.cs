@@ -2,7 +2,7 @@ using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>
 /// #3823: a home whose configuration lives in the SQLite store must resolve its EXISTING world

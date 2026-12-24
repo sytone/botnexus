@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>Exercises projection repair through the same factory used by configuration consumers.</summary>
 public sealed class CanonicalWriterProjectionTests : IDisposable

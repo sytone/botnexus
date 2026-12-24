@@ -4,7 +4,7 @@ using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Configuration;
 using Shouldly;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>
 /// The SQLite configuration store can be created, is then actually read, and can be removed (#3514).

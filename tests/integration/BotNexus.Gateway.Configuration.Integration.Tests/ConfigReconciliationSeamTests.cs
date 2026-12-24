@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>
 /// Characterizes why ordinary canonical mutations cannot implement explicit reconciliation.

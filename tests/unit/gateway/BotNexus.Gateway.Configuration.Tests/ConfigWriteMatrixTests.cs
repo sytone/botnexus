@@ -30,19 +30,18 @@ public sealed class ConfigWriteMatrixTests : IDisposable
 {
     private readonly string _directory;
     private readonly string _configPath;
-    private readonly string _storePath;
+    private readonly InMemorySqliteDatabase _db = new();
 
     public ConfigWriteMatrixTests()
     {
         _directory = Path.Combine(Path.GetTempPath(), $"bn-matrix-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
         _configPath = Path.Combine(_directory, "config.json");
-        _storePath = Path.Combine(_directory, "config.db");
     }
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolFor(_storePath);
+        _db.Dispose();
         try
         {
             Directory.Delete(_directory, recursive: true);
@@ -81,7 +80,7 @@ public sealed class ConfigWriteMatrixTests : IDisposable
             return JsonNode.Parse(text)!.AsObject();
         }
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(before);
         var sqlite = new SqliteConfigurationWriter(store, "config.db");
         await sqlite.ApplyChangeSetAsync(changes, "matrix");

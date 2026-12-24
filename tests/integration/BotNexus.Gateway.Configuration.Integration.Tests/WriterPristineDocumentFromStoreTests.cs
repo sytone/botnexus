@@ -4,7 +4,7 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>
 /// #3823 S2: a configuration write on an installation whose <c>config.json</c> is absent must diff
