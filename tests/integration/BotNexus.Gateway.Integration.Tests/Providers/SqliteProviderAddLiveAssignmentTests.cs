@@ -10,7 +10,6 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 using BotNexus.Gateway.Providers;
-using BotNexus.Gateway.Tests;
 using BotNexus.Gateway.Tools;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,7 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 
-namespace BotNexus.Gateway.Tests.Providers;
+namespace BotNexus.Gateway.Integration.Tests.Providers;
 
 /// <summary>
 /// Source-backed proof of the running provider activation boundary. The gateway-side options,

@@ -10,19 +10,13 @@ namespace BotNexus.Gateway.Tests.Providers;
 
 public sealed class MemoryTemporalDecayCompositionTests : IAsyncLifetime
 {
-    private string _root = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public Task InitializeAsync()
-    {
-        _root = Path.Combine(Path.GetTempPath(), "botnexus-decay-composition", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_root);
-        return Task.CompletedTask;
-    }
+    public Task InitializeAsync() => Task.CompletedTask;
 
     public Task DisposeAsync()
     {
-        if (Directory.Exists(_root))
-            Directory.Delete(_root, recursive: true);
+        _db.Dispose();
         return Task.CompletedTask;
     }
 
@@ -33,7 +27,7 @@ public sealed class MemoryTemporalDecayCompositionTests : IAsyncLifetime
         var registry = new DefaultAgentRegistry(NullLogger<DefaultAgentRegistry>.Instance);
         registry.Register(Descriptor(agentId, enabled: true, halfLifeDays: 9));
         await using var factory = new EmbeddingAwareMemoryStoreFactory(
-            _ => Path.Combine(_root, "memory.db"),
+            _ => _db.DataSource,
             MemoryEmbeddingService.Disabled,
             new FileSystem(),
             agentRegistry: registry);

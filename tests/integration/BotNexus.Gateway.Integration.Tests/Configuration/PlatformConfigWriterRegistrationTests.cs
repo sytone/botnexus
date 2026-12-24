@@ -5,7 +5,7 @@ using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 using Shouldly;
 
-namespace BotNexus.Gateway.Tests.Configuration;
+namespace BotNexus.Gateway.Integration.Tests.Configuration;
 
 /// <summary>
 /// The writer the gateway CONTAINER builds fans out to the store when one exists (#3527).

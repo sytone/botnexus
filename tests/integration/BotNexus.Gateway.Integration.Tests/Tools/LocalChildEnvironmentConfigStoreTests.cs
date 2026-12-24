@@ -7,7 +7,7 @@ using BotNexus.Gateway.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace BotNexus.Gateway.Tests.Tools;
+namespace BotNexus.Gateway.Integration.Tests.Tools;
 
 /// <summary>Proves the policy consumes the canonical provider, not a JSON projection or ambient values.</summary>
 public sealed class LocalChildEnvironmentConfigStoreTests
