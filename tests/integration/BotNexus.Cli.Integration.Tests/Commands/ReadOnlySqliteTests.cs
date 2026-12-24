@@ -1,7 +1,7 @@
 using BotNexus.Cli.Commands;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Cli.Tests.Commands;
+namespace BotNexus.Cli.Integration.Tests.Commands;
 
 /// <summary>
 /// The CLI's diagnostic opener must treat the path as data and never create or alter a store.
