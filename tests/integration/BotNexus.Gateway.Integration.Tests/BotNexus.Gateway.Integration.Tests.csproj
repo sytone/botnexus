@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Moq" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="TestableIO.System.IO.Abstractions.TestingHelpers" />
+    <PackageReference Include="Vogen" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\agent\BotNexus.Agent.Core\BotNexus.Agent.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Tools\BotNexus.Tools.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway\BotNexus.Gateway.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
+    <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway.Api\BotNexus.Gateway.Api.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="BotNexus.Testing" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\unit\gateway\BotNexus.Gateway.Tests\xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
+    <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\GlobalUsings.cs" Link="Shared\GlobalUsings.cs" />
+    <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\GlobalUsings.Domain.cs" Link="Shared\GlobalUsings.Domain.cs" />
+    <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\ToolInvocationSchemaProbes.cs" Link="Shared\ToolInvocationSchemaProbes.cs" />
+    <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Tests\Sessions\TemporaryFileLogicalFootprintVfs.cs" Link="Shared\TemporaryFileLogicalFootprintVfs.cs" />
+  </ItemGroup>
+</Project>

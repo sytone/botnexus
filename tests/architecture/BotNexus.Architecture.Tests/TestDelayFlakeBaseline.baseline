@@ -73,10 +73,7 @@ tests/unit/gateway/BotNexus.Gateway.Tests/ProviderStallWatchdogTests.cs|2
 tests/unit/gateway/BotNexus.Gateway.Tests/Satellites/InMemorySatelliteRegistryTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/SessionLifecycleTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/CompactionModelTests.cs|1
-tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/LegacyConversationBackfillTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/LlmSessionCompactorResilienceTests.cs|1
-tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/SqliteSessionStoreConversationIdTests.cs|1
-tests/unit/gateway/BotNexus.Gateway.Tests/Sessions/SqliteSessionStorePostRunFenceTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/SqliteToolStoreTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/Steering/GatewaySteeringTests.cs|1
 tests/unit/gateway/BotNexus.Gateway.Tests/StreamingPipelineTests.cs|1

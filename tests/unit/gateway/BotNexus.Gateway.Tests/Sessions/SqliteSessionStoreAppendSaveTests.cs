@@ -18,13 +18,13 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// <summary>Regression coverage for append-oriented aggregate saves (#3907).</summary>
 public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-append-save-{Guid.NewGuid():N}.db");
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _connectionString;
     private readonly InMemoryConversationStore _conversations = new();
 
     public SqliteSessionStoreAppendSaveTests()
     {
-        _connectionString = new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = false }.ToString();
+        _connectionString = _db.ConnectionString;
     }
 
     private SqliteSessionStore CreateStore()
@@ -641,17 +641,5 @@ public sealed class SqliteSessionStoreAppendSaveTests : IDisposable
         return rows;
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort temp cleanup; a locked handle on Windows must not fail the run.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 }

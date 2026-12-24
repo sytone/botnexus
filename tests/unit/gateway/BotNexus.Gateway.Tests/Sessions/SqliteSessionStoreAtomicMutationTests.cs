@@ -30,18 +30,13 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </remarks>
 public sealed class SqliteSessionStoreAtomicMutationTests : IDisposable
 {
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _connectionString;
     private readonly InMemoryConversationStore _conversations = new();
 
     public SqliteSessionStoreAtomicMutationTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-atomic-session-{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Pooling = false
-        }.ToString();
+        _connectionString = _db.ConnectionString;
     }
 
     private SqliteSessionStore CreateStore(ISecretRedactor? redactor = null)
@@ -388,17 +383,5 @@ public sealed class SqliteSessionStoreAtomicMutationTests : IDisposable
         public string RedactForExternalDelivery(string input) => Redact(input);
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort temp cleanup; a locked handle on Windows must not fail the run.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 }

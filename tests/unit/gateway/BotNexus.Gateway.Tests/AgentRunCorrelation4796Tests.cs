@@ -252,11 +252,10 @@ public sealed class AgentRunCorrelation4796Tests
         var (_, handle) = Create(provider, [new ProbeTool()], progress: (_, _) =>
             Task.FromResult<ToolProgressDecision?>(ToolProgressDecision.NoProgress("scope", "evidence", "unchanged-read")));
         await using var ownedHandle = handle;
-        var directory = Path.Combine(Path.GetTempPath(), "guard-4796", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
-            var connectionString = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            var connectionString = db.ConnectionString;
             var conversations = new BotNexus.Gateway.Conversations.InMemoryConversationStore();
             var store = new BotNexus.Gateway.Sessions.SqliteSessionStore(connectionString,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<BotNexus.Gateway.Sessions.SqliteSessionStore>.Instance,
@@ -278,7 +277,7 @@ public sealed class AgentRunCorrelation4796Tests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 }

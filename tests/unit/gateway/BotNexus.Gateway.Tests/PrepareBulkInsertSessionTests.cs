@@ -19,16 +19,13 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class PrepareBulkInsertSessionTests : IDisposable
 {
-    private readonly string _directoryPath =
-        Path.Combine(AppContext.BaseDirectory, "PrepareBulkInsertSessionTests", Guid.NewGuid().ToString("N"));
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _connectionString;
     private readonly InMemoryConversationStore _conversations = new();
 
     public PrepareBulkInsertSessionTests()
     {
-        Directory.CreateDirectory(_directoryPath);
-        var databasePath = Path.Combine(_directoryPath, "sessions.db");
-        _connectionString = $"Data Source={databasePath};Pooling=False";
+        _connectionString = _db.ConnectionString;
     }
 
     // Each call opens an independent store on the same SQLite file so a save by one
@@ -217,9 +214,5 @@ public sealed class PrepareBulkInsertSessionTests : IDisposable
         rows.ShouldNotContain(r => r.Content == "first-c");
     }
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_directoryPath))
-            Directory.Delete(_directoryPath, recursive: true);
-    }
+    public void Dispose() => _db.Dispose();
 }

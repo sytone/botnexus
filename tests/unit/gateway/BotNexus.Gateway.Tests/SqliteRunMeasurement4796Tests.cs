@@ -11,11 +11,10 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class SqliteRunMeasurement4796Tests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(SqliteRunMeasurement4796Tests), Guid.NewGuid().ToString("N"));
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly InMemoryConversationStore _conversations = new();
-    private string ConnectionString => $"Data Source={Path.Combine(_directory, "sessions.db")};Pooling=False";
+    private string ConnectionString => _db.ConnectionString;
     private static SessionId Session => SessionId.From("measured");
-    public SqliteRunMeasurement4796Tests() => Directory.CreateDirectory(_directory);
     private SqliteSessionStore Store() => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
     private async Task<SqliteSessionStore> Initialized()
     {
@@ -325,5 +324,5 @@ public sealed class SqliteRunMeasurement4796Tests : IDisposable
         Summary(page, 1, 0, 0, 0, 4, 4, 4);
     }
 
-    public void Dispose() => Directory.Delete(_directory, recursive: true);
+    public void Dispose() => _db.Dispose();
 }
