@@ -4,6 +4,13 @@ using Microsoft.Extensions.Logging;
 namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 /// <summary>
+/// The guard's identity is process-wide, so these tests run alone, after the parallel collections;
+/// every other test in the assembly leaves it unconfigured, which makes verification a no-op.
+/// </summary>
+[CollectionDefinition("store-identity", DisableParallelization = true)]
+public sealed class StoreIdentityCollection;
+
+/// <summary>
 /// Covers the world-identity stamp and verification (#2833). Each test configures and then resets
 /// the process-wide guard, because the guard is deliberately process-scoped: identity is a property
 /// of the running world, not of a call site.

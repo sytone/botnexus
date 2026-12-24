@@ -151,6 +151,7 @@ and environment to use.
 - **No warning suppression** — fix nullable and async warnings instead of using `#nullable disable` or `#pragma warning disable`
 - **Isolation** — tests must not depend on external services or user config
 - **Naming** — `MethodUnderTest_Scenario_ExpectedResult`
+- **Parallel by default** — do not disable xUnit parallelization (assembly `DisableTestParallelization`, a `DisableParallelization` collection, or a serial `xunit.runner.json`). Isolate the state instead. Only process-wide state with no isolating alternative may opt out, with its reason listed in `tests/architecture/BotNexus.Architecture.Tests/TestParallelizationOptOuts.baseline`; `TestParallelizationOptOutFenceTests` enforces this.
 
 ### Asynchronous Coordination
 

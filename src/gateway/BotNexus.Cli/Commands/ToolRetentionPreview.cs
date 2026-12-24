@@ -25,8 +25,7 @@ internal static class ToolRetentionPreview
             throw new ArgumentOutOfRangeException(nameof(olderThanDays), "Retention age must be at least one day.");
 
         var cutoff = (now ?? DateTimeOffset.UtcNow).AddDays(-olderThanDays);
-        using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
-        connection.Open();
+        using var connection = ReadOnlySqlite.Open(databasePath);
 
         using var command = connection.CreateCommand();
         command.CommandText = """

@@ -4,14 +4,8 @@ using BotNexus.Persistence.Sqlite.Telemetry;
 namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 /// <summary>
-/// Clause 1 of #2835 at a REAL store rather than at the runner: initialising
-/// <see cref="SqliteUsageTelemetryStore"/> must leave a schema version on disk in both slots.
+/// #2835 refusal path at a real store; the per-store version stamp is pinned by the seam contract.
 /// </summary>
-/// <remarks>
-/// The runner's own tests prove the mechanism; this proves a store actually calls it. Those are
-/// different claims, and only the second one fails if a store adopts the constant but forgets the
-/// call - the exact omission this feature exists to make impossible.
-/// </remarks>
 public sealed class SqliteUsageTelemetryStoreSchemaVersionTests : IDisposable
 {
     private readonly string _dir =
@@ -30,31 +24,6 @@ public sealed class SqliteUsageTelemetryStoreSchemaVersionTests : IDisposable
         {
             // Best-effort temp cleanup; a locked WAL file on Windows must not fail the test run.
         }
-    }
-
-    [Fact]
-    public async Task Initialised_store_records_its_schema_version_in_both_slots()
-    {
-        await using (var store = new SqliteUsageTelemetryStore(DbPath))
-        {
-            await store.IncrementAsync("skills", "some-skill", "invocations");
-        }
-
-        using var connection = new SqliteConnection($"Data Source={DbPath}");
-        connection.Open();
-
-        using var meta = connection.CreateCommand();
-        meta.CommandText = $"SELECT value FROM {SqliteStoreIdentity.TableName} WHERE key = $k;";
-        meta.Parameters.AddWithValue("$k", SqliteSchemaVersion.SchemaVersionKey);
-        Assert.Equal(
-            SqliteUsageTelemetryStore.CurrentSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            meta.ExecuteScalar() as string);
-
-        using var pragma = connection.CreateCommand();
-        pragma.CommandText = "PRAGMA user_version;";
-        Assert.Equal(
-            SqliteUsageTelemetryStore.CurrentSchemaVersion,
-            Convert.ToInt32(pragma.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>

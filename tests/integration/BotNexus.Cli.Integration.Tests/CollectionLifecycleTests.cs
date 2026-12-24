@@ -19,7 +19,8 @@ namespace BotNexus.Cli.Integration.Tests;
 /// </summary>
 public sealed class CollectionLifecycleTests
 {
-    /// <summary>List, tool-list, and extension-map reset boundaries shared by both lifecycles.</summary>
+    /// <summary>List, tool-list, and extension-map reset boundaries shared with
+    /// <see cref="ConfigGetCollectionShapeTests"/>.</summary>
     public static TheoryData<string, string, string> Collections => new()
     {
         { "gateway.fileAccess.allowedReadPaths", "[\"read-a\",\"read-b\"]", "[]" },
@@ -30,6 +31,17 @@ public sealed class CollectionLifecycleTests
         { "world.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}" },
         { "gateway.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}" },
         { "agents.alpha.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}" },
+        { "agents.defaults.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}" }
+    };
+
+    /// <summary>
+    /// One list and one map. Per-path shape persistence across fresh reads is covered in-process by
+    /// <see cref="ConfigGetCollectionShapeTests"/>; this lifecycle adds only the OS-process boundary,
+    /// which does not vary by path, and each row costs about sixteen CLI process starts.
+    /// </summary>
+    public static TheoryData<string, string, string> ProcessBoundaryCollections => new()
+    {
+        { "agents.alpha.toolIds", "[\"tool-a\",\"tool-b\"]", "[]" },
         { "agents.defaults.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}" }
     };
 
@@ -67,7 +79,7 @@ public sealed class CollectionLifecycleTests
     }
 
     [Theory]
-    [MemberData(nameof(Collections))]
+    [MemberData(nameof(ProcessBoundaryCollections))]
     public async Task CliProcessRestart_WithStaleJson_PreservesCollectionShapeAndSiblings(
         string path, string populated, string empty)
     {

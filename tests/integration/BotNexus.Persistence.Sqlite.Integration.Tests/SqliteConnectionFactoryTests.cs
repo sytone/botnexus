@@ -35,7 +35,10 @@ public sealed class SqliteConnectionFactoryTests : IDisposable
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == "sqlite.foreign_key_validation")
+                // The listener is process-wide and the assembly runs in parallel; count only this database.
+                if (activity.OperationName == "sqlite.foreign_key_validation"
+                    && activity.GetTagItem("db.namespace") is string dataSource
+                    && string.Equals(Path.GetFullPath(dataSource), Path.GetFullPath(DbPath), StringComparison.OrdinalIgnoreCase))
                 {
                     Interlocked.Increment(ref validationCount);
                 }

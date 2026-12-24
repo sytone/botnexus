@@ -11,22 +11,10 @@ using Spectre.Console;
 
 namespace BotNexus.Cli.Integration.Tests;
 
-[CollectionDefinition("Config get console", DisableParallelization = true)]
-public sealed class ConfigGetConsoleCollection;
-
-[Collection("Config get console")]
 public sealed class ConfigGetCollectionShapeTests
 {
     [Theory]
-    [InlineData("gateway.fileAccess.allowedReadPaths", "[\"read-a\",\"read-b\"]", "[]")]
-    [InlineData("agents.alpha.fileAccess.allowedReadPaths", "[\"read-a\",\"read-b\"]", "[]")]
-    [InlineData("agents.defaults.fileAccess.allowedReadPaths", "[\"read-a\",\"read-b\"]", "[]")]
-    [InlineData("agents.alpha.toolIds", "[\"tool-a\",\"tool-b\"]", "[]")]
-    [InlineData("agents.defaults.toolIds", "[\"tool-a\",\"tool-b\"]", "[]")]
-    [InlineData("world.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}")]
-    [InlineData("gateway.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}")]
-    [InlineData("agents.alpha.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}")]
-    [InlineData("agents.defaults.extensions", "{\"sample\":{\"items\":[],\"settings\":{},\"disabled\":null,\"enabled\":true}}", "{}")]
+    [MemberData(nameof(CollectionLifecycleTests.Collections), MemberType = typeof(CollectionLifecycleTests))]
     public async Task ExecuteSetAsync_SqliteOnly_PreservesShapesAndSiblingsAcrossFreshGets(
         string keyPath, string populated, string empty)
     {
