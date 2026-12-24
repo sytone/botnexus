@@ -29,14 +29,10 @@ function Resolve-BotNexusValidationBaseRef {
             impacted set must be computed against `git merge-base <base> HEAD`,
             which is by construction unaffected by later base commits.
 
-        `BehindCount` is the number of commits on the base ref that are not in HEAD,
-        i.e. exactly how stale the raw two-dot diff would have been. It is reported
-        for diagnostics; it is not a failure on its own, because merge-base already
-        removes the harm.
 
     .PARAMETER NoFetch
         Skips the network round-trip (used by tests and by callers that already
-        fetched). Staleness is still measured and reported.
+        fetched).
     #>
     [CmdletBinding()]
     param(
@@ -78,20 +74,12 @@ function Resolve-BotNexusValidationBaseRef {
     }
     $mergeBase = "$mergeBase".Trim()
 
-    $behind = 0
-    $countOutput = (& git -C $RepoRoot rev-list --count "HEAD..$baseCommit" 2>$null)
-    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($countOutput)) {
-        $behind = [int]("$countOutput".Trim())
-    }
-
     return [pscustomobject]@{
         BaseRef     = $BaseRef
         BaseCommit  = $baseCommit
         MergeBase   = $mergeBase
-        BehindCount = $behind
         Fetched     = $fetched
         FetchError  = $fetchError
-        IsStale     = ($behind -gt 0)
     }
 }
 

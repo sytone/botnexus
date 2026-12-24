@@ -58,14 +58,14 @@ New-Item -ItemType Directory -Path $temp | Out-Null
 try {
     $complete = Join-Path $temp 'complete.trx'
     Write-Trx $complete 12 12 12 0 0
-    $result = Get-RunnerTestResult -TrxPaths @($complete) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($complete)
     Assert-Equal 12 $result.total 'Complete run total.'
     Assert-Equal 0 $result.skipped 'Complete run skipped.'
     Assert-Equal $true $result.isComplete 'Complete run classification.'
 
     $skipped = Join-Path $temp 'skipped.trx'
     Write-Trx $skipped 263 12 12 0 251
-    $result = Get-RunnerTestResult -TrxPaths @($skipped) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($skipped)
     Assert-Equal 251 $result.skipped 'Skipped count.'
     Assert-Equal $false $result.isComplete 'Unexpected skips must be incomplete.'
     # No result row explains these, so they are unexplained rather than declared.
@@ -77,7 +77,7 @@ try {
     # total vs executed exposes it, so that pair must be authoritative.
     $lying = Join-Path $temp 'lying-counters.trx'
     Write-Trx $lying 280 15 15 0 0
-    $result = Get-RunnerTestResult -TrxPaths @($lying) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($lying)
     Assert-Equal 265 $result.skipped 'Unaccounted tests must be counted as skipped.'
     Assert-Equal $false $result.isComplete 'A run that executed 15 of 280 must never be complete.'
 
@@ -86,7 +86,7 @@ try {
     # those makes the gate unpassable for reasons nobody intends to fix.
     $declared = Join-Path $temp 'declared-skips.trx'
     Write-TrxWithResults $declared 30 28 28 @('GITHUB_TOKEN environment variable not set. Skipping integration test.', 'Windows-only test.')
-    $result = Get-RunnerTestResult -TrxPaths @($declared) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($declared)
     Assert-Equal 0 $result.fixtureFailures 'Declared skips are not fixture failures.'
     Assert-Equal $true $result.isComplete 'Declared skips must not fail the gate.'
 
@@ -94,7 +94,7 @@ try {
     # Conversation coverage must execute on its candidate fixture, never certify dormant tests.
     $dormant = Join-Path $temp 'dormant-conversation.trx'
     Write-TrxWithResults $dormant 30 2 2 (@('Dev gateway not running at localhost:5006') * 28)
-    $result = Get-RunnerTestResult -TrxPaths @($dormant) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($dormant)
     Assert-Equal 28 $result.fixtureFailures 'All dormant conversation tests must fail certification.'
     Assert-Equal $false $result.isComplete 'An absent candidate gateway cannot certify CORE.'
     Assert-Equal 'fixture-failures' $result.failureReason 'Dormant conversation classification.'
@@ -104,24 +104,24 @@ try {
     # tests hidden behind exit 0).
     $fixture = Join-Path $temp 'fixture-crash.trx'
     Write-TrxWithResults $fixture 30 28 28 @('Fixture failed: Solution prebuild exit 1.', 'Fixture initialization failed: Solution prebuild exit 1.')
-    $result = Get-RunnerTestResult -TrxPaths @($fixture) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($fixture)
     Assert-Equal 2 $result.fixtureFailures 'Fixture crashes must be counted.'
     Assert-Equal $false $result.isComplete 'A crashed fixture must never be complete.'
     Assert-Equal 'fixture-failures' $result.failureReason 'Fixture crash classification.'
 
     $failed = Join-Path $temp 'failed.trx'
     Write-Trx $failed 3 3 2 1 0
-    $result = Get-RunnerTestResult -TrxPaths @($failed) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($failed)
     Assert-Equal $false $result.isComplete 'Failures must be incomplete.'
     Assert-Equal 'test-failures' $result.failureReason 'Failure classification.'
 
-    $result = Get-RunnerTestResult -TrxPaths @() -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @()
     Assert-Equal $false $result.isComplete 'Missing result must be incomplete.'
     Assert-Equal 'missing-test-results' $result.failureReason 'Missing result classification.'
 
     $empty = Join-Path $temp 'empty.trx'
     Write-Trx $empty 0 0 0 0 0
-    $result = Get-RunnerTestResult -TrxPaths @($empty) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($empty)
     Assert-Equal $false $result.isComplete 'Zero tests must be incomplete.'
     Assert-Equal 'no-tests-executed' $result.failureReason 'Zero test classification.'
 
@@ -139,7 +139,7 @@ try {
     )) {
         $path = Join-Path $temp ('crash-' + [Guid]::NewGuid().ToString('N') + '.trx')
         Write-TrxWithResults $path 30 29 29 @($crash)
-        $result = Get-RunnerTestResult -TrxPaths @($path) -RequireZeroSkipped
+        $result = Get-RunnerTestResult -TrxPaths @($path)
         Assert-Equal 1 $result.fixtureFailures "Unrecognised skip reason must be a fixture failure: $crash"
         Assert-Equal $false $result.isComplete "A build failure must never be complete: $crash"
         Assert-Equal 'fixture-failures' $result.failureReason "Build-failure classification: $crash"
@@ -151,14 +151,14 @@ try {
     # first, quoting a benign phrase would launder a build failure into a deliberate skip.
     $poisoned = Join-Path $temp 'poisoned-reason.trx'
     Write-TrxWithResults $poisoned 30 29 29 @('Fixture init failed: Dev gateway not running at localhost:5006. Solution prebuild exit 1.')
-    $result = Get-RunnerTestResult -TrxPaths @($poisoned) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($poisoned)
     Assert-Equal 1 $result.fixtureFailures 'A crash quoting an allow-listed phrase must not be laundered.'
     Assert-Equal $false $result.isComplete 'Process failure must outrank the allow-list.'
 
     # AC3: counters claiming executed work that no result row corroborates.
     $ghost = Join-Path $temp 'ghost-rows.trx'
     Write-TrxNoResultsNode $ghost 100 100 100
-    $result = Get-RunnerTestResult -TrxPaths @($ghost) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($ghost)
     Assert-Equal $false $result.isComplete 'Counters with no result rows must not certify green.'
     Assert-Equal 'unverifiable-test-results' $result.failureReason 'Uncorroborated counter classification.'
 
@@ -169,24 +169,24 @@ try {
     Write-TrxNoResultsNode $emptyProject 0 0 0
     $realWork = Join-Path $temp 'real-work.trx'
     Write-Trx $realWork 10 10 10 0 0
-    $result = Get-RunnerTestResult -TrxPaths @($emptyProject, $realWork) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($emptyProject, $realWork)
     Assert-Equal $true $result.isComplete 'An empty project with zero executed must not be unverifiable.'
 
     # AC4: a run cannot execute more tests than it contains.
     $impossible = Join-Path $temp 'impossible.trx'
     Write-Trx $impossible 5 500 500 0 0
-    $result = Get-RunnerTestResult -TrxPaths @($impossible) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($impossible)
     Assert-Equal $false $result.isComplete 'executed > total must never be complete.'
     Assert-Equal 'impossible-test-counters' $result.failureReason 'Impossible counter classification.'
 
     # AC5: one passing test satisfies "zero failed" exactly as well as 12,765 do.
     $collapsed = Join-Path $temp 'collapsed.trx'
     Write-Trx $collapsed 1 1 1 0 0
-    $result = Get-RunnerTestResult -TrxPaths @($collapsed) -RequireZeroSkipped -MinimumTotal 12000
+    $result = Get-RunnerTestResult -TrxPaths @($collapsed) -MinimumTotal 12000
     Assert-Equal $false $result.isComplete 'A collapsed run must not pass a mode with a floor.'
     Assert-Equal 'below-minimum-total' $result.failureReason 'Collapsed run classification.'
     # And the floor must not fire on a run that meets it.
-    $result = Get-RunnerTestResult -TrxPaths @($collapsed) -RequireZeroSkipped -MinimumTotal 1
+    $result = Get-RunnerTestResult -TrxPaths @($collapsed) -MinimumTotal 1
     Assert-Equal $true $result.isComplete 'A run meeting its floor must still pass.'
 
     # Retain the historical 38-skip shape: #4624 deliberately revokes its green verdict.
@@ -198,7 +198,7 @@ try {
     $greenSkips += 'Windows-only test.'
     $greenSkips += 'Blocked by #383: canvas HTML is not persisted across reconnect.'
     Write-TrxWithResults $green 12802 12764 12764 $greenSkips
-    $result = Get-RunnerTestResult -TrxPaths @($green) -RequireZeroSkipped -MinimumTotal 12000
+    $result = Get-RunnerTestResult -TrxPaths @($green) -MinimumTotal 12000
     Assert-Equal 38 $result.skipped 'Green-run parity: skipped count.'
     Assert-Equal 28 $result.fixtureFailures 'Historical parity: dormant gateway skips are not coverage.'
     Assert-Equal $false $result.isComplete 'Historical dormant coverage must no longer certify green.'
@@ -217,7 +217,7 @@ try {
 
     $deviceCode = Join-Path $temp 'device-code.trx'
     Write-TrxWithResults $deviceCode 35 34 34 @($deviceCodeReason)
-    $result = Get-RunnerTestResult -TrxPaths @($deviceCode) -RequireZeroSkipped
+    $result = Get-RunnerTestResult -TrxPaths @($deviceCode)
     Assert-Equal 0 $result.fixtureFailures 'A device-code egress skip is not a fixture failure.'
     Assert-Equal $true $result.isComplete 'A run whose only skip is the device-code guard stays green.'
 
@@ -231,7 +231,7 @@ try {
     $observedSkips += 'Blocked by #383: canvas HTML is not persisted across reconnect.'
     $observedSkips += $deviceCodeReason
     Write-TrxWithResults $observed 17783 17744 17744 $observedSkips
-    $result = Get-RunnerTestResult -TrxPaths @($observed) -RequireZeroSkipped -MinimumTotal 12000
+    $result = Get-RunnerTestResult -TrxPaths @($observed) -MinimumTotal 12000
     Assert-Equal 39 $result.skipped 'Rejected-run repro: skipped count matches the observed run.'
     Assert-Equal 28 $result.fixtureFailures 'Rejected-run repro: device-code recognition cannot excuse dormant gateway coverage.'
     Assert-Equal $false $result.isComplete 'Rejected-run repro: dormant conversation tests still fail certification.'

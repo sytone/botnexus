@@ -1,6 +1,6 @@
 #Requires -Modules Pester
 
-# Owner-record and liveness coverage for LockOwner.psm1 (issues #2393, #2409). Remove-Worktree.ps1
+# Owner-record and liveness coverage for LockOwner.psm1 (issues #2393, #2409). WorktreeRemoval.psm1
 # relies on these classifications to decide whether a stranded worktree lock may be reclaimed, so
 # a killed owner, a recycled PID and an unreadable record must each be told apart from a live one.
 

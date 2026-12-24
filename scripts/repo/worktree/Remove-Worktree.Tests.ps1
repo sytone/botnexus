@@ -2,7 +2,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot 'Remove-Worktree.ps1')
+    Import-Module (Join-Path $PSScriptRoot 'WorktreeRemoval.psm1') -Force -DisableNameChecking
 
     # -----------------------------------------------------------------------
     # Test harness: a fake git invoker that scripts responses per subcommand and
@@ -156,7 +156,7 @@ Describe 'Remove-WorktreeSafely' {
             $fixture = New-MetadataFixture
             try {
                 Set-Content -LiteralPath (Join-Path $fixture.Meta 'locked') -Value 'injected stale lock'
-                Mock Get-WorktreeLockOwnerState { 'Dead' }
+                Mock Get-WorktreeLockOwnerState { 'Dead' } -ModuleName WorktreeRemoval
                 $pruneResponse = { @{ exitCode = $PruneExitCode; output = 'injected stale cleanup failure' } }.GetNewClosure()
                 $fake = New-FakeGit -RemoveResponse {
                     param($n)
@@ -409,5 +409,58 @@ Describe 'Remove-WorktreeSafely' {
                 -DirectoryRemover { param($p) } -LockerProbe { param($p) @() } -Sleeper { param($ms) }
             $fake.state.calls.Count | Should -Be 0
         }
+    }
+}
+
+Describe 'Remove-Worktree.ps1 invoked as a script' {
+    BeforeAll {
+        $script:CliRoot = Join-Path ([IO.Path]::GetTempPath()) ("rwcli-" + [Guid]::NewGuid().ToString('N'))
+        $script:CliRepo = Join-Path $script:CliRoot 'repo'
+        New-Item -ItemType Directory -Path $script:CliRepo -Force | Out-Null
+        git -C $script:CliRepo init -q -b main
+        git -C $script:CliRepo -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+        $script:ScriptPath = Join-Path $PSScriptRoot 'Remove-Worktree.ps1'
+        $script:Pwsh = (Get-Process -Id $PID).Path
+
+        function Invoke-RemoveWorktreeCli {
+            param([string[]]$Arguments)
+            Push-Location $script:CliRepo
+            try {
+                $output = & $script:Pwsh -NoProfile -File $script:ScriptPath @Arguments 2>&1 | Out-String
+                return @{ ExitCode = $LASTEXITCODE; Output = $output }
+            }
+            finally { Pop-Location }
+        }
+    }
+
+    AfterAll {
+        Remove-Item -LiteralPath $script:CliRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'removes a worktree and its branch with the documented named parameters' {
+        git -C $script:CliRepo worktree add -q (Join-Path $script:CliRoot 'wt-named') -b feat/1-named
+
+        $result = Invoke-RemoveWorktreeCli -Arguments @('-WorktreePath', '../wt-named', '-DeleteBranch')
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        ($result.Output | ConvertFrom-Json).outcome | Should -Be 'removed'
+        Test-Path (Join-Path $script:CliRoot 'wt-named') | Should -BeFalse
+        git -C $script:CliRepo branch --list feat/1-named | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the branch when -DeleteBranch is omitted' {
+        git -C $script:CliRepo worktree add -q (Join-Path $script:CliRoot 'wt-keep') -b feat/2-keep
+
+        $result = Invoke-RemoveWorktreeCli -Arguments @('-WorktreePath', (Join-Path $script:CliRoot 'wt-keep'))
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        Test-Path (Join-Path $script:CliRoot 'wt-keep') | Should -BeFalse
+        git -C $script:CliRepo branch --list feat/2-keep | Should -Not -BeNullOrEmpty
+    }
+
+    It 'exits non-zero when the path is not a worktree' {
+        $result = Invoke-RemoveWorktreeCli -Arguments @('-WorktreePath', (Join-Path $script:CliRoot 'missing'))
+
+        $result.ExitCode | Should -Not -Be 0
     }
 }

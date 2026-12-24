@@ -21,16 +21,18 @@ The script itself runs on a short interval (e.g. every minute). Each check type 
 - Git installed and on PATH (only if using repo sync)
 - A running BotNexus gateway (`botnexus gateway start`)
 
+> **Upgrading from an install that used `scripts/botnexus-watchdog.ps1`?** The watchdog moved to `scripts/ops/`. Your scheduled task, cron entry or systemd unit still points at the old path, so the watchdog stops running after you update. Uninstall it with the new script, then install it again: `Install-WatchdogTask.ps1 -Uninstall` followed by `Install-WatchdogTask.ps1`, both from `scripts/ops/`. Add `-Method systemd` to both on systemd installs. If you set it up by hand, change the path in your entry.
+
 ## Quick Start
 
 ::: code-group
 
 ```powershell [Windows]
 # 1. Test the script manually first
-.\scripts\botnexus-watchdog.ps1
+.\scripts\ops\botnexus-watchdog.ps1
 
 # 2. Register a Windows Scheduled Task (runs every 1 minute)
-.\scripts\Install-WatchdogTask.ps1
+.\scripts\ops\Install-WatchdogTask.ps1
 
 # 3. Check the logs
 Get-Content "$HOME\.botnexus\logs\watchdog-*.log" -Tail 50
@@ -38,13 +40,13 @@ Get-Content "$HOME\.botnexus\logs\watchdog-*.log" -Tail 50
 
 ```bash [Linux]
 # 1. Test the script manually first
-pwsh ./scripts/botnexus-watchdog.ps1
+pwsh ./scripts/ops/botnexus-watchdog.ps1
 
 # 2a. Install using cron (default)
-pwsh ./scripts/Install-WatchdogTask.ps1
+pwsh ./scripts/ops/Install-WatchdogTask.ps1
 
 # 2b. Or install using a systemd timer (preferred on systemd-based distros)
-pwsh ./scripts/Install-WatchdogTask.ps1 -Method systemd
+pwsh ./scripts/ops/Install-WatchdogTask.ps1 -Method systemd
 
 # 3. Check the logs
 tail -50 ~/.botnexus/logs/watchdog-*.log
@@ -98,19 +100,19 @@ Health check fails
 #### Option A: Use the installer script
 
 ```powershell
-.\scripts\Install-WatchdogTask.ps1
+.\scripts\ops\Install-WatchdogTask.ps1
 ```
 
 This creates a task named `BotNexusWatchdog` that runs every minute. Pass parameters to customise:
 
 ```powershell
-.\scripts\Install-WatchdogTask.ps1 -RepoPath "D:\botnexus" -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120
+.\scripts\ops\Install-WatchdogTask.ps1 -RepoPath "D:\botnexus" -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120
 ```
 
 To remove:
 
 ```powershell
-.\scripts\Install-WatchdogTask.ps1 -Uninstall
+.\scripts\ops\Install-WatchdogTask.ps1 -Uninstall
 ```
 
 #### Option B: Manual Task Scheduler setup
@@ -129,7 +131,7 @@ To remove:
    - Program: `pwsh` (or full path to `pwsh.exe`)
    - Arguments:
      ```
-     -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\src\botnexus\scripts\botnexus-watchdog.ps1" -GitCheckIntervalMinutes 5 -CliCheckIntervalMinutes 60
+     -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\src\botnexus\scripts\ops\botnexus-watchdog.ps1" -GitCheckIntervalMinutes 5 -CliCheckIntervalMinutes 60
      ```
 6. **Settings** tab:
    - Check: *Do not start a new instance if already running*
@@ -139,7 +141,7 @@ To remove:
 
 ```powershell
 $pwsh    = (Get-Command pwsh).Source
-$script  = "C:\src\botnexus\scripts\botnexus-watchdog.ps1"
+$script  = "C:\src\botnexus\scripts\ops\botnexus-watchdog.ps1"
 $taskArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
 
 schtasks /Create /TN "BotNexusWatchdog" /TR "`"$pwsh`" $taskArgs" /SC MINUTE /MO 1 /RL HIGHEST /F
@@ -157,13 +159,13 @@ schtasks /Delete /TN "BotNexusWatchdog" /F
 
 ```bash
 # Install with defaults (cron, every 1 minute)
-pwsh ./scripts/Install-WatchdogTask.ps1
+pwsh ./scripts/ops/Install-WatchdogTask.ps1
 
 # Customise parameters
-pwsh ./scripts/Install-WatchdogTask.ps1 -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120
+pwsh ./scripts/ops/Install-WatchdogTask.ps1 -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120
 
 # Remove
-pwsh ./scripts/Install-WatchdogTask.ps1 -Uninstall
+pwsh ./scripts/ops/Install-WatchdogTask.ps1 -Uninstall
 ```
 
 #### Option B: Use the installer script (systemd timer)
@@ -172,20 +174,20 @@ Preferred on systemd-based distros. Installs user-level units — no root requir
 
 ```bash
 # Install
-pwsh ./scripts/Install-WatchdogTask.ps1 -Method systemd
+pwsh ./scripts/ops/Install-WatchdogTask.ps1 -Method systemd
 
 # Customise parameters
-pwsh ./scripts/Install-WatchdogTask.ps1 -Method systemd -GitCheckIntervalMinutes 15
+pwsh ./scripts/ops/Install-WatchdogTask.ps1 -Method systemd -GitCheckIntervalMinutes 15
 
 # Remove
-pwsh ./scripts/Install-WatchdogTask.ps1 -Uninstall -Method systemd
+pwsh ./scripts/ops/Install-WatchdogTask.ps1 -Uninstall -Method systemd
 ```
 
 #### Option C: Manual cron setup
 
 ```bash
 # Add the cron entry
-(crontab -l 2>/dev/null; echo '* * * * * /usr/bin/pwsh -NoProfile -NonInteractive -File ~/botnexus/scripts/botnexus-watchdog.ps1') | crontab -
+(crontab -l 2>/dev/null; echo '* * * * * /usr/bin/pwsh -NoProfile -NonInteractive -File ~/botnexus/scripts/ops/botnexus-watchdog.ps1') | crontab -
 
 # Verify
 crontab -l
@@ -194,7 +196,7 @@ crontab -l
 To customise parameters:
 
 ```bash
-(crontab -l 2>/dev/null; echo '* * * * * /usr/bin/pwsh -NoProfile -NonInteractive -File ~/botnexus/scripts/botnexus-watchdog.ps1 -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120') | crontab -
+(crontab -l 2>/dev/null; echo '* * * * * /usr/bin/pwsh -NoProfile -NonInteractive -File ~/botnexus/scripts/ops/botnexus-watchdog.ps1 -GitCheckIntervalMinutes 15 -CliCheckIntervalMinutes 120') | crontab -
 ```
 
 To remove:
@@ -217,7 +219,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/pwsh -NoProfile -NonInteractive -File %h/botnexus/scripts/botnexus-watchdog.ps1
+ExecStart=/usr/bin/pwsh -NoProfile -NonInteractive -File %h/botnexus/scripts/ops/botnexus-watchdog.ps1
 ```
 
 `~/.config/systemd/user/botnexus-watchdog.timer`:

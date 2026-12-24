@@ -52,8 +52,6 @@ function Get-RunnerTestResult {
         [AllowEmptyCollection()]
         [string[]] $TrxPaths,
 
-        [switch] $RequireZeroSkipped,
-
         # A collapsed run is indistinguishable from a green one if only the pass/fail ratio is
         # checked: one passing test satisfies "0 failed" exactly as well as 12,765 do. The caller
         # knows how big the suite it asked for should be, so it supplies the floor.

@@ -118,7 +118,7 @@ All commit messages use [Conventional Commits](https://www.conventionalcommits.o
 ```
 feat(cli): add serve command with gateway and probe subcommands
 fix(gateway): prevent duplicate session writes on concurrent requests
-refactor(scripts): simplify start-gateway.ps1 to delegate to CLI
+refactor(scripts): delegate gateway startup to the CLI
 docs(agents): add conventional commit rules for PRs
 chore(deps): bump Microsoft.Extensions.* to 10.0.1
 ```

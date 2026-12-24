@@ -59,13 +59,11 @@ dotnet build src/dirs.proj
 dotnet build tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
 ```
 
-Run tests only through `scripts/repo/test/Invoke-Tests.ps1`. [Running tests](running-tests.md) is the single guide to scope and environment; required validation is the PR's GitHub Actions run.
-
-For documentation-only changes, the normal required gate is:
+Required validation is the PR's GitHub Actions run. For documentation-only changes, the normal required gate is:
 
 ```powershell
 npm ci # first time only
 npm run docs:build
 ```
 
-That checks documentation rendering and links, not runtime behavior. An explicit task requirement for remote CORE still applies even when the diff is documentation-only. If the remote harness cannot start, preserve the failure evidence and recover the execution environment before publication. A failed execution attempt is not a product blocker and is never evidence of a test pass.
+That checks documentation rendering and links, not runtime behavior. A run that could not start is never evidence of a test pass.

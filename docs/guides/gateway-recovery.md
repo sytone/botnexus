@@ -6,7 +6,7 @@ it is an ordinary config-defined agent, so the gateway that hosts the agent runt
 very thing that is down. The CLI only surfaces a generic 10-second
 `/health` timeout, which **hides the real fault**.
 
-`scripts/recover-gateway.ps1` is a standalone break-glass tool that runs independently
+`scripts/ops/recover-gateway.ps1` is a standalone break-glass tool that runs independently
 of a running gateway. It gathers diagnostics and can hand off to an interactive GitHub
 Copilot CLI session primed with everything it needs to find the fault and propose a fix,
 so you are never fully blocked getting the gateway green again.
@@ -15,7 +15,7 @@ so you are never fully blocked getting the gateway green again.
 
 ```powershell
 # From the repo root
-pwsh -File scripts/recover-gateway.ps1
+pwsh -File scripts/ops/recover-gateway.ps1
 ```
 
 This will:
@@ -46,10 +46,10 @@ Copilot.
 
 ```powershell
 # Just gather the report (e.g. to attach to a GitHub issue)
-pwsh -File scripts/recover-gateway.ps1 -NoCopilot
+pwsh -File scripts/ops/recover-gateway.ps1 -NoCopilot
 
 # Non-interactive machines / automation: report only
-pwsh -File scripts/recover-gateway.ps1 -NoCopilot -GatewayUrl http://localhost:5005
+pwsh -File scripts/ops/recover-gateway.ps1 -NoCopilot -GatewayUrl http://localhost:5005
 ```
 
 ## The Copilot handoff
