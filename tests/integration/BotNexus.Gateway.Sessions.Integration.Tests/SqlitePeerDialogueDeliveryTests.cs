@@ -3,7 +3,7 @@ using BotNexus.Gateway.Contracts.Agents;
 using BotNexus.Gateway.Sessions;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Gateway.Sessions.Tests;
+namespace BotNexus.Gateway.Sessions.Integration.Tests;
 
 public sealed class SqlitePeerDialogueDeliveryTests : IDisposable
 {
