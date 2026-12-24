@@ -1,10 +1,11 @@
 using System.IO.Abstractions;
 using BotNexus.Cron.Extensions;
+using BotNexus.Cron.Tests;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 
-namespace BotNexus.Cron.Tests;
+namespace BotNexus.Cron.Integration.Tests;
 
 /// <summary>
 /// Regression coverage for #2819: the cron store silently ignored an explicitly supplied home and

@@ -261,7 +261,8 @@ public sealed class CronPreconditionTests
     private sealed class Fixture : IAsyncDisposable
     {
         public string Directory { get; } = Path.Combine(Environment.GetEnvironmentVariable("BOTNEXUS_3351_TEST_ROOT") ?? Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-        public string Db => Path.Combine(Directory, "cron.db");
+        private readonly InMemorySqliteDatabase _db = new();
+        public string Db => _db.DataSource;
         public SqliteCronStore Store { get; }
         public CountingProvider Provider { get; } = new();
         public AlertSink Alerts { get; } = new();
@@ -270,6 +271,7 @@ public sealed class CronPreconditionTests
         private readonly ServiceProvider _services;
         public Fixture(bool allowed = true, Func<SqliteCronStore, ICronStore>? decorateStore = null)
         {
+            System.IO.Directory.CreateDirectory(Directory);
             Authorization = new Authorizer(allowed);
             Store = new SqliteCronStore(Db);
             _services = new ServiceCollection().AddSingleton<IInternalTrigger>(new ProviderTrigger(Provider))
@@ -282,8 +284,7 @@ public sealed class CronPreconditionTests
         {
             Scheduler.Dispose();
             _services.Dispose();
-            using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Db};Mode=ReadWriteCreate");
-            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+            _db.Dispose();
             if (System.IO.Directory.Exists(Directory)) System.IO.Directory.Delete(Directory, true);
             return ValueTask.CompletedTask;
         }
