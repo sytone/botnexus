@@ -155,19 +155,20 @@ exit 0
     'bin/' | Set-Content -LiteralPath (Join-Path $fixture '.gitignore')
     $realGit = (Get-Command -Name git -CommandType Application | Select-Object -First 1).Source
     # PATH holds only these shims, so no real Docker can shadow the Podman fixture. The fake
-    # engine records the snapshot it was handed while the adapter still holds it.
+    # engine accepts every non-run command and records the snapshot it was handed while the
+    # adapter still holds it.
     if ($IsWindows) {
         Set-Content -LiteralPath (Join-Path $runtimeBin 'git.cmd') -Value "@`"$realGit`" %*" -Encoding ascii
         Set-Content -LiteralPath (Join-Path $runtimeBin 'tar.cmd') -Value "@`"$env:SystemRoot\System32\tar.exe`" %*" -Encoding ascii
         Set-Content -LiteralPath (Join-Path $runtimeBin 'podman.cmd') -Encoding ascii -Value (
-            "@echo off`r`necho podman fixture %*`r`nset `"out=%~4`"`r`ncall set `"out=%%out::/results=%%`"`r`ncall `"$env:SystemRoot\System32\tar.exe`" -tf `"%%out%%\source.tar`" > `"$listing`"`r`nexit /b 37")
+            "@echo off`r`nif not `"%1`"==`"run`" exit /b 0`r`necho podman fixture %*`r`nset `"out=%~4`"`r`ncall set `"out=%%out::/results=%%`"`r`ncall `"$env:SystemRoot\System32\tar.exe`" -tf `"%%out%%\source.tar`" > `"$listing`"`r`nexit /b 37")
     }
     else {
         $realTar = (Get-Command -Name tar -CommandType Application | Select-Object -First 1).Source
         foreach ($shim in @(
             @('git', "#!/bin/sh`nexec '$realGit' `"`$@`""),
             @('tar', "#!/bin/sh`nexec '$realTar' `"`$@`""),
-            @('podman', "#!/bin/sh`necho podman fixture `"`$@`"`n'$realTar' -tf `"`${4%:/results}/source.tar`" > '$listing'`nexit 37"))) {
+            @('podman', "#!/bin/sh`n[ `"`$1`" = run ] || exit 0`necho podman fixture `"`$@`"`n'$realTar' -tf `"`${4%:/results}/source.tar`" > '$listing'`nexit 37"))) {
             $path = Join-Path $runtimeBin $shim[0]
             Set-Content -LiteralPath $path -Value $shim[1] -Encoding utf8NoBOM
             & chmod +x $path

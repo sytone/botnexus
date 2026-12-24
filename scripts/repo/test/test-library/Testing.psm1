@@ -10,7 +10,10 @@ function Get-BotNexusTestArguments {
         [string]$Filter,
         [Parameter(Mandatory)][string]$ResultsDirectory,
         [string]$Configuration = 'Debug',
-        [switch]$NoBuild
+        [switch]$NoBuild,
+        # Returns the matching build command instead. Building the selection before testing it, as
+        # CI does, avoids a static-web-assets race when one dotnet test builds the Blazor projects.
+        [switch]$Build
     )
 
     if ($Scope -eq 'focused' -and -not $Project -and -not $Filter) {
@@ -24,10 +27,11 @@ function Get-BotNexusTestArguments {
     }
 
     $target = if ($Project) { $Project } else { 'tests/dirs.proj' }
-    $arguments = @('test', $target, '--nologo', '--tl:off', '-c', $Configuration,
-        '--logger', 'trx;LogFilePrefix=tests', '--results-directory', $ResultsDirectory)
+    $arguments = @(if ($Build) { 'build' } else { 'test' }) + @($target, '--nologo', '--tl:off', '-c', $Configuration)
     if ($Scope -ne 'focused') { $arguments += "-p:BotNexusTestScope=$Scope" }
     if ($Scope -eq 'impacted') { $arguments += "-p:BotNexusTestProjectsFile=$ProjectsFile" }
+    if ($Build) { return $arguments }
+    $arguments += @('--logger', 'trx;LogFilePrefix=tests', '--results-directory', $ResultsDirectory)
     if ($Filter) { $arguments += @('--filter', $Filter) }
     if ($NoBuild) { $arguments += '--no-build' }
     return $arguments
