@@ -4,7 +4,7 @@ using BotNexus.Gateway.Security;
 using BotNexus.Persistence.Sqlite;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Cli.Tests.Commands;
+namespace BotNexus.Cli.Integration.Tests.Commands;
 
 /// <summary>
 /// The sqlite backend is the only one BotNexus owns end to end, so these cover both halves: the

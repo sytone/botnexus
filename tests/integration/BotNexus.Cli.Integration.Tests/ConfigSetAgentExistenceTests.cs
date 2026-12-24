@@ -4,7 +4,7 @@ using BotNexus.Gateway.Abstractions.Configuration;
 using BotNexus.Gateway.Configuration;
 using Spectre.Console;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 /// <summary>Isolated CLI regressions for the named-agent precondition in issue #4916.</summary>
 [Collection("AnsiConsole")]

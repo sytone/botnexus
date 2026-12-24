@@ -4,7 +4,7 @@ using BotNexus.Cli.Commands;
 using BotNexus.Gateway.Sessions;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 public sealed class LegacyToolInvocationBackfillTests : IDisposable
 {

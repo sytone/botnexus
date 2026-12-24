@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 /// <summary>
 /// Exercises collection resets across the long-lived configuration composition and real,

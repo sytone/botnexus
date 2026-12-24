@@ -21,33 +21,25 @@ namespace BotNexus.Cli.Tests;
 public class SessionCommandsTests
 {
     /// <summary>
-    /// A real <see cref="SqliteSessionStore"/> over a throwaway database file. Used for the archive
+    /// A real <see cref="SqliteSessionStore"/> over a throwaway in-memory database. Used for the archive
     /// assertions because the SQLite store is the production implementation and the one that seals the
     /// row in place; the in-memory store drops the row instead, which cannot express "sealed".
     /// </summary>
     private sealed class TempSqliteSessionStore : IDisposable
     {
-        private readonly string _directory;
+        private readonly InMemorySqliteDatabase _db = new();
 
         public TempSqliteSessionStore()
         {
-            _directory = Path.Combine(Path.GetTempPath(), "bn-2812-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_directory);
-            var dbPath = Path.Combine(_directory, "sessions.db");
             Store = new SqliteSessionStore(
-                $"Data Source={dbPath};Pooling=False",
+                _db.ConnectionString,
                 NullLogger<SqliteSessionStore>.Instance,
                 new InMemoryConversationStore());
         }
 
         public SqliteSessionStore Store { get; }
 
-        public void Dispose()
-        {
-            try { Directory.Delete(_directory, recursive: true); }
-            catch (IOException) { /* best-effort temp cleanup */ }
-            catch (UnauthorizedAccessException) { /* best-effort temp cleanup */ }
-        }
+        public void Dispose() => _db.Dispose();
     }
 
     private static async Task<InMemorySessionStore> StoreWithSessionAsync(

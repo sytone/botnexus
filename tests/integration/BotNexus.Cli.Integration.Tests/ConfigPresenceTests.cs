@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using BotNexus.Cli;
 using BotNexus.Gateway.Configuration;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 /// <summary>
 /// #3823: "is this home configured?" must not be answered by <c>File.Exists(config.json)</c>.

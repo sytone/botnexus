@@ -5,7 +5,7 @@ using BotNexus.Cli.Commands.Doctor;
 using BotNexus.Gateway.Configuration;
 using Shouldly;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 /// <summary>
 /// Both remaining CLI call sites that resolve <c>gateway.subAgents.workspaceRoot</c> must observe the

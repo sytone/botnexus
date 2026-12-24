@@ -49,27 +49,6 @@ public sealed class InitCommandTests
         }
     }
 
-    [Fact]
-    public async Task Init_FreshSqliteBackedHome_IncludesSharedManagementDefault()
-    {
-        using var home = new TempHome();
-        var storePath = ConfigStoreBootstrap.ResolveStorePath(home.ConfigPath, new FileSystem());
-        await ConfigStoreBootstrap.PopulateAsync(storePath, new JsonObject());
-
-        try
-        {
-            await new InitCommand().ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
-
-            var entries = await new SqliteConfigStore($"Data Source={storePath}").ReadEntriesAsync();
-            entries["agents.defaults.skills.allowSharedSkillManagement"]
-                .Value.ShouldBe("true");
-        }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
-        }
-    }
-
     /// <summary>
     /// Issue #2798 AC1: `botnexus init` on a clean home writes a LOOPBACK listenUrl.
     ///
@@ -372,36 +351,6 @@ public sealed class InitCommandTests
         finally
         {
             Environment.SetEnvironmentVariable(BotNexusHome.DataDirOverrideEnvVar, previous);
-        }
-    }
-
-    private sealed class TempHome : IDisposable
-    {
-        public TempHome()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"botnexus-init-test-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public string ConfigPath => System.IO.Path.Combine(Path, "config.json");
-
-        public JsonObject ReadConfig() => JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
-
-        public void WriteConfig(JsonObject config) => File.WriteAllText(ConfigPath, config.ToJsonString());
-
-        public void Dispose()
-        {
-            try
-            {
-                if (Directory.Exists(Path))
-                    Directory.Delete(Path, recursive: true);
-            }
-            catch (IOException)
-            {
-                // Best effort temp cleanup.
-            }
         }
     }
 }

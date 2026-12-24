@@ -4,7 +4,7 @@ using BotNexus.Cli.Commands;
 using BotNexus.Gateway.Configuration;
 using Spectre.Console;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 [Collection("AnsiConsole")]
 public sealed class ConfigStoreParityCommandTests : IDisposable

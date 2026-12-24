@@ -19,6 +19,10 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\..\BotNexus.Testing\InMemorySqliteDatabase.cs" Link="Shared\InMemorySqliteDatabase.cs" />
+    <Using Include="BotNexus.Testing" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Remove="Fixtures\ControlledReadinessChild\**\*.cs" />
     <Content Include="Fixtures\OutOfTreeExtensionBuild\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

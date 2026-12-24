@@ -9,7 +9,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Spectre.Console;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 [CollectionDefinition("Config get console", DisableParallelization = true)]
 public sealed class ConfigGetConsoleCollection;

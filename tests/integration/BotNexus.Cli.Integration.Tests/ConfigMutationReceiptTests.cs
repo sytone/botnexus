@@ -7,7 +7,7 @@ using BotNexus.Gateway.Configuration.Store;
 using Spectre.Console;
 using Shouldly;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 [Collection("AnsiConsole")]
 public sealed partial class ConfigMutationReceiptTests : IDisposable

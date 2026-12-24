@@ -3,7 +3,7 @@ using BotNexus.Cli.Commands;
 using Microsoft.Data.Sqlite;
 using Spectre.Console;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 public sealed class DebugDbCommandTests : IDisposable
 {
