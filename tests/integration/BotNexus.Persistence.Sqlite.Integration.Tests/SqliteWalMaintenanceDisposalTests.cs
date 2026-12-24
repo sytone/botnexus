@@ -1,7 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Moq;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 /// <summary>
 /// Disposal-race coverage for <see cref="SqliteWalMaintenance"/> (#3124). A managed

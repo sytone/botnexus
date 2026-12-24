@@ -1,6 +1,6 @@
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 /// <summary>
 /// Covers the per-store schema version and the forward-only migration runner (#2835).

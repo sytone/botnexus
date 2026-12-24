@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using Moq;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 [CollectionDefinition("SqliteWalCheckpoint", DisableParallelization = true)]
 public sealed class SqliteWalCheckpointCollection { }

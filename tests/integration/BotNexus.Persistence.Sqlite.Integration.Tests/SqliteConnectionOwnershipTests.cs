@@ -3,7 +3,7 @@ using System.Data;
 using Microsoft.Data.Sqlite;
 using Xunit.Abstractions;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 /// <summary>
 /// Pins exclusive native ownership during concurrent checkout (#4864). The pinned provider publishes

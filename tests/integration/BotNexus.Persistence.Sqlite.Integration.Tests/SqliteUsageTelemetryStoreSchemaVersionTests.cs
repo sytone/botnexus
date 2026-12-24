@@ -1,7 +1,7 @@
 using Microsoft.Data.Sqlite;
 using BotNexus.Persistence.Sqlite.Telemetry;
 
-namespace BotNexus.Persistence.Sqlite.Tests;
+namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
 /// <summary>
 /// Clause 1 of #2835 at a REAL store rather than at the runner: initialising
