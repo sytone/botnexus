@@ -22,4 +22,7 @@
 # Comment moderation -- gates who may leave durable text on an issue or PR, which
 # is the input surface every author-keyed trust decision reads from.
 /.github/scripts/comment-moderation.mjs              @Sytone
+# CodeQL language planner -- decides whether the CodeQL security scan runs.
+/.github/scripts/codeql-languages.mjs                @Sytone
+/.github/scripts/codeql-languages.test.mjs           @Sytone
 /.github/CODEOWNERS                                  @Sytone

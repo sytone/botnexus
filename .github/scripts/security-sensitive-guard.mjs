@@ -40,6 +40,12 @@ export const SENSITIVE_EXACT = Object.freeze([
   // narrowing of that prefix must not silently unprotect it.)
   ".github/scripts/comment-moderation.mjs",
   ".github/workflows/comment-moderation.yml",
+  // The CodeQL language planner decides whether (and for which languages) the
+  // CodeQL security scan runs, and its test suite runs as a gate in front of it.
+  // Changing either can suppress scanning, so both cost a maintainer ack like the
+  // workflow that calls them.
+  ".github/scripts/codeql-languages.mjs",
+  ".github/scripts/codeql-languages.test.mjs",
 ]);
 
 /**

@@ -52,6 +52,18 @@ Because the runners share one host, CodeQL is given explicit `threads: 4` and
 `ram: 8192` in `security-codeql.yml`; without them every concurrent matrix leg sizes
 itself to the whole machine.
 
+CodeQL is also kept off the critical path where it adds nothing:
+
+- `tests/` is excluded from analysis (`paths-ignore` in the inline `config` of the
+  `init` step). Test code is not shipped, and it is over half of the C# sources.
+- A `Plan languages` job (`.github/scripts/codeql-languages.mjs`, unit-tested by
+  `codeql-languages.test.mjs` in the same job) builds the analysis matrix. Draft pull
+  requests are not scanned (marking one ready for review triggers the scan), and on pull
+  requests the `csharp` leg only runs when C#/MSBuild inputs (`*.cs`, `*.csproj`,
+  `*.props`, `*.targets`, `global.json`, ...) or the CodeQL workflow/planner change.
+  Renames count on both sides, and if the changed files cannot be determined `csharp`
+  runs anyway. Pushes to `main` and the weekly schedule always analyze every language.
+
 ## Security
 
 This is a public repository and `pull_request` jobs run on whichever runner
