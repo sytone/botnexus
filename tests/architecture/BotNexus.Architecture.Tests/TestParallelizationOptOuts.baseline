@@ -21,3 +21,4 @@ tests/unit/gateway/BotNexus.Gateway.Context.Tests/ReflectionScanCollection.cs|1|
 tests/unit/gateway/BotNexus.Gateway.Tests/Api/VersionProvenanceTests.cs|1|Mutates the process current directory and PATH
 tests/unit/gateway/BotNexus.Gateway.Tests/Diagnostics/ProviderDiagnosticsCollection.cs|1|Mutates the static provider diagnostics logger factory (#3018)
 tests/unit/persistence/BotNexus.Persistence.Sqlite.Tests/SqliteConnectionObservationTests.cs|1|Asserts exact deltas on process-wide SqliteConnectionFactory counters
+tests/scenarios/BotNexus.Scenarios.Tests/Journeys/BundledTrailguideBringUpJourney.cs|1|Config-plane world configures the process-wide SqliteStoreIdentityGuard (#2833)
