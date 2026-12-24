@@ -1,0 +1,23 @@
+# Test parallelization opt-outs. Enforced by TestParallelizationOptOutFenceTests.
+#
+# Format: <repo-relative path>|<opt-out count>|<reason>
+#
+# Tests run in parallel. An entry is allowed only for process-wide state that cannot be isolated
+# per test (environment variables, statics, process-wide counters, live-API rate limits). Prefer
+# removing the shared state over adding an entry. Delete an entry when its opt-out goes away.
+tests/integration/BotNexus.Cli.Integration.Tests/AssemblyInfo.cs|1|CLI commands write to Spectre's process-wide static AnsiConsole
+tests/unit/gateway/BotNexus.Cli.Tests/AssemblyInfo.cs|1|CLI commands write to Spectre's process-wide static AnsiConsole
+tests/integration/BotNexus.ConfigDiskE2E.Integration.Tests/AssemblyInfo.cs|1|Mutates BOTNEXUS_HOME and the static PlatformConfigWriter lock
+tests/integration/BotNexus.Provider.Integration.Tests/xunit.runner.json|1|Live GitHub Models API calls are rate limited
+tests/integration/BotNexus.Conversation.Integration.Tests/CandidateGatewayFixture.cs|1|Candidate gateway fixture sets process environment variables
+tests/integration/BotNexus.Persistence.Sqlite.Integration.Tests/SqliteStoreIdentityGuardTests.cs|1|Configures the process-wide SqliteStoreIdentityGuard identity
+tests/unit/agent/BotNexus.Agent.Core.Tests/TestUtils/ApiProviderRegistryCollection.cs|1|Mutates the static ApiProviderRegistry (#1420)
+tests/unit/agent/BotNexus.Agent.Providers.Copilot.Tests/Diagnostics/ProviderDiagnosticsCollection.cs|1|Mutates the static provider diagnostics logger factory (#3018)
+tests/unit/agent/BotNexus.Agent.Providers.Core.Tests/Diagnostics/ProviderDiagnosticsCollection.cs|1|Mutates the static provider diagnostics logger factory (#3018)
+tests/unit/agent/BotNexus.Agent.Providers.Core.Tests/EnvironmentVariableCollection.cs|1|Mutates process environment variables
+tests/unit/agent/BotNexus.Agent.Providers.Core.Tests/Streaming/StreamAssemblyConformanceTests.cs|1|Asserts exact deltas on a process-wide mismatch counter (#2443)
+tests/unit/gateway/BotNexus.Cron.Tests/BotNexusHomeCollection.cs|1|Mutates BOTNEXUS_HOME (#4817)
+tests/unit/gateway/BotNexus.Gateway.Context.Tests/ReflectionScanCollection.cs|1|Asserts exact deltas on a process-wide reflection-scan counter (#2433)
+tests/unit/gateway/BotNexus.Gateway.Tests/Api/VersionProvenanceTests.cs|1|Mutates the process current directory and PATH
+tests/unit/gateway/BotNexus.Gateway.Tests/Diagnostics/ProviderDiagnosticsCollection.cs|1|Mutates the static provider diagnostics logger factory (#3018)
+tests/unit/persistence/BotNexus.Persistence.Sqlite.Tests/SqliteConnectionObservationTests.cs|1|Asserts exact deltas on process-wide SqliteConnectionFactory counters

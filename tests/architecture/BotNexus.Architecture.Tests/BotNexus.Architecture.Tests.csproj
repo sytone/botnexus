@@ -30,6 +30,7 @@
     <None Include="StaticHelperClassification.csv" CopyToOutputDirectory="PreserveNewest" />
     <!-- Finite waits are frozen so new timing-based synchronization cannot enter the test suite. -->
     <None Include="TestDelayFlakeBaseline.baseline" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestParallelizationOptOuts.baseline" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
