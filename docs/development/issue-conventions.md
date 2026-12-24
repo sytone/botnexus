@@ -5,21 +5,14 @@ lands; this one governs what gets asked for.
 
 ## Why these templates exist
 
-A heading census of all 1,248 issues in this repo (2026-07-29) found:
+Without a shared template, issues drift: many omit acceptance criteria entirely, and the same
+idea appears under many headings ("fix", "proposed fix", "suggested fix", "proposed design", and
+so on), which makes issues hard to scan and impossible to check mechanically.
 
-| Finding | Measurement |
-|---|---|
-| Issues with **no acceptance criteria at all** | **47%** (596 / 1,248) |
-| Distinct headings meaning "fix" | 8 (`proposed fix`, `fix`, `suggested fix`, `recommended fix`, `proposed solution`, `proposed design`, `design`, `proposed shape`) |
-| Distinct headings meaning "evidence" | 9 |
-| Distinct headings meaning "problem" | 7 |
-
-Sections present on **closed** (actioned) issues materially more often than on open ones:
-`Impact` +6.0pp, `Files` +4.1pp, `Why it matters` +3.7pp, `Evidence` +2.4pp, `Out of scope` +2.1pp.
-
-Those are the sections that made an issue actionable, so they are required rather than suggested.
-The canonical section names are the *winners* of the census — adopting them renames the minority,
-it does not impose a new vocabulary.
+The required sections are the ones that make an issue actionable - `Impact`, `Files`,
+`Why it matters`, `Evidence` and `Out of scope` appear far more often on issues that were
+actioned than on ones that stalled. The canonical section names are the most widely used
+existing variants, so adopting them renames the minority rather than imposing a new vocabulary.
 
 ## The shared spine
 
@@ -112,7 +105,7 @@ Five namespaces with enforced cardinality:
 | `status:` | zero or more | blocked, needs-jon-decision, in-progress |
 | `source:` | zero or more | opencode, team-servicebus, build-validation, user-feedback, dependabot |
 
-The `squad:` namespace was retired on 2026-07-29 along with the multi-agent squad workflow it served. Ownership is expressed by assignee, not by label.
+The `squad:` namespace is retired along with the multi-agent squad workflow it served. Ownership is expressed by assignee, not by label.
 
 `type:` maps 1:1 to conventional-commit types, which is what makes PR labelling mechanical:
 `fix`→bug, `feat`→feature, `perf`→improvement, `refactor`→refactor, `test`→test, `docs`→docs,
@@ -125,7 +118,7 @@ behaviour at all (dependencies, CI, build).
 Maintainer automation writes labels through `Set-BotNexusLabels.ps1`, against a closed allow-list.
 Other filers select labels through an issue form or `gh issue create --label` and must follow the
 same cardinality rules. Bare legacy names (`bug`, `enhancement`, `documentation`, …) were migrated
-and deleted on 2026-07-29 and no longer exist.
+and deleted and no longer exist.
 
 ## Existing issues
 

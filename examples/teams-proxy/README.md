@@ -43,7 +43,7 @@ own inbound queue and re-consumed as a fresh user message — an unbounded self-
 only stops when Service Bus `maxDeliveryCount` finally dead-letters the message, after the
 namespace throughput and DLQ capacity have already been spent.
 
-The BotNexus Service Bus adapter guards this from its side (#3501): it warns at startup when
+The BotNexus Service Bus adapter guards this from its side: it warns at startup when
 `defaultReplyQueueName` equals `inboundQueueName`, and refuses any send whose resolved reply queue
 is the inbound queue, whatever supplied it — the envelope `replyTo` field, an
 `applicationProperties["replyTo"]` entry, or the configured default. A refused reply surfaces as an
@@ -72,7 +72,7 @@ Consequences:
 
 ### Inbound queue (proxy → BotNexus)
 
-Uses the `ServiceBusInboundEnvelope` shape from the BotNexus Service Bus channel extension (PR #215):
+Uses the `ServiceBusInboundEnvelope` shape from the BotNexus Service Bus channel extension:
 
 ```json
 {

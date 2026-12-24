@@ -1,7 +1,6 @@
 # Shell Execution
 
 **Version:** 1.0  
-**Last Updated:** 2026-06-08  
 **Status:** Stable
 
 ---
@@ -275,22 +274,22 @@ In this configuration:
 
 BotNexus uses .NET's `ProcessStartInfo.ArgumentList` to pass commands to the shell. This is a deliberate design choice that eliminates an entire class of escaping bugs.
 
-### The Problem (Before PR #1055)
+### The Problem with a Single Arguments String
 
-The previous implementation built a single `Arguments` string:
+Building one `Arguments` string looks like this:
 
 ```csharp
-// OLD — broken approach
+// WRONG — single Arguments string
 var escaped = command.Replace("\"", "`\"");
 startInfo.Arguments = $"-NoLogo -NoProfile -NonInteractive -Command \"{escaped}\"";
 ```
 
-This broke because of **double-parse escaping**:
+This breaks because of **double-parse escaping**:
 
 1. **OS-level parse** — On Windows, `CreateProcess` parses the `Arguments` string into an argv array using its own quoting rules (C runtime conventions for quote/backslash handling).
 2. **Shell-level parse** — PowerShell then parses the `-Command` argument value using *its own* syntax rules.
 
-The backtick escaping only handled double quotes. Characters like `$`, `@`, `{}`, `|`, `;`, and nested quotes all broke unpredictably because:
+The backtick escaping only handled double quotes. Characters like `$`, `@`, `{}`, `|`, `;`, and nested quotes all break unpredictably because:
 - The OS-level parser might consume or transform characters before PowerShell sees them
 - Different versions of Windows have subtly different `CreateProcess` parsing rules
 - The problem is **fundamentally unsolvable** with a single `Arguments` string — you cannot construct one string that both parsers handle correctly for all inputs
@@ -298,7 +297,7 @@ The backtick escaping only handled double quotes. Characters like `$`, `@`, `{}`
 ### The Solution (ArgumentList)
 
 ```csharp
-// CURRENT — correct approach
+// CORRECT — ArgumentList
 foreach (var arg in invocation.BaseArgs)
 {
     startInfo.ArgumentList.Add(arg);
@@ -450,7 +449,7 @@ Command cancelled.
 
 ### Configuration
 
-The default timeout is set when the `ShellTool` is constructed (currently hardcoded at 600s in the gateway). The `CodingAgent` exposes this as `defaultShellTimeoutSeconds` in its config:
+The default timeout is set when the `ShellTool` is constructed (600s in the gateway). The `CodingAgent` exposes this as `defaultShellTimeoutSeconds` in its config:
 
 ```json
 {
@@ -557,9 +556,7 @@ Identical to `shellPreference: "pwsh"` but explicit — useful when you want to 
 
 ### Commands with Special Characters Fail
 
-**Cause (historical):** Prior to PR #1055, BotNexus used a single `Arguments` string which caused double-parse issues.
-
-**Current behavior:** With `ArgumentList`, all special characters (`$`, `@`, `|`, `;`, `{}`, etc.) work correctly. If you're experiencing issues:
+With `ArgumentList`, all special characters (`$`, `@`, `|`, `;`, `{}`, etc.) work correctly. If you're experiencing issues:
 1. Ensure you're running the latest BotNexus version
 2. Check that the command itself is valid for the target shell
 3. Review the shell's own error output in the tool result

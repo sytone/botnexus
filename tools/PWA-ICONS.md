@@ -1,8 +1,8 @@
 # PWA icon assets
 
 The BotNexus PWA icons are generated programmatically from a single source of
-truth so they can be regenerated deterministically and never drift back into the
-empty solid-fill placeholders that shipped originally (see issue #1967).
+truth so they can be regenerated deterministically and never drift back into
+empty solid-fill placeholders.
 
 ## Source
 

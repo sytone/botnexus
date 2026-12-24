@@ -1,4 +1,4 @@
-# Git worktree config hardening (#1602)
+# Git worktree config hardening
 
 The canonical clone of BotNexus runs with several worktrees under `Q:\repos\botnexus-wt`
 and heavy automation (maintenance/grooming/build crons). `main` is fast-forward-only and
@@ -21,7 +21,7 @@ The nastiest manifestation: a flip during a *timed-out pre-commit hook* relocate
 branch tip onto another open PR's commit and leaked its files — an integrity risk, not
 just a nuisance.
 
-## Root cause (investigated 2026-06-29)
+## Root cause
 
 Every in-repo writer was eliminated with file:line evidence and reproductions:
 
@@ -45,7 +45,7 @@ repo, so the durable fix makes the symptom **impossible to persist** rather than
 |-----------|------|
 | `scripts/repo/guard-bare.ps1` | Idempotent detect/repair: resets `core.bare`, drops spurious `core.worktree`, repairs `test@example.com`/`test` identity (to `BOTNEXUS_GIT_EMAIL`/`BOTNEXUS_GIT_NAME`), `-Prune` removes stale `[branch]` stanzas. Exit 1 only if unrepairable. Leaves *real* bare repos alone. |
 | `scripts/repo/githooks/pre-commit` | Runs the guard **before** building a commit (so a bare flip can't capture another branch's tip), then build + unit tests. |
-| `scripts/repo/githooks/pre-push` | Runs the guard before a push touches the shared config — the path #1602 rides. |
+| `scripts/repo/githooks/pre-push` | Runs the guard before a push touches the shared config — the path a bare flip would ride. |
 | `scripts/repo/install-hooks.ps1` | Points `core.hooksPath` at the in-tree hooks (versioned, reviewed, shared by all worktrees). |
 
 Automation calls `guard-bare.ps1` as a first-class step before git work, so a flip is reset
