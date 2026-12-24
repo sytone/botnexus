@@ -32,7 +32,7 @@ Per test-run sandbox under `Path.GetTempPath()/botnexus-e2e/<runId>/`:
    the install layout is verified by name before any CLI verb runs, so a bind fault fails at
    the step that produced it rather than as an opaque `exited 1` later.
 
-   **`BotNexus.Cli.Integration.Tests` is subject to the same rule** (intermittent failures are tracked by #3237). That project's
+   **`BotNexus.Cli.Package.Integration.Tests` is subject to the same rule** (intermittent failures are tracked by #3237). That project's
    `LocalCliInstallFixture` packs through `CliPackIsolation`; stamping the synthetic value as
    *both* `Version` and `PackageVersion` there produces the same intermittent
    `Could not load file or assembly 'BotNexus.Agent.Providers.Core, Version=99.99.99.0'` during
