@@ -33,28 +33,24 @@ namespace BotNexus.Cron.Integration.Tests;
 public sealed class CronStoreRootPathTests
 {
     /// <summary>
-    /// Best-effort recursive delete. SQLite may still hold the file briefly after the provider is
-    /// disposed, and a cleanup IOException must never be reported as an assertion failure -- that
-    /// would make a passing fix look broken.
+    /// Best-effort recursive delete. Pooled SQLite handles are released first so the file lock is
+    /// gone; a cleanup failure must never be reported as an assertion failure -- that would make a
+    /// passing fix look broken.
     /// </summary>
     private static void TryDelete(string directory)
     {
-        for (var attempt = 0; attempt < 5; attempt++)
+        if (!Directory.Exists(directory))
+            return;
+
+        foreach (var database in Directory.EnumerateFiles(directory, "*.sqlite", SearchOption.AllDirectories))
+            SqlitePoolCleanup.ClearPoolFor(database);
+
+        try
         {
-            try
-            {
-                if (Directory.Exists(directory))
-                    Directory.Delete(directory, recursive: true);
-                return;
-            }
-            catch (IOException)
-            {
-                Thread.Sleep(100);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return;
-            }
+            Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

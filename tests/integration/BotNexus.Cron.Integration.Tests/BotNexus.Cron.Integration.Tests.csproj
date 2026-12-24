@@ -17,5 +17,6 @@
 
   <ItemGroup>
     <Compile Include="..\..\unit\gateway\BotNexus.Cron.Tests\BotNexusHomeCollection.cs" Link="Shared\BotNexusHomeCollection.cs" />
+    <Compile Include="..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
   </ItemGroup>
 </Project>

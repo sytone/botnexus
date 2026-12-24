@@ -20,8 +20,8 @@ public class TestDelayFlakeFenceTests : ArchitectureTest
     // entry was removed entirely too: 109 -> 108 files, 148 -> 146 waits.
     // #4941 ratchet: redirect security now drains owned loopback sockets instead of sleeping.
     // #4624 ratchet: candidate conversation tests use event signals, removing two files/four waits.
-    private const int ExpectedBaselineEntryCount = 105;
-    private const int ExpectedBaselineViolationCount = 141;
+    private const int ExpectedBaselineEntryCount = 102;
+    private const int ExpectedBaselineViolationCount = 138;
 
     /// <summary>
     /// Pins the lexical boundary so cancellation sentinels remain valid while finite sleeps are caught.
