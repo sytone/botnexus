@@ -40,7 +40,7 @@ concurrency:
 jobs:
   moderate:
     name: Moderate Comment
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       # Trusted checkout: the repository default branch, never a PR head or fork.

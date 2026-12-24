@@ -13,7 +13,7 @@ concurrency:
 jobs:
   docs-site:
     name: docs-site
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       # Default pull_request checkout is the candidate merge, not the isolated PR head.
