@@ -75,11 +75,13 @@ public sealed class MarkdownAgentMemoryBudgetTests
         internal const string AgentId = "budget-test-agent";
 
         private readonly string _root;
+        private readonly InMemorySqliteDatabase _db;
         private readonly string _workspacePath;
         private readonly IMemoryStore _store;
 
-        private BudgetTestContext(string root, string workspacePath, IMemoryStore store, MarkdownAgentMemory memory)
+        private BudgetTestContext(InMemorySqliteDatabase db, string root, string workspacePath, IMemoryStore store, MarkdownAgentMemory memory)
         {
+            _db = db;
             _root = root;
             _workspacePath = workspacePath;
             _store = store;
@@ -103,7 +105,8 @@ public sealed class MarkdownAgentMemoryBudgetTests
             Directory.CreateDirectory(Path.Combine(workspacePath, "memory"));
 
             var fileSystem = new FileSystem();
-            var store = new SqliteMemoryStore(Path.Combine(root, "memory.db"), fileSystem);
+            var db = new InMemorySqliteDatabase();
+            var store = new SqliteMemoryStore(db.DataSource, fileSystem);
             await store.InitializeAsync();
 
             var memory = new MarkdownAgentMemory(
@@ -112,13 +115,13 @@ public sealed class MarkdownAgentMemoryBudgetTests
                 store,
                 fileSystem);
 
-            return new BudgetTestContext(root, workspacePath, store, memory);
+            return new BudgetTestContext(db, root, workspacePath, store, memory);
         }
 
         public async ValueTask DisposeAsync()
         {
             await _store.DisposeAsync();
-            SqlitePoolCleanup.ClearPoolFor(Path.Combine(_root, "memory.db"));
+            _db.Dispose();
             for (var attempt = 0; attempt < 5 && Directory.Exists(_root); attempt++)
             {
                 try

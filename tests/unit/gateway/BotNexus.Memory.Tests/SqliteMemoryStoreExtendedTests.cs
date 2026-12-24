@@ -197,8 +197,8 @@ public sealed class SqliteMemoryStoreExtendedTests : IDisposable
     [Fact]
     public async Task Dispose_ThenReopenStore_PersistsEntries()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "memory.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         await using (var store = new SqliteMemoryStore(dbPath, new FileSystem()))
         {
             await store.InitializeAsync();
@@ -211,9 +211,6 @@ public sealed class SqliteMemoryStoreExtendedTests : IDisposable
             var loaded = await reopened.GetByIdAsync("persisted-1");
             loaded.ShouldNotBeNull();
         }
-
-        SqlitePoolCleanup.ClearPoolFor(dbPath);
-        Directory.Delete(tempDirectory, true);
     }
 
     [Fact]

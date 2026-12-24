@@ -1,8 +1,8 @@
-using BotNexus.Memory.Tests.TestInfrastructure;
+using BotNexus.Memory.Integration.Tests.TestInfrastructure;
 using Microsoft.Data.Sqlite;
 using BotNexus.Persistence.Sqlite;
 
-namespace BotNexus.Memory.Tests;
+namespace BotNexus.Memory.Integration.Tests;
 
 public sealed class SqliteMemoryStoreSchemaVersionTests
 {

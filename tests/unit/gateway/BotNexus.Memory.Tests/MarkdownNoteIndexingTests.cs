@@ -186,9 +186,11 @@ public sealed class MarkdownNoteIndexingTests
         internal const string AgentId = "note-test-agent";
 
         private readonly string _root;
+        private readonly InMemorySqliteDatabase _db;
 
-        private NoteTestContext(string root, string workspacePath, IMemoryStore store, MarkdownAgentMemory memory)
+        private NoteTestContext(InMemorySqliteDatabase db, string root, string workspacePath, IMemoryStore store, MarkdownAgentMemory memory)
         {
+            _db = db;
             _root = root;
             WorkspacePath = workspacePath;
             Store = store;
@@ -206,7 +208,8 @@ public sealed class MarkdownNoteIndexingTests
             Directory.CreateDirectory(Path.Combine(workspacePath, "memory"));
 
             var fileSystem = new FileSystem();
-            var effectiveStore = store ?? new SqliteMemoryStore(Path.Combine(root, "memory.db"), fileSystem);
+            var db = new InMemorySqliteDatabase();
+            var effectiveStore = store ?? new SqliteMemoryStore(db.DataSource, fileSystem);
             await effectiveStore.InitializeAsync();
 
             var memory = new MarkdownAgentMemory(
@@ -215,7 +218,7 @@ public sealed class MarkdownNoteIndexingTests
                 effectiveStore,
                 fileSystem);
 
-            return new NoteTestContext(root, workspacePath, effectiveStore, memory);
+            return new NoteTestContext(db, root, workspacePath, effectiveStore, memory);
         }
 
         public Task SeedControlConversationAsync()
@@ -231,7 +234,7 @@ public sealed class MarkdownNoteIndexingTests
         public async ValueTask DisposeAsync()
         {
             await Store.DisposeAsync();
-            SqlitePoolCleanup.ClearPoolFor(Path.Combine(_root, "memory.db"));
+            _db.Dispose();
             for (var attempt = 0; attempt < 5 && Directory.Exists(_root); attempt++)
             {
                 try
