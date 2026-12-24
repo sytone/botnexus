@@ -321,9 +321,13 @@ public sealed class SkillTool(
         var occupiedLoads = _contextLoaded.Values.Concat(_pendingLoads.Values).ToList();
         var occupiedNames = occupiedLoads.Select(load => load.Skill.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var requestedSkills = occupiedNames.Append(skill.Name).ToList();
-        // A pending result still owns its full budget, even if its on-disk skill shrinks
-        // while another invocation scans it. Never authorize content from these snapshots.
-        var loadOrder = currentSkills.Concat(occupiedLoads.Select(load => load.Skill))
+        // Charge other occupied names from retained results: a refreshed definition can
+        // exceed the limit and be skipped, incorrectly dropping its existing reservation.
+        // Keep the requested definition fresh for authorization and replacement budgeting.
+        var loadOrder = currentSkills
+            .Where(candidate => !occupiedNames.Contains(candidate.Name)
+                || string.Equals(candidate.Name, skill.Name, StringComparison.OrdinalIgnoreCase))
+            .Concat(occupiedLoads.Select(load => load.Skill))
             .GroupBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.MaxBy(candidate => candidate.Content.Length)
                 ?? throw new InvalidOperationException("A skill budget group cannot be empty."))

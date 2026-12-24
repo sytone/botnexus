@@ -217,8 +217,10 @@ public sealed class SkillToolDiscoveryTests
             .ShouldContain("already loaded");
     }
 
-    [Fact]
-    public async Task Load_PendingContentChanges_KeepLargerReservationInSharedBudget()
+    [Theory]
+    [InlineData(5)]
+    [InlineData(120)]
+    public async Task Load_PendingContentChanges_KeepReservationInSharedBudget(int refreshedLength)
     {
         var backing = new MockFileSystem();
         CreateSkill(backing, Root, "first", new string('x', 90));
@@ -231,7 +233,7 @@ public sealed class SkillToolDiscoveryTests
         using (var pending = ToolExecutionScope.Begin())
         {
             await tool.ExecuteAsync("first", Args("load", "first"));
-            CreateSkill(backing, Root, "first", "short");
+            CreateSkill(backing, Root, "first", new string('x', refreshedLength));
             using (var competing = ToolExecutionScope.Begin())
             {
                 Text(await tool.ExecuteAsync("second", Args("load", "second")))
