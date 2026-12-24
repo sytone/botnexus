@@ -4,13 +4,9 @@ using Moq;
 
 namespace BotNexus.Persistence.Sqlite.Integration.Tests;
 
-[CollectionDefinition("SqliteWalCheckpoint", DisableParallelization = true)]
-public sealed class SqliteWalCheckpointCollection { }
-
 /// <summary>
 /// Tests for the Step 3 periodic WAL checkpoint hosted service (#1438).
 /// </summary>
-[Collection("SqliteWalCheckpoint")]
 public sealed class SqliteWalCheckpointHostedServiceTests : IDisposable
 {
     private readonly string _dir;

@@ -11,10 +11,6 @@ using Spectre.Console;
 
 namespace BotNexus.Cli.Integration.Tests;
 
-[CollectionDefinition("Config get console", DisableParallelization = true)]
-public sealed class ConfigGetConsoleCollection;
-
-[Collection("Config get console")]
 public sealed class ConfigGetCollectionShapeTests
 {
     [Theory]
