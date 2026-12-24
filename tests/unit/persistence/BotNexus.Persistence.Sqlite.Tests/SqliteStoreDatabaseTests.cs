@@ -4,8 +4,8 @@ namespace BotNexus.Persistence.Sqlite.Tests;
 
 /// <summary>
 /// The shared lifecycle every simple SQLite store delegates to (#5263): lazy schema creation
-/// and serialised writes. Schema versioning is skipped for in-memory databases and is covered by
-/// each store's file-backed schema-version tests.
+/// and serialised writes. Schema versioning is skipped for in-memory databases, so the
+/// initialization race uses a file-backed store.
 /// </summary>
 public sealed class SqliteStoreDatabaseTests : IDisposable
 {
@@ -47,10 +47,43 @@ public sealed class SqliteStoreDatabaseTests : IDisposable
     [Fact]
     public async Task InitializeAsync_ConcurrentFirstCalls_RunTheSchemaOnce()
     {
-        // Not idempotent, so a second run would throw "table item already exists".
-        var database = new SqliteStoreDatabase(_db.DataSource, "CREATE TABLE item (id INTEGER);", schemaVersion: 1, migrations: []);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var runs = 0;
+        var migration = new SqliteSchemaMigration(2, "gate", _ =>
+        {
+            Interlocked.Increment(ref runs);
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+        });
+        // Migrations only run when upgrading a versioned file store, so stamp v1 and upgrade to v2.
+        var directory = Directory.CreateTempSubdirectory("bn-sqlite-race-");
+        var path = Path.Combine(directory.FullName, "race.db");
+        try
+        {
+            await new SqliteStoreDatabase(path, Schema, schemaVersion: 1, migrations: []).InitializeAsync(CancellationToken.None);
+            var database = new SqliteStoreDatabase(path, Schema, schemaVersion: 2, migrations: [migration]);
 
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => database.InitializeAsync(CancellationToken.None)));
+            // Hold the first initializer inside the lock, then queue the rest behind it.
+            var first = Task.Run(() => database.InitializeAsync(CancellationToken.None));
+            entered.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue("the migration checkpoint must run for this test to race");
+            var waiters = Enumerable.Range(0, 7).Select(_ => database.InitializeAsync(CancellationToken.None)).ToArray();
+            waiters.ShouldAllBe(task => !task.IsCompleted);
+
+            release.Set();
+            await Task.WhenAll(waiters.Append(first));
+            runs.ShouldBe(1);
+        }
+        finally
+        {
+            release.Set();
+            await using (var connection = await new SqliteStoreDatabase(path, Schema, schemaVersion: 2, migrations: []).OpenAsync(CancellationToken.None))
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+            }
+
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]
