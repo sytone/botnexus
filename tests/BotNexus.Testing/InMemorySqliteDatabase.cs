@@ -72,8 +72,10 @@ internal sealed class InMemorySqliteDatabase : IDisposable
                  {
                      $"Data Source={DataSource}",
                      $"Data Source={DataSource};Mode=ReadWriteCreate",
+                     $"Data Source={DataSource};Mode=ReadOnly",
                      new SqliteConnectionStringBuilder { DataSource = DataSource }.ToString(),
                      new SqliteConnectionStringBuilder { DataSource = DataSource, Mode = SqliteOpenMode.ReadWriteCreate }.ToString(),
+                     new SqliteConnectionStringBuilder { DataSource = DataSource, Mode = SqliteOpenMode.ReadOnly }.ToString(),
                  })
         {
             using var owned = new SqliteConnection(connectionString);

@@ -7,32 +7,22 @@ namespace BotNexus.Extensions.DebugTool.Tests;
 
 public sealed class DebugToolTests : IDisposable
 {
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _agentId = "test-agent";
 
     public DebugToolTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"debug-tool-test-{Guid.NewGuid():N}.sqlite");
         InitializeTestDatabase();
     }
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        if (File.Exists(_dbPath))
-            File.Delete(_dbPath);
+        _db.Dispose();
     }
 
     private void InitializeTestDatabase()
     {
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Mode = SqliteOpenMode.ReadWriteCreate
-        }.ToString();
-
-        using var connection = new SqliteConnection(connectionString);
-        connection.Open();
+        using var connection = _db.Open();
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -120,13 +110,7 @@ public sealed class DebugToolTests : IDisposable
     /// </summary>
     private void InsertHistoryRow(string sessionId, int sequenceId, string role, string content)
     {
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _dbPath,
-            Mode = SqliteOpenMode.ReadWrite
-        }.ToString();
-        using var connection = new SqliteConnection(connectionString);
-        connection.Open();
+        using var connection = _db.Open();
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "INSERT INTO session_history (session_id, sequence_id, role, content, timestamp) VALUES (@s, @q, @r, @c, @t)";
         cmd.Parameters.AddWithValue("@s", sessionId);
@@ -142,7 +126,7 @@ public sealed class DebugToolTests : IDisposable
         IRuntimeStateProvider? runtimeProvider = null,
         BotNexus.Gateway.Abstractions.Security.ISecretRedactor? secretRedactor = null)
     {
-        return new DebugTool(_dbPath, _agentId, config ?? new DebugToolConfig(), runtimeProvider, secretRedactor);
+        return new DebugTool(_db.DataSource, _agentId, config ?? new DebugToolConfig(), runtimeProvider, secretRedactor);
     }
 
     private static IReadOnlyDictionary<string, object?> Args(string action, params (string key, string value)[] extras)
@@ -867,7 +851,7 @@ public sealed class DebugToolTests : IDisposable
     [Fact]
     public async Task Contributor_ReturnsEmptyTools_WhenDisabled()
     {
-        var contributor = new DebugToolContributor(_dbPath);
+        var contributor = new DebugToolContributor(_db.DataSource);
         var context = CreateContributorContext(extensionConfig: """{"enabled": false}""");
         var contribution = await contributor.ContributeAsync(context);
         Assert.Empty(contribution.Tools);
@@ -876,7 +860,7 @@ public sealed class DebugToolTests : IDisposable
     [Fact]
     public async Task Contributor_ReturnsDebugTool_WhenEnabled()
     {
-        var contributor = new DebugToolContributor(_dbPath);
+        var contributor = new DebugToolContributor(_db.DataSource);
         var context = CreateContributorContext();
         var contribution = await contributor.ContributeAsync(context);
         Assert.Single(contribution.Tools);
@@ -886,7 +870,7 @@ public sealed class DebugToolTests : IDisposable
     [Fact]
     public async Task Contributor_DefaultsToEnabled()
     {
-        var contributor = new DebugToolContributor(_dbPath);
+        var contributor = new DebugToolContributor(_db.DataSource);
         var context = CreateContributorContext(extensionConfig: null);
         var contribution = await contributor.ContributeAsync(context);
         Assert.Single(contribution.Tools);
