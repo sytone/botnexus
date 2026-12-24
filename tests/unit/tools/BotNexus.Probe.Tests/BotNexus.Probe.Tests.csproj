@@ -9,6 +9,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\..\BotNexus.Testing\InMemorySqliteDatabase.cs" Link="Shared\InMemorySqliteDatabase.cs" />
+    <Using Include="BotNexus.Testing" />
     <Using Include="Xunit" />
   </ItemGroup>
 
