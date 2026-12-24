@@ -2,7 +2,7 @@
 
 Canonical outbound-request envelopes produced when BotNexus drives a
 non-Copilot Anthropic model end-to-end. Used by
-`AnthropicDirectRequestSnapshotTests` (Phase 0c of #810) to lock the
+`AnthropicDirectRequestSnapshotTests` to lock the
 contract for the two **direct Anthropic** auth paths so that the Copilot
 carve-out cannot regress them:
 

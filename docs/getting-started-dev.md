@@ -32,7 +32,7 @@ The Gateway starts at `http://localhost:5005` with the WebUI at the root URL.
 > **First run?** BotNexus auto-creates `~/.botnexus/` with a default `config.json`. No manual setup needed.
 
 Install the versioned git hooks (once, after cloning). This activates the
-`pre-push` `core.bare` guard (#1602); there is deliberately no pre-commit hook,
+`pre-push` `core.bare` guard; there is deliberately no pre-commit hook,
 because commit-time local validation is banned:
 
 ```powershell

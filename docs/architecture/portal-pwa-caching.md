@@ -6,17 +6,18 @@ shaped the way it is, and the constraint it places on server-side API changes.
 
 ## Why this has its own page
 
-Issue #2591: an installed mobile client kept serving a WASM bundle from a previous release
-indefinitely. That bundle predated PR #2543 (#2532), which changed `GET /api/sessions` from a bare
-JSON array to a paged object envelope. The stale client called the upgraded gateway, received `{`
-where it expected `[`, and the portal failed to start with:
+An installed PWA can keep serving a WASM bundle from a previous release indefinitely if its caching
+and update path are wrong. When the gateway then changes a response shape the stale bundle
+depends on — for example `GET /api/sessions` changing from a bare JSON array to a paged object
+envelope — the stale client receives `{` where it expected `[`, and the portal fails to start with:
 
 ```
 Portal failed to load: DeserializeUnableToConvertValue,
 System.Collections.Generic.List`1[...SessionSummary] Path: $ | LineNumber: 0 | BytePositionInLine: 1.
 ```
 
-There was no in-app recovery. The only remedy was clearing site data, which is not discoverable.
+There is no in-app recovery from that state. The only remedy is clearing site data, which is not
+discoverable.
 
 ## The caching contract
 
@@ -28,7 +29,7 @@ portal) splits every request into four classes:
 | Fingerprinted `/_framework/` assets | **cache-first** | Immutable by construction — a content change produces a *new filename*, never mutated bytes. A cache hit is always correct, and skipping the ~1.6 MB runtime re-download is the whole point of the PWA. |
 | Everything else (`index.html`, `service-worker-assets.js`, `blazor.boot.json`, hand-authored css/js) | **network-first, cache fallback** | Served under a *stable* path, so a cache hit may be a previous release. These files are what point at the fingerprinted bundle, so caching them is what makes staleness permanent. The cache fallback keeps the app usable offline. |
 | `/api/*`, `/hub/*` | **never cached** | Live gateway state. |
-| `mode === 'navigate'` | **network, always** | HTTP auth challenges only surface from a network response (#688). |
+| `mode === 'navigate'` | **network, always** | HTTP auth challenges only surface from a network response. |
 
 This split deliberately **mirrors the server policy** in
 `SignalREndpointContributor.ResolveCacheControl`, which emits
@@ -55,9 +56,8 @@ would be cached forever and the app could never bootstrap a new build.
 The rule lives in the worker as a single regex, `fingerprintPattern`, and `isImmutableAsset` does
 nothing but call it. That is a deliberate constraint: `ServiceWorkerCacheStrategyTests` extracts the
 regex literal from the file and evaluates it in .NET against real asset names, and separately pins
-the function body. Both are needed — a mutation replacing the body with `return true` restored the
-original bug while leaving a perfectly correct regex in place, and survived every test until the
-body was pinned too.
+the function body. Both are needed — replacing the body with `return true` restores the stale-bundle
+bug while leaving a perfectly correct regex in place, and only the body pin catches that.
 
 ## The update path
 
@@ -86,7 +86,7 @@ This wiring is asserted by test, not left to convention.
 
 The server and the browser bundle are versioned independently in practice: the gateway is whatever
 was last deployed, the client is whatever the user's PWA last managed to install. Assuming "the
-client is always the one we just built" is what made #2591 unrecoverable.
+client is always the one we just built" is what makes a stale client unrecoverable.
 
 When changing a response shape consumed by the portal:
 
@@ -107,11 +107,3 @@ When changing a response shape consumed by the portal:
 | `...BlazorClient*/wwwroot/index.html` | Must route registration through the helper |
 | `...Channels.SignalR/SignalREndpointContributor.cs` | Server-side `Cache-Control` policy the worker mirrors |
 | `...BlazorClient.Mobile.Tests/ServiceWorkerCacheStrategyTests.cs` | Pins the strategy, the regex, the predicate body, and the wiring |
-
-## Related
-
-- #2591 — mobile portal bricked by a stale service-worker cache
-- #2532 / PR #2543 — the `/api/sessions` shape change that exposed it
-- #2413 — server-side ETag/`Cache-Control` policy for portal assets
-- #688 — navigate-mode bypass for HTTP auth challenges
-- #1780 — the issue that introduced the mobile service worker

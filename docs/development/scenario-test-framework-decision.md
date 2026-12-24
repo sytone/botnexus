@@ -2,14 +2,14 @@
 
 **Status:** Accepted
 **Date:** 2026-08-16
-**Issue:** [#1963](https://github.com/Sytone/botnexus/issues/1963) (parent epic [#1958](https://github.com/Sytone/botnexus/issues/1958))
+**Epic:** [#1958](https://github.com/Sytone/botnexus/issues/1958)
 **Decision:** Keep the hand-rolled scenario harness on xUnit. Formalise it. Do **not** adopt
 Reqnroll or TUnit.
 
 ## Context
 
 BotNexus scenario tests are full user journeys — "install the platform, bring up the first
-agent, send it a message, get a reply" — rather than unit tests. Issue #1963 asked whether
+agent, send it a message, get a reply" — rather than unit tests. The question was whether
 those journeys deserve a purpose-built BDD or DI-native test framework, and named three
 candidates: Reqnroll, TUnit, or formalising what already exists.
 

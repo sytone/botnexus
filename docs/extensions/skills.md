@@ -331,10 +331,7 @@ The permission gates apply only with `protectionsEnabled: true`:
 | `AllowSharedSkillManagement` | `true` | Allows writing to the global all-agent skills dir via `scope: shared`. Set `false` to make shared skills read-only. |
 
 Key names bind **case-insensitively**, so `allowSharedSkillManagement` and `AllowSharedSkillManagement`
-are equivalent — write whichever matches the rest of your config file's style. Before #3495 the
-extension bound case-sensitively, so a camelCase key silently bound to nothing and the property kept
-its default; if you are upgrading from a build that predates that fix, a shared-scope gate you
-thought was open may only now start working.
+are equivalent — write whichever matches the rest of your config file's style.
 
 ## Security scanning and scoped acknowledgements
 

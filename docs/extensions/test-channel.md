@@ -141,4 +141,4 @@ Service Bus and Agent 365 channel extensions.
 
 The cross-channel user-message echo described in issue #320 is not implemented in the gateway, so
 there is no echo scenario to assert against yet. Once #320 lands, an integration scenario driving the
-echo through this channel is the natural follow-up. See issue #326 for the full acceptance criteria.
+echo through this channel is the natural follow-up.

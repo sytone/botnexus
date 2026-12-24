@@ -83,8 +83,7 @@ following paths establish the boundary; an absent graph edge was not used as evi
 | Browser tools | `BrowserToolsUrlGuard.Validate` performs lexical admission; `GuardedBrowserSession.NavigateAsync` then calls the driver; `AgentBrowserCli.NavigateAsync` forwards the original URL to the external browser. Snapshot validation occurs after navigation. No destination pin is supplied by this path. | Independently tracked in [#4030](https://github.com/sytone/botnexus/issues/4030); this web-fetch transport does not secure browser navigation, redirects or subresources. |
 | Cron webhook URLs | `CronWebhookUrl.TryNormalize` applies the lexical validator with configured blocked hosts. `CronController` and `CronScheduler` admit/persist the value; the complete source reference search found no outbound sender consuming `CronJob.WebhookUrl`. | No current sending transport or exploit is claimed. Any future sender needs connection-bound validation; accepting a stored hostname is not proof of safe delivery. |
 
-No browser, cron, config-project or unrelated transport implementation is changed here. Terminal
-response disposal is separately tracked in #3976 and is not folded into this security patch.
+No browser, cron, config-project or unrelated transport implementation is changed here.
 
 ## Framework references
 

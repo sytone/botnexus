@@ -64,8 +64,7 @@ The priming prompt tells Copilot:
 - The **known recurring crash class**: an extension shipping a private copy of a
   host-registered contract assembly (e.g. `IConfiguration`, `IFileSystem` via
   `System.IO.Abstractions`) diverges the type identity, DI stops recognising it, and the
-  host aborts on startup. See the fix precedent in PR #2218 / issue #2184, and the
-  permanent-fix tracking issues #2219 (categorical unification) and #2220 (boot smoke gate).
+  host aborts on startup.
 - The path to the already-gathered diagnostic report.
 - Explicit instruction **not** to restart, rebuild, or push anything without your
   confirmation.

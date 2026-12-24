@@ -332,7 +332,7 @@ botnexus validate [OPTIONS]
 |---|---|
 | `--remote` | Validate using the running gateway `/api/config/validate` endpoint instead of local files. |
 | `--gateway-url <URL>` | Override the gateway base URL for remote validation (default: `http://localhost:5005`). |
-| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway |
 | `--verbose` | Show detailed validation output. |
 
 ### Examples
@@ -363,7 +363,7 @@ botnexus validate --remote --gateway-url http://api.example.com:8080 --token $en
 
 > The credential configured for the local gateway is never sent to a URL supplied on the command
 > line. A non-loopback `--gateway-url` without `--token` is refused rather than contacted
-> unauthenticated (issue #2747).
+> unauthenticated.
 
 ---
 
@@ -392,7 +392,7 @@ botnexus init [OPTIONS]
 | `--listen-all-interfaces` | Bind the gateway to every network interface (`http://0.0.0.0:5005`) instead of loopback. |
 | `--verbose` | Show the full default configuration in JSON format. |
 
-> **Loopback by default (issue #2798).** A fresh `init` writes `gateway.listenUrl` as `http://localhost:5005`,
+> **Loopback by default.** A fresh `init` writes `gateway.listenUrl` as `http://localhost:5005`,
 > so the portal UI, the SignalR hub, the agent REST API and the gateway admin endpoints are reachable only
 > from the machine the gateway runs on. Binding every interface is an explicit operator decision: pass
 > `--listen-all-interfaces` to have `init` emit `http://0.0.0.0:5005` instead. An existing wildcard bind is
@@ -837,7 +837,7 @@ These options apply to every `conversation` subcommand:
 | `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway. |
 | `--format <FORMAT>` | `table` | Output format: `table` or `json`. |
 
-> **Credentials are never sent to a remote host implicitly (issue #2747).** The CLI's ambient credential is
+> **Credentials are never sent to a remote host implicitly.** The CLI's ambient credential is
 > attached only when the target is loopback. Point `--url` at any non-loopback host and the command is refused
 > unless you supply `--token` explicitly, so a local gateway secret cannot leak to an overridden URL.
 
@@ -2193,12 +2193,12 @@ botnexus prompt run <TEMPLATE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--param <KEY=VALUE>` | Template parameter as `key=value`. Repeat for multiple values. |
-| `--agent <ID>` | Target agent ID. Falls back to `gateway.defaultAgentId` if not specified. Supplying the flag with a blank value is an error (issue #3739). |
-| `--session <ID>` | Optional session ID for conversation continuity. If omitted, a new session is created. Supplying the flag with a blank value is an error (issue #3739). |
+| `--agent <ID>` | Target agent ID. Falls back to `gateway.defaultAgentId` if not specified. Supplying the flag with a blank value is an error. |
+| `--session <ID>` | Optional session ID for conversation continuity. If omitted, a new session is created. Supplying the flag with a blank value is an error. |
 | `--config <PATH>` | Explicit path to `config.json`. Defaults to `~/.botnexus/config.json`. |
 | `--target <DIR>` | BotNexus home directory (config, workspace, extensions). Defaults to `~/.botnexus/`. |
 | `--gateway-url <URL>` | Override gateway URL. Defaults to `gateway.listenUrl` from config (or `http://localhost:5005`). |
-| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway |
 | `--verbose` | Show rendering and execution details. |
 
 ### Examples
@@ -2249,8 +2249,7 @@ botnexus prompt run daily-standup --gateway-url http://production.example.com:50
 ```
 
 > As with every gateway-facing command, the ambient local credential is attached only for a
-> loopback target. An overridden, non-loopback `--gateway-url` requires an explicit `--token`
-> (issue #2747).
+> loopback target. An overridden, non-loopback `--gateway-url` requires an explicit `--token`.
 
 **Verbose execution:**
 
@@ -2552,8 +2551,6 @@ botnexus locations delete docs
 
 Resolve a source release, check out its immutable commit, build, deploy extensions, and restart the BotNexus gateway. The default target is the highest stable `v<semver>` tag. Run without a subcommand to apply the update; use `check` to compare source and on-disk deployment identity with the same resolved target without applying it. This does not update the packaged `BotNexus.Cli` dotnet tool.
 
-**Source status:** The deployment-identity and build-diagnostic behavior below describes the candidate implementation for [#5055](https://github.com/sytone/botnexus/issues/5055), not a verified named release.
-
 ### Usage
 
 ```powershell
@@ -2743,7 +2740,7 @@ Each subcommand takes a `--url <URL>` option pointing at the running gateway (de
 > as the ID, which is why a config-declared job can have a readable ID such as `morning-briefing`.
 > Run `botnexus cron list` and copy the value from its **ID** column.
 
-As with every gateway-facing command, the ambient credential is attached only for a loopback `--url`. An overridden, non-loopback `--url` requires an explicit `--token` (issue #2747).
+As with every gateway-facing command, the ambient credential is attached only for a loopback `--url`. An overridden, non-loopback `--url` requires an explicit `--token`.
 
 ### Examples
 
@@ -3051,7 +3048,7 @@ These options apply to every `debug gateway` subcommand:
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--url <URL>` | `http://localhost:5005` | Gateway base URL |
-| `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway |
 | `--format` | `table` | Output format: `table` or `json` |
 
 **Per-subcommand options:**

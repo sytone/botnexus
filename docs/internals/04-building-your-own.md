@@ -845,8 +845,8 @@ public sealed class MyLlmProvider(HttpClient httpClient) : IApiProvider
             }
             catch (OperationCanceledException)
             {
-                // Cancellation is an ErrorEvent carrying StopReason.Aborted, never a DoneEvent
-                // (#3292). DoneEvent is the normal-completion arm of the union; a cancelled turn
+                // Cancellation is an ErrorEvent carrying StopReason.Aborted, never a DoneEvent.
+                // DoneEvent is the normal-completion arm of the union; a cancelled turn
                 // did not complete, and the conformance suite asserts this shape by name.
                 var aborted = BuildFinalMessage(
                     model, contentBlocks, usage, StopReason.Aborted, responseId);

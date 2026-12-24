@@ -155,7 +155,7 @@ private static IReadOnlyList<IAgentTool> CreateTools(
 
 **Behavior:** Full-file replacement by default. Auto-creates parent directories. Returns byte count written.
 
-**Append (issue #3571):** set `append: true` and `content` is appended verbatim to the end of the file
+**Append:** set `append: true` and `content` is appended verbatim to the end of the file
 instead of replacing it. This is the **sanctioned append path** for append-only files — run logs, memory
 notes, playbook history, audit trails. It takes no anchor, so it can never fail on ambiguity, it creates
 the file (and its parents) when absent, and it writes only the supplied bytes — no re-reading and

@@ -3,7 +3,6 @@
 > **Status: spike deliverable — a recommendation, not a decision, and not a shipped feature.**
 > Everything below is an engineering recommendation grounded in source read on `main` at
 > `f5e0182e`. Adoption is Jon's call; nothing here records it as taken.
-> Tracking issue: [#2832](https://github.com/sytone/botnexus/issues/2832).
 
 ## 0. Reading guide
 
@@ -99,7 +98,7 @@ with `IsReadOnly => IsUnattended || SelectionSource == SelectionSource.SubAgentV
 Adding `Workflow` to that disjunct by analogy with `Cron` would set `IsReadOnly`, which would hide
 the composer, which would make every human gate unanswerable — the run could never advance past its
 first approval. The projection's own doc comment already states the correct rule for the directly
-analogous case (#2526): `Source.Agent` is excluded because *"that source only records who pulled
+analogous case: `Source.Agent` is excluded because *"that source only records who pulled
 the trigger, not who participates"*. The identical sentence is true of `Workflow`, and the `Kind`
 axis is again what actually encodes participation.
 
@@ -407,7 +406,7 @@ right the moment the mechanism changes.
 
 Recommended order, smallest first. Each is independently useful and none commits to the engine.
 
-1. **A cheap tick** — [#3351](https://github.com/sytone/botnexus/issues/3351). Let a cron job
+1. **A cheap tick.** Let a cron job
    advance a loop without billing an LLM turn. This is the measured defect, it is the prerequisite
    for artifact 7, and it stands alone.
 2. **`ConversationSource.Workflow = 4`** plus C1–C4. No persistence migration; a self-contained,
@@ -418,5 +417,4 @@ Recommended order, smallest first. Each is independently useful and none commits
    problem, and the one to attempt only once 1–3 are shipped.
 
 The `CronScheduler` stale-`NextRunAt` correction ([2.4](#24-pulse--fixed-with-backoff-as-tick-local-state))
-is a real defect on its own merits and is tracked separately as
-[#3350](https://github.com/sytone/botnexus/issues/3350).
+is a real defect on its own merits and is independent of this recommendation.

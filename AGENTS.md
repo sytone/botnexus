@@ -31,6 +31,24 @@ evidence, and review boundaries. Use [Documentation grooming](docs/development/d
 for the existing checks. Apply the standard incrementally; it does not override document ownership,
 repository protections, or merge authorization.
 
+## Durable Knowledge and Context Placement
+
+Maintained files (instructions, skills, docs, code comments) hold guidance that stays true until
+the code changes. Point-in-time context goes stale and misleads later readers and agents.
+
+- Put temporary evidence - review findings, CI run links, validation results, rollout status,
+  incident timelines, dated measurements and investigation history - in the issue or PR, not in
+  maintained files.
+- State the durable rule and its reason, not the story of when it was learned. Write "orphaned test
+  gateways can claim the live gateway's jobs", not "on 2026-08-06 three orphans starved the gateway".
+- Do not add "Last Updated" stamps, "as of" dates, "currently" or "recently" qualifiers, or
+  "added in #N" provenance. Git history and the linked PR already record that.
+- Reference an issue only while it tracks open work the reader must know about (a quarantine,
+  a pending cutover, a frozen baseline). Remove the reference when the issue closes.
+- Keep durable provenance only when a claim cannot be reassessed without it, such as the source
+  commit and method for a measured audit, and keep it beside that claim.
+- Illustrative dates in examples, fixtures and sample output are fine.
+
 ## Document Ownership
 
 Some docs have a YAML front-matter header indicating ownership:
@@ -84,7 +102,7 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
 
 4. **Do not skip or disable tests** to make the suite pass. If a test is failing, the production code or the test itself must be fixed — not removed.
 
-5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook; `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602), and `--no-verify` skips that guard.
+5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook; `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard, and `--no-verify` skips that guard.
 
 6. **Documentation-only changes** are validated by `npm run docs:build` (see [Validation](#validation)). A change that touches docs **and** code is a code change.
 
@@ -134,7 +152,7 @@ on commits containing code changes.
   pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-N -DeleteBranch
   cd ../botnexus; git checkout main; git pull origin main
   ```
-  Use the hardened helper `scripts/repo/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded (issue #2104). Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
+  Use the hardened helper `scripts/repo/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded. Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
 
 - **If you find local changes on `main` outside an explicitly authorized main-branch task:** Move them to a worktree immediately before continuing work:
   1. `git worktree add ../botnexus-recover -b <type>/<recovery-slug>`
@@ -215,7 +233,7 @@ Common properties and package versions are centralized — **do not duplicate th
 - **Own the limit.** A max length belongs on the value object as a `public const`, and validators derive from it (`ConversationInputValidator.MaxTitleLength = ConversationTitle.MaxLength`). Restating the number in a second place is how the REST error message and the domain invariant become merely coincidentally equal.
 - **Use them in non-boundary code; convert at the boundary.** Controllers, DTOs, SQLite column reads and channel wire formats legitimately carry primitives - that is what a boundary is. Convert once on the way in, and pass the typed value everywhere below. The wire representation is unchanged either way: a Vogen `string` value object serialises as a bare JSON string.
 - **New value objects are pinned by `DomainArchitectureTests`** (`tests/architecture/BotNexus.Architecture.Tests/`). Add the Vogen-attribute and no-implicit-conversion assertions there when introducing one.
-- **The convention is ENFORCED, not merely documented (#3099).** `PrimitiveIdParameterFenceArchitectureTests` (`tests/architecture/BotNexus.Architecture.Tests/PrimitiveIdParameterFenceArchitectureTests.cs`) fails the validation gate when a new `string agentId`, `string conversationId` or `string sessionId` **parameter** is declared in non-boundary code, and its message names the value object to use instead. That class's doc comment carries the authoritative definition of "boundary" — controllers and their request/response DTOs, SQLite column reads, channel wire formats, CLI argument binding — so read it there rather than inferring it from the exemption list. The pre-existing population is frozen in `PrimitiveIdParameterBaseline.baseline`, which is **shrink-only**: adding a violation fails, and so does leaving a count high after fixing a site. When you convert a site, lower or delete its baseline line in the same change. The residual sweep of the frozen population is tracked by #3147.
+- **The convention is ENFORCED, not merely documented.** `PrimitiveIdParameterFenceArchitectureTests` (`tests/architecture/BotNexus.Architecture.Tests/PrimitiveIdParameterFenceArchitectureTests.cs`) fails the validation gate when a new `string agentId`, `string conversationId` or `string sessionId` **parameter** is declared in non-boundary code, and its message names the value object to use instead. That class's doc comment carries the authoritative definition of "boundary" — controllers and their request/response DTOs, SQLite column reads, channel wire formats, CLI argument binding — so read it there rather than inferring it from the exemption list. The pre-existing population is frozen in `PrimitiveIdParameterBaseline.baseline`, which is **shrink-only**: adding a violation fails, and so does leaving a count high after fixing a site. When you convert a site, lower or delete its baseline line in the same change. The residual sweep of the frozen population is tracked by #3147.
 
 ```csharp
 // GOOD - the swap below is a compile error
@@ -396,7 +414,7 @@ The target contract is SQLite-first: `config.sqlite` is the live configuration a
 
 Before approving configuration-related changes, inspect the actual read/write path in **C#, executable scripts (including shell, PowerShell and Python), tests, and operator documentation**. Require ordinary startup, gateway/CLI commands, REST/Portal, agent tools and helpers to use the central home-rooted provider and canonical writer. Do not introduce a direct `config.json` read, file-existence gate, filename-shaped configuration identity, caller-selected backend switch, or JSON-first instruction merely because current fixtures or a generated projection contain the file. A `config.json` mention is not automatically a defect: migration, explicit import/export/rollback, projection generation, and isolated fixtures are legitimate when bounded and labelled. For a new configuration consumer, test SQLite-only operation with the projection absent, corrupt, and conflicting; ensure scripts and launch helpers receive the same scrutiny as C#.
 
-The first-stage architecture ratchet (#4603) scans production C# only. It is not evidence that non-C# helpers or documentation follow the authority contract. See #4134's `scripts/gateway-restart.sh` for the direct-JSON restart-address failure shape. File a concrete issue or blocking PR finding when a new leak is found; do not treat a green C# gate as clearance for other languages.
+The first-stage architecture ratchet scans production C# only. It is not evidence that non-C# helpers or documentation follow the authority contract. A helper script that reads the restart address straight from `config.json` is the failure shape to look for. File a concrete issue or blocking PR finding when a new leak is found; do not treat a green C# gate as clearance for other languages.
 
 Use the BotNexus CLI/API to manage live configuration; do not hand-edit a generated JSON projection. For a source checkout the CLI is invoked with:
 
