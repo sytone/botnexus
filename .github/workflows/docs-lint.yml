@@ -41,7 +41,7 @@ permissions:
 jobs:
   docs-lint:
     name: docs-lint (literal drift, contradiction, legacy markers)
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
