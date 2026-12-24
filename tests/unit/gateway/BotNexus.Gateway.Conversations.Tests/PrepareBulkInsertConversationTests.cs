@@ -20,12 +20,11 @@ namespace BotNexus.Gateway.Conversations.Tests;
 /// </summary>
 public sealed class PrepareBulkInsertConversationTests : IDisposable
 {
-    private readonly string _dbPath =
-        Path.Combine(Path.GetTempPath(), $"bn-1628-conv-{Guid.NewGuid():N}.db");
+    private readonly InMemorySqliteDatabase _db = new();
 
     private SqliteConversationStore CreateStore()
         => new(
-            $"Data Source={_dbPath};Pooling=False",
+            _db.ConnectionString,
             NullLogger<SqliteConversationStore>.Instance);
 
     [Fact]
@@ -122,9 +121,5 @@ public sealed class PrepareBulkInsertConversationTests : IDisposable
             UpdatedAt = DateTimeOffset.UtcNow,
         };
 
-    public void Dispose()
-    {
-        if (File.Exists(_dbPath))
-            File.Delete(_dbPath);
-    }
+    public void Dispose() => _db.Dispose();
 }

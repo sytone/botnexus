@@ -5,27 +5,15 @@ namespace BotNexus.Gateway.Conversations.Tests;
 
 public sealed class SqliteConversationAuditLogTests : IDisposable
 {
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly SqliteConversationAuditLog _sut;
 
     public SqliteConversationAuditLogTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"audit_test_{Guid.NewGuid():N}.sqlite");
-        _sut = new SqliteConversationAuditLog($"Data Source={_dbPath}");
+        _sut = new SqliteConversationAuditLog(_db.ConnectionString);
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // SQLite may still hold a lock; best-effort cleanup.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 
     [Fact]
     public async Task LogAsync_And_GetAsync_RoundTrips()
