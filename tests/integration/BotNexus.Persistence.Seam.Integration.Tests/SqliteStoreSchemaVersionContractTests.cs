@@ -8,7 +8,7 @@ using BotNexus.Persistence.Sqlite;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace BotNexus.Persistence.Seam.Tests;
+namespace BotNexus.Persistence.Seam.Integration.Tests;
 
 /// <summary>
 /// Store-level contract for the four direct SQLite stores adopting schema versioning in #2835.
