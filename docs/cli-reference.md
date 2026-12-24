@@ -3174,7 +3174,7 @@ botnexus config set gateway.listenUrl http://localhost:8080
 botnexus validate
 
 # Restart gateway (required for port changes)
-.\scripts\start-gateway.ps1 -Port 8080
+botnexus gateway restart
 ```
 
 **Manage multiple agents:**

@@ -1,0 +1,19 @@
+# Test runner image for the local-container adapter: the toolchain the CI runner provides.
+# The Playwright base supplies Chromium and its system libraries for the browser scope; its
+# version must match Microsoft.Playwright in Directory.Packages.props.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet10
+FROM mcr.microsoft.com/playwright/dotnet:v1.44.0-jammy
+
+USER root
+COPY --from=dotnet10 /usr/share/dotnet /usr/share/dotnet
+
+# Node is required, not optional: the BlazorClient tests execute the real wwwroot JavaScript
+# under node and fail rather than skip without it.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git tar \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+# Fail the image build, not a later test run, when a required tool is missing.
+RUN node --version && git --version && dotnet --list-sdks | grep -q '^10\.'

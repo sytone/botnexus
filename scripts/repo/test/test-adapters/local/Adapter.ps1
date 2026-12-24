@@ -36,24 +36,23 @@ try {
         New-BotNexusMinimalTrx -TrxPath $minimalTrx -TestName $Project -ExitCode $exitCode | Out-Null
     }
     else {
-        $arguments = Get-BotNexusTestArguments -Scope $Scope -Project $Project -Filter $Filter -ProjectsFile $ProjectsFile `
-            -ResultsDirectory $trxDirectory -Configuration $Configuration -NoBuild:$NoBuild
-        & dotnet @arguments *>&1 | Tee-Object -LiteralPath $logPath | Out-Host
-        $exitCode = $LASTEXITCODE
+        $selection = @{ Scope = $Scope; Project = $Project; Filter = $Filter; ProjectsFile = $ProjectsFile
+            ResultsDirectory = $trxDirectory; Configuration = $Configuration }
+        $exitCode = 0
+        if (-not $NoBuild) {
+            $build = Get-BotNexusTestArguments @selection -Build
+            & dotnet @build *>&1 | Tee-Object -LiteralPath $logPath | Out-Host
+            $exitCode = $LASTEXITCODE
+        }
+        if ($exitCode -eq 0) {
+            $test = Get-BotNexusTestArguments @selection -NoBuild
+            & dotnet @test *>&1 | Tee-Object -FilePath $logPath -Append | Out-Host
+            $exitCode = $LASTEXITCODE
+        }
     }
 }
 finally {
     Pop-Location
 }
 
-$trxPaths = @(Get-ChildItem -LiteralPath $trxDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty FullName)
-
-New-BotNexusTestResult `
-    -Scope $Scope `
-    -Environment $Environment `
-    -ExitCode ([int]$exitCode) `
-    -OutputPath $OutputPath `
-    -TrxPaths $trxPaths `
-    -LogPath $logPath `
-    -ValidationComplete ($exitCode -eq 0)
+exit [int]$exitCode

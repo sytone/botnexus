@@ -2,53 +2,14 @@ Set-StrictMode -Version Latest
 
 # RUNNER TIMEOUT AND ATTRIBUTION (#3305)
 #
-# WHY THIS EXISTS. The Container Apps replica timeout is enforced by the platform: when it
-# expires the replica is destroyed, the entrypoint's `finally` block never executes, and the
-# artifact upload that lives in that block never happens. The observable outcome of a `full`
-# run that overruns is therefore an EMPTY artifact directory -- no result.json, no TRX, no
-# timing log -- which cannot distinguish a genuine hang from a suite that is merely slow, and
-# cannot name the project that was still running. Three measured runs on one worktree
-# (#3305) produced exactly that: two 20.1-minute kills with zero bytes of evidence.
+# A test run that is killed from outside leaves no evidence: no result, no TRX, and no way to
+# tell a genuine hang from a suite that is merely slow, or to name the project still running.
+# The runner therefore imposes its OWN deadline on the child process, so the run always ends
+# on a path it controls, with time left to write a completion receipt naming the projects that
+# never produced results. A longer budget would only hide the defect.
 #
-# THE FIX IS NOT A LONGER BUDGET. A bigger number would hide the defect rather than remove
-# it, because the failure mode is "killed, no evidence", not "killed too early". Instead the
-# runner imposes its OWN deadline strictly INSIDE the platform budget, so the run ends on a
-# path we control, with time left to write a result and upload it.
-#
-# Deliberately signal-free: it must not matter whether the platform sends SIGTERM before
-# SIGKILL, because that behaviour is undocumented for Container Apps jobs and would be
-# untestable here. Landing first, by our own clock, is the only mechanism that does not
-# depend on the platform's courtesy.
-#
-# Everything below is PURE so it can be tested without Azure, a container, or a test run.
-# `tests/RunnerTimeout.Tests.ps1` pins each function.
-
-<#
-.SYNOPSIS
-    Derives the runner's self-imposed deadline from the platform replica budget.
-.DESCRIPTION
-    The reserve is time deliberately left unspent so the runner can finalise: write
-    result.json over whatever TRX exist, and complete the azcopy upload. Landing exactly on
-    the platform budget would reproduce the very defect this closes, because the finalisation
-    itself takes measurable time (artifact-upload has been measured at 6-9 seconds, and a
-    partial TRX set is larger than a complete one is small).
-
-    The floor exists so a misconfigured or absurdly small budget still yields a positive
-    deadline rather than a negative one that would abort the run before it began.
-#>
-function Get-RunnerDeadlineSeconds {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][int] $BudgetSeconds,
-        [int] $ReserveSeconds = 90,
-        [int] $FloorSeconds = 30
-    )
-
-    $deadline = $BudgetSeconds - $ReserveSeconds
-    if ($deadline -lt $FloorSeconds) { return $FloorSeconds }
-    return $deadline
-}
-
+# The helpers are pure apart from process launch and MSBuild evaluation, and
+# RunnerTimeout.Tests.ps1 pins each of them.
 <#
 .SYNOPSIS
     Lists the test assemblies that produced results, read from the TRX rows themselves.
@@ -100,14 +61,29 @@ function Get-CompletedTestAssemblies {
 
 <#
 .SYNOPSIS
-    Enumerates the test projects the run was supposed to cover.
+    Asks MSBuild which projects a tests/dirs.proj scope selects.
 .DESCRIPTION
-    Mirrors the wildcard in tests/dirs.proj, including its bin/obj exclusion: those
-    directories are being created and deleted concurrently by the very run doing the walk,
-    and #2666 showed that racing them can evaluate to an empty set.
+    tests/dirs.proj is the only definition of a scope. Evaluating it, rather than re-walking
+    folders here, means the timeout attribution can never disagree with what `dotnet test`
+    was actually told to run. The traversal's own bin/obj exclusion (#2666) applies too.
+#>
+function Get-TraversalProjectPaths {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $TraversalPath,
+        [Parameter(Mandatory)][string] $Scope
+    )
 
-    Only projects that CAN produce a TRX are counted. `tests/` also holds shared harnesses and
-    support libraries -- measured on a real green run, three of them: BotNexus.Scenarios.Harness
+    $json = & dotnet msbuild $TraversalPath "-p:BotNexusTestScope=$Scope" '-getItem:ProjectReference' -nologo
+    if ($LASTEXITCODE -ne 0) { throw "Could not evaluate $TraversalPath for scope '$Scope'." }
+    return @(($json | Out-String | ConvertFrom-Json).Items.ProjectReference | ForEach-Object { $_.FullPath })
+}
+
+<#
+.SYNOPSIS
+    Reduces selected project paths to the projects that can produce a TRX.
+.DESCRIPTION
+    `tests/` also holds shared harnesses and support libraries -- BotNexus.Scenarios.Harness
     and BotNexus.Integration.Tests reference no test SDK, and BotNexus.Providers.Conformance.Tests
     sets IsTestProject=false. `dotnet test` never runs those, so their absence from the results
     is normal and naming them as unfinished would be a false accusation on every timeout.
@@ -115,18 +91,15 @@ function Get-CompletedTestAssemblies {
 function Get-ExpectedTestProjects {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string] $TestsRoot
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ProjectPaths
     )
 
-    if (-not (Test-Path -LiteralPath $TestsRoot -PathType Container)) { return @() }
-
-    return @(Get-ChildItem -LiteralPath $TestsRoot -Recurse -File -Filter '*.csproj' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName.Replace('\', '/') -notmatch '/(bin|obj)/' } |
+    return @($ProjectPaths |
         Where-Object {
-            $text = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue
+            $text = Get-Content -LiteralPath $_ -Raw -ErrorAction SilentlyContinue
             $text -and ($text -match 'Microsoft\.NET\.Test\.Sdk') -and ($text -notmatch '<IsTestProject>\s*false')
         } |
-        ForEach-Object { $_.BaseName } |
+        ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } |
         Sort-Object -Unique)
 }
 
@@ -134,61 +107,22 @@ function Get-ExpectedTestProjects {
 .SYNOPSIS
     Names the projects that had not produced results when the deadline expired.
 .DESCRIPTION
-    This is the answer to "which project was the run still in", which the old empty-artifact
-    outcome could not give at any price. It deliberately reports a SET rather than a single
-    project: `dotnet test` runs assemblies concurrently, so more than one can be in flight,
-    and naming just one of them would be a guess presented as a measurement.
-
-    A filtered run (core excludes the browser/E2E projects) legitimately never produces
-    results for the excluded projects, so the caller passes them in ExcludedProjects and they
-    are not reported as unfinished. Reporting a project the run never intended to execute
-    would be a false accusation, and a wrong attribution is worse than none.
+    This is the answer to "which project was the run still in". It deliberately reports a SET
+    rather than a single project: `dotnet test` runs assemblies concurrently, so more than one
+    can be in flight, and naming just one of them would be a guess presented as a measurement.
 #>
-function Get-ExpectedProjectsForMode {
-    <#
-    .SYNOPSIS
-        Narrows the repository-wide test-project inventory to the projects a runner mode starts.
-    .DESCRIPTION
-        Timeout attribution must use the selected command's candidate set. A single-project
-        playwright run that has not closed its TRX otherwise appears to leave every repository test
-        project unfinished, which is confident but false attribution.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Mode,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ExpectedProjects,
-        [Parameter(Mandatory)][string] $E2EProject
-    )
-
-    switch ($Mode) {
-        'playwright' { return @($ExpectedProjects | Where-Object { $_ -eq $E2EProject }) }
-        'core' {
-            return @($ExpectedProjects | Where-Object {
-                $_ -notlike '*BotNexus.Integration.E2E*' -and $_ -notlike '*BotNexus.E2E*'
-            })
-        }
-        default { return @($ExpectedProjects) }
-    }
-}
-
 function Get-UnfinishedTestProjects {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ExpectedProjects,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $CompletedAssemblies,
-        [AllowEmptyCollection()][string[]] $ExcludedProjects = @()
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $CompletedAssemblies
     )
 
     $completed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($item in $CompletedAssemblies) { if ($item) { [void]$completed.Add($item) } }
 
     return @($ExpectedProjects |
-        Where-Object { $_ } |
-        Where-Object { -not $completed.Contains($_) } |
-        Where-Object {
-            $candidate = $_
-            -not ($ExcludedProjects | Where-Object { $_ -and $candidate -like "*$_*" })
-        } |
+        Where-Object { $_ -and -not $completed.Contains($_) } |
         Sort-Object -Unique)
 }
 
@@ -284,46 +218,3 @@ function Invoke-BoundedProcess {
         ElapsedSeconds = $stopwatch.Elapsed.TotalSeconds
     }
 }
-
-<#
-.SYNOPSIS
-    Builds the timeout record embedded in result.json and rendered into the failure message.
-.DESCRIPTION
-    Structured, not merely a log line: the client reads result.json to decide whether a run
-    passed, so the timeout has to be representable THERE or the client is once again left
-    inferring an outcome from an absence. This is the same shape as #3244 -- a bound that is
-    enforced but not reported leaves the caller unable to tell "no results" from "results
-    truncated".
-#>
-function New-RunnerTimeoutRecord {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Phase,
-        [Parameter(Mandatory)][double] $ElapsedSeconds,
-        [Parameter(Mandatory)][int] $DeadlineSeconds,
-        [AllowEmptyCollection()][string[]] $UnfinishedProjects = @(),
-        [AllowEmptyCollection()][string[]] $CompletedAssemblies = @()
-    )
-
-    $unfinished = @($UnfinishedProjects)
-    $attribution = if ($unfinished.Count -eq 0) {
-        # Honest about not knowing. Every project having reported while the phase still
-        # overran is a real, different finding (the overrun is after the tests, e.g. in
-        # result aggregation), and inventing a culprit to fill the field would hide it.
-        'No test project was outstanding when the deadline expired; the overrun is outside test execution.'
-    }
-    else {
-        "Outstanding when the deadline expired: $($unfinished -join ', ')."
-    }
-
-    return [ordered]@{
-        timedOut = $true
-        phase = $Phase
-        elapsedSeconds = [Math]::Round($ElapsedSeconds, 2)
-        deadlineSeconds = $DeadlineSeconds
-        unfinishedProjects = $unfinished
-        completedAssemblies = @($CompletedAssemblies)
-        attribution = $attribution
-    }
-}
-

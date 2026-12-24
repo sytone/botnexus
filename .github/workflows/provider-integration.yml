@@ -17,7 +17,7 @@ permissions:
 jobs:
   github-models:
     name: GitHub Models Integration
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     steps:

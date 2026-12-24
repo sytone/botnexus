@@ -6,7 +6,7 @@
     A lock file left by a killed process must be distinguishable from one held by a live owner
     (issues #2393, #2409). Each record stores the owner PID and process start time so a later
     process can classify the holder as Alive, Dead, Reused (PID recycled) or Unknown.
-    Remove-Worktree.ps1 uses these helpers to decide whether a git worktree lock may be reclaimed.
+    WorktreeRemoval.psm1 uses these helpers to decide whether a git worktree lock may be reclaimed.
 #>
 
 Set-StrictMode -Version Latest

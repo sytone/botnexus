@@ -100,10 +100,10 @@ Keep the three checks distinct:
 | Documentation lint | The configured literal-drift, contradiction, and legacy-marker rules pass. | All factual claims are correct or a reader can complete the task. |
 
 `DocsSiteWorkflowArchitectureTests` runs the standalone contract and disposable Git fixtures in
-the remote core suite. For a focused classifier/workflow check that starts no gateway, run:
+the core suite. For a focused classifier/workflow check that starts no gateway, run:
 
 ```powershell
-pwsh -NoProfile -File tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1
+./scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local -Project tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1
 ```
 
 The fixtures cover relevant and unrelated changes, deletion, rename, base drift, empty diffs,

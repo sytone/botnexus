@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Removes a git worktree safely on Windows, handling transient file locks
-    without retry storms or unsafe branch deletion.
+    Worktree removal logic behind scripts/repo/worktree/Remove-Worktree.ps1: removes a
+    git worktree safely on Windows, handling transient file locks without retry
+    storms or unsafe branch deletion.
 
 .DESCRIPTION
-    Centralized, reusable worktree cleanup for all BotNexus automation
-    (maintenance loops, PR sync, dev worktree tooling). Behaviour:
+    Centralized, reusable worktree cleanup for all BotNexus automation. Behaviour:
 
       1. Preflights for processes/handles holding the worktree directory and
          reports likely lockers where they can be discovered.
@@ -443,18 +443,4 @@ function Remove-WorktreeSafely {
     }
 }
 
-# When dot-sourced, the functions above are available to callers/tests.
-# When invoked directly, remove the requested worktree and emit JSON.
-if ($MyInvocation.InvocationName -ne '.' -and $MyInvocation.Line -notmatch '\.\s') {
-    if ($args.Count -ge 2) {
-        $result = Remove-WorktreeSafely -RepoRoot $args[0] -WorktreePath $args[1]
-        $result | ConvertTo-Json -Depth 6
-        # Issue #2409: FAIL LOUDLY. The specific bug named in the issue is a
-        # caller that swallows non-acquisition and proceeds UNPROTECTED; a
-        # non-zero exit makes that impossible to miss.
-        if ($result.outcome -eq 'locked' -or $result.outcome -eq 'error') {
-            Write-Error "Remove-WorktreeSafely did not acquire the worktree: outcome='$($result.outcome)' ownerState='$(if ($result.ContainsKey('ownerState')) { $result.ownerState } else { 'None' })'."
-            exit 1
-        }
-    }
-}
+Export-ModuleMember -Function Remove-WorktreeSafely, Write-WorktreeLockOwner, Get-WorktreeLockOwnerState, Enter-WorktreeReclaimGuard, Exit-WorktreeReclaimGuard

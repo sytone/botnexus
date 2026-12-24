@@ -15,8 +15,7 @@
 #   5. a lock BotNexus itself writes carries an owner PID.
 
 BeforeAll {
-    $script:ScriptPath = Join-Path $PSScriptRoot 'Remove-Worktree.ps1'
-    . $script:ScriptPath
+    Import-Module (Join-Path $PSScriptRoot 'WorktreeRemoval.psm1') -Force -DisableNameChecking
 
     $script:Scratch = Join-Path ([IO.Path]::GetTempPath()) ("bn2409-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $script:Scratch -Force | Out-Null

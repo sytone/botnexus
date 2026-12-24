@@ -336,7 +336,7 @@ public sealed class IconLibraryTests
         Assert.Contains($"set of {sourceIconCount} original", readme, StringComparison.Ordinal);
         Assert.Contains("`svg/`", readme, StringComparison.Ordinal);
         Assert.Contains("`preview.png`", readme, StringComparison.Ordinal);
-        Assert.Contains("scripts/generate-icons.py", readme, StringComparison.Ordinal);
+        Assert.Contains("scripts/dev/generate-icons.py", readme, StringComparison.Ordinal);
         Assert.Contains("`IconLibrary.g.cs`", readme, StringComparison.Ordinal);
         Assert.Contains("`Icon`", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("`png/`", readme, StringComparison.Ordinal);
