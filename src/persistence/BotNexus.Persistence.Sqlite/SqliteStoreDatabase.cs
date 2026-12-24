@@ -30,7 +30,7 @@ public sealed class SqliteStoreDatabase
     /// Describes a store database. Nothing touches the disk until the first
     /// <see cref="InitializeAsync"/>, <see cref="OpenAsync"/> or <see cref="WriteAsync{T}"/>.
     /// </summary>
-    /// <param name="dbPath">The database file, or an in-memory data source in tests.</param>
+    /// <param name="dbPath">The database file, or a named shared in-memory source in tests.</param>
     /// <param name="schemaSql">Idempotent DDL (<c>CREATE ... IF NOT EXISTS</c>) run on every first open.</param>
     /// <param name="schemaVersion">The schema version this build of the store understands.</param>
     /// <param name="migrations">The store's forward-only migrations up to <paramref name="schemaVersion"/>.</param>
@@ -45,6 +45,12 @@ public sealed class SqliteStoreDatabase
         ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaSql);
         ArgumentNullException.ThrowIfNull(migrations);
+        // Every operation opens a fresh connection, so a private in-memory database would lose its
+        // schema as soon as initialization closed; only named shared sources survive between opens.
+        if (IsPrivateInMemory(dbPath))
+            throw new ArgumentException(
+                "A private in-memory database does not outlive its connection; use a named shared source such as file:/name?vfs=memdb.",
+                nameof(dbPath));
         _dbPath = dbPath;
         _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
         _schemaSql = schemaSql;
@@ -70,8 +76,9 @@ public sealed class SqliteStoreDatabase
             if (_initialized)
                 return;
 
-            if (!SqliteDataSource.IsInMemory(_connectionString))
-                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+            var directory = _fileSystem.Path.GetDirectoryName(_dbPath);
+            if (!string.IsNullOrEmpty(directory) && !SqliteDataSource.IsInMemory(_connectionString))
+                _fileSystem.Directory.CreateDirectory(directory);
 
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
@@ -131,6 +138,14 @@ public sealed class SqliteStoreDatabase
             await work(connection, token).ConfigureAwait(false);
             return true;
         }, ct);
+    }
+
+    private static bool IsPrivateInMemory(string dbPath)
+    {
+        var source = dbPath.Trim();
+        return source.Equals(":memory:", StringComparison.OrdinalIgnoreCase)
+            || (source.StartsWith("file::memory:", StringComparison.OrdinalIgnoreCase)
+                && !source.Contains("cache=shared", StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken ct)

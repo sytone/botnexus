@@ -41,6 +41,12 @@ public sealed class SqliteStoreSchemaVersionContractTests : IDisposable
         // Both webhook stores share one file and one version; each must stamp it.
         ["webhook-registrations"] = (SqliteWebhookRegistrationStore.CurrentSchemaVersion, path => new SqliteWebhookRegistrationStore(path).InitializeAsync()),
         ["webhook-runs"] = (SqliteWebhookRunStore.CurrentSchemaVersion, path => new SqliteWebhookRunStore(path).InitializeAsync()),
+        // Production gives both webhook stores one path: the second must accept the first's stamp.
+        ["webhook-shared-file"] = (SqliteWebhookRunStore.CurrentSchemaVersion, async path =>
+        {
+            await new SqliteWebhookRegistrationStore(path).InitializeAsync();
+            await new SqliteWebhookRunStore(path).InitializeAsync();
+        }),
         ["usage-telemetry"] = (SqliteUsageTelemetryStore.CurrentSchemaVersion, path =>
             new SqliteUsageTelemetryStore(path).IncrementAsync("skills", "some-skill", "invocations")),
         ["matrix-cursor"] = (SqliteMatrixSyncCursorStore.CurrentSchemaVersion, path =>

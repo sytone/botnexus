@@ -69,6 +69,18 @@ public sealed class SqliteBusyTimeoutArchitectureTests : ArchitectureTest
     }
 
     [Fact]
+    public void SqliteStoreDatabase_AppliesBothPoliciesItself()
+    {
+        // Composed stores pass the fences above by naming SqliteStoreDatabase, so the helper must
+        // keep the concrete factory and journal-mode calls those stores inherit.
+        const string rel = "src/persistence/BotNexus.Persistence.Sqlite/SqliteStoreDatabase.cs";
+        var source = File.ReadAllText(Path.Combine(Repository.Root, rel.Replace('/', Path.DirectorySeparatorChar)));
+
+        source.ShouldContain("SqliteConnectionFactory.Create(", customMessage: $"{rel} must open connections through the busy-timeout factory.");
+        source.ShouldContain(".ApplyJournalModeAsync(", customMessage: $"{rel} must apply the shared journal-mode policy.");
+    }
+
+    [Fact]
     public void EveryWalStore_AlsoSetsBusyTimeout()
     {
         foreach (var rel in StoreFiles)

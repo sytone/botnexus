@@ -27,28 +27,56 @@ public sealed class SqliteStoreDatabaseTests : IDisposable
     }
 
     [Fact]
-    public async Task WriteAsync_ConcurrentWriters_AreSerialised()
+    public async Task WriteAsync_SecondWriter_WaitsForTheFirst()
     {
         var database = NewDatabase();
-        var active = 0;
-        var maxActive = 0;
+        await database.InitializeAsync(CancellationToken.None);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = false;
 
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(i => database.WriteAsync(async (connection, ct) =>
-        {
-            maxActive = Math.Max(maxActive, Interlocked.Increment(ref active));
-            await Task.Yield();
-            await using var insert = connection.CreateCommand();
-            insert.CommandText = "INSERT INTO item (name) VALUES ($name)";
-            insert.Parameters.AddWithValue("$name", $"n{i}");
-            await insert.ExecuteNonQueryAsync(ct);
-            Interlocked.Decrement(ref active);
-        }, CancellationToken.None)));
+        var first = database.WriteAsync((_, _) => release.Task, CancellationToken.None);
+        // Without the write lock the second callback would run synchronously inside this call.
+        var second = database.WriteAsync((_, _) => { secondEntered = true; return Task.CompletedTask; }, CancellationToken.None);
 
-        maxActive.ShouldBe(1);
-        using var inspect = _db.Open();
-        using var count = inspect.CreateCommand();
-        count.CommandText = "SELECT count(*) FROM item";
-        Convert.ToInt64(count.ExecuteScalar()).ShouldBe(8);
+        secondEntered.ShouldBeFalse();
+        release.SetResult();
+        await Task.WhenAll(first, second);
+        secondEntered.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task InitializeAsync_ConcurrentFirstCalls_RunTheSchemaOnce()
+    {
+        // Not idempotent, so a second run would throw "table item already exists".
+        var database = new SqliteStoreDatabase(_db.DataSource, "CREATE TABLE item (id INTEGER);", schemaVersion: 1, migrations: []);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => database.InitializeAsync(CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task InitializeAsync_AfterAFailure_RetriesOnTheNextCall()
+    {
+        using var keeper = _db.Open();
+        Execute(keeper, "CREATE TABLE item (id INTEGER);");
+        var database = new SqliteStoreDatabase(_db.DataSource, "CREATE TABLE item (id INTEGER);", schemaVersion: 1, migrations: []);
+
+        await Should.ThrowAsync<Microsoft.Data.Sqlite.SqliteException>(() => database.InitializeAsync(CancellationToken.None));
+        Execute(keeper, "DROP TABLE item;");
+
+        await database.InitializeAsync(CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(":memory:")]
+    [InlineData("file::memory:")]
+    public void Constructor_PrivateInMemorySource_IsRejected(string dbPath)
+        => Should.Throw<ArgumentException>(() => new SqliteStoreDatabase(dbPath, Schema, schemaVersion: 1, migrations: []));
+
+    private static void Execute(Microsoft.Data.Sqlite.SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     [Fact]
