@@ -698,8 +698,7 @@ public sealed class SkillManagerTool(
     /// </summary>
     private void RecordTelemetry(Func<ISkillUsageTelemetry, Task> record, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (telemetry is null)
+        if (telemetry is null || cancellationToken.IsCancellationRequested)
             return;
 
         try

@@ -1,6 +1,8 @@
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
+using System.Reflection;
 using BotNexus.Agent.Core.Types;
+using BotNexus.Skills.Telemetry;
 using NSubstitute;
 using NSubstitute.Extensions;
 
@@ -8,6 +10,30 @@ namespace BotNexus.Skills.Tests;
 
 public sealed class SkillManagerCancellationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PostCommitTelemetry_AlreadyCancelled_DoesNotThrowOrRecord(bool hasTelemetry)
+    {
+        var (_, fileSystem, root) = CreateInstallation();
+        var telemetry = hasTelemetry ? Substitute.For<ISkillUsageTelemetry>() : null;
+        var manager = new SkillManagerTool(root, null, null, new SkillsConfig(), fileSystem, telemetry);
+        var method = typeof(SkillManagerTool).GetMethod("RecordTelemetry", BindingFlags.Instance | BindingFlags.NonPublic)
+            .ShouldNotBeNull();
+        var record = method.CreateDelegate<Action<Func<ISkillUsageTelemetry, Task>, CancellationToken>>(manager);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var recorded = false;
+
+        record(_ =>
+        {
+            recorded = true;
+            return Task.CompletedTask;
+        }, cancellation.Token);
+
+        recorded.ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData("edit")]
     [InlineData("patch")]
