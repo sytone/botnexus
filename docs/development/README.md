@@ -63,6 +63,7 @@ These are deeper explanations, also grouped under **Architecture → Runtime and
 - **[stale-base-merges.md](stale-base-merges.md)** — Base-freshness gate: why a green PR on a stale base can still redden `main`, and how inherited red is told apart from introduced red
 - **[git-worktree-config-hardening.md](git-worktree-config-hardening.md)** — `core.bare` guard, hooks, and worktree config hygiene
 - **[release-history-manifest.md](release-history-manifest.md)** — Canonical release-history producer, schema, consumer, and missing-artifact contract
+- **[ci-runners.md](ci-runners.md)** — #5256 switch CI between GitHub-hosted and self-hosted runners with the `RUNS_ON` variable
 
 ### Security
 
