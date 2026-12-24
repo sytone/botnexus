@@ -9,11 +9,11 @@ namespace BotNexus.Gateway.Tests.Sessions;
 
 public sealed class SubAgentResultReceiptTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"subagent-receipt-{Guid.NewGuid():N}.db");
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly InMemoryConversationStore _conversations = new();
     private static readonly SessionId Parent = SessionId.From("receipt-parent");
     private static readonly ConversationId Conversation = ConversationId.From("receipt-conversation");
-    private string ConnectionString => new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false }.ToString();
+    private string ConnectionString => _db.ConnectionString;
     private SqliteSessionStore Store() => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
 
     private async Task<SqliteSessionStore> ArrangeAsync()
@@ -346,10 +346,5 @@ public sealed class SubAgentResultReceiptTests : IDisposable
         parent.GetHistorySnapshot().ShouldNotContain(e => e.Content.Contains("private-marker", StringComparison.Ordinal));
     }
 
-    public void Dispose()
-    {
-        BotNexus.Testing.SqlitePoolCleanup.ClearPoolFor(_path);
-        foreach (var path in new[] { _path, _path + "-wal", _path + "-shm" })
-            if (File.Exists(path)) File.Delete(path);
-    }
+    public void Dispose() => _db.Dispose();
 }

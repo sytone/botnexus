@@ -33,13 +33,12 @@ public sealed partial class GatewayHostTests
     [Fact]
     public async Task ProcessAsync_UnpairedRetainedResult_ContinuesSameConversationWithDurableRecovery()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5200-host", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
             var conversations = new InMemoryConversationStore();
             var sessions = new SqliteSessionStore(
-                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
+                db.ConnectionString,
                 NullLogger<SqliteSessionStore>.Instance, conversations);
             var sessionId = SessionId.From("existing-session");
             var agentId = AgentId.From("agent-a");
@@ -104,7 +103,7 @@ public sealed partial class GatewayHostTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 
@@ -114,12 +113,11 @@ public sealed partial class GatewayHostTests
     [InlineData(2)]
     public async Task ProcessAsync_DuplicateRetainedStarts_ContinuesSameConversationWithDurableIdempotentRecovery(int resultCount)
     {
-        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5206-host", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
             var conversations = new InMemoryConversationStore();
-            var connection = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            var connection = db.ConnectionString;
             var sessions = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversations);
             var sessionId = SessionId.From("duplicate-start-session");
             var agentId = AgentId.From("agent-a");
@@ -279,7 +277,7 @@ public sealed partial class GatewayHostTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 

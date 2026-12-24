@@ -202,23 +202,16 @@ public sealed class SessionStoreBaseContractTests
 
     private sealed class SqliteHarness : IStoreHarness
     {
-        private readonly string _directoryPath;
+        private readonly InMemorySqliteDatabase _db = new();
         private readonly InMemoryConversationStore _conversations = new();
 
         public SqliteHarness()
         {
-            _directoryPath = Path.Combine(AppContext.BaseDirectory, "SessionStoreBaseContractTests", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_directoryPath);
-            var dbPath = Path.Combine(_directoryPath, "sessions.db");
-            Store = new SqliteSessionStore($"Data Source={dbPath};Pooling=False", NullLogger<SqliteSessionStore>.Instance, _conversations);
+            Store = new SqliteSessionStore(_db.ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
         }
 
         public ISessionStore Store { get; }
 
-        public void Dispose()
-        {
-            if (Directory.Exists(_directoryPath))
-                Directory.Delete(_directoryPath, recursive: true);
-        }
+        public void Dispose() => _db.Dispose();
     }
 }

@@ -5,7 +5,6 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <Using Include="Xunit" />
-    <Compile Include="../../../BotNexus.Testing/SqlitePoolCleanup.cs" Link="Shared/SqlitePoolCleanup.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../src/gateway/BotNexus.Gateway.Abstractions/BotNexus.Gateway.Abstractions.csproj" />

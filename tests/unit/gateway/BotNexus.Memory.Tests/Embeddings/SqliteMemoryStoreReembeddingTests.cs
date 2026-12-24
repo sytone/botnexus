@@ -10,25 +10,15 @@ public sealed class SqliteMemoryStoreReembeddingTests : IAsyncLifetime
     private static readonly EmbeddingIdentity CurrentIdentity = new("current-model", "fp-current", 4);
     private static readonly EmbeddingIdentity OldIdentity = new("old-model", "fp-old", 4);
 
-    private string _tempDirectory = string.Empty;
-    private string _dbPath = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public Task InitializeAsync()
-    {
-        _tempDirectory = Path.Combine(
-            Path.GetTempPath(),
-            "botnexus-reembedding-tests",
-            Guid.NewGuid().ToString("N"));
-        _dbPath = Path.Combine(_tempDirectory, "memory.db");
-        return Task.CompletedTask;
-    }
+    private string _dbPath => _db.DataSource;
+
+    public Task InitializeAsync() => Task.CompletedTask;
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        if (Directory.Exists(_tempDirectory))
-            Directory.Delete(_tempDirectory, recursive: true);
-
+        _db.Dispose();
         return Task.CompletedTask;
     }
 

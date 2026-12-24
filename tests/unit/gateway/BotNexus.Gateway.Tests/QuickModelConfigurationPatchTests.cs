@@ -180,9 +180,10 @@ public sealed class QuickModelConfigurationPatchTests
         Directory.CreateDirectory(directory);
         try
         {
-            var db = Path.Combine(directory, "config.db");
+            using var memory = new InMemorySqliteDatabase();
+            var db = memory.DataSource;
             var projection = Path.Combine(directory, "config.json");
-            var store = new SqliteConfigStore($"Data Source={db};Pooling=False");
+            var store = new SqliteConfigStore(memory.ConnectionString);
             await store.WriteDocumentAsync(JsonNode.Parse("""
                 {"agents":{"sample":{"model":"current","provider":"test","allowedModels":["current","next"],
                 "thinking":null,"description":"keep","memory":{"enabled":true,"future":7},

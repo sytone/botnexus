@@ -1012,8 +1012,6 @@ public sealed class SqliteConversationStoreTests
         return columns;
     }
 
-    private static string TempDb()
-        => Path.Combine(Path.GetTempPath(), $"bn-conv-test-{Guid.NewGuid():N}.db");
 
     private static Conversation CreateConversation(AgentId agentId, string title, params ChannelBinding[] bindings)
         => new()

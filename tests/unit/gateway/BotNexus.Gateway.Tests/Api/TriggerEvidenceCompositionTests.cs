@@ -280,7 +280,8 @@ public sealed class TriggerEvidenceCompositionTests
 
     private sealed class Composition : IAsyncDisposable
     {
-        private readonly string directory = Path.Combine(Path.GetTempPath(), "trigger-evidence-4103", Guid.NewGuid().ToString("N"));
+        private readonly InMemorySqliteDatabase sessionDb = new();
+        private readonly InMemorySqliteDatabase cronDb = new();
         private readonly ServiceProvider services;
         private CoreFixture? core;
         public TaskCompletionSource<CoreFixture> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -296,10 +297,9 @@ public sealed class TriggerEvidenceCompositionTests
 
         public Composition(bool soul, bool textOnly = false, bool holdReturn = false, bool silent = false)
         {
-            Directory.CreateDirectory(directory);
-            SessionConnection = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            SessionConnection = sessionDb.ConnectionString;
             Sessions = new SqliteSessionStore(SessionConnection, NullLogger<SqliteSessionStore>.Instance, Conversations);
-            Store = new SqliteCronStore(Path.Combine(directory, "cron.db"));
+            Store = new SqliteCronStore(cronDb.DataSource);
             var agent = AgentId.From("composition-4103");
             var registry = new Mock<IAgentRegistry>();
             registry.Setup(r => r.Get(agent)).Returns(new AgentDescriptor
@@ -337,7 +337,7 @@ public sealed class TriggerEvidenceCompositionTests
         }
 
         public async Task<CronRun> ReloadRunAsync()
-            => (await new SqliteCronStore(Path.Combine(directory, "cron.db")).GetRunHistoryAsync(Job.Id)).ShouldHaveSingleItem();
+            => (await new SqliteCronStore(cronDb.DataSource).GetRunHistoryAsync(Job.Id)).ShouldHaveSingleItem();
         public async Task<GatewaySession> ReloadSessionAsync(CronRun run)
             => (await new SqliteSessionStore(SessionConnection, NullLogger<SqliteSessionStore>.Instance, Conversations)
                 .GetAsync(run.SessionId.ShouldNotBeNull())).ShouldNotBeNull();
@@ -347,9 +347,8 @@ public sealed class TriggerEvidenceCompositionTests
             if (core is not null) await core.DisposeAsync();
             Scheduler.Dispose();
             await services.DisposeAsync();
-            using (var connection = new SqliteConnection($"Data Source={Path.Combine(directory, "cron.db")}"))
-                SqliteConnection.ClearPool(connection);
-            Directory.Delete(directory, recursive: true);
+            cronDb.Dispose();
+            sessionDb.Dispose();
         }
     }
 

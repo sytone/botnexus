@@ -23,31 +23,12 @@ namespace BotNexus.Persistence.Sqlite.Tests;
 /// </summary>
 public sealed class SqliteConnectionFactoryDisposalTests : IDisposable
 {
-    private readonly string _dir;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public SqliteConnectionFactoryDisposalTests()
-    {
-        _dir = Path.Combine(Path.GetTempPath(), "botnexus-connfactory-disposal-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_dir);
-    }
+    private string DbPath => _db.DataSource;
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolsUnder(_dir);
-        try
-        {
-            if (Directory.Exists(_dir))
-            {
-                Directory.Delete(_dir, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup; a lingering handle on Windows must not fail the test.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 
-    private string DbPath => Path.Combine(_dir, "disposal.db");
 
     /// <summary>
     /// A connection that reports no underlying handle, standing in for one whose

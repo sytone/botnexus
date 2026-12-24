@@ -24,20 +24,15 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class ConversationTransactionalUpdateTests : IDisposable
 {
-    private readonly string _databasePath;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _connectionString;
 
     public ConversationTransactionalUpdateTests()
     {
-        _databasePath = Path.Combine(Path.GetTempPath(), $"botnexus-2139-{Guid.NewGuid():N}.db");
-        _connectionString = $"Data Source={_databasePath};Pooling=False";
+        _connectionString = _db.ConnectionString;
     }
 
-    public void Dispose()
-    {
-        if (File.Exists(_databasePath))
-            File.Delete(_databasePath);
-    }
+    public void Dispose() => _db.Dispose();
 
     private SqliteConversationStore CreateRealStore()
         => new(_connectionString, NullLogger<SqliteConversationStore>.Instance);

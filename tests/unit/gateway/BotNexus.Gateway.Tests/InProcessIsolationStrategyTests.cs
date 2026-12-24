@@ -1172,13 +1172,12 @@ public sealed class InProcessIsolationStrategyTests
     [InlineData("duplicate-result")]
     public async Task CreateAsync_SavedUnpairedResult_PreservesEvidenceAcrossRepeatedColdResumes(string shape)
     {
-        var directory = Path.Combine(Path.GetTempPath(), "botnexus-5200", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         try
         {
             var conversations = new InMemoryConversationStore();
             var store = new SqliteSessionStore(
-                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
+                db.ConnectionString,
                 NullLogger<SqliteSessionStore>.Instance, conversations);
             var session = await store.GetOrCreateAsync(SessionId.From("retained-result"), AgentId.From("agent-a"));
             session.ConversationId = ConversationId.From("existing-conversation");
@@ -1255,7 +1254,7 @@ public sealed class InProcessIsolationStrategyTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 

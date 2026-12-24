@@ -266,10 +266,9 @@ public sealed class FileConversationReadStateStoreTests
 public sealed class SqliteConversationReadStateStoreTests
     : ConversationReadStateStoreContractTests
 {
-    private readonly string _databasePath = Path.Combine(
-        Path.GetTempPath(), $"botnexus-read-state-{Guid.NewGuid():N}.db");
+    private readonly InMemorySqliteDatabase _db = new();
 
-    private string ConnectionString => $"Data Source={_databasePath};Pooling=False";
+    private string ConnectionString => _db.ConnectionString;
 
     protected override bool SupportsReopen => true;
 
@@ -300,10 +299,5 @@ public sealed class SqliteConversationReadStateStoreTests
         Convert.ToInt64(await command.ExecuteScalarAsync()).ShouldBe(1);
     }
 
-    public override void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(ConnectionString);
-        if (File.Exists(_databasePath))
-            File.Delete(_databasePath);
-    }
+    public override void Dispose() => _db.Dispose();
 }

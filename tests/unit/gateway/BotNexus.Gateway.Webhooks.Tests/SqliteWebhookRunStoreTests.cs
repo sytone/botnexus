@@ -5,24 +5,22 @@ namespace BotNexus.Gateway.Webhooks.Tests;
 
 /// <summary>
 /// Integration-style tests for <see cref="SqliteWebhookRunStore"/> using
-/// a real SQLite file on a temp path.
+/// a real SQLite database held in memory.
 /// </summary>
 public sealed class SqliteWebhookRunStoreTests : IAsyncLifetime
 {
     private SqliteWebhookRunStore _store = null!;
-    private string _dbPath = null!;
+    private readonly InMemorySqliteDatabase _db = new();
 
     public async Task InitializeAsync()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"wh-run-tests-{Guid.NewGuid():N}.db");
-        _store = new SqliteWebhookRunStore(_dbPath);
+        _store = new SqliteWebhookRunStore(_db.DataSource);
         await _store.InitializeAsync();
     }
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        if (File.Exists(_dbPath)) File.Delete(_dbPath);
+        _db.Dispose();
         return Task.CompletedTask;
     }
 

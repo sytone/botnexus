@@ -168,7 +168,7 @@ public sealed class CronRunActivityTests(ITestOutputHelper output)
     public async Task GetRunActivityAsync_CancelledBeforeInitialization_DoesNotCreateDatabase()
     {
         await using var context = await CronStoreTestContext.CreateAsync();
-        var path = Path.Combine(context.TempDirectory, "cancelled.db");
+        var path = Path.Combine(Path.GetTempPath(), $"botnexus-cron-cancelled-{Guid.NewGuid():N}", "cancelled.db");
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Should.ThrowAsync<OperationCanceledException>(() => new SqliteCronStore(path).GetRunActivityAsync(ct: cancellation.Token));

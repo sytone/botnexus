@@ -42,7 +42,8 @@ public sealed class SqliteNavOrderStore(
             if (_initialized)
                 return;
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+            if (!SqliteDataSource.IsInMemory(_connectionString))
+                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
             await using var connection = CreateConnection();
             await connection.OpenAsync(ct).ConfigureAwait(false);
 

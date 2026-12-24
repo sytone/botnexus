@@ -27,6 +27,7 @@ public sealed class ConfigurationWriterFanOutTests : IDisposable
     private readonly string _directory;
     private readonly string _configPath;
     private readonly string _storePath;
+    private readonly InMemorySqliteDatabase _db = new();
 
     public ConfigurationWriterFanOutTests()
     {
@@ -84,7 +85,7 @@ public sealed class ConfigurationWriterFanOutTests : IDisposable
     public async Task OneWrite_LandsInBothTheFileAndTheStore()
     {
         var fileSystem = new FileSystem();
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
 
         var writer = new FanOutConfigurationWriter(
         [
@@ -319,14 +320,7 @@ public sealed class ConfigurationWriterFanOutTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            ConfigStoreBootstrap.ReleaseConnections(_storePath);
-        }
-        catch
-        {
-            // Best effort; the directory delete below is what matters.
-        }
+        _db.Dispose();
 
         try
         {

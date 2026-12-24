@@ -106,11 +106,12 @@ public sealed class AgentConfigurationPatchTests
     {
         var directory = Path.Combine(Path.GetTempPath(), "botnexus-4974-store-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var db = Path.Combine(directory, "config.db");
+        using var memory = new InMemorySqliteDatabase();
+        var db = memory.DataSource;
         var path = Path.Combine(directory, "config.json");
         try
         {
-            var store = new BotNexus.Gateway.Configuration.Store.SqliteConfigStore($"Data Source={db};Pooling=False");
+            var store = new BotNexus.Gateway.Configuration.Store.SqliteConfigStore(memory.ConnectionString);
             await store.WriteDocumentAsync(JsonNode.Parse("""{"agents":{"sample":{"provider":"test","model":"test","metadata":{"unknown":"keep"},"toolPolicy":{"askFallback":"deny","future":"keep"}}}}""")?.AsObject() ?? throw new InvalidOperationException());
             if (projection != "absent") await File.WriteAllTextAsync(path, projection == "corrupt" ? "not-json" : """{"agents":{"sample":{"model":"wrong","toolTimeoutSeconds":1}}}""");
             var projectionBefore = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;

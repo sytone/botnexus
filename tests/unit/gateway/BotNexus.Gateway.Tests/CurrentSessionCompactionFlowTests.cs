@@ -204,7 +204,8 @@ public sealed class CurrentSessionCompactionFlowTests
     [InlineData("file")]
     public async Task Compact_ResetAtFinalSave_DoesNotRewriteSealedTranscript(string backend)
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-compaction-reset-{Guid.NewGuid():N}.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         var conversations = new InMemoryConversationStore();
         var connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
         var fileSystem = new System.IO.Abstractions.TestingHelpers.MockFileSystem();
@@ -252,8 +253,6 @@ public sealed class CurrentSessionCompactionFlowTests
         {
             boundary.Release.TrySetResult();
             await f.Supervisor.StopAllAsync();
-            foreach (var path in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
-                if (File.Exists(path)) File.Delete(path);
         }
     }
 
@@ -263,7 +262,8 @@ public sealed class CurrentSessionCompactionFlowTests
     [InlineData("file")]
     public async Task Compact_Success_PreservesFullHistoryAndOtherConversationForSameAgent(string backend)
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-compaction-success-{Guid.NewGuid():N}.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         var conversations = new InMemoryConversationStore();
         var connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
         var fs = new System.IO.Abstractions.TestingHelpers.MockFileSystem();
@@ -314,8 +314,6 @@ public sealed class CurrentSessionCompactionFlowTests
         using var maintenance = f.Supervisor.TryReserveMaintenance(otherHandle);
         maintenance.ShouldNotBeNull();
         await f.Supervisor.StopAllAsync();
-        foreach (var path in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
-            if (File.Exists(path)) File.Delete(path);
     }
 
     [Theory]
@@ -346,7 +344,8 @@ public sealed class CurrentSessionCompactionFlowTests
 
     private static async Task ConcurrentMutationAsync(string backend, bool atFinalSave, bool noOp, bool metadata)
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-compaction-append-{Guid.NewGuid():N}.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         var conversations = new InMemoryConversationStore();
         var fs = new System.IO.Abstractions.TestingHelpers.MockFileSystem();
         var storePath = Path.Combine(Path.GetTempPath(), $"compaction-append-{Guid.NewGuid():N}");
@@ -425,8 +424,6 @@ public sealed class CurrentSessionCompactionFlowTests
             release.TrySetResult();
             boundary.Release.TrySetResult();
             await f.Supervisor.StopAllAsync();
-            foreach (var path in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
-                if (File.Exists(path)) File.Delete(path);
         }
     }
 

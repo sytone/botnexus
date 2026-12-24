@@ -355,18 +355,15 @@ public sealed class ConversationsControllerOverrideEventTests
 
     private sealed class StoreFixture : IDisposable
     {
-        private readonly string _directory = Path.Combine(Path.GetTempPath(), $"bn-override-{Guid.NewGuid():N}");
+        private readonly InMemorySqliteDatabase? _db;
         private readonly string? _connectionString;
         public IConversationStore Store { get; }
         public StoreFixture(bool sqlite)
         {
             if (sqlite)
             {
-                Directory.CreateDirectory(_directory);
-                _connectionString = new SqliteConnectionStringBuilder
-                {
-                    DataSource = Path.Combine(_directory, "conversations.db"), Pooling = false
-                }.ToString();
+                _db = new InMemorySqliteDatabase();
+                _connectionString = _db.ConnectionString;
                 Store = CreateSqliteStore(_connectionString);
             }
             else Store = new InMemoryConversationStore();
@@ -375,9 +372,6 @@ public sealed class ConversationsControllerOverrideEventTests
             (_connectionString is null ? Store : CreateSqliteStore(_connectionString)).GetAsync(id);
         private static SqliteConversationStore CreateSqliteStore(string connectionString) =>
             new(connectionString, NullLogger<SqliteConversationStore>.Instance);
-        public void Dispose()
-        {
-            if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
-        }
+        public void Dispose() => _db?.Dispose();
     }
 }

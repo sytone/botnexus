@@ -19,25 +19,21 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class SessionAgentIdRemovalRegressionTests : IDisposable
 {
-    private readonly string _directoryPath;
+    private readonly InMemorySqliteDatabase _sessionDb = new();
+    private readonly InMemorySqliteDatabase _conversationDb = new();
     private readonly string _sessionDbPath;
     private readonly string _conversationDbPath;
 
     public SessionAgentIdRemovalRegressionTests()
     {
-        _directoryPath = Path.Combine(
-            AppContext.BaseDirectory,
-            "SessionAgentIdRemovalRegressionTests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_directoryPath);
-        _sessionDbPath = Path.Combine(_directoryPath, "sessions.db");
-        _conversationDbPath = Path.Combine(_directoryPath, "conversations.db");
+        _sessionDbPath = _sessionDb.DataSource;
+        _conversationDbPath = _conversationDb.DataSource;
     }
 
     public void Dispose()
     {
-        if (Directory.Exists(_directoryPath))
-            Directory.Delete(_directoryPath, recursive: true);
+        _sessionDb.Dispose();
+        _conversationDb.Dispose();
     }
 
     // ─── Fresh DB schema ─────────────────────────────────────────────────────

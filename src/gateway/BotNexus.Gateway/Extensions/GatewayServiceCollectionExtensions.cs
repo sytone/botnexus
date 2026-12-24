@@ -824,9 +824,9 @@ public static class GatewayServiceCollectionExtensions
     {
         try
         {
-            var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
-            if (!string.IsNullOrWhiteSpace(dataSource))
+            if (!SqliteDataSource.IsInMemory(connectionString))
             {
+                var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
                 serviceProvider.GetRequiredService<ISqliteDatabaseRegistry>().Register(dataSource);
             }
         }

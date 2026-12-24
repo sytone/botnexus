@@ -7,16 +7,9 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class SqliteToolStoreTests : IAsyncDisposable
 {
-    private readonly string _tempDir;
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public SqliteToolStoreTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "botnexus-tools-tests", Guid.NewGuid().ToString("N"));
-        _dbPath = Path.Combine(_tempDir, "tools.db");
-    }
-
-    private SqliteToolStore NewStore() => new(_dbPath, new FileSystem());
+    private SqliteToolStore NewStore() => new(_db.DataSource, new FileSystem());
 
     private static ToolDefinition CreateTool(string id, string name = "Example", int order = 0)
         => new()
@@ -35,7 +28,7 @@ public sealed class SqliteToolStoreTests : IAsyncDisposable
         var store = NewStore();
         await store.InitializeAsync();
 
-        await using var connection = new SqliteConnection($"Data Source={_dbPath}");
+        await using var connection = new SqliteConnection(_db.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
@@ -136,10 +129,9 @@ public sealed class SqliteToolStoreTests : IAsyncDisposable
     public async Task Tool_SurvivesStoreReopen_OverSameDbFile()
     {
         // Simulates a gateway restart: create with one store instance, then reopen a fresh
-        // store over the same database file and confirm the tool is still there.
+        // store over the same database and confirm the tool is still there.
         var first = NewStore();
         await first.CreateAsync(CreateTool("persisted", "Persisted Tool", order: 5));
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
 
         var second = NewStore();
         var loaded = await second.GetAsync(ToolId.From("persisted"));
@@ -152,24 +144,9 @@ public sealed class SqliteToolStoreTests : IAsyncDisposable
         listed.ShouldContain(t => t.Id.Value == "persisted");
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        await Task.Yield();
-        if (!Directory.Exists(_tempDir))
-            return;
-
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            try
-            {
-                Directory.Delete(_tempDir, recursive: true);
-                break;
-            }
-            catch (IOException) when (attempt < 4)
-            {
-                await Task.Delay(50);
-            }
-        }
+        _db.Dispose();
+        return ValueTask.CompletedTask;
     }
 }
