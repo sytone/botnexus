@@ -62,10 +62,12 @@ public sealed class SqliteWalCheckpointHostedServiceTests : IDisposable
         await Exec(holder, "PRAGMA journal_mode = WAL;");
         await Exec(holder, "PRAGMA wal_autocheckpoint = 0;"); // disable auto-checkpoint so the WAL grows
         await Exec(holder, "CREATE TABLE t(id INTEGER PRIMARY KEY, blob TEXT);");
-        for (var i = 0; i < 500; i++)
-        {
-            await Exec(holder, $"INSERT INTO t(blob) VALUES('{new string('x', 400)}');");
-        }
+        // One set-based commit grows the WAL by the same pages as 500 autocommits without 500 fsyncs.
+        await Exec(holder, """
+            INSERT INTO t(blob)
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            SELECT replace(hex(zeroblob(200)), '0', 'x') FROM n;
+            """);
 
         var walPath = dbPath + "-wal";
         Assert.True(File.Exists(walPath), "expected a -wal file to exist");

@@ -263,19 +263,14 @@ public sealed class SqliteWalMaintenanceTests : IDisposable
 
     private static async Task GrowWalAsync(SqliteConnection connection)
     {
-        await using (var create = connection.CreateCommand())
-        {
-            create.CommandText = "CREATE TABLE IF NOT EXISTS big (id INTEGER PRIMARY KEY, v TEXT);";
-            await create.ExecuteNonQueryAsync();
-        }
-
-        var payload = new string('x', 4096);
-        for (var i = 0; i < 200; i++)
-        {
-            await using var cmd = connection.CreateCommand();
-            cmd.CommandText = "INSERT INTO big (v) VALUES ($v);";
-            cmd.Parameters.AddWithValue("$v", payload);
-            await cmd.ExecuteNonQueryAsync();
-        }
+        // One set-based commit grows the WAL by the same pages as 200 autocommits without 200 fsyncs.
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS big (id INTEGER PRIMARY KEY, v TEXT);
+            INSERT INTO big (v)
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+            SELECT replace(hex(zeroblob(2048)), '0', 'x') FROM n;
+            """;
+        await cmd.ExecuteNonQueryAsync();
     }
 }
