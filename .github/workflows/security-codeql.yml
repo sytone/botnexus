@@ -29,6 +29,9 @@ on:
       - '.gitattributes'
   pull_request:
     branches: [ "main" ]
+    # ready_for_review: draft PRs are not scanned (see the plan job), so scan when one
+    # is marked ready.
+    types: [ opened, synchronize, reopened, ready_for_review ]
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
@@ -54,8 +57,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Decides which languages to analyze. Pushes to main and the weekly schedule always
+  # analyze every language. Pull requests skip drafts entirely, and run the csharp leg
+  # (by far the slowest) only when C#/MSBuild inputs or this workflow changed.
+  plan:
+    name: Plan languages
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+    - name: Checkout repository
+      if: github.event_name == 'pull_request'
+      uses: actions/checkout@v4
+
+    - name: Select languages
+      id: plan
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        csharp=true
+        if [[ "$EVENT_NAME" == pull_request ]]; then
+          # HEAD is the PR merge commit, so diffing it against the base commit lists exactly
+          # the files the PR changes. Any failure keeps csharp=true (scan rather than skip).
+          if git fetch --no-tags --depth=1 origin "$BASE_SHA" \
+              && changed="$(git diff --name-only "$BASE_SHA" HEAD)"; then
+            csharp_inputs='\.(cs|csproj|props|targets|sln|slnx|slnf|razor|cshtml|config)$|(^|/)(global\.json|packages\.lock\.json|dirs\.proj)$|^\.github/workflows/security-codeql\.yml$'
+            if ! grep -qiE "$csharp_inputs" <<<"$changed"; then
+              csharp=false
+            fi
+          fi
+        fi
+        matrix="$(jq -cn --argjson csharp "$csharp" '
+          ["actions", "csharp", "javascript-typescript", "python"]
+          | map(select($csharp or . != "csharp"))
+          | map({language: ., "build-mode": "none"})')"
+        echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+        if [[ "$csharp" == false ]]; then
+          echo "No C#/MSBuild inputs changed in this pull request; skipping the csharp analysis." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "Languages: $(jq -r 'map(.language) | join(", ")' <<<"$matrix")"
+
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: plan
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql
     #   - https://gh.io/supported-runners-and-hardware-resources
@@ -77,15 +128,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-        - language: actions
-          build-mode: none
-        - language: csharp
-          build-mode: none
-        - language: javascript-typescript
-          build-mode: none
-        - language: python
-          build-mode: none
+        # Built by the plan job: actions, csharp, javascript-typescript and python, all
+        # with build-mode none (csharp is dropped for PRs that do not touch C#).
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
         # CodeQL supports the following values keywords for 'language': 'actions', 'c-cpp', 'csharp', 'go', 'java-kotlin', 'javascript-typescript', 'python', 'ruby', 'rust', 'swift'
         # Use `c-cpp` to analyze code written in C, C++ or both
         # Use 'java-kotlin' to analyze code written in Java, Kotlin or both
@@ -114,6 +159,11 @@ jobs:
         # whole machine (all cores, nearly all RAM) for every concurrent matrix leg.
         threads: 4
         ram: 8192
+        # Test code is not shipped. Excluding tests/ removes over half of the C# sources
+        # (and 86 of 156 projects) from extraction and query evaluation.
+        config: |
+          paths-ignore:
+            - tests
         # If you wish to specify custom queries, you can do so here or in a config file.
         # By default, queries listed here will override any specified in a config file.
         # Prefix the list here with "+" to use these queries and those in the config file.
