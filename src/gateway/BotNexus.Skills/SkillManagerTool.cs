@@ -203,6 +203,7 @@ public sealed class SkillManagerTool(
         }
 
         // Stamp provenance so a later curator can identify agent-created skills (#1833).
+        installationLock.Dispose();
         RecordTelemetry(t => t.RecordCreatedAsync(name, createdBy ?? "unknown", cancellationToken), cancellationToken);
 
         return Ok($"Skill '{name}' created at '{skillDir}'.\n{FormatScanStatus(scan)}");
@@ -256,6 +257,7 @@ public sealed class SkillManagerTool(
         }
 
         // A full-body edit is a mutation; count it toward the skill's patch telemetry (#1833).
+        installationLock.Dispose();
         RecordTelemetry(t => t.RecordPatchAsync(name, cancellationToken), cancellationToken);
 
         return Ok($"Skill '{name}' updated at '{skillDir}'.\n{FormatScanStatus(scan)}");
@@ -321,6 +323,7 @@ public sealed class SkillManagerTool(
         }
 
         // Count the patch toward the skill's telemetry (#1833).
+        installationLock.Dispose();
         RecordTelemetry(t => t.RecordPatchAsync(name, cancellationToken), cancellationToken);
 
         var occurrences = replaceAll ? CountOccurrences(current, oldText) : 1;
@@ -407,6 +410,7 @@ public sealed class SkillManagerTool(
         }
 
         // Writing a support file is a mutation of the skill; count it as a patch (#1833).
+        installationLock.Dispose();
         RecordTelemetry(t => t.RecordPatchAsync(name, cancellationToken), cancellationToken);
 
         return Ok($"Wrote '{relPath}' in skill '{name}'.\n{FormatScanStatus(scan)}");

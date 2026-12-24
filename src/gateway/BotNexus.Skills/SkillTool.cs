@@ -250,12 +250,19 @@ public sealed class SkillTool(
         long generation;
         lock (_loadGate)
             generation = _contextGeneration;
+        var discoveryGeneration = generation;
         while (true)
         {
             long version;
             HashSet<string> relevantNames;
             lock (_loadGate)
             {
+                if (discoveryGeneration != _contextGeneration)
+                {
+                    scannedNames.Clear();
+                    discoveredSkills.Clear();
+                    discoveryGeneration = _contextGeneration;
+                }
                 version = _loadVersion;
                 relevantNames = _contextLoaded.Keys.Concat(_pendingLoads.Values.Select(load => load.Skill.Name))
                     .Concat(config?.AutoLoad ?? []).Append(skillName)

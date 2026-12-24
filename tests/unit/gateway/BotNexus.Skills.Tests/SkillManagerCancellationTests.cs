@@ -35,6 +35,57 @@ public sealed class SkillManagerCancellationTests
     }
 
     [Theory]
+    [InlineData("create")]
+    [InlineData("edit")]
+    [InlineData("patch")]
+    [InlineData("write_file")]
+    public async Task Mutate_BlockedTelemetry_DoesNotRetainInstallationLease(string action)
+    {
+        var (_, fileSystem, root) = CreateInstallation();
+        var name = action == "create" ? "created" : "sample";
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task Record()
+        {
+            entered.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            return Task.CompletedTask;
+        }
+        var telemetry = Substitute.For<ISkillUsageTelemetry>();
+        telemetry.RecordCreatedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Record());
+        telemetry.RecordPatchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Record());
+        var config = new SkillsConfig { ProtectionsEnabled = true, AllowSkillCreation = true };
+        var manager = new SkillManagerTool(root, null, null, config, fileSystem, telemetry);
+        var operation = Task.Run(() => manager.ExecuteAsync("mutation", Arguments(action)));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var reader = new SkillTool(root, null, null, config, fileSystem);
+            var loaded = await reader.ExecuteAsync("load", new Dictionary<string, object?>
+            {
+                ["action"] = "load",
+                ["skillName"] = name
+            });
+            string.Concat(loaded.Content.Select(content => content.Value)).ShouldContain($"## Skill: {name}");
+            var nextManager = new SkillManagerTool(root, null, config, fileSystem);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var deleted = await nextManager.ExecuteAsync("delete", new Dictionary<string, object?>
+            {
+                ["action"] = "delete",
+                ["name"] = name
+            }, timeout.Token);
+            string.Concat(deleted.Content.Select(content => content.Value)).ShouldContain("deleted");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
     [InlineData("edit")]
     [InlineData("patch")]
     [InlineData("write_file")]

@@ -259,6 +259,37 @@ public sealed class SkillToolDiscoveryTests
     }
 
     [Fact]
+    public async Task Load_ContextReplacedDuringDiscovery_RefreshesContentWithoutCommittingOldGeneration()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested", "older instructions");
+        var fileSystem = TrackReads(backing);
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), fileSystem);
+        var path = Path.Combine(Root, "requested", "SKILL.md");
+        var replaced = false;
+        fileSystem.File.ReadAllText(path).Returns(_ =>
+        {
+            var content = backing.File.ReadAllText(path);
+            if (!replaced)
+            {
+                replaced = true;
+                CreateSkill(backing, Root, "requested", "newer instructions");
+                tool.OnContextReplaced();
+            }
+            return content;
+        });
+
+        var text = Text(await tool.ExecuteAsync("old-generation", Args("load", "requested")));
+
+        text.ShouldContain("newer instructions");
+        text.ShouldNotContain("older instructions");
+        tool.SessionLoadedSkills.ShouldBeEmpty();
+        Text(await tool.ExecuteAsync("new-generation", Args("load", "requested")))
+            .ShouldContain("newer instructions");
+        tool.SessionLoadedSkills.ShouldContain("requested");
+    }
+
+    [Fact]
     public async Task Load_ContextReplacedBeforeAcceptance_DoesNotRestoreStaleLoadedState()
     {
         var backing = new MockFileSystem();
