@@ -195,7 +195,10 @@ knowledge; a harness that guessed it would quietly weaken assertions.
 
 ## Rules
 
-1. **Real store, real database file.** No mocks at the seam under assertion.
+1. **Real store, real SQLite engine.** No mocks at the seam under assertion. A shared
+   in-memory database (`InMemorySqliteDatabase`) is the real engine with real locking; use a
+   file only when the assertion depends on file behavior (see
+   [Choose the right test category](test-taxonomy.md#sqlite-in-memory-unless-the-file-is-the-point)).
 2. **Never order steps with a sleep.** `Task.Delay` makes an interleaving *likely*; on a loaded CI
    agent it degrades into a coin flip. Use gates.
 3. **Verify through a fresh store instance.** The writing store has an in-process cache and will
