@@ -5,18 +5,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Conversations.Tests;
 
-/// <summary>Shared test fixture that creates a temporary SQLite database for conversation store tests.</summary>
+/// <summary>Shared test fixture that creates an in-memory SQLite database for conversation store tests.</summary>
 internal sealed class StoreFixture : IDisposable
 {
-    public StoreFixture()
-    {
-        DatabasePath = TempDb();
-        ConnectionString = $"Data Source={DatabasePath};Pooling=False";
-    }
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public string DatabasePath { get; }
-
-    public string ConnectionString { get; }
+    public string ConnectionString => _db.ConnectionString;
 
     public SqliteConversationStore CreateStore()
         => new(ConnectionString, NullLogger<SqliteConversationStore>.Instance);
@@ -27,14 +21,7 @@ internal sealed class StoreFixture : IDisposable
     public SqliteConversationStore CreateStore(int cacheCapacity)
         => new(ConnectionString, NullLogger<SqliteConversationStore>.Instance, worldContext: null, cacheCapacity: cacheCapacity);
 
-    public void Dispose()
-    {
-        if (File.Exists(DatabasePath))
-            File.Delete(DatabasePath);
-    }
-
-    private static string TempDb()
-        => Path.Combine(Path.GetTempPath(), $"botnexus-test-{Guid.NewGuid():N}.db");
+    public void Dispose() => _db.Dispose();
 }
 
 /// <summary>

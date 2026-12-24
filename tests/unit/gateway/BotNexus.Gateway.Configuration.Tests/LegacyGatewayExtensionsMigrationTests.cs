@@ -1,4 +1,3 @@
-using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration.Store;
 using Microsoft.Extensions.Configuration;
@@ -31,11 +30,10 @@ public sealed class LegacyGatewayExtensionsMigrationTests : IDisposable
     {
         Directory.CreateDirectory(_directory);
         var configPath = Path.Combine(_directory, "config.json");
-        var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath, new FileSystem());
-        await ConfigStoreBootstrap.PopulateAsync(storePath, JsonNode.Parse(LegacyJson)!.AsObject());
-        ConfigStoreBootstrap.ReleaseConnections(storePath);
+        using var db = new InMemorySqliteDatabase();
+        await ConfigStoreBootstrap.PopulateAsync(db.DataSource, JsonNode.Parse(LegacyJson)!.AsObject());
 
-        var store = new SqliteConfigStore($"Data Source={storePath}");
+        var store = new SqliteConfigStore(db.ConnectionString);
         var configuration = new ConfigurationBuilder()
             .Add(new SqliteConfigurationSource { Store = store, StartChangeDetection = false })
             .Build();

@@ -20,13 +20,14 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SqliteSessionStorePostRunFenceTests : IDisposable
 {
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _dbPath;
     private readonly string _connectionString;
     private readonly InMemoryConversationStore _conversations = new();
 
     public SqliteSessionStorePostRunFenceTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-fence-tests-{Guid.NewGuid():N}.db");
+        _dbPath = _db.DataSource;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _dbPath,
@@ -256,32 +257,5 @@ public sealed class SqliteSessionStorePostRunFenceTests : IDisposable
         reloaded!.GetHistorySnapshot().ShouldContain(e => e.Content == "clean-turn", "the completed turn must be persisted");
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            SqlitePoolCleanup.ClearPoolFor(_dbPath);
-            if (File.Exists(_dbPath))
-            {
-                for (var attempt = 0; attempt < 5; attempt++)
-                {
-                    try
-                    {
-                        File.Delete(_dbPath);
-                        return;
-                    }
-                    catch (IOException)
-                    {
-                        if (attempt >= 4)
-                            break;
-                        Thread.Sleep(50);
-                    }
-                }
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup; SQLite file locks can linger briefly on Windows.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 }

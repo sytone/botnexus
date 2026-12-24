@@ -111,18 +111,12 @@ public sealed class RunCompletionHistoryTests
 
     private sealed class SqliteFixture : IDisposable
     {
-        private readonly string _root = Path.Combine(Path.GetTempPath(), "botnexus-run-completion-tests", Guid.NewGuid().ToString("N"));
+        private readonly InMemorySqliteDatabase _db = new();
         private readonly InMemoryConversationStore _conversations = new();
 
-        public SqliteFixture() => Directory.CreateDirectory(_root);
-
         public SqliteSessionStore CreateStore()
-            => new($"Data Source={Path.Combine(_root, "sessions.db")};Pooling=False", NullLogger<SqliteSessionStore>.Instance, conversationStore: _conversations);
+            => new(_db.ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore: _conversations);
 
-        public void Dispose()
-        {
-            try { Directory.Delete(_root, recursive: true); }
-            catch { }
-        }
+        public void Dispose() => _db.Dispose();
     }
 }

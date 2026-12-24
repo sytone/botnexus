@@ -134,7 +134,7 @@ internal static class PluginClosureProbe
         if (IsFramework(actual)) return;
         var hostCopy = Path.Combine(host, name + ".dll");
         var expected = File.Exists(hostCopy) ? hostCopy : new AssemblyDependencyResolver(entryPath).ResolveAssemblyToPath(assembly.GetName())
-            ?? throw new InvalidOperationException("Private dependency absent from entry resolver: " + name);
+            ?? throw new InvalidOperationException($"Private dependency absent from entry resolver: {name} (loaded from {actual}; framework roots: {string.Join(", ", FrameworkRoots)})");
         Require(actual == Path.GetFullPath(expected), $"{name} resolved outside exact pinned output: {actual}; expected {expected}");
         Require(AssemblyLoadContext.GetLoadContext(assembly) == (File.Exists(hostCopy) ? AssemblyLoadContext.Default : context),
             name + " must unify with host when shipped there.");
@@ -142,13 +142,21 @@ internal static class PluginClosureProbe
         Console.WriteLine("RESOLVED " + name + " " + actual + " SHA256=" + Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(actual))));
     }
 
-    private static bool IsFramework(string location)
-    {
-        var framework = Parent(typeof(object).Assembly.Location);
-        var aspnet = Path.Combine(Parent(Parent(framework)), "Microsoft.AspNetCore.App");
-        return location.StartsWith(framework + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            || location.StartsWith(aspnet + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
+    // CoreLib is located through the runtime module, every other framework assembly through the
+    // host's trusted-platform list. The two spellings differ when the dotnet root is reached via a
+    // link (self-hosted runners, #5261), so both anchor the shared-framework roots.
+    private static readonly string[] FrameworkRoots = new[]
+        {
+            typeof(object).Assembly.Location,
+            AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName("System.Runtime")).Location,
+        }
+        .Select(Parent)
+        .SelectMany(framework => new[] { framework, Path.Combine(Parent(Parent(framework)), "Microsoft.AspNetCore.App") })
+        .Distinct(StringComparer.Ordinal)
+        .ToArray();
+
+    private static bool IsFramework(string location) => FrameworkRoots.Any(root =>
+        location.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal));
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType(name, true) ?? throw new InvalidOperationException("Missing " + name);
     private static string Parent(string path) => Path.GetDirectoryName(path) ?? throw new InvalidOperationException("No parent: " + path);

@@ -132,13 +132,12 @@ public sealed class SubAgentAggregateDedupTests
         private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(SubAgentAggregateDedupTests), Guid.NewGuid().ToString("N"));
         private readonly InMemoryConversationStore _conversations = new();
         private readonly MockFileSystem _fileSystem = new();
-        private string DatabasePath => Path.Combine(_directory, "sessions.db");
+        private readonly InMemorySqliteDatabase _db = new();
         public ISessionStore Store { get; }
 
         public StoreFixture(string backend)
         {
             _backend = backend;
-            if (backend == "sqlite") Directory.CreateDirectory(_directory);
             Store = CreateStore();
         }
 
@@ -146,18 +145,13 @@ public sealed class SubAgentAggregateDedupTests
 
         private ISessionStore CreateStore() => _backend switch
         {
-            "sqlite" => new SqliteSessionStore($"Data Source={DatabasePath};Pooling=False",
+            "sqlite" => new SqliteSessionStore(_db.ConnectionString,
                 NullLogger<SqliteSessionStore>.Instance, _conversations),
             "file" => new FileSessionStore(_directory, NullLogger<FileSessionStore>.Instance, _fileSystem, _conversations),
             "memory" => new InMemorySessionStore(null, _conversations),
             _ => throw new ArgumentOutOfRangeException(nameof(_backend))
         };
 
-        public void Dispose()
-        {
-            if (_backend != "sqlite") return;
-            BotNexus.Testing.SqlitePoolCleanup.ClearPoolFor(DatabasePath);
-            if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
-        }
+        public void Dispose() => _db.Dispose();
     }
 }

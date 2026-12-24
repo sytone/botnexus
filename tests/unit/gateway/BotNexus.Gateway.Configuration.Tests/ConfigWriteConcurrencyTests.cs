@@ -38,19 +38,18 @@ public sealed class ConfigWriteConcurrencyTests : IDisposable
 {
     private readonly string _directory;
     private readonly string _configPath;
-    private readonly string _storePath;
+    private readonly InMemorySqliteDatabase _db = new();
 
     public ConfigWriteConcurrencyTests()
     {
         _directory = Path.Combine(Path.GetTempPath(), $"bn-race-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
         _configPath = Path.Combine(_directory, "config.json");
-        _storePath = Path.Combine(_directory, "config.db");
     }
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolFor(_storePath);
+        _db.Dispose();
         try
         {
             Directory.Delete(_directory, recursive: true);
@@ -171,7 +170,7 @@ public sealed class ConfigWriteConcurrencyTests : IDisposable
     [Fact]
     public async Task ConcurrentStoreApplies_AreAtomicPerChangeSet()
     {
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(JsonNode.Parse("""{"agents":{}}""")!.AsObject());
 
         const int writers = 10;
@@ -206,7 +205,7 @@ public sealed class ConfigWriteConcurrencyTests : IDisposable
     [Fact]
     public async Task ConcurrentIdenticalApplies_AreIdempotentAndDoNotViolateThePrimaryKey()
     {
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(new JsonObject());
 
         var changes = new ConfigChangeSet(
@@ -229,7 +228,7 @@ public sealed class ConfigWriteConcurrencyTests : IDisposable
     public async Task ConcurrentFanOutApplies_LeaveBothBackendsAgreeing()
     {
         await File.WriteAllTextAsync(_configPath, """{"agents":{}}""");
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(JsonNode.Parse("""{"agents":{}}""")!.AsObject());
 
         var fanOut = new FanOutConfigurationWriter(
@@ -266,7 +265,7 @@ public sealed class ConfigWriteConcurrencyTests : IDisposable
     [Fact]
     public async Task CancelledApply_DoesNotCommitAPartialChangeSet()
     {
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(JsonNode.Parse("""{"gateway":{"port":8080}}""")!.AsObject());
 
         using var cts = new CancellationTokenSource();

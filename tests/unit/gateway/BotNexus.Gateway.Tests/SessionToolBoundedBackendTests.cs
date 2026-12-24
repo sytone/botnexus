@@ -182,15 +182,15 @@ public sealed class SessionToolBoundedBackendTests
     [InlineData(true)]
     public async Task SqliteSummary_ProjectsOwnershipWithoutHydratingConversation(bool filtered)
     {
-        var path = Path.Combine(Path.GetTempPath(), "bounded-owner-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(path);
+        var conversationDb = new InMemorySqliteDatabase();
+        var sessionDb = new InMemorySqliteDatabase();
         try
         {
-            var cs = new SqliteConnectionStringBuilder { DataSource = Path.Combine(path, "conversations.db"), Pooling = false }.ToString();
+            var cs = conversationDb.ConnectionString;
             var conversations = new SqliteConversationStore(cs, NullLogger<SqliteConversationStore>.Instance);
             var id = ConversationId.Create();
             await conversations.CreateAsync(new Conversation { ConversationId = id, AgentId = AgentId.From("owner") });
-            var sessionsCs = new SqliteConnectionStringBuilder { DataSource = Path.Combine(path, "sessions.db"), Pooling = false }.ToString();
+            var sessionsCs = sessionDb.ConnectionString;
             var writer = new SqliteSessionStore(sessionsCs, NullLogger<SqliteSessionStore>.Instance, conversations);
             var session = new GatewaySession { SessionId = SessionId.From("own"), AgentId = AgentId.From("owner"), ConversationId = id };
             session.AddEntry(new SessionEntry { Role = MessageRole.User, Content = "needle" });
@@ -226,7 +226,11 @@ public sealed class SessionToolBoundedBackendTests
             await Should.ThrowAsync<UnauthorizedAccessException>(() => store.ScanHistoryAsync(
                 SessionId.From("own"), new(AgentId.From("owner"), 10, 1024)));
         }
-        finally { Directory.Delete(path, true); }
+        finally
+        {
+            sessionDb.Dispose();
+            conversationDb.Dispose();
+        }
     }
 
     [Fact]
@@ -308,13 +312,14 @@ public sealed class SessionToolBoundedBackendTests
     {
         var path = Path.Combine(Path.GetTempPath(), "ownership-projection-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
+        using var db = new InMemorySqliteDatabase();
         try
         {
             IConversationStore store = backend switch
             {
                 "memory" => new InMemoryConversationStore(),
                 "file" => new FileConversationStore(path, NullLogger<FileConversationStore>.Instance, new FileSystem()),
-                "sqlite" => new SqliteConversationStore(new SqliteConnectionStringBuilder { DataSource = Path.Combine(path, "conversations.db"), Pooling = false }.ToString(), NullLogger<SqliteConversationStore>.Instance),
+                "sqlite" => new SqliteConversationStore(db.ConnectionString, NullLogger<SqliteConversationStore>.Instance),
                 _ => throw new ArgumentException("Unknown backend")
             };
             var owner = AgentId.From("owner");
@@ -507,6 +512,7 @@ public sealed class SessionToolBoundedBackendTests
         private readonly string _backend;
         private readonly string _path = Path.Combine(Path.GetTempPath(), "bounded-session-test-" + Guid.NewGuid().ToString("N"));
         private readonly InMemoryConversationStore _conversations = new();
+        private readonly InMemorySqliteDatabase _db = new();
         private readonly InMemorySessionStore _memory;
         private readonly ISessionStore _writer;
         public string DirectoryPath => _path;
@@ -521,7 +527,7 @@ public sealed class SessionToolBoundedBackendTests
         public ISessionStore CreateStore() => _backend switch
         {
             "memory" => _memory,
-            "sqlite" => new SqliteSessionStore(new SqliteConnectionStringBuilder { DataSource = Path.Combine(_path, "sessions.db"), Pooling = false }.ToString(), NullLogger<SqliteSessionStore>.Instance, _conversations),
+            "sqlite" => new SqliteSessionStore(_db.ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations),
             "file" => new FileSessionStore(_path, NullLogger<FileSessionStore>.Instance, new FileSystem(), _conversations),
             _ => throw new ArgumentException("Unknown backend")
         };
@@ -538,6 +544,10 @@ public sealed class SessionToolBoundedBackendTests
             session.UpdatedAt = DateTimeOffset.UnixEpoch;
             await _writer.SaveAsync(session);
         }
-        public void Dispose() => Directory.Delete(_path, recursive: true);
+        public void Dispose()
+        {
+            _db.Dispose();
+            Directory.Delete(_path, recursive: true);
+        }
     }
 }

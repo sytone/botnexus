@@ -11,11 +11,10 @@ namespace BotNexus.Gateway.Tests;
 /// <summary>Partial legacy argument cleanup must preserve the reconstructed history projection.</summary>
 public sealed class PartialToolArgumentCleanupTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(PartialToolArgumentCleanupTests), Guid.NewGuid().ToString("N"));
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly InMemoryConversationStore _conversations = new();
-    private string ConnectionString => $"Data Source={Path.Combine(_directory, "sessions.db")};Pooling=False";
+    private string ConnectionString => _db.ConnectionString;
 
-    public PartialToolArgumentCleanupTests() => Directory.CreateDirectory(_directory);
 
     [Fact]
     public async Task CleanupPartialDuplicateArguments_ClearsOnlyExactResultCopyAndRoundTripsProjection()
@@ -234,10 +233,5 @@ public sealed class PartialToolArgumentCleanupTests : IDisposable
         return connection;
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(ConnectionString);
-        if (Directory.Exists(_directory))
-            Directory.Delete(_directory, recursive: true);
-    }
+    public void Dispose() => _db.Dispose();
 }

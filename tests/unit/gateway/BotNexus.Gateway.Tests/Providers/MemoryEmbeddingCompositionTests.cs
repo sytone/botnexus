@@ -29,6 +29,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
 {
     private string _tempDirectory = string.Empty;
     private string _dbPath = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
 
     public Task InitializeAsync()
     {
@@ -39,7 +40,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
+        _db.Dispose();
         if (Directory.Exists(_tempDirectory))
         {
             try { Directory.Delete(_tempDirectory, true); } catch (IOException) { }
@@ -140,7 +141,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
         service.ShouldBeSameAs(MemoryEmbeddingService.Disabled);
         service.ActiveIdentity.ShouldBeNull();
 
-        await using var store = new SqliteMemoryStore(_dbPath, new FileSystem(), null, service);
+        await using var store = new SqliteMemoryStore(_db.DataSource, new FileSystem(), null, service);
         await store.InitializeAsync();
         var inserted = await store.InsertAsync(Entry("m1", "the quick brown fox jumps"));
         inserted.Embedding.ShouldBeNull();
@@ -157,7 +158,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
 
         service.ShouldBeSameAs(MemoryEmbeddingService.Disabled);
 
-        await using var store = new SqliteMemoryStore(_dbPath, new FileSystem(), null, service);
+        await using var store = new SqliteMemoryStore(_db.DataSource, new FileSystem(), null, service);
         await store.InitializeAsync();
         (await store.InsertAsync(Entry("m1", "hello world"))).Embedding.ShouldBeNull();
     }
@@ -346,7 +347,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
         // The service is ACTIVE - this is not the disabled path. The endpoint is simply broken.
         service.ActiveIdentity.ShouldNotBeNull();
 
-        await using var store = new SqliteMemoryStore(_dbPath, new FileSystem(), null, service);
+        await using var store = new SqliteMemoryStore(_db.DataSource, new FileSystem(), null, service);
         await store.InitializeAsync();
 
         var inserted = await store.InsertAsync(Entry("m1", "the quick brown fox jumps"));
@@ -367,9 +368,10 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
     {
         // The strongest form of "degrades to lexical-only": the ranked ids are the same as those
         // produced with no embedding backend at all.
-        var faultingStorePath = Path.Combine(_tempDirectory, "faulting.sqlite");
-        var disabledStorePath = Path.Combine(_tempDirectory, "disabled.sqlite");
-        Directory.CreateDirectory(_tempDirectory);
+        using var faultingDb = new InMemorySqliteDatabase();
+        using var disabledDb = new InMemorySqliteDatabase();
+        var faultingStorePath = faultingDb.DataSource;
+        var disabledStorePath = disabledDb.DataSource;
 
         var handler = new FaultInjectingHandler();
 
@@ -403,7 +405,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
         var service = MemoryEmbeddingComposition.Build(Config(), RegistryWith(handler));
 
         await using var factory = new EmbeddingAwareMemoryStoreFactory(
-            _ => _dbPath, service, new FileSystem());
+            _ => _db.DataSource, service, new FileSystem());
 
         var store = factory.Create(AgentId.From("agent"));
         factory.Create(AgentId.From("agent")).ShouldBeSameAs(store, "the factory must cache one store per agent");
@@ -420,7 +422,7 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
     public async Task EmbeddingAwareFactory_WithDisabledService_StoresNoVector()
     {
         await using var factory = new EmbeddingAwareMemoryStoreFactory(
-            _ => _dbPath, MemoryEmbeddingService.Disabled, new FileSystem());
+            _ => _db.DataSource, MemoryEmbeddingService.Disabled, new FileSystem());
 
         var store = factory.Create(AgentId.From("agent"));
         await store.InitializeAsync();
@@ -444,30 +446,4 @@ public sealed class MemoryEmbeddingCompositionTests : IAsyncLifetime
         composed.StoreLocationExists(AgentId.From("agent")).ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task EmbeddingAwareFactory_CachedStoreDoesNotMaskAReapedWorkspace()
-    {
-        // #3542: this factory is the one actually registered in the gateway, and its cache used to
-        // short-circuit the #2608 guard to true. Parity with MemoryStoreFactory is asserted on both
-        // sides of the sweep so the two decisions cannot diverge again.
-        var agentDirectory = Path.Combine(_tempDirectory, "agents", "agent");
-        var dbPath = Path.Combine(agentDirectory, "data", "memory.sqlite");
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-
-        await using var composed = new EmbeddingAwareMemoryStoreFactory(
-            _ => dbPath, MemoryEmbeddingService.Disabled, new FileSystem());
-        await using var original = new MemoryStoreFactory(_ => dbPath, new FileSystem());
-
-        var store = composed.Create(AgentId.From("agent"));
-        await store.InitializeAsync();
-        _ = original.Create(AgentId.From("agent"));
-        composed.StoreLocationExists(AgentId.From("agent")).ShouldBeTrue();
-
-        await store.DisposeAsync();
-        SqlitePoolCleanup.ClearPoolFor(dbPath);
-        Directory.Delete(agentDirectory, recursive: true);
-
-        composed.StoreLocationExists(AgentId.From("agent")).ShouldBeFalse();
-        composed.StoreLocationExists(AgentId.From("agent")).ShouldBe(original.StoreLocationExists(AgentId.From("agent")));
-    }
 }

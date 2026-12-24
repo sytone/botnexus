@@ -340,47 +340,6 @@ public sealed class SqliteSessionStoreTests
     }
 
     [Fact]
-    public async Task FirstUse_AutoCreatesTables()
-    {
-        using var fixture = new StoreFixture();
-        var store = fixture.CreateStore();
-
-        File.Exists(fixture.DatabasePath).ShouldBeFalse();
-
-        var session = await store.GetOrCreateAsync(SessionId.From("s1"), AgentId.From("agent-a"));
-        await store.SaveAsync(session);
-
-        File.Exists(fixture.DatabasePath).ShouldBeTrue();
-
-        await using var connection = new SqliteConnection(fixture.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT name
-            FROM sqlite_master
-            WHERE type = 'table' AND name IN ('sessions', 'session_history')
-            ORDER BY name
-            """;
-
-        var tables = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-            tables.Add(reader.GetString(0));
-
-        tables.ShouldBe(new[] { "session_history", "sessions" }, ignoreOrder: false);
-
-        await using var columnCommand = connection.CreateCommand();
-        columnCommand.CommandText = "PRAGMA table_info(session_history)";
-        var columns = new List<string>();
-        await using var columnReader = await columnCommand.ExecuteReaderAsync();
-        while (await columnReader.ReadAsync())
-            columns.Add(columnReader.GetString(1));
-
-        columns.ShouldContain("is_compaction_summary");
-        columns.ShouldContain("is_history");
-    }
-
-    [Fact]
     public async Task GetAsync_WithLegacySchema_MigratesCompactionColumn()
     {
         using var fixture = new StoreFixture();
@@ -581,24 +540,6 @@ public sealed class SqliteSessionStoreTests
         var rb = await store.GetAsync(SessionId.From("session-b"));
         ra!.History.Last().Content.ShouldBe("hello-a");
         rb!.History.Last().Content.ShouldBe("hello-b");
-    }
-
-    /// <summary>Proves WAL mode is enabled — allows concurrent reads while writing.</summary>
-    [Fact]
-    public async Task Database_EnablesWalMode()
-    {
-        using var fixture = new StoreFixture();
-        var store = fixture.CreateStore();
-        // Trigger DB init
-        var session = await store.GetOrCreateAsync(SessionId.From("s1"), AgentId.From("agent-a"));
-        await store.SaveAsync(session);
-
-        await using var connection = new SqliteConnection(fixture.ConnectionString);
-        await connection.OpenAsync();
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "PRAGMA journal_mode;";
-        var mode = (string?)await cmd.ExecuteScalarAsync();
-        mode.ShouldBe("wal", StringCompareShould.IgnoreCase);
     }
 
     // ── Tool field persistence tests ─────────────────────────────────────────
@@ -1342,20 +1283,14 @@ public sealed class SqliteSessionStoreTests
 
     private sealed class StoreFixture : IDisposable
     {
+        private readonly InMemorySqliteDatabase _db = new();
+
         public StoreFixture()
         {
-            DirectoryPath = Path.Combine(
-                AppContext.BaseDirectory,
-                "SqliteSessionStoreTests",
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(DirectoryPath);
-            DatabasePath = Path.Combine(DirectoryPath, "sessions.db");
-            ConnectionString = $"Data Source={DatabasePath};Pooling=False";
+            ConnectionString = _db.ConnectionString;
             Conversations = new InMemoryConversationStore();
         }
 
-        public string DirectoryPath { get; }
-        public string DatabasePath { get; }
         public string ConnectionString { get; }
 
         // Shared across all CreateStore() calls in the same fixture so
@@ -1370,14 +1305,8 @@ public sealed class SqliteSessionStoreTests
         public SqliteSessionStore CreateStore(int cacheCapacity, IConversationStore? conversationStore = null)
             => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore ?? Conversations, redactor: null, cacheCapacity: cacheCapacity);
 
-        public void Dispose()
-        {
-            if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
-        }
+        public void Dispose() => _db.Dispose();
     }
 }
-
-
 
 

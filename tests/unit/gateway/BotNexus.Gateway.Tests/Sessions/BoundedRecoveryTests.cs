@@ -37,12 +37,8 @@ public sealed class BoundedRecoveryTests
     [Fact]
     public async Task SqliteCandidates_ExcludeTerminalBeforePagingAndOwnerResolution_PreserveDataAcrossReopens()
     {
-        var directory = Directory.CreateTempSubdirectory("bounded-recovery-").FullName;
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.Combine(directory, "sessions.db"),
-            Pooling = false
-        }.ToString();
+        var db = new InMemorySqliteDatabase();
+        var connectionString = db.ConnectionString;
         var conversations = new Mock<IConversationStore>();
         // Every reopened store checks canonical ownership before quarantining dangling sessions.
         conversations.Setup(s => s.GetOwnershipAsync(It.IsAny<ConversationId>(), It.IsAny<CancellationToken>()))
@@ -120,8 +116,7 @@ public sealed class BoundedRecoveryTests
         }
         finally
         {
-            SqlitePoolCleanup.ClearPoolsUnder(directory);
-            Directory.Delete(directory, true);
+            db.Dispose();
         }
     }
 

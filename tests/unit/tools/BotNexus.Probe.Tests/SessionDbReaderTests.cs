@@ -8,7 +8,8 @@ public sealed class SessionDbReaderTests
     [Fact]
     public async Task SessionDbReader_ReadsSessionMetadataAndHistory()
     {
-        var dbPath = CreateTempDbPath();
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         await SeedAsync(dbPath);
 
         using var reader = new SessionDbReader(dbPath);
@@ -34,7 +35,8 @@ public sealed class SessionDbReaderTests
     [Fact]
     public async Task SessionDbReader_ReturnsStatusCounts()
     {
-        var dbPath = CreateTempDbPath();
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         await SeedAsync(dbPath);
 
         using var reader = new SessionDbReader(dbPath);
@@ -45,13 +47,6 @@ public sealed class SessionDbReaderTests
         counts.Sealed.ShouldBe(1);
         counts.Expired.ShouldBe(0);
         counts.Suspended.ShouldBe(0);
-    }
-
-    private static string CreateTempDbPath()
-    {
-        var parent = Path.Combine(Path.GetTempPath(), "BotNexus.Probe.Tests", "sqlite");
-        Directory.CreateDirectory(parent);
-        return Path.Combine(parent, $"{Guid.NewGuid():N}.db");
     }
 
     private static async Task SeedAsync(string dbPath)

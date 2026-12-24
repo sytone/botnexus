@@ -17,7 +17,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
+    <Compile Include="..\..\..\BotNexus.Testing\InMemorySqliteDatabase.cs" Link="Shared\InMemorySqliteDatabase.cs" />
+    <Using Include="BotNexus.Testing" />
     <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Telemetry\BotNexus.Gateway.Telemetry.csproj" />
     <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Conversations\BotNexus.Gateway.Conversations.csproj" />
     <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />

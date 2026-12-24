@@ -215,86 +215,75 @@ public sealed class CronRunCostMetricsTests
     [Fact]
     public async Task Migration_PreExistingRunRow_StillLoads_AndReadsAsUnmeasured()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-cron-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDirectory);
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
 
-        try
+        // Build the OLD schema by hand - cron_runs without any cost column - and insert a row.
+        await using (var seed = new SqliteConnection($"Data Source={dbPath}"))
         {
-            // Build the OLD schema by hand - cron_runs without any cost column - and insert a row.
-            await using (var seed = new SqliteConnection($"Data Source={dbPath}"))
-            {
-                await seed.OpenAsync();
-                await using var create = seed.CreateCommand();
-                create.CommandText = """
-                    CREATE TABLE cron_jobs (
-                        id TEXT PRIMARY KEY,
-                        name TEXT NOT NULL,
-                        schedule TEXT NOT NULL,
-                        action_type TEXT NOT NULL,
-                        agent_id TEXT NULL,
-                        message TEXT NULL,
-                        webhook_url TEXT NULL,
-                        shell_command TEXT NULL,
-                        enabled INTEGER NOT NULL DEFAULT 1,
-                        created_by TEXT NULL,
-                        created_at TEXT NOT NULL,
-                        last_run_at TEXT NULL,
-                        next_run_at TEXT NULL,
-                        last_run_status TEXT NULL,
-                        last_run_error TEXT NULL,
-                        metadata_json TEXT NULL
-                    );
+            await seed.OpenAsync();
+            await using var create = seed.CreateCommand();
+            create.CommandText = """
+                CREATE TABLE cron_jobs (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    schedule TEXT NOT NULL,
+                    action_type TEXT NOT NULL,
+                    agent_id TEXT NULL,
+                    message TEXT NULL,
+                    webhook_url TEXT NULL,
+                    shell_command TEXT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_by TEXT NULL,
+                    created_at TEXT NOT NULL,
+                    last_run_at TEXT NULL,
+                    next_run_at TEXT NULL,
+                    last_run_status TEXT NULL,
+                    last_run_error TEXT NULL,
+                    metadata_json TEXT NULL
+                );
 
-                    CREATE TABLE cron_runs (
-                        id TEXT PRIMARY KEY,
-                        job_id TEXT NOT NULL,
-                        started_at TEXT NOT NULL,
-                        completed_at TEXT NULL,
-                        status TEXT NOT NULL,
-                        error TEXT NULL,
-                        session_id TEXT NULL
-                    );
+                CREATE TABLE cron_runs (
+                    id TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT NULL,
+                    status TEXT NOT NULL,
+                    error TEXT NULL,
+                    session_id TEXT NULL
+                );
 
-                    INSERT INTO cron_jobs (id, name, schedule, action_type, agent_id, message, enabled, created_at)
-                    VALUES ('legacy-job', 'Legacy', '*/5 * * * *', 'agent-prompt', 'agent-a', 'go', 1, '2026-01-01T00:00:00.0000000+00:00');
+                INSERT INTO cron_jobs (id, name, schedule, action_type, agent_id, message, enabled, created_at)
+                VALUES ('legacy-job', 'Legacy', '*/5 * * * *', 'agent-prompt', 'agent-a', 'go', 1, '2026-01-01T00:00:00.0000000+00:00');
 
-                    INSERT INTO cron_runs (id, job_id, started_at, completed_at, status)
-                    VALUES ('legacy-run', 'legacy-job', '2026-01-01T00:00:00.0000000+00:00', '2026-01-01T00:01:00.0000000+00:00', 'ok');
-                    """;
-                await create.ExecuteNonQueryAsync();
-            }
-
-            var store = new SqliteCronStore(dbPath, new FileSystem());
-            await store.InitializeAsync();
-
-            // AC4 clause 1: the pre-existing run row still loads.
-            var runs = await store.GetRunHistoryAsync(JobId.From("legacy-job"));
-            var legacy = runs.Single();
-            legacy.Id.Value.ShouldBe("legacy-run");
-            legacy.Status.ShouldBe(CronRunStatus.Ok);
-
-            // AC4 clause 2 + AC3: it reads as unmeasured, NOT as a zero-cost run.
-            legacy.Cost.TurnCount.ShouldBeNull();
-            legacy.Cost.ToolCallCount.ShouldBeNull();
-            legacy.Cost.DurationMs.ShouldBeNull();
-            legacy.Cost.PromptTokens.ShouldBeNull();
-            legacy.Cost.TotalTokens.ShouldBeNull();
-            legacy.Cost.IsEmpty.ShouldBeTrue();
-
-            // AC4 clause 3: the pre-existing job still loads and still schedules identically.
-            var job = await store.GetAsync(JobId.From("legacy-job"));
-            job.ShouldNotBeNull();
-            job!.Schedule.ShouldBe("*/5 * * * *");
-            job.Enabled.ShouldBeTrue();
+                INSERT INTO cron_runs (id, job_id, started_at, completed_at, status)
+                VALUES ('legacy-run', 'legacy-job', '2026-01-01T00:00:00.0000000+00:00', '2026-01-01T00:01:00.0000000+00:00', 'ok');
+                """;
+            await create.ExecuteNonQueryAsync();
         }
-        finally
-        {
-            // NOT ClearAllPools(): process-global, disposes sibling tests' live handles (#3324).
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            if (Directory.Exists(tempDirectory))
-                Directory.Delete(tempDirectory, recursive: true);
-        }
+
+        var store = new SqliteCronStore(dbPath, new FileSystem());
+        await store.InitializeAsync();
+
+        // AC4 clause 1: the pre-existing run row still loads.
+        var runs = await store.GetRunHistoryAsync(JobId.From("legacy-job"));
+        var legacy = runs.Single();
+        legacy.Id.Value.ShouldBe("legacy-run");
+        legacy.Status.ShouldBe(CronRunStatus.Ok);
+
+        // AC4 clause 2 + AC3: it reads as unmeasured, NOT as a zero-cost run.
+        legacy.Cost.TurnCount.ShouldBeNull();
+        legacy.Cost.ToolCallCount.ShouldBeNull();
+        legacy.Cost.DurationMs.ShouldBeNull();
+        legacy.Cost.PromptTokens.ShouldBeNull();
+        legacy.Cost.TotalTokens.ShouldBeNull();
+        legacy.Cost.IsEmpty.ShouldBeTrue();
+
+        // AC4 clause 3: the pre-existing job still loads and still schedules identically.
+        var job = await store.GetAsync(JobId.From("legacy-job"));
+        job.ShouldNotBeNull();
+        job!.Schedule.ShouldBe("*/5 * * * *");
+        job.Enabled.ShouldBeTrue();
     }
 
     // ---------------------------------------------------------------------------------------

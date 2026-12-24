@@ -495,13 +495,12 @@ public sealed class LegacyConversationBackfillTests
 
     private sealed class SqliteFixture : IDisposable
     {
-        private readonly string _dbPath;
+        private readonly InMemorySqliteDatabase _db = new();
         private readonly string _connectionString;
 
         public SqliteFixture()
         {
-            _dbPath = Path.Combine(Path.GetTempPath(), $"LegacyBackfillTests-{Guid.NewGuid():N}.db");
-            _connectionString = new SqliteConnectionStringBuilder { DataSource = _dbPath, Pooling = false }.ToString();
+            _connectionString = _db.ConnectionString;
         }
 
         /// <summary>
@@ -560,22 +559,7 @@ public sealed class LegacyConversationBackfillTests
             await insertCmd.ExecuteNonQueryAsync();
         }
 
-        public void Dispose()
-        {
-            try
-            {
-                SqlitePoolCleanup.ClearPoolFor(_dbPath);
-                if (File.Exists(_dbPath))
-                {
-                    for (var i = 0; i < 5; i++)
-                    {
-                        try { File.Delete(_dbPath); return; }
-                        catch (IOException) { if (i >= 4) break; Thread.Sleep(50); }
-                    }
-                }
-            }
-            catch (IOException) { /* cleanup best effort */ }
-        }
+        public void Dispose() => _db.Dispose();
     }
 
     // --- FileSessionStore eager startup sweep (P9-B-2 / #627) ---

@@ -6,15 +6,10 @@ namespace BotNexus.Gateway.Tests.Agents;
 
 public sealed class ManagedTaskWaitCoordinatorTests : IDisposable
 {
-    private readonly string _directory = Directory.CreateTempSubdirectory("botnexus-managed-task-runtime-waits-").FullName;
-    private string DbPath => Path.Combine(_directory, "ledger.db");
+    private readonly InMemorySqliteDatabase _db = new();
+    private string DbPath => _db.DataSource;
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolsUnder(_directory);
-        try { Directory.Delete(_directory, recursive: true); }
-        catch (IOException) { /* Best-effort cleanup for transient Windows SQLite handles. */ }
-    }
+    public void Dispose() => _db.Dispose();
 
     [Fact]
     public async Task ParkAsync_PersistsWaitAndReturnsWithoutInvokingOwner()

@@ -15,24 +15,14 @@ public sealed class EmptyCollectionShapeTests
     [InlineData("null")]
     public async Task SqliteOnly_FreshCompositionPreservesArrayShape(string shape)
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-empty-shape-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var storePath = Path.Combine(directory, "config.sqlite");
-            var json = "{\"gateway\":{\"fileAccess\":{\"allowedReadPaths\":" + shape + "}}}";
-            await ConfigStoreBootstrap.PopulateAsync(storePath, JsonNode.Parse(json).ShouldBeOfType<JsonObject>());
-            var store = new SqliteConfigStore($"Data Source={storePath};Pooling=False");
-            using var root = new ConfigurationRoot([new SqliteConfigurationProvider(store, startChangeDetection: false)]);
-            using var services = Services(root);
-            AssertShape(services.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue,
-                "gateway.fileAccess.allowedReadPaths", shape);
-        }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(Path.Combine(directory, "config.sqlite"));
-            Directory.Delete(directory, recursive: true);
-        }
+        using var db = new InMemorySqliteDatabase();
+        var json = "{\"gateway\":{\"fileAccess\":{\"allowedReadPaths\":" + shape + "}}}";
+        await ConfigStoreBootstrap.PopulateAsync(db.DataSource, JsonNode.Parse(json).ShouldBeOfType<JsonObject>());
+        var store = new SqliteConfigStore(db.ConnectionString);
+        using var root = new ConfigurationRoot([new SqliteConfigurationProvider(store, startChangeDetection: false)]);
+        using var services = Services(root);
+        AssertShape(services.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue,
+            "gateway.fileAccess.allowedReadPaths", shape);
     }
 
     [Theory]
@@ -167,44 +157,35 @@ public sealed class EmptyCollectionShapeTests
             + "\"vendor:model\":{\"contextWindow\":300000,\"maxTokens\":3000}}";
         static string Document(string value) =>
             "{\"providers\":{\"custom\":{\"chat\":{\"modelCapacities\":" + value + "}}}}";
-        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-map-shape-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
+        using var first = new InMemorySqliteDatabase();
+        using var second = new InMemorySqliteDatabase();
+        var builder = new ConfigurationBuilder();
+        foreach (var (json, sqlite, name) in new[]
         {
-            var builder = new ConfigurationBuilder();
-            foreach (var (json, sqlite, name) in new[]
+            (Document(shape), firstSqlite, "first"), (Document(map), secondSqlite, "second")
+        })
+        {
+            if (!sqlite)
             {
-                (Document(shape), firstSqlite, "first"), (Document(map), secondSqlite, "second")
-            })
-            {
-                if (!sqlite)
-                {
-                    builder.AddAcceptedRawJsonStream(Stream(json));
-                    continue;
-                }
-                var path = Path.Combine(directory, name + ".sqlite");
-                await ConfigStoreBootstrap.PopulateAsync(path, JsonNode.Parse(json).ShouldBeOfType<JsonObject>());
-                builder.Add(new FixedSqliteSource(new SqliteConfigStore($"Data Source={path};Pooling=False")));
+                builder.AddAcceptedRawJsonStream(Stream(json));
+                continue;
             }
-            using var root = (ConfigurationRoot)builder.Build();
-            using var services = Services(root);
-            var config = services.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;
-            var capacities = config.Providers.ShouldNotBeNull()["custom"].Chat.ShouldNotBeNull().ModelCapacities;
-            capacities.Count.ShouldBe(3);
-            capacities["Model.1"].ContextWindow.ShouldBe(100000);
-            capacities["Model.1"].MaxTokens.ShouldBe(1000);
-            capacities["model.1"].ContextWindow.ShouldBe(200000);
-            capacities["model.1"].MaxTokens.ShouldBe(2000);
-            capacities["vendor:model"].ContextWindow.ShouldBe(300000);
-            capacities["vendor:model"].MaxTokens.ShouldBe(3000);
-            capacities.ContainsKey("MODEL.1").ShouldBeFalse();
+            var db = name == "first" ? first : second;
+            await ConfigStoreBootstrap.PopulateAsync(db.DataSource, JsonNode.Parse(json).ShouldBeOfType<JsonObject>());
+            builder.Add(new FixedSqliteSource(new SqliteConfigStore(db.ConnectionString)));
         }
-        finally
-        {
-            foreach (var name in new[] { "first", "second" })
-                ConfigStoreBootstrap.ReleaseConnections(Path.Combine(directory, name + ".sqlite"));
-            Directory.Delete(directory, recursive: true);
-        }
+        using var root = (ConfigurationRoot)builder.Build();
+        using var services = Services(root);
+        var config = services.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;
+        var capacities = config.Providers.ShouldNotBeNull()["custom"].Chat.ShouldNotBeNull().ModelCapacities;
+        capacities.Count.ShouldBe(3);
+        capacities["Model.1"].ContextWindow.ShouldBe(100000);
+        capacities["Model.1"].MaxTokens.ShouldBe(1000);
+        capacities["model.1"].ContextWindow.ShouldBe(200000);
+        capacities["model.1"].MaxTokens.ShouldBe(2000);
+        capacities["vendor:model"].ContextWindow.ShouldBe(300000);
+        capacities["vendor:model"].MaxTokens.ShouldBe(3000);
+        capacities.ContainsKey("MODEL.1").ShouldBeFalse();
     }
 
     [Theory]
@@ -245,36 +226,26 @@ public sealed class EmptyCollectionShapeTests
     [Fact]
     public async Task SqliteReload_PopulatedThenEmptyThenNullPreservesShapeAndNotifies()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-shape-reload-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        try
+        using var db = new InMemorySqliteDatabase();
+        static JsonObject Document(string value) => JsonNode.Parse(
+            "{\"gateway\":{\"fileAccess\":{\"allowedReadPaths\":" + value + "}}}").ShouldBeOfType<JsonObject>();
+        await ConfigStoreBootstrap.PopulateAsync(db.DataSource, Document("[\"original\"]"));
+        var store = new SqliteConfigStore(db.ConnectionString);
+        using var provider = new SqliteConfigurationProvider(store, startChangeDetection: false);
+        using var root = new ConfigurationRoot([provider]);
+        using var services = Services(root);
+        var monitor = services.GetRequiredService<IOptionsMonitor<PlatformConfig>>();
+        AssertShape(monitor.CurrentValue, "gateway.fileAccess.allowedReadPaths", "[\"original\"]");
+        var notifications = new List<PlatformConfig>();
+        using var subscription = monitor.OnChange(config => notifications.Add(config));
+        foreach (var shape in new[] { "[]", "null", "[\"new\"]" })
         {
-            var storePath = Path.Combine(directory, "config.sqlite");
-            static JsonObject Document(string value) => JsonNode.Parse(
-                "{\"gateway\":{\"fileAccess\":{\"allowedReadPaths\":" + value + "}}}").ShouldBeOfType<JsonObject>();
-            await ConfigStoreBootstrap.PopulateAsync(storePath, Document("[\"original\"]"));
-            var store = new SqliteConfigStore($"Data Source={storePath};Pooling=False");
-            using var provider = new SqliteConfigurationProvider(store, startChangeDetection: false);
-            using var root = new ConfigurationRoot([provider]);
-            using var services = Services(root);
-            var monitor = services.GetRequiredService<IOptionsMonitor<PlatformConfig>>();
-            AssertShape(monitor.CurrentValue, "gateway.fileAccess.allowedReadPaths", "[\"original\"]");
-            var notifications = new List<PlatformConfig>();
-            using var subscription = monitor.OnChange(config => notifications.Add(config));
-            foreach (var shape in new[] { "[]", "null", "[\"new\"]" })
-            {
-                await store.WriteDocumentAsync(Document(shape));
-                (await provider.CheckForChangesAsync()).ShouldBeTrue();
-                AssertShape(monitor.CurrentValue, "gateway.fileAccess.allowedReadPaths", shape);
-                AssertShape(notifications.Last(), "gateway.fileAccess.allowedReadPaths", shape);
-            }
-            notifications.Count.ShouldBe(3);
+            await store.WriteDocumentAsync(Document(shape));
+            (await provider.CheckForChangesAsync()).ShouldBeTrue();
+            AssertShape(monitor.CurrentValue, "gateway.fileAccess.allowedReadPaths", shape);
+            AssertShape(notifications.Last(), "gateway.fileAccess.allowedReadPaths", shape);
         }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(Path.Combine(directory, "config.sqlite"));
-            Directory.Delete(directory, recursive: true);
-        }
+        notifications.Count.ShouldBe(3);
     }
 
     private static ConfigurationRoot Root(params string[] documents)

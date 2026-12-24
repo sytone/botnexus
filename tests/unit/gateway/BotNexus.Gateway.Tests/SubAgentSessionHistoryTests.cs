@@ -13,20 +13,16 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class SubAgentSessionHistoryTests : IDisposable
 {
-    private readonly string _directoryPath;
+    private readonly InMemorySqliteDatabase _sessionDb = new();
+    private readonly InMemorySqliteDatabase _conversationDb = new();
     private readonly SqliteSessionStore _store;
     private readonly string _sessionDbPath;
     private readonly string _conversationDbPath;
 
     public SubAgentSessionHistoryTests()
     {
-        _directoryPath = Path.Combine(
-            AppContext.BaseDirectory,
-            "SubAgentSessionHistoryTests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_directoryPath);
-        _sessionDbPath      = Path.Combine(_directoryPath, "sessions.db");
-        _conversationDbPath = Path.Combine(_directoryPath, "conversations.db");
+        _sessionDbPath      = _sessionDb.DataSource;
+        _conversationDbPath = _conversationDb.DataSource;
 
         var convStore = new SqliteConversationStore(
             $"Data Source={_conversationDbPath};Pooling=False",
@@ -39,8 +35,8 @@ public sealed class SubAgentSessionHistoryTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_directoryPath))
-            Directory.Delete(_directoryPath, recursive: true);
+        _sessionDb.Dispose();
+        _conversationDb.Dispose();
     }
 
     // ── store-level tests ──────────────────────────────────────────────────
