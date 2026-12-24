@@ -3,12 +3,140 @@ using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Skills;
 using NSubstitute;
+using BotNexus.Domain.Primitives;
+using BotNexus.Gateway.Abstractions.Agents;
+using BotNexus.Gateway.Abstractions.Hooks;
+using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Configuration;
+using System.Text.Json;
 
 namespace BotNexus.Skills.Tests;
 
 public sealed class SkillToolDiscoveryTests
 {
     private static readonly string Root = Path.Combine(Path.GetTempPath(), "skill-tool-discovery-tests");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Prompt_Discovery_OmitsNavigationButKeepsContentAndSecurityFresh(bool protectionsEnabled)
+    {
+        var backing = new MockFileSystem();
+        var homePath = Path.Combine(Root, "home");
+        var skillsPath = Path.Combine(homePath, "skills");
+        CreateSkill(backing, skillsPath, "requested");
+        var fileSystem = TrackReads(backing);
+        var workspace = Substitute.For<IAgentWorkspaceManager>();
+        workspace.GetWorkspacePath("test-agent").Returns(Path.Combine(Root, "workspace"));
+        var home = new BotNexusHome(fileSystem, homePath);
+        var handler = new SkillContextHookHandler(workspace, fileSystem, home: home);
+        var agentId = AgentId.From("test-agent");
+        var hookEvent = new BeforePromptBuildEvent(agentId, new AgentDescriptor
+        {
+            AgentId = agentId,
+            DisplayName = "Test",
+            ModelId = "test",
+            ApiProvider = "test",
+            Skills = JsonSerializer.SerializeToElement(new { protectionsEnabled, autoLoad = new[] { "requested" } })
+        }, "prompt", []);
+
+        var before = (await handler.HandleAsync(hookEvent)).ShouldNotBeNull();
+        before.AppendSystemContext.ShouldNotBeNull().ShouldContain("requested instructions");
+        if (protectionsEnabled)
+            fileSystem.Directory.Received(1).EnumerateFileSystemEntries(Path.Combine(skillsPath, "requested"));
+        else
+            fileSystem.Directory.DidNotReceive().EnumerateFileSystemEntries(Arg.Any<string>());
+
+        CreateSkill(backing, skillsPath, "requested", "Updated instructions");
+        backing.File.WriteAllText(Path.Combine(skillsPath, "requested", "scripts", "run.js"), "eval('untrusted')");
+        var after = await handler.HandleAsync(hookEvent);
+        if (protectionsEnabled)
+            after.ShouldBeNull();
+        else
+            after.ShouldNotBeNull().AppendSystemContext.ShouldNotBeNull().ShouldContain("Updated instructions");
+    }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("catalog")]
+    [InlineData("view_file")]
+    public async Task Discovery_WithoutLinkedListing_DoesNotWalkSupportTrees(string action)
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        backing.AddFile(Path.Combine(Root, "requested", "scripts", ".python_packages", "dependency.py"),
+            new MockFileData("dependency"));
+        var fileSystem = TrackReads(backing);
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), fileSystem);
+
+        if (action == "catalog")
+            tool.GetDiscoveredSkills(includeLinkedFiles: false).ShouldHaveSingleItem().Name.ShouldBe("requested");
+        else
+            Text(await tool.ExecuteAsync("request", Args(action, "requested"))).ShouldContain("requested");
+
+        fileSystem.Directory.DidNotReceive().EnumerateFileSystemEntries(Arg.Any<string>());
+    }
+
+    [Theory]
+    [InlineData(".python_packages")]
+    [InlineData(".venv")]
+    [InlineData("node_modules")]
+    [InlineData("__pycache__")]
+    [InlineData("__pypackages__")]
+    public async Task Load_LinkedListing_DoesNotTraverseGeneratedDependencies(string directory)
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var dependency = Path.Combine(Root, "requested", "scripts", directory);
+        backing.AddFile(Path.Combine(dependency, "nested", "dependency.py"), new MockFileData("dependency"));
+        var fileSystem = TrackReads(backing);
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), fileSystem);
+
+        var text = Text(await tool.ExecuteAsync("load", Args("load", "requested")));
+
+        text.ShouldContain("scripts/run.js");
+        text.ShouldContain("references/guide.md");
+        text.ShouldNotContain("dependency.py");
+        fileSystem.Directory.DidNotReceive().EnumerateFileSystemEntries(dependency);
+        fileSystem.File.DidNotReceive().GetAttributes(Path.Combine(dependency, "nested"));
+    }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("load")]
+    [InlineData("view_file")]
+    public async Task Discovery_ProtectedInstallation_EnumeratesOncePerRequest(string action)
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "requested");
+        var fileSystem = TrackReads(backing);
+        var tool = new SkillTool(Root, null, null, new SkillsConfig { ProtectionsEnabled = true }, fileSystem);
+
+        Text(await tool.ExecuteAsync("request", Args(action, "requested"))).ShouldContain("requested");
+
+        foreach (var directory in new[] { Path.Combine(Root, "requested"),
+                     Path.Combine(Root, "requested", "scripts"), Path.Combine(Root, "requested", "references") })
+            fileSystem.Directory.Received(1).EnumerateFileSystemEntries(directory);
+    }
+
+    [Fact]
+    public async Task List_ChangedCatalog_ReflectsEditsAdditionsAndRemovalsWithoutCache()
+    {
+        var backing = new MockFileSystem();
+        CreateSkill(backing, Root, "first");
+        var tool = new SkillTool(Root, null, null, new SkillsConfig(), backing);
+        Text(await tool.ExecuteAsync("before", Args("list", "first"))).ShouldContain("first");
+        backing.Directory.Delete(Path.Combine(Root, "first"), recursive: true);
+        CreateSkill(backing, Root, "second");
+        backing.File.WriteAllText(Path.Combine(Root, "second", "SKILL.md"),
+            "---\nname: second\ndescription: Updated description\n---\nUpdated instructions");
+
+        var text = Text(await tool.ExecuteAsync("after", Args("list", "second")));
+
+        text.ShouldContain("second");
+        text.ShouldContain("Updated description");
+        text.ShouldNotContain("first");
+    }
 
     [Theory]
     [InlineData("../requested")]
@@ -409,8 +537,13 @@ public sealed class SkillToolDiscoveryTests
         file.Exists(Arg.Any<string>()).Returns(call => backing.File.Exists(call.Arg<string>()));
         file.GetAttributes(Arg.Any<string>()).Returns(call => backing.File.GetAttributes(call.Arg<string>()));
         file.ReadAllText(Arg.Any<string>()).Returns(call => backing.File.ReadAllText(call.Arg<string>()));
+        var directory = Substitute.For<IDirectory>();
+        directory.Exists(Arg.Any<string>()).Returns(call => backing.Directory.Exists(call.Arg<string>()));
+        directory.GetDirectories(Arg.Any<string>()).Returns(call => backing.Directory.GetDirectories(call.Arg<string>()));
+        directory.EnumerateFileSystemEntries(Arg.Any<string>())
+            .Returns(call => backing.Directory.EnumerateFileSystemEntries(call.Arg<string>()));
         fileSystem.File.Returns(file);
-        fileSystem.Directory.Returns(backing.Directory);
+        fileSystem.Directory.Returns(directory);
         fileSystem.FileInfo.Returns(backing.FileInfo);
         fileSystem.DirectoryInfo.Returns(backing.DirectoryInfo);
         fileSystem.Path.Returns(backing.Path);

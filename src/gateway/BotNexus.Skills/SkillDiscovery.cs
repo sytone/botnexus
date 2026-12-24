@@ -56,6 +56,10 @@ public static class SkillDiscovery
     /// </param>
     /// <param name="cancellationToken">Cancels admission and stops discovery before scanning another installation.
     /// Busy installations are skipped without reading their content.</param>
+    /// <param name="includeLinkedFiles">
+    /// Builds support-file navigation for skill loads. Catalog and prompt callers can omit it;
+    /// protected installations are still fully validated and scanned.
+    /// </param>
     public static IReadOnlyList<SkillDefinition> Discover(
         string? globalSkillsDir,
         string? agentSkillsDir,
@@ -68,10 +72,12 @@ public static class SkillDiscovery
         bool allowSymlinkedSkills = false,
         bool protectionsEnabled = false,
         IReadOnlyCollection<string>? skillNames = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool includeLinkedFiles = true)
         => DiscoverCore(globalSkillsDir, agentSkillsDir, workspaceSkillsDir, fileSystem, logger,
             trustMode, pluginSkillsDirs, securityAcknowledgements, allowSymlinkedSkills,
-            protectionsEnabled, skillNames, cancellationToken: cancellationToken);
+            protectionsEnabled, skillNames, cancellationToken: cancellationToken,
+            includeLinkedFiles: includeLinkedFiles);
 
     internal static IReadOnlyList<SkillDefinition> DiscoverCore(
         string? globalSkillsDir,
@@ -87,7 +93,8 @@ public static class SkillDiscovery
         IReadOnlyCollection<string>? skillNames = null,
         bool installationLocksHeld = false,
         CancellationToken cancellationToken = default,
-        Func<string, bool>? installationPathLocked = null)
+        Func<string, bool>? installationPathLocked = null,
+        bool includeLinkedFiles = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var fs = fileSystem ?? new FileSystem();
@@ -101,13 +108,13 @@ public static class SkillDiscovery
         {
             foreach (var pluginSkillsDir in pluginSkillsDirs)
             {
-                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked);
+                ScanDirectory(skills, pluginSkillsDir, SkillSource.Plugin, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked, includeLinkedFiles);
             }
         }
 
-        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked);
-        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked);
-        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked);
+        ScanDirectory(skills, globalSkillsDir, SkillSource.Global, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked, includeLinkedFiles);
+        ScanDirectory(skills, agentSkillsDir, SkillSource.Agent, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked, includeLinkedFiles);
+        ScanDirectory(skills, workspaceSkillsDir, SkillSource.Workspace, fs, logger, trustMode, securityAcknowledgements, allowSymlinkedSkills, protectionsEnabled, requestedNames, installationLocksHeld, cancellationToken, installationPathLocked, includeLinkedFiles);
 
         cancellationToken.ThrowIfCancellationRequested();
         return skills.Values.ToList();
@@ -126,7 +133,8 @@ public static class SkillDiscovery
         IReadOnlySet<string>? requestedNames,
         bool installationLocksHeld,
         CancellationToken cancellationToken,
-        Func<string, bool>? installationPathLocked)
+        Func<string, bool>? installationPathLocked,
+        bool includeLinkedFiles)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(directory) || !fileSystem.Directory.Exists(directory))
@@ -156,7 +164,15 @@ public static class SkillDiscovery
                 var canonicalRoot = protectionsEnabled
                     ? SkillInstallationValidator.ResolveRoot(skillDir, fileSystem, allowSymlinkedSkills)
                     : skillDir;
-                var installationFiles = SkillInstallationValidator.CollectFiles(canonicalRoot, fileSystem, protectionsEnabled);
+                // Navigation is not needed by catalog/prompt/view callers. Protected validation
+                // still covers every entry, including dependencies omitted from navigation.
+                var installationFiles = protectionsEnabled
+                    ? SkillInstallationValidator.CollectFiles(canonicalRoot, fileSystem, cancellationToken: cancellationToken)
+                    : includeLinkedFiles
+                        ? SkillInstallationValidator.CollectFiles(canonicalRoot, fileSystem, protectionsEnabled: false,
+                            includeEntry: entry => IsLinkedContent(canonicalRoot, entry, fileSystem),
+                            cancellationToken: cancellationToken)
+                        : [];
                 var resolvedSkillMdPath = protectionsEnabled
                     ? SkillInstallationValidator.ResolveContainedPath(
                         fileSystem.Path.Combine(canonicalRoot, SkillFileName), canonicalRoot, fileSystem)
@@ -186,7 +202,7 @@ public static class SkillDiscovery
                 // outstanding findings are named individually by relative path and ruleId.
                 var outstanding = protectionsEnabled
                     ? FindUnacknowledgedCriticalFindings(
-                        SkillSecurityScanner.ScanDirectory(canonicalRoot, fileSystem: fileSystem),
+                        SkillSecurityScanner.ScanInstallation(canonicalRoot, installationFiles, fileSystem, cancellationToken),
                         skill.Name, canonicalRoot, source, fileSystem, securityAcknowledgements)
                     : [];
 
@@ -236,7 +252,12 @@ public static class SkillDiscovery
 
                 // Enrich the skill with its bundled support files so they can be surfaced
                 // as load-on-demand context without injecting the entire directory.
-                skills[skill.Name] = skill with { LinkedFiles = DiscoverLinkedFiles(canonicalRoot, installationFiles, fileSystem) };
+                skills[skill.Name] = skill with
+                {
+                    LinkedFiles = includeLinkedFiles
+                        ? DiscoverLinkedFiles(canonicalRoot, installationFiles, fileSystem, cancellationToken)
+                        : []
+                };
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -296,7 +317,9 @@ public static class SkillDiscovery
     /// (references/, templates/, scripts/, assets/) for a single skill. Paths are returned
     /// relative to the skill directory with forward slashes for cross-platform stability.
     /// </summary>
-    private static IReadOnlyList<SkillLinkedFile> DiscoverLinkedFiles(string skillDir, IReadOnlyList<string> installationFiles, IFileSystem fileSystem)
+    private static IReadOnlyList<SkillLinkedFile> DiscoverLinkedFiles(
+        string skillDir, IReadOnlyList<string> installationFiles, IFileSystem fileSystem,
+        CancellationToken cancellationToken)
     {
         var linked = new List<SkillLinkedFile>();
 
@@ -309,6 +332,9 @@ public static class SkillDiscovery
             foreach (var file in installationFiles.Where(file =>
                          Path.GetRelativePath(skillDir, file).Replace('\\', '/').StartsWith(group + "/", StringComparison.OrdinalIgnoreCase)))
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsLinkedContent(skillDir, file, fileSystem))
+                    continue;
                 var relative = Path.GetRelativePath(skillDir, file).Replace('\\', '/');
                 long size = 0;
                 try
@@ -333,6 +359,18 @@ public static class SkillDiscovery
         return linked
             .OrderBy(f => f.RelativePath, StringComparer.Ordinal)
             .ToList();
+    }
+
+    private static bool IsLinkedContent(string root, string entry, IFileSystem fileSystem)
+    {
+        var parts = fileSystem.Path.GetRelativePath(root, entry).Split(
+            [fileSystem.Path.DirectorySeparatorChar, fileSystem.Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0
+            && LinkedFileDirs.Contains(parts[0], StringComparer.OrdinalIgnoreCase)
+            && parts.Skip(1).All(name => ContentTrustCatalog.SkipHiddenAndVendorDirectories(name)
+                && !string.Equals(name, "__pycache__", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(name, "__pypackages__", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

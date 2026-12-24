@@ -73,7 +73,8 @@ public sealed class SkillTool(
         IReadOnlyCollection<string>? skillNames = null,
         bool installationLocksHeld = false,
         CancellationToken cancellationToken = default,
-        Func<string, bool>? installationPathLocked = null)
+        Func<string, bool>? installationPathLocked = null,
+        bool includeLinkedFiles = true)
         => _staticSkills ?? SkillDiscovery.DiscoverCore(
             globalSkillsDir,
             agentSkillsDir,
@@ -91,9 +92,15 @@ public sealed class SkillTool(
             skillNames: skillNames,
             installationLocksHeld: installationLocksHeld,
             cancellationToken: cancellationToken,
-            installationPathLocked: installationPathLocked);
+            installationPathLocked: installationPathLocked,
+            includeLinkedFiles: includeLinkedFiles);
 
-    public IReadOnlyList<SkillDefinition> GetDiscoveredSkills() => DiscoverSkills();
+    /// <summary>
+    /// Returns fresh definitions for commands; omit support-file navigation when only listing
+    /// names, descriptions and loaded state. This never bypasses enabled protections.
+    /// </summary>
+    public IReadOnlyList<SkillDefinition> GetDiscoveredSkills(bool includeLinkedFiles = true)
+        => DiscoverSkills(includeLinkedFiles: includeLinkedFiles);
 
     public string Name => "skills";
     public string Label => "Skill Manager";
@@ -189,7 +196,7 @@ public sealed class SkillTool(
 
     private async Task<AgentToolResult> ListSkillsAsync(CancellationToken cancellationToken)
     {
-        var currentSkills = DiscoverSkills(cancellationToken: cancellationToken);
+        var currentSkills = DiscoverSkills(cancellationToken: cancellationToken, includeLinkedFiles: false);
         var resolution = SkillResolver.Resolve(currentSkills, config, explicitlyLoaded: _contextLoaded.Keys.ToList());
 
         var lines = new List<string>();
@@ -508,7 +515,8 @@ public sealed class SkillTool(
             paths, _fileSystem, cancellationToken,
             (path, exception) => rejectedInstallations.Add($"Skipped skill installation '{path}': {exception.Message}")).ConfigureAwait(false);
         var currentSkills = DiscoverSkills([skillName], installationLocksHeld: true,
-            cancellationToken: cancellationToken, installationPathLocked: installationLock.CanAccess);
+            cancellationToken: cancellationToken, installationPathLocked: installationLock.CanAccess,
+            includeLinkedFiles: false);
         var skill = currentSkills.FirstOrDefault(s => string.Equals(s.Name, skillName, StringComparison.OrdinalIgnoreCase));
         if (skill is null)
             return rejectedInstallations.Count == 0
@@ -533,7 +541,8 @@ public sealed class SkillTool(
             // Static/cached discovery does not authorize a subsequently linked installation.
             try
             {
-                SkillInstallationValidator.CollectFiles(skill.SourcePath, _fileSystem);
+                if (_staticSkills is not null)
+                    SkillInstallationValidator.CollectFiles(skill.SourcePath, _fileSystem, cancellationToken: cancellationToken);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
