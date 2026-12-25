@@ -207,8 +207,8 @@ public class ProviderLoggingHandlerTests
         await invoker.SendAsync(MakeRequest(url: url), CancellationToken.None);
 
         var responseLog = logs.First(l => l.msg.Contains("response"));
-        Assert.DoesNotContain("fusion-secret", responseLog.msg);
-        Assert.Contains("Routing response body suppressed", responseLog.msg);
+        responseLog.msg.ShouldNotContain("fusion-secret");
+        responseLog.msg.ShouldContain("Routing response body suppressed");
     }
 
     // ----- token usage extraction (issue #453) -----
