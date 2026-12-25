@@ -7,6 +7,7 @@ using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core.Utilities;
@@ -180,6 +181,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
                 capture.Observe(() => socket.ResponseHeaders);
             }
             payload.EnforceToolFree(options?.ToolChoiceMode);
+            Fusion.CopilotFusionSession.ValidateSession(options);
             await socket.SendAsync(payload.ToJsonString(), options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
 
             var normalized = new LlmStream();
@@ -253,6 +255,12 @@ public sealed class CopilotResponsesProvider : IApiProvider
             if (parseFailure is not null)
                 throw parseFailure;
             activity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (ProviderPreparationException ex)
+        {
+            activity?.SetTag("botnexus.provider.transport.fallback", "none");
+            ResponsesStreamEngine.EmitError(output, Api, model, ex.Message, partial?.Content);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
         }
         catch (Exception ex) when (TryClassifyAuthFailure(ex) is int authStatus && !semanticOutput)
         {

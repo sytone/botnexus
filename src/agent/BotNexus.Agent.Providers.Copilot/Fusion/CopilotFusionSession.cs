@@ -29,6 +29,8 @@ internal static class CopilotFusionSession
             throw new ProviderPreparationException();
     }
 
+    public static void ValidateSession(StreamOptions? options) => _ = Resolve(options);
+
     public static void Apply(HttpRequestMessage request, StreamOptions? options)
     {
         request.Headers.Remove(HeaderName);

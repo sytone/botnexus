@@ -456,7 +456,9 @@ public sealed class CopilotFusionProviderTests
         handler.Sends.ShouldBe(1);
         var later = new Context("synthetic prompt", [
             new UserMessage("hello", 1),
-            new ToolResultMessage("call", "tool", [new ImageContent("AAAA", "image/png")], false, 2)
+            new AssistantMessage([new ToolCallContent("call", "tool", new Dictionary<string, object?>())],
+                api, resolution.Model.Provider, resolution.Model.Id, Usage.Empty(), StopReason.ToolUse, null, null, 2),
+            new ToolResultMessage("call", "tool", [new ImageContent("AAAA", "image/png")], false, 3)
         ], []);
 
         if (fusion && !vision)
@@ -468,7 +470,77 @@ public sealed class CopilotFusionProviderTests
         {
             _ = await provider.StreamSimple(resolution.Model, later, Options(later)).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
             handler.Sends.ShouldBe(2);
+            if (vision)
+            {
+                var payload = JsonNode.Parse(handler.Body.ShouldNotBeNull()).ShouldNotBeNull();
+                if (api == "github-copilot-messages")
+                {
+                    var result = payload["messages"].ShouldNotBeNull().AsArray()
+                        .SelectMany(message => message?["content"] is JsonArray blocks ? blocks : [])
+                        .Single(block => (string?)block?["type"] == "tool_result");
+                    var image = result.ShouldNotBeNull()["content"].ShouldNotBeNull().AsArray()
+                        .Single(block => (string?)block?["type"] == "image").ShouldNotBeNull();
+                    ((string?)image["source"]?["media_type"]).ShouldBe("image/png");
+                    ((string?)image["source"]?["data"]).ShouldBe("AAAA");
+                }
+                else if (api == "github-copilot-responses")
+                {
+                    var result = payload["input"].ShouldNotBeNull().AsArray()
+                        .Single(item => (string?)item?["type"] == "function_call_output").ShouldNotBeNull();
+                    var image = result["output"].ShouldNotBeNull().AsArray()
+                        .Single(block => (string?)block?["type"] == "input_image").ShouldNotBeNull();
+                    ((string?)image["image_url"]).ShouldBe("data:image/png;base64,AAAA");
+                }
+                else
+                {
+                    var image = payload["messages"].ShouldNotBeNull().AsArray()
+                        .SelectMany(message => message?["content"] is JsonArray blocks ? blocks : [])
+                        .Single(block => (string?)block?["type"] == "image_url").ShouldNotBeNull();
+                    ((string?)image["image_url"]?["url"]).ShouldBe("data:image/png;base64,AAAA");
+                }
+            }
         }
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("invocation")]
+    [InlineData("expiry")]
+    [InlineData("live")]
+    public async Task ResponsesWebSocket_ValidatesLeaseAfterHandshake(string ended)
+    {
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        var clock = new ManualTime(Now);
+        var resolution = new ProviderModelResolution(AdapterModel,
+            new CopilotFusionLease(SessionToken, Now.AddMinutes(1), clock, "generation"));
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        var socket = new HandshakeSocket(() =>
+        {
+            if (ended == "run") run.Dispose();
+            else if (ended == "invocation") invocation.Dispose();
+            else if (ended == "expiry") clock.Advance(TimeSpan.FromMinutes(1));
+        });
+        var options = new CopilotResponsesOptions
+        {
+            MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation),
+            TransportPreference = CopilotResponsesTransportPreference.WebSocket
+        };
+
+        var result = await new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket)
+            .Stream(resolution.Model, context, options).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.StopReason.ShouldBe(ended == "live" ? StopReason.Stop : StopReason.Error);
+        socket.Connects.ShouldBe(1);
+        socket.Sends.ShouldBe(ended == "live" ? 1 : 0);
+        handler.Sends.ShouldBe(0);
     }
 
     [Theory]
@@ -701,14 +773,37 @@ public sealed class CopilotFusionProviderTests
         public int Sends { get; private set; }
         public string? SessionToken { get; private set; }
         public string? CallRole { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public string? Body { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Sends++;
             SessionToken = request.Headers.TryGetValues("Copilot-Session-Token", out var values) ? values.Single() : null;
             CallRole = request.Headers.TryGetValues("X-Copilot-Fusion-Call-Role", out var roles) ? roles.Single() : null;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StringContent("data: [DONE]\n\n", System.Text.Encoding.UTF8, "text/event-stream") });
+            Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent("data: [DONE]\n\n", System.Text.Encoding.UTF8, "text/event-stream") };
         }
+    }
+
+    private sealed class HandshakeSocket(Action onConnect) : ICopilotResponsesWebSocketTransport
+    {
+        public int Connects { get; private set; }
+        public int Sends { get; private set; }
+        public CopilotResponsesCloseFrame? LastClose => null;
+        public ValueTask ConnectAsync(Uri uri, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken)
+        {
+            Connects++;
+            onConnect();
+            return ValueTask.CompletedTask;
+        }
+        public ValueTask SendAsync(string payload, CancellationToken cancellationToken)
+        {
+            Sends++;
+            return ValueTask.CompletedTask;
+        }
+        public ValueTask<string?> ReceiveAsync(CancellationToken cancellationToken) =>
+            ValueTask.FromResult<string?>("{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}");
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class PlainLease : IProviderExecutionLease
