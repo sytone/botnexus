@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
@@ -49,7 +50,7 @@ public sealed class LegacyInlineInstructionsMigration(
                     if (agentsNode is not JsonObject agents)
                         continue;
 
-                    foreach (var (agentId, node) in agents)
+                    foreach (var (agentKey, node) in agents)
                     {
                         if (node is not JsonObject agent)
                             continue;
@@ -75,14 +76,14 @@ public sealed class LegacyInlineInstructionsMigration(
                                 continue;
                             }
 
-                            var target = ValidateAgentId(agentId);
-                            var workspace = workspaceManager.GetWorkspacePath(target);
+                            var target = ParseExportTarget(agentKey);
+                            var workspace = workspaceManager.GetWorkspacePath(target.Value);
                             await LegacyInlineInstructionsExport.SaveAsync(
                                 fileSystem, workspace, content, cancellationToken).ConfigureAwait(false);
                             agent.Remove(key);
                             logger.LogWarning(
                                 "Retired inline agent instructions for '{AgentId}' were exported to a non-loaded workspace text file for review.",
-                                target);
+                                target.Value);
                         }
                     }
                 }
@@ -108,17 +109,19 @@ public sealed class LegacyInlineInstructionsMigration(
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private static string ValidateAgentId(string agentId)
+    // Agent keys come straight from configuration JSON, so reject anything that could escape the
+    // agents directory before converting the key to a typed AgentId.
+    private static AgentId ParseExportTarget(string agentKey)
     {
-        if (string.IsNullOrWhiteSpace(agentId)
-            || agentId is "." or ".."
-            || agentId.IndexOfAny(['/', '\\', '\0']) >= 0
-            || Path.IsPathRooted(agentId))
+        if (string.IsNullOrWhiteSpace(agentKey)
+            || agentKey is "." or ".."
+            || agentKey.IndexOfAny(['/', '\\', '\0']) >= 0
+            || Path.IsPathRooted(agentKey))
         {
-            throw new InvalidOperationException($"Cannot export legacy instructions for agent '{agentId}'.");
+            throw new InvalidOperationException($"Cannot export legacy instructions for agent '{agentKey}'.");
         }
 
-        return agentId;
+        return AgentId.From(agentKey);
     }
 }
 
