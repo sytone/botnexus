@@ -1,14 +1,14 @@
 # Persistence Seam Testing
 
 How to prove an aggregate cannot silently lose an update, and the checklist to run before
-shipping a new persistence feature. Introduced by issue #2130.
+shipping a new persistence feature.
 
 ## Why this exists
 
-The webhook conversation-pin regression shipped green. The controller had tests — against a
-**mocked** store. The SQLite store had tests — **in isolation**. Neither half could see the seam
-between them, and the bug lived exactly there: the controller read a conversation, something
-pinned it, and the controller then wrote its pre-pin snapshot back and silently unpinned it.
+A lost update can ship green when the controller is tested against a **mocked** store and the
+SQLite store is tested **in isolation**: neither half can see the seam between them, and the bug
+lives exactly there. For example, a controller reads a conversation, something pins it, and the
+controller then writes its pre-pin snapshot back and silently unpins it.
 
 A mock cannot regress a guarantee that lives in SQL. If the invariant you care about is
 implemented by a `WHERE version = $expected` clause or an `INSERT OR IGNORE`, a test double
@@ -79,13 +79,13 @@ session columns: pre-run write-ahead saves (the user message, the crash sentinel
 create the row. There is no revision column to compare against, so post-run finalizers still
 need the fenced overload to protect lifecycle fields.
 
-History no longer undergoes a whole-transcript delete/reinsert on each save (#3907). Ordinary
+History does not undergo a whole-transcript delete/reinsert on each save. Ordinary
 saves append only the captured unpersisted delta. Explicit destructive history mutations use
 identity-based reconciliation: they update known rows and may delete only previously observed
 row IDs recorded as removed, leaving a concurrent append outside that deletion authority. See
 [`SqliteSessionStore.SaveAsync` and `PersistHistoryAsync`](https://github.com/Sytone/botnexus/blob/main/src/gateway/BotNexus.Gateway.Sessions/SqliteSessionStore.cs)
 and the executable
-[`SessionWriteInventoryTests`](https://github.com/Sytone/botnexus/blob/main/tests/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionWriteInventoryTests.cs).
+[`SessionWriteInventoryTests`](https://github.com/Sytone/botnexus/blob/main/tests/unit/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionWriteInventoryTests.cs).
 
 | Entry point | Class | Owns |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ and the executable
 | `PatchMetadataAsync` | Merge | `metadata` + `updated_at`, read-merge-written under one lock |
 | `TransitionStatusAsync` | CompareAndSwap | `status` + `updated_at`, via `UPDATE … WHERE status = $expected` |
 | `DeleteAsync` | NarrowPatch | removes the row and its history |
-| `ArchiveAsync` | NarrowPatch (logical mutation) | seals status + advances `updated_at` via an authoritative row upsert after draining the run and re-loading **inside** the lock (#2903); history is untouched |
+| `ArchiveAsync` | NarrowPatch (logical mutation) | seals status + advances `updated_at` via an authoritative row upsert after draining the run and re-loading **inside** the lock; history is untouched |
 | `SaveSubAgentSessionAsync`/`UpdateSubAgentSessionAsync` | Create / NarrowPatch | `sub_agent_sessions` side table |
 
 `ArchiveAsync` is classified as `NarrowPatch` for its logical mutation, **not** because it issues
@@ -106,27 +106,21 @@ persisting history. A drain timeout throws before any archive write.
 
 The protections have distinct scopes:
 
-- **Narrowing** (#2132) — append, metadata-patch and status-transition paths target their own
+- **Narrowing** — append, metadata-patch and status-transition paths target their own
   state (plus `updated_at`), so they compose instead of clobbering. This is what callers should
   reach for when they only add turns or only edit metadata.
-- **History delta/reconciliation** (#3907) — an accepted stale unfenced save preserves a
+- **History delta/reconciliation** — an accepted stale unfenced save preserves a
   concurrently appended history row. This does not guard the broad session-row upsert or make
   stale lifecycle writes safe.
-- **Fencing** (#1518) — the post-run finalizer overload re-reads `(status, conversation_id)`
+- **Fencing** — the post-run finalizer overload re-reads `(status, conversation_id)`
   straight from SQLite under the *same* striped lock it then writes under, and returns `Rebound`
   when the row was deleted, sealed by a competing reset, or rebound to another conversation while
   the run was in flight.
 
-[`SessionLostUpdateSeamTests.StaleUnfencedSave_PreservesAConcurrentAppend`](https://github.com/Sytone/botnexus/blob/main/tests/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionLostUpdateSeamTests.cs)
-now asserts both that the stale unfenced save is **accepted** and that the concurrent turn
-**survives**, verified through a fresh store. It supersedes the original characterisation of
-transcript erasure; it does not assert that the session-row upsert has gained a guard.
-
-The original sessions seam coverage shipped in
-[PR #3452](https://github.com/Sytone/botnexus/pull/3452), including recorded proven-red evidence
-for removing the fence-token check. That historical fence-mutation evidence is distinct from
-the current append-preservation assertion; updating this guide does not constitute a new test
-or mutation run.
+[`SessionLostUpdateSeamTests.StaleUnfencedSave_PreservesAConcurrentAppend`](https://github.com/Sytone/botnexus/blob/main/tests/unit/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionLostUpdateSeamTests.cs)
+asserts both that the stale unfenced save is **accepted** and that the concurrent turn
+**survives**, verified through a fresh store. It does not assert that the session-row upsert has
+gained a guard.
 
 ### Cron aggregate (worked example)
 
@@ -181,7 +175,7 @@ concurrently committed state when read through a fresh store.
 
 ## The harness
 
-`tests/persistence/BotNexus.Persistence.Seam.Tests` provides two reusable pieces:
+`tests/unit/persistence/BotNexus.Persistence.Seam.Tests` provides two reusable pieces:
 
 **`SeamGate`** — a single-shot rendezvous for ordering two concurrent arms. Its timeout is a
 **deadlock detector, not a synchroniser**: firing it means the test is mis-wired, and it throws
@@ -208,7 +202,10 @@ knowledge; a harness that guessed it would quietly weaken assertions.
 
 ## Rules
 
-1. **Real store, real database file.** No mocks at the seam under assertion.
+1. **Real store, real SQLite engine.** No mocks at the seam under assertion. A shared
+   in-memory database (`InMemorySqliteDatabase`) is the real engine with real locking; use a
+   file only when the assertion depends on file behavior (see
+   [Choose the right test category](test-taxonomy.md#sqlite-in-memory-unless-the-file-is-the-point)).
 2. **Never order steps with a sleep.** `Task.Delay` makes an interleaving *likely*; on a loaded CI
    agent it degrades into a coin flip. Use gates.
 3. **Verify through a fresh store instance.** The writing store has an in-process cache and will
@@ -234,12 +231,10 @@ knowledge; a harness that guessed it would quietly weaken assertions.
 - [ ] The refusal path is asserted, and so is the retry path.
 - [ ] The test project is under `tests/` so `tests/dirs.proj` discovers it and the gate runs it.
 
-## Scope today
+## Scope
 
-Conversations, **sessions**, **cron jobs/runs**, and **webhook registrations/runs**. Configuration
-writers remain uninventoried and untested, and issue #3327 also tracks an architecture test that
-flags new broad aggregate updates in high-risk services. Each domain ships as its own PR; #2130
-closes only when all of them are covered.
+Conversations, **sessions**, **cron jobs/runs**, and **webhook registrations/runs** are covered.
+Each domain ships as its own PR.
 
 
 ## Governed agent proposal ledger

@@ -43,6 +43,8 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Contracts.Memory;
 using BotNexus.Memory;
 using BotNexus.Memory.Tools;
+using BotNexus.Tools.Utils;
+using BotNexus.Skills;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -207,8 +209,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             Thinking: effectiveModel.Thinking.ToGatewayThinking(),
             ContextWindow: effectiveModel.ContextWindow);
 
+        var isDynamic = _llmClient.ApiProviders.Get(model.Api)
+            is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        ActiveProviderSnapshotState? activeSnapshot = null;
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
-        var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
+        var platformHome = _serviceProvider.GetService<BotNexusHome>() ?? new BotNexusHome();
+        var pathValidator = new DefaultPathValidator(BuildSkillFileAccessPolicy(descriptor, platformHome), workspacePath);
         var workspaceTools = _toolFactory.CreateTools(WorkingDir.From(workspacePath), pathValidator, descriptor.ShellCommand);
         var workspaceToolNames = new HashSet<string>(workspaceTools.Select(tool => tool.Name), StringComparer.OrdinalIgnoreCase);
 
@@ -325,7 +331,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 continue;
             var providerTools = await toolProvider.CreateToolsAsync(toolProviderContext).ConfigureAwait(false);
             if (providerTools.Count > 0)
-                tools.AddRange(providerTools);
+                tools.AddRange(providerTools.Select(tool => isDynamic && tool is ModelProfileTool
+                    ? new ModelProfileTool(null, descriptor.ApiProvider, workspaceDir: workspacePath,
+                        activeProfile: () => activeSnapshot?.Current is { } snapshot
+                            ? new ModelProfileTool.ActiveProfile(snapshot.Model.Id, snapshot.Model.Provider, snapshot.Capabilities)
+                            : null)
+                    : tool));
         }
 
         List<object> extensionResourcesToDispose = [];
@@ -561,12 +572,20 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 initialMessages.Count, summaries.Count, context.History.Count, context.SessionId);
         }
 
+        if (isDynamic)
+        {
+            activeSnapshot = new ActiveProviderSnapshotState(resumeSystemContext,
+                resumeSystemContext[enrichedSystemContext.Length..]);
+            extensionResourcesToDispose.Add(activeSnapshot);
+        }
+
         // #1710/#4121/#4379: fail-closed mid-loop auto-compaction hook. A long dispatch re-checks
         // between outer iterations, but it must not evict the handle that is executing this callback:
         // DisposeAsync would call Agent.AbortAsync and await the same active run. Instead the
         // coordinator persists without eviction and this callback returns a replacement context for
         // the loop's next provider turn. Null preserves prior behaviour when services are unavailable.
         Func<CancellationToken, Task<AgentContext?>>? maybeCompactAsync = null;
+        BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.TrustedContextCompactionService? trustedCompactAsync = null;
         var compactor = _serviceProvider.GetService<ISessionCompactor>();
         var compactionCoordinator = _serviceProvider.GetService<ISessionCompactionCoordinator>();
         var compactionOptions = _serviceProvider.GetService<IOptionsMonitor<CompactionOptions>>();
@@ -581,6 +600,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // handle's known capacity (or its scoped budget only when inheritance is selected).
             maybeCompactAsync = async cancellationToken =>
             {
+                var acceptedSnapshot = activeSnapshot?.Current;
+                if (isDynamic && acceptedSnapshot is null)
+                    throw new ProactiveCompactionException("Dynamic proactive compaction requires accepted concrete preparation.", retryable: false);
                 try
                 {
                     await turnPersistenceBoundary.WaitForLatestAsync(cancellationToken).ConfigureAwait(false);
@@ -621,12 +643,15 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
                         // Resolve EVERY check from the live conversation; never cache a ceiling.
                         var currentOptions = compactionOptions.CurrentValue;
-                        var scopedContextWindow = compactionWindowResolver is not null
-                            ? await compactionWindowResolver.ResolveAsync(
-                                compactAgentId, liveSession.ConversationId, cancellationToken).ConfigureAwait(false)
-                            : currentOptions.PolicySource == CompactionPolicySource.Conversation
-                                ? contextBudget.EffectiveWorkingBudgetTokens
-                                : contextBudget.ModelContextWindowTokens;
+                        // A dynamic (Fusion) run compacts against the accepted concrete model's
+                        // budget, never the synthetic selection's configured window.
+                        var scopedContextWindow = acceptedSnapshot?.Budget.EffectiveWorkingBudgetTokens
+                            ?? (compactionWindowResolver is not null
+                                ? await compactionWindowResolver.ResolveAsync(
+                                    compactAgentId, liveSession.ConversationId, cancellationToken).ConfigureAwait(false)
+                                : currentOptions.PolicySource == CompactionPolicySource.Conversation
+                                    ? contextBudget.EffectiveWorkingBudgetTokens
+                                    : contextBudget.ModelContextWindowTokens);
                         scopedOptions = ScopedCompactionWindow.Apply(currentOptions, scopedContextWindow);
                         if (compactionCeilingResolver is not null)
                         {
@@ -736,8 +761,16 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 }
 
                 retainedSummary = string.Join("\n\n", compactedSummaries);
-                return new AgentContext(WithSummary(enrichedSystemContext), compactedMessages, tools);
+                return new AgentContext(WithSummary(acceptedSnapshot?.BasePrompt ?? enrichedSystemContext), compactedMessages, tools);
             };
+            if (isDynamic)
+            {
+                trustedCompactAsync = async (request, cancellationToken) =>
+                {
+                    var replacement = await maybeCompactAsync(cancellationToken).ConfigureAwait(false);
+                    return replacement is null ? null : request.Stage(replacement);
+                };
+            }
         }
 
         // #3015: resolve the non-secret auth-profile identity BEFORE building options so a
@@ -829,8 +862,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 descriptor.AgentId.Value, context.SessionId.Value, diagnostic),
             ToolTimeout: ResolveToolTimeout(descriptor),
             ClaimAudit: ResolveClaimAuditOptions(platformConfig?.Value.Gateway?.ClaimAudit),
-            ContextCompactionService: maybeCompactAsync,
-            PromptContextProvider: promptSession is null ? null : async (boundary, refreshCancellationToken) =>
+            ContextCompactionService: isDynamic ? null : maybeCompactAsync,
+            // Dynamic runs rebuild their prompt for the resolved concrete model during preparation;
+            // a mid-run refresh for the synthetic selection would break the owned-prompt fence.
+            PromptContextProvider: promptSession is null || isDynamic ? null : async (boundary, refreshCancellationToken) =>
             {
                 // Reapply only the narrowing overlay to the original eligible set. A prompt refresh
                 // cannot invent a new capability or bypass descriptor/provider authorization.
@@ -869,7 +904,127 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolResultTextTransformer: (_serviceProvider.GetService<ISecretRedactor>() ?? new SecretRedactor()).Redact,
             ToolAuditGate: beforeToolAudit,
             ToolExecutionDecisionObserver: onToolCallDisposition,
-            MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128);
+            MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128)
+        {
+            ProviderExecutionPreparer = _llmClient.ApiProviders.Get(model.Api)
+                is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
+                ? PrepareDynamicExecutionAsync : null,
+            TrustedContextCompactionService = trustedCompactAsync
+        };
+
+        void ValidateConcrete(LlmModel concrete, ProviderExecutionOptions? execution,
+            BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationRun run)
+        {
+            var liveDescriptor = _agentRegistry is null ? descriptor : _agentRegistry.Get(descriptor.AgentId);
+            var currentConfig = _serviceProvider.GetService<IOptionsMonitor<PlatformConfig>>()?.CurrentValue
+                ?? platformConfig?.Value;
+            ProviderConfig? providerConfig = null;
+            if (currentConfig?.Providers is { } configuredProviders)
+                providerConfig = configuredProviders.FirstOrDefault(pair => pair.Key == descriptor.ApiProvider).Value;
+            var registered = _llmClient.Models.GetModel(descriptor.ApiProvider, concrete.Id);
+            var identity = execution?.AccountIdentity;
+            if (!run.IsActive || liveDescriptor is null
+                || !AgentModelPermission.IsPermitted(liveDescriptor, concrete.Id)
+                || concrete.Provider != descriptor.ApiProvider || registered is null
+                || registered.Provider != concrete.Provider || registered.Api != concrete.Api
+                || registered.BaseUrl.TrimEnd('/') != concrete.BaseUrl.TrimEnd('/')
+                || registered.ContextWindow != concrete.ContextWindow || registered.MaxTokens != concrete.MaxTokens
+                || concrete.ContextWindow <= 0 || concrete.MaxTokens <= 0
+                || concrete.Api is not ("github-copilot-responses" or "github-copilot-messages" or "github-copilot-completions")
+                || _llmClient.ApiProviders.Get(concrete.Api) is null
+                || (providerConfig is not null && (!providerConfig.Enabled
+                    || (providerConfig.Models is { } allowed && !allowed.Contains(concrete.Id, StringComparer.Ordinal))))
+                || identity is null || identity.Instance != concrete.Provider
+                || identity.Endpoint != concrete.BaseUrl.TrimEnd('/')
+                || !_authManager.IsExecutionIdentityCurrent(concrete.Provider, identity))
+                throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+        }
+
+        async Task<BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution> PrepareDynamicExecutionAsync(
+            BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.ProviderExecutionPreparationContext preparation,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? ownedSuffix = null;
+            if (preparation.Previous is null)
+                ownedSuffix = activeSnapshot?.Begin(preparation.Run, preparation.Context.SystemContext)
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            if (preparation.Previous is { } previous)
+            {
+                ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
+                if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
+                    throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var acceptedSnapshot = activeSnapshot?.Current
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorExecution = preparation.Execution
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorPrompt = preparation.Context.SystemContext
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorSuffix = successorPrompt.StartsWith(acceptedSnapshot.BasePrompt, StringComparison.Ordinal)
+                    ? successorPrompt[acceptedSnapshot.BasePrompt.Length..]
+                    : throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorContext = new BotNexus.Agent.Providers.Core.Models.Context(successorPrompt, [],
+                    preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
+                var successor = invocation.BindSuccessor(preparation.Run, successorContext, preparation.Generation, successorExecution,
+                    (actualExecution, sendCt) =>
+                    {
+                        sendCt.ThrowIfCancellationRequested();
+                        ValidateConcrete(previous.Model, actualExecution, preparation.Run);
+                        return ValueTask.CompletedTask;
+                    });
+                var successorSnapshot = acceptedSnapshot with { Prompt = successorPrompt };
+                var successorPublication = activeSnapshot?.Stage(preparation.Run, successorSnapshot, successorSuffix)
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                return previous with
+                {
+                    Context = preparation.Context,
+                    Execution = successorExecution,
+                    Invocation = successor,
+                    Publication = successorPublication
+                };
+            }
+            var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
+            var resolutionContext = new BotNexus.Agent.Providers.Core.Models.Context(preparation.Context.SystemContext, messages,
+                preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
+            var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
+                preparation.Generation, preparation.Execution, ct).ConfigureAwait(false);
+            var concrete = resolution.Model;
+            ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            var bounded = preparation.Generation with
+            {
+                MaxTokens = Math.Min(preparation.Generation.MaxTokens ?? concrete.MaxTokens, concrete.MaxTokens),
+                ContextWindow = Math.Min(preparation.Generation.ContextWindow ?? concrete.ContextWindow, concrete.ContextWindow)
+            };
+            var concreteSettings = effectiveSettings with
+            {
+                Model = concrete.Id,
+                Provider = concrete.Provider,
+                ContextWindow = bounded.ContextWindow,
+                Thinking = bounded.Reasoning.ToGatewayThinking()
+            };
+            var concretePrompt = await _contextBuilder.BuildSystemContextAsync(descriptor, context, concreteSettings, ct).ConfigureAwait(false);
+            // Preserve the host-added resume summary verbatim, but never retain the synthetic
+            // model's runtime/instruction prefix after resolving concrete identity.
+            var suffix = ownedSuffix ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var preparedContext = preparation.Context with { SystemContext = concretePrompt + suffix };
+            ct.ThrowIfCancellationRequested();
+            ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            var execution = preparation.Execution
+                ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var binding = _llmClient.BindPreparedInvocation(resolution, preparation.Run,
+                resolutionContext with { SystemContext = preparedContext.SystemContext }, bounded, execution,
+                (actualExecution, sendCt) =>
+                {
+                    sendCt.ThrowIfCancellationRequested();
+                    ValidateConcrete(concrete, actualExecution, preparation.Run);
+                    return ValueTask.CompletedTask;
+                });
+            var preparedBudget = ContextWindowResolver.ResolveBudget(bounded.ContextWindow, "prepared", concrete.ToContextDeclarations());
+            var publication = activeSnapshot?.Stage(preparation.Run,
+                new(concrete, concreteSettings, _llmClient.GetCapabilities(concrete), concretePrompt,
+                    preparedContext.SystemContext ?? string.Empty, preparedBudget), suffix);
+            return new(concrete, preparedContext, bounded, execution, binding) { Publication = publication };
+        }
 
         var agent = new BotNexus.Agent.Core.Agent(options);
 
@@ -910,7 +1065,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // reported window cannot drift from the executed one (same single-derivation rule as #2796).
             contextWindowTokens: contextBudget.EffectiveWorkingBudgetTokens,
             contextBudget: contextBudget,
-            agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore)
+            agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore,
+            activeSnapshot: activeSnapshot)
         {
             RenderedSystemContext = resumeSystemContext
         };
@@ -947,6 +1103,39 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         return null;
+    }
+
+    private static FileAccessPolicy? BuildSkillFileAccessPolicy(AgentDescriptor descriptor, BotNexusHome home)
+    {
+        var skills = SkillsConfigResolver.Resolve(descriptor) ?? new SkillsConfig();
+        if (!skills.Enabled)
+            return descriptor.FileAccess;
+
+        var sharedRoot = Path.Combine(home.RootPath, "skills");
+        var agentRoot = Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+        var sharedPaths = SkillRootPaths(sharedRoot);
+        var agentPaths = SkillRootPaths(agentRoot);
+        var policy = descriptor.FileAccess ?? new FileAccessPolicy();
+        var writable = new List<string>(policy.AllowedWritePaths);
+        if (!skills.ProtectionsEnabled || skills.AllowSkillCreation)
+        {
+            writable.AddRange(agentPaths);
+            if (!skills.ProtectionsEnabled || skills.AllowSharedSkillManagement)
+                writable.AddRange(sharedPaths);
+        }
+
+        // Runtime-only grants upgrade existing agents without rewriting operator allowlists.
+        // Cloning preserves explicit denies; the normal validator still checks physical paths.
+        return policy with
+        {
+            AllowedReadPaths = [.. policy.AllowedReadPaths, .. sharedPaths, .. agentPaths],
+            AllowedWritePaths = writable
+        };
+
+        IReadOnlyList<string> SkillRootPaths(string root)
+            => !skills.ProtectionsEnabled || skills.AllowSymlinkedSkills
+                ? [root, PathUtils.NormalizePath(root)]
+                : [root];
     }
 
     private static bool IsWildcardToolIds(IReadOnlyList<string> toolIds)
@@ -1384,6 +1573,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     // Never defaulted to a literal - see ContextWindowResolver.
     private readonly int? _contextWindowTokens;
     private readonly ContextBudgetDiagnostics? _contextBudget;
+    private readonly ActiveProviderSnapshotState? _activeSnapshot;
+    private string? _renderedSystemContext;
 
     /// <summary>
     /// The fail-closed tool-audit write-ahead this handle's run writes through (#2615). The handle
@@ -1435,7 +1626,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         ToolAuditWriteAhead? toolWriteAhead = null,
         int? contextWindowTokens = null,
         ContextBudgetDiagnostics? contextBudget = null,
-        IAgentRunEvidenceStore? agentRunEvidenceStore = null)
+        IAgentRunEvidenceStore? agentRunEvidenceStore = null,
+        ActiveProviderSnapshotState? activeSnapshot = null)
         : this(
             agent,
             agentId,
@@ -1448,7 +1640,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             toolWriteAhead,
             contextWindowTokens,
             contextBudget,
-            agentRunEvidenceStore)
+            agentRunEvidenceStore,
+            activeSnapshot)
     {
     }
 
@@ -1464,9 +1657,20 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         ToolAuditWriteAhead? toolWriteAhead = null,
         int? contextWindowTokens = null,
         ContextBudgetDiagnostics? contextBudget = null,
-        IAgentRunEvidenceStore? agentRunEvidenceStore = null)
+        IAgentRunEvidenceStore? agentRunEvidenceStore = null,
+        ActiveProviderSnapshotState? activeSnapshot = null)
     {
+        _activeSnapshot = activeSnapshot;
         _agent = agent;
+        if (activeSnapshot is not null)
+        {
+            var subscription = agent.Subscribe((evt, _) =>
+            {
+                if (evt is AgentStartEvent) activeSnapshot.Clear();
+                return Task.CompletedTask;
+            });
+            resourcesToDispose = [.. resourcesToDispose ?? [], subscription];
+        }
         AgentId = agentId;
         SessionId = sessionId;
         _logger = logger;
@@ -1555,7 +1759,11 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// can stamp <see cref="GatewaySession.LastRenderedSystemContext"/> without round-tripping
     /// through the isolation strategy contract.
     /// </summary>
-    internal string? RenderedSystemContext { get; set; }
+    internal string? RenderedSystemContext
+    {
+        get => _activeSnapshot is null ? _renderedSystemContext : _activeSnapshot.Current?.Prompt;
+        set => _renderedSystemContext = value;
+    }
 
     /// <inheritdoc />
     public SessionId SessionId { get; }
@@ -1587,10 +1795,12 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     }
 
     /// <inheritdoc />
-    public int? GetContextWindowTokens() => _contextWindowTokens;
+    public int? GetContextWindowTokens() => _activeSnapshot is null
+        ? _contextWindowTokens : _activeSnapshot.Current?.Budget.EffectiveWorkingBudgetTokens;
 
     /// <inheritdoc />
-    public ContextBudgetDiagnostics? GetContextBudgetDiagnostics() => _contextBudget;
+    public ContextBudgetDiagnostics? GetContextBudgetDiagnostics() => _activeSnapshot is null
+        ? _contextBudget : _activeSnapshot.Current?.Budget;
 
     /// <inheritdoc />
     public ContextDiagnostics? GetContextDiagnostics()
@@ -2809,6 +3019,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        _activeSnapshot?.Dispose();
         _agent.CloseAdmission();
         // #3384: signal BEFORE aborting. AbortAsync is what cancels the in-flight run, so any
         // cancellation it raises inside the streaming pipeline must already see the deliberate-stop

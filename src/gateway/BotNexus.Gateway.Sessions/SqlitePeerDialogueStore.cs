@@ -29,8 +29,7 @@ public sealed class SqlitePeerDialogueStore : IPeerDialogueStore
     public SqlitePeerDialogueStore(string connectionString, TimeProvider? timeProvider = null)
     {
         var builder = new SqliteConnectionStringBuilder(connectionString);
-        if (string.IsNullOrWhiteSpace(builder.DataSource) || builder.DataSource == ":memory:"
-            || builder.Mode is SqliteOpenMode.Memory or SqliteOpenMode.ReadOnly)
+        if (SqliteDataSource.IsInMemory(connectionString) || builder.Mode is SqliteOpenMode.ReadOnly)
             throw new ArgumentException("A dedicated durable SQLite path is required.", nameof(connectionString));
         _connectionString = builder.ToString();
         _clock = timeProvider ?? TimeProvider.System;

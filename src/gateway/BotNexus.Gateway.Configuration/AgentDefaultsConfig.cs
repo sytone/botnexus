@@ -39,6 +39,9 @@ public sealed class AgentDefaultsConfig
     /// <summary>Default file access policy inherited by agents.</summary>
     public FileAccessPolicyConfig? FileAccess { get; set; }
 
+    /// <summary>Core skill defaults, preserving authored property presence and security evidence.</summary>
+    public JsonElement? Skills { get; set; }
+
     /// <summary>Raw agent-default extension configuration keyed by extension ID.</summary>
     public Dictionary<string, JsonElement>? Extensions { get; set; }
 }

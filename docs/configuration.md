@@ -55,7 +55,7 @@ The `botnexus provider setup` wizard walks you through provider selection, authe
 
 
 ::: warning CLI coverage during JSON retirement
-`botnexus config set` can currently mutate paths represented by the typed platform model. Some extension-owned or legacy raw subtrees documented on this page are not discoverable through that model and therefore cannot yet be authored with `config set`; the CLI refuses those paths rather than writing inert configuration. Those gaps must be closed before the JSON backend is retired. Where a translated command list omits a field shown in the surrounding reference table, use the extension's purpose-built command if one exists; otherwise that field is part of the remaining CLI-surface work, not an invitation to keep editing JSON indefinitely.
+`botnexus config set` can mutate only paths represented by the typed platform model. Some extension-owned or legacy raw subtrees documented on this page are not discoverable through that model and therefore cannot yet be authored with `config set`; the CLI refuses those paths rather than writing inert configuration. Those gaps must be closed before the JSON backend is retired. Where a translated command list omits a field shown in the surrounding reference table, use the extension's purpose-built command if one exists; otherwise that field is part of the remaining CLI-surface work, not an invitation to keep editing JSON indefinitely.
 :::
 
 ### Legacy manual configuration (`~/.botnexus/config.json`)
@@ -145,14 +145,12 @@ botnexus config set providers.openai.defaultModel gpt-4o-mini
 | `streamIdleTimeoutMs` | `int?` | Maximum idle time between streaming response chunks. Omit for the 30,000 ms default, set a positive override per provider, or set `0` to disable the deadline. |
 | `defaultModel` | `string?` | Default model id used when an agent does not specify one. |
 | `models` | `string[]?` | Allowed model ids. `null` means all registered models; `[]` means none. |
-| `input` | `string[]?` | Explicit input modalities (e.g. `["text","image"]`) for models registered from `models`. `null`/`[]` infers modalities from the model family; an explicit declaration always wins. Previously these models were hardcoded text-only, so a vision-capable local model silently discarded every image (#2485). |
+| `input` | `string[]?` | Explicit input modalities (e.g. `["text","image"]`) for models registered from `models`. `null`/`[]` infers modalities from the model family; an explicit declaration always wins. Declare it for vision-capable models whose ID does not let the family be inferred; otherwise they are treated as text-only and images are dropped. |
 | `api` | `string?` | Wire-contract identifier. One of `openai-completions` (default), `openai-responses`, `anthropic-messages`, `integration-mock`. Required when the provider speaks a non-OpenAI-completions contract. |
-| `chat` | `object?` | Chat-capability settings (#2854). See [Per-capability provider configuration](#per-capability-provider-configuration). |
-| `embeddings` | `object?` | Embeddings-capability settings (#2854). See [Per-capability provider configuration](#per-capability-provider-configuration). |
+| `chat` | `object?` | Chat-capability settings. See [Per-capability provider configuration](#per-capability-provider-configuration). |
+| `embeddings` | `object?` | Embeddings-capability settings. See [Per-capability provider configuration](#per-capability-provider-configuration). |
 
 ### Per-capability provider configuration
-
-**Added in #2854** (part of the providers epic #2500).
 
 Everything model-shaped on `ProviderConfig` used to mean *chat*: `defaultModel`, `models`, `api`,
 `input`, `reasoning`, `contextWindow`. That left a provider serving both chat and embeddings with
@@ -221,7 +219,7 @@ Each flat chat field still in use emits a startup **warning** (not an error) nam
 replacement path:
 
 ```text
-providers.my-ollama.defaultModel is deprecated (#2854); move it to
+providers.my-ollama.defaultModel is deprecated; move it to
 providers.my-ollama.chat.defaultModel. The flat field still applies until it is removed in a
 later release.
 ```
@@ -353,7 +351,7 @@ prints the resolved world ID alongside the resolved home path.
 
 Each scheduler tick collects every due job and executes them concurrently. Because most schedules land on
 the hour, many jobs come due on the same tick, and every concurrent `agent-prompt` job is a billed model
-turn plus a provider HTTP connection. `CronOptions.MaxConcurrentJobs` bounds how many due jobs run at once (#2670).
+turn plus a provider HTTP connection. `CronOptions.MaxConcurrentJobs` bounds how many due jobs run at once.
 
 > **Bound in code, not from `config.json`.** Only `enabled`, `tickIntervalSeconds` and `jobs` are
 > copied out of the `cron` section into the scheduler's options. `maxConcurrentJobs` is a
@@ -400,8 +398,8 @@ botnexus config set cron.webhookBlockedHosts '["internal-api.example.com","admin
 - **Exact match only.** `internal-api.example.com` does not block `sub.internal-api.example.com`.
   List each host you mean to block.
 
-> Before #3779 this list existed for `web_fetch` and the browser tools but was silently dropped on
-> the cron webhook path, so a configured block was accepted and never enforced there.
+> This list covers cron webhook authoring only. `web_fetch` and the browser tools have their own
+> `additionalBlockedHosts` settings; configure each surface you want blocked.
 
 ---
 
@@ -416,8 +414,7 @@ file - that is the section name the binder reads.
 the schema root is `additionalProperties: false`: an *unrecognised* top-level key is fatal, not
 ignored. The PascalCase name is pinned with an explicit `[JsonPropertyName]` and is deliberately
 exempted from the camelCase normalisation applied to every other key - camelCasing it produced
-`NoAdditionalPropertiesAllowed: #/featureManagement` and a gateway that would not start (#3036,
-fixed in 0.44.0). The flag names *inside* the section are likewise preserved verbatim, because
+`NoAdditionalPropertiesAllowed: #/featureManagement` and a gateway that would not start. The flag names *inside* the section are likewise preserved verbatim, because
 `Microsoft.FeatureManagement` matches them exactly; rewriting `ConfigStoreShadowMigration` to
 `configStoreShadowMigration` would silently unbind the flag while leaving the file looking correct.
 
@@ -427,7 +424,7 @@ subject to `config.json` schema validation at all.
 
 Every flag the platform declares is declared exactly once, as data, in `feature-flags.json` at the
 repository root. A Roslyn source generator (`tools/BotNexus.SourceGenerators`) turns that file into
-the `FeatureFlags` inventory at compile time (#2769), which is what lets the tooling tell an
+the `FeatureFlags` inventory at compile time, which is what lets the tooling tell an
 unrecognised flag from a real one. Because the inventory is generated rather than hand-maintained,
 a flag cannot be declared in two places, misspelled at a call site, or exist without an owner and a
 description: a duplicate or a missing required field fails the build with diagnostic `BNFF001`, and
@@ -603,8 +600,8 @@ A clean comparison is only evidence about those documents at inspection time; it
 backup can be restored or authorize JSON retirement. The future SQLite-first target is separate
 from the current blended runtime behavior. These commands do not perform that cutover.
 
-> **Removed flags.** `ConfigStoreAuthoritative` was replaced by provider order (#3485), and
-> `ConfigStoreShadowMigration` and its old verification harness were removed (#3509). Those flags
+> **Removed flags.** `ConfigStoreAuthoritative` was replaced by provider order, and
+> `ConfigStoreShadowMigration` and its old verification harness were removed. Those flags
 > are not controls for the explicit parity and reconciliation commands described above.
 
 ---
@@ -612,7 +609,7 @@ from the current blended runtime behavior. These commands do not perform that cu
 ### Agents: agent definitions and `agents.defaults`
 
 The `agents` section is a dictionary keyed by **agent id**. One reserved key, `defaults`, holds the
-declared world-level defaults; every other key defines a named agent. Current `PlatformConfigAgentSource` uses each agent's configuration without merging that defaults block (#3515). Declaring a default does not prove it reaches the runtime descriptor; see the [heartbeat inheritance limitation](cron-and-scheduling.md#heartbeat-ownership-and-configuration).
+declared world-level defaults; every other key defines a named agent. `PlatformConfigAgentSource` uses each agent's configuration without merging that defaults block. Declaring a default does not prove it reaches the runtime descriptor; see the [heartbeat inheritance limitation](cron-and-scheduling.md#heartbeat-ownership-and-configuration).
 
 ```bash
 botnexus config set agents.defaults.toolIds '["read","write","shell"]'
@@ -755,7 +752,8 @@ apply where the property description says so.
 | `conversationAccess` | object | `null` | `ReplaceAsUnit` | Conversation access configuration for this agent's conversation tool |
 | `fileAccess` | object | `null` | `ReplaceAsUnit` | File access policy for this agent's file tools |
 | `shellCommand` | array | `null` | `ReplaceAsUnit` | Custom shell command array overriding the gateway-level shell. Element `[0]` is the executable; the agent's command string is appended last |
-| `extensions` | object | `null` | `KeyedMerge` | Extension-specific configuration keyed by extension id (for example `botnexus-skills`) |
+| `skills` | object | enabled | See skills guide | Core skills settings; also supported under `agents.defaults.skills`. See [Core skills](./extensions/skills.md) for gates and automatic legacy migration |
+| `extensions` | object | `null` | `KeyedMerge` | Configuration for optional extensions, keyed by extension id |
 | `toolPolicy` | object | `null` | `ReplaceAsUnit` | Tool policy overrides for this agent |
 
 See [Agent Settings Reference](./user-guide/configuration.md#agent-settings-reference) in the user guide
@@ -763,10 +761,10 @@ for the nested `memory.*`, `soul.*`, `sessionAccess.*`, `toolPolicy.*` and `file
 
 > **No `named` sub-dictionary, and no iteration limits.** Agents are keyed directly under `agents`;
 > there is no `agents.named` wrapper. There is likewise no `maxToolIterations`, `maxRepeatedToolCalls`,
-> `contextWindowTokens`, `enableMemory`, `disallowedTools`, `skills`, `disabledSkills`, `systemContext`, `systemPrompt`,
+> `contextWindowTokens`, `enableMemory`, `disallowedTools`, `disabledSkills`, `systemContext`, `systemPrompt`,
 > `workspace`, `timezone` or `cronJobs` key on an agent - none of those bind to anything. Use
 > `toolIds` to grant tools (an omitted tool is simply not granted), `toolPolicy.denied` to block one
-> outright, `agents.<id>.extensions.botnexus-skills` for skills, `soul.timezone` for the agent's
+> outright, `agents.<id>.skills` for skills, `soul.timezone` for the agent's
 > timezone, `memory.enabled` for memory, `contextWindow` for the window size, and the top-level `cron`
 > section for scheduled jobs.
 
@@ -803,7 +801,7 @@ Dictionary mapping provider-instance names to `ProviderConfig` objects. Keys are
 
 The provider-instance key is what an agent stores in `agents.<id>.provider`. `api` selects the registered wire contract; it does not name an account. `apiKey` can hold a literal credential or an `auth:<entry>` reference. Keep credentials under providers, not agents.
 
-Named compatible endpoints can coexist because each entry explicitly supplies its endpoint, credential reference, API contract and model list. That does not make arbitrary names complete instances of a built-in provider. In particular, Copilot login, discovery and diagnostics currently target the canonical `github-copilot` instance. See [GitHub Copilot accounts and aliases](providers/github-copilot.md#accounts-provider-instances-and-the-copilot-alias).
+Named compatible endpoints can coexist because each entry explicitly supplies its endpoint, credential reference, API contract and model list. That does not make arbitrary names complete instances of a built-in provider. In particular, Copilot login, discovery and diagnostics target the canonical `github-copilot` instance. See [GitHub Copilot accounts and aliases](providers/github-copilot.md#accounts-provider-instances-and-the-copilot-alias).
 
 #### ProviderConfig: Common Properties
 
@@ -912,16 +910,16 @@ The command performs the device-code flow immediately, saves or replaces the can
 
 **Copilot API Headers:**
 
-The Copilot API requires specific headers that are automatically applied:
+The Copilot API requires client-identity headers, which are applied automatically. BotNexus uses the GitHub Copilot app's identity:
 
 ```text
-User-Agent: GitHubCopilotChat/0.35.0
-Editor-Version: vscode/1.107.0
-Editor-Plugin-Version: copilot-chat/0.35.0
-Copilot-Integration-Id: vscode-chat
+User-Agent: copilot/<harness-version> (<platform> unknown) term/unknown client/github/autopilot
+Editor-Version: github/autopilot/<app-version>
+Copilot-Integration-Id: copilot-developer-app
+Copilot-Harness-Id: copilot-sdk
 ```
 
-These headers identify the client to the Copilot API and enable proper rate limiting and routing.
+These headers identify the client to the Copilot API and enable proper rate limiting and routing. See [Client identity](providers/github-copilot.md#client-identity).
 
 ---
 
@@ -1043,14 +1041,14 @@ Gateway HTTP server settings. For heartbeat configuration and its relationship t
 | `SignalR.MaximumReceiveMessageSizeBytes` | long | 10485760 (10 MB) | Maximum size of a single inbound SignalR hub frame. Non-positive values fall back to the default. |
 | `SignalR.MaximumParallelInvocationsPerClient` | int | 10 | Maximum hub method invocations a single connection may run in parallel. Non-positive values fall back to the default. |
 | `SignalR.StreamBufferCapacity` | int | 10 | Maximum items buffered for client upload streams before processing blocks. Non-positive values fall back to the default. |
-| `SecretRedaction.Patterns` | string[] | _(none)_ | Additional operator-supplied .NET regular expressions whose matches are replaced with `[REDACTED]`. Applied **in addition to** the built-in credential patterns — never instead of them. Validated at startup (issue #2727). |
+| `SecretRedaction.Patterns` | string[] | _(none)_ | Additional operator-supplied .NET regular expressions whose matches are replaced with `[REDACTED]`. Applied **in addition to** the built-in credential patterns — never instead of them. Validated at startup. |
 | `SecretRedaction.MatchTimeoutMilliseconds` | int | 100 | Per-pattern match timeout for operator patterns, so a catastrophic-backtracking expression cannot hang the logging path. Must be greater than zero. |
 | `MaxCallChainDepth` | int | 10 | Maximum allowed depth for cross-agent and sub-agent call chains. A chain that would exceed this depth is refused rather than extended, so a delegation cycle cannot recurse without bound. |
 | `CrossAgentTimeoutSeconds` | int | 120 | Maximum duration, in seconds, for a cross-agent prompt call before it times out. |
 | `AgentConversationMaxDepth` | int | 3 | Maximum depth for `agent_converse` call chains. A value of zero or less falls back to the built-in default rather than disabling the guard. |
 | `AutoReplayInterruptedTurns` | bool | false | When true, the gateway automatically re-dispatches the last user message from interactive sessions interrupted by an unclean restart. The setting is off by default for conversations with a human participant, which receive a resend notification instead. Agent-only conversations are replayed even when this setting is false because no human is present to resend the message. |
 | `MaxAutoReplayAttempts` | int | 2 | Maximum automatic replay attempts for a single interrupted session before falling back to the notification-only path. The counter lives in session metadata, so a message that always crashes the agent cannot produce an infinite replay loop. |
-| `EnableProviderRequestLogging` | bool | false | When true, every provider HTTP request and response is logged at **Debug** level for observability (issue #453). Auth headers (`x-api-key`, `Authorization`, `Proxy-Authorization`) are always redacted by name, and request/response bodies are additionally passed through the shared `SecretRedactor` so leaked keys/tokens are scrubbed. Non-streamed responses also log a best-effort token `usage` summary and elapsed ms. Streaming (`text/event-stream`) responses log status + headers + duration only — the body is never buffered, so streaming is never broken. Off by default; enable only for debugging unexpected provider responses (never at Info in production). |
+| `EnableProviderRequestLogging` | bool | false | When true, every provider HTTP request and response is logged at **Debug** level for observability. Auth headers (`x-api-key`, `Authorization`, `Proxy-Authorization`) are always redacted by name, and request/response bodies are additionally passed through the shared `SecretRedactor` so leaked keys/tokens are scrubbed. Non-streamed responses also log a best-effort token `usage` summary and elapsed ms. Streaming (`text/event-stream`) responses log status + headers + duration only — the body is never buffered, so streaming is never broken. Off by default; enable only for debugging unexpected provider responses (never at Info in production). |
 
 
 #### Agent summary bound
@@ -1251,12 +1249,12 @@ The section is optional - when absent, the 7-day cron noop retention default app
 
 #### Session Consistency Monitor
 
-The gateway runs a periodic `SessionConsistencyHostedService` that detects and safely repairs persisted session/conversation lifecycle discrepancies through the supported store APIs, never raw SQL (issue #2046). It runs a first pass a short delay after startup (so agent registration, store hydration, and interrupted-turn recovery settle first) and then repeats at a bounded cadence.
+The gateway runs a periodic `SessionConsistencyHostedService` that detects and safely repairs persisted session/conversation lifecycle discrepancies through the supported store APIs, never raw SQL. It runs a first pass a short delay after startup (so agent registration, store hydration, and interrupted-turn recovery settle first) and then repeats at a bounded cadence.
 
 Detected invariants:
 
 - **active-session-missing** - a conversation's `ActiveSessionId` references a session that no longer exists. Repair: clear the dangling pointer so the router mints a fresh session on the next inbound.
-- **active-session-cron-poison** - a non-cron (human/agent) conversation points at a `cron:` session while a more-recent non-cron session exists in the same conversation. Repair: re-point to the latest non-cron session. Guarded by the live-turn tracker (#2030): if a turn is genuinely executing on the poisoned pointer, the discrepancy is reported but not repaired.
+- **active-session-cron-poison** - a non-cron (human/agent) conversation points at a `cron:` session while a more-recent non-cron session exists in the same conversation. Repair: re-point to the latest non-cron session. Guarded by the live-turn tracker: if a turn is genuinely executing on the poisoned pointer, the discrepancy is reported but not repaired.
 - **stale-active-cron** - a `cron:` session left `Active` past a conservative threshold with no live turn. Repair: seal it via the session store.
 
 Each pass is idempotent and bounded; running it repeatedly on an already-consistent world detects nothing and mutates nothing. Every discrepancy is emitted as a structured log line (invariant name, entity ids, previous state, chosen disposition) so operators can inspect detected and repaired discrepancies without querying SQLite directly.
@@ -1333,7 +1331,7 @@ An oversize result is returned as a **bounded successful projection**, never as 
 - the retained prefix is cut on a rune boundary, so a CJK character or an emoji surrogate pair is never sliced into replacement characters;
 - a single marker records the omitted byte count, e.g. `[tool output truncated: 43776 bytes omitted of 300000 total]`;
 - one consistent line of narrowing guidance follows it, so the model can learn exactly one recovery behaviour across every tool: rerun with a narrower scope, paginate, or select fewer items;
-- a **continuation handle** follows that, naming the `tool_output_continue` tool and the byte offset to resume from. The full payload is retained in a bounded, oldest-first-evicting in-memory store, so the omitted bytes remain reachable rather than lost (#2760). Truncation alone was not enough in practice: forensics recorded the same oversized call retried four times unchanged, because the suggested remedy named a parameter the invoked surface did not expose, whereas a handle is always actionable.
+- a **continuation handle** follows that, naming the `tool_output_continue` tool and the byte offset to resume from. The full payload is retained in a bounded, oldest-first-evicting in-memory store, so the omitted bytes remain reachable rather than lost. Truncation alone is not enough: a suggested remedy can name a parameter the invoked surface does not expose, leaving the model to retry the same oversized call unchanged, whereas a handle is always actionable.
 - when the oversized payload carries an OData/Graph `@odata.nextLink`, that value is surfaced in the marker too, even though the body containing it was cut away - it is the one field that makes the page recoverable at the source.
 
 Call `tool_output_continue` with the `handle` and `offset` from the marker to page through the remainder; each response reports the next offset and whether the payload is complete. A handle that has been evicted reports itself as unknown rather than returning empty content, so "re-run the tool" and "here is nothing" never share a symbol.
@@ -1384,10 +1382,9 @@ The section is optional - when absent, the default 256 KiB backstop is applied. 
 
 #### Read Tool Size Guardrails
 
-`read` is the fleet's largest single token consumer. The measurement behind #2689 found that 41.9%
-of all `read` tokens came from just 636 calls that each returned more than 20 KB, and that a further
-1,429 calls re-read a file the same session had already read - one file was re-read 54 times in a
-single session. Neither pattern is a defect in the tool: `read` has always accepted `offset` and
+`read` is the fleet's largest single token consumer, and most of that cost comes from two patterns:
+a small number of calls that each return a very large file, and calls that re-read a file the same
+session has already read. Neither pattern is a defect in the tool: `read` has always accepted `offset` and
 `limit`. The problem is that nothing made the cheap path the obvious one.
 
 The `readTool` section adds two **advisory, read-path-only** guardrails. Unlike `toolOutputBudget`
@@ -1673,7 +1670,7 @@ The section is optional — when absent, the auditor runs in `warn` mode. Settin
 
 #### Memory Embeddings (`memoryEmbeddings`)
 
-Selects the embedding backend that supplies vectors for hybrid memory retrieval (#2855, #2790). The
+Selects the embedding backend that supplies vectors for hybrid memory retrieval. The
 backend is an **explicit operator choice**; `none` is the default, so no vectors are produced and no
 memory content leaves the machine until you say otherwise.
 
@@ -1908,7 +1905,7 @@ botnexus config set agents.secure-agent.toolPolicy.denied '["shell","exec"]'
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Search.Provider` | string | Web search provider (currently: "brave") |
+| `Search.Provider` | string | Web search provider (supported: "brave") |
 | `Search.ApiKey` | string | API key for search provider |
 | `Search.MaxResults` | int | Max search results per query (default: 5) |
 
@@ -2185,7 +2182,7 @@ botnexus config schema
 
 ### Error severity: survivability, not scope
 
-Startup validation classifies each error by whether the gateway can run with the configuration that was actually bound (issue #3037):
+Startup validation classifies each error by whether the gateway can run with the configuration that was actually bound:
 
 | Error class | Severity | Why |
 |---|---|---|
@@ -2211,7 +2208,7 @@ every installed version; legacy import and compatibility behavior depend on that
 | Setting | Effect |
 |---------|--------|
 | `agents.<id>.*` | The named agent is re-registered from its new effective descriptor. |
-| `agents.defaults.*` | The parsed defaults record is refreshed. Named-agent descriptors remain unchanged because they do not currently inherit these values. |
+| `agents.defaults.*` | The parsed defaults record is refreshed. Named-agent descriptors remain unchanged because they do not inherit these values. |
 | `providers.*` | Provider filtering and capability resolution read the rebound configuration. |
 | `cron.*` | Seeded job definitions are reloaded. |
 | `gateway.apiKey` / `gateway.apiKeys.*` | Authentication reads the rebound gateway configuration. |
@@ -2267,14 +2264,14 @@ extensions/
 
 ### Extension Registration
 
-Each extension assembly can implement `IExtensionRegistrar` to register types in the DI container. (LLM providers are not currently extension-loaded — they ship as `src/agent/BotNexus.Agent.Providers.*/` projects and are wired in `Program.cs`. The snippet below illustrates the historical extension shape only.)
+Each extension assembly can implement `IExtensionRegistrar` to register types in the DI container. (LLM providers are not extension-loaded — they ship as `src/agent/BotNexus.Agent.Providers.*/` projects and are wired in `Program.cs`. The snippet below illustrates the historical extension shape only.)
 
 ```csharp
 public class CopilotExtensionRegistrar : IExtensionRegistrar
 {
     public void Register(IServiceCollection services, IConfiguration configuration)
     {
-        // Historical example only — providers are not currently extension-loaded.
+        // Historical example only — providers are not extension-loaded.
         services.AddSingleton<IApiProvider>(sp =>
         {
             var tokenStore = new FileOAuthTokenStore();
@@ -2442,7 +2439,7 @@ botnexus config set providers.openai.apiKey sk-local-dev-key-here
 The provider stream layer is the trust boundary against the model/proxy. Streamed tool-call
 argument fragments (`arguments` on OpenAI-compatible APIs, `partial_json` on Anthropic and Copilot
 Messages) are accumulated per tool call under a **cumulative UTF-8 byte budget**, so a malicious or
-malfunctioning stream cannot grow the process heap without limit (issue #2902).
+malfunctioning stream cannot grow the process heap without limit.
 
 - Default budget: **1 MiB per tool call**.
 - Measured in UTF-8 bytes appended, not UTF-16 characters, so multi-byte payloads cannot exceed the

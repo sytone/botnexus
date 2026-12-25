@@ -378,8 +378,6 @@ botnexus update
 
 By default this resolves the highest stable `v<semver>` release tag, checks out its immutable commit, builds, deploys extensions and restarts the gateway when reconciliation is needed. Use `botnexus update --latest` for the configured development tip (`origin/main`) or `botnexus update --version 1.2.3` for the exact `v1.2.3` tag. `botnexus update check` accepts the same selectors; `--latest` and `--version` cannot be combined.
 
-**Source status:** The deployment-identity and diagnostic details here describe the candidate implementation for [#5055](https://github.com/sytone/botnexus/issues/5055), not a verified named release.
-
 When `--latest` changes the checkout, it selects an immutable SHA from `origin/main` and leaves `HEAD` detached: the checkout points directly to that commit, and local `main` is not advanced. The printed selected SHA identifies source, not a successful deployment.
 
 Check source and deployment separately:
