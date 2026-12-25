@@ -76,7 +76,6 @@ public sealed class ConversationMetadataPersistenceRegressionTests
             command.Parameters.AddWithValue("$id", conversation.ConversationId.Value);
             (await command.ExecuteNonQueryAsync()).ShouldBe(1);
         }
-        SqlitePoolCleanup.ClearPoolForConnectionString(fixture.ConnectionString);
 
         var freshStore = fixture.CreateStore();
         var loaded = await freshStore.GetAsync(conversation.ConversationId);
