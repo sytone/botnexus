@@ -1,5 +1,4 @@
 using System.IO.Abstractions;
-using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json.Nodes;
 using BotNexus.Cli;
 using BotNexus.Gateway.Configuration;
@@ -25,61 +24,42 @@ namespace BotNexus.Cli.Integration.Tests;
 /// The guards are kept rather than deleted: refusing loudly on a genuinely unconfigured home is
 /// better than silently reporting defaults as the operator's settings. Only the predicate changes.
 /// </para>
+/// <para>
+/// Only the store-only case needs a physical SQLite file; the file-only, unconfigured and message
+/// cases run in memory in <c>BotNexus.Cli.Tests.ConfigPresenceTests</c>.
+/// </para>
 /// </remarks>
-public sealed class ConfigPresenceTests
+public sealed class ConfigPresenceTests : IDisposable
 {
-    private readonly MockFileSystem _fileSystem = new();
-    private readonly string _configPath = Path.Combine(Path.GetTempPath(), "botnexus-config-presence", "config.json");
+    private readonly string _directory;
+    private readonly string _configPath;
+    private readonly IFileSystem _fileSystem = new FileSystem();
+
+    public ConfigPresenceTests()
+    {
+        _directory = Path.Combine(Path.GetTempPath(), $"botnexus-config-presence-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_directory);
+        _configPath = Path.Combine(_directory, "config.json");
+    }
+
+    private string StorePath => ConfigStoreBootstrap.ResolveStorePath(_configPath, _fileSystem);
 
     [Fact]
     public async Task Exists_WithStoreButNoFile_IsTrue()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-config-presence-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        var configPath = Path.Combine(directory, "config.json");
-        var fileSystem = new FileSystem();
-        var storePath = ConfigStoreBootstrap.ResolveStorePath(configPath, fileSystem);
-        try
-        {
-            await ConfigStoreBootstrap.PopulateAsync(
-                storePath,
-                JsonNode.Parse("""{ "gateway": { "listenUrl": "http://localhost:5000" } }""").ShouldBeOfType<JsonObject>());
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
+        await ConfigStoreBootstrap.PopulateAsync(
+            StorePath,
+            JsonNode.Parse("""{ "gateway": { "listenUrl": "http://localhost:5000" } }""")!.AsObject());
+        ConfigStoreBootstrap.ReleaseConnections(StorePath);
 
-            File.Exists(configPath).ShouldBeFalse();
-            ConfigPresence.Exists(configPath, fileSystem).ShouldBeTrue(
-                "a store-only home is configured; refusing here blocks every read command (#3823)");
-        }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
-            Directory.Delete(directory, recursive: true);
-        }
+        File.Exists(_configPath).ShouldBeFalse();
+        ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeTrue(
+            "a store-only home is configured; refusing here blocks every read command (#3823)");
     }
 
-    [Fact]
-    public void Exists_WithFileButNoStore_IsTrue()
+    public void Dispose()
     {
-        _fileSystem.AddFile(_configPath, new MockFileData("""{ "gateway": {} }"""));
-        ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeTrue();
-    }
-
-    /// <summary>
-    /// The genuinely-unconfigured home must still be refused, so the fix does not turn a loud,
-    /// correct failure into a silent one reporting defaults.
-    /// </summary>
-    [Fact]
-    public void Exists_WithNeitherSource_IsFalse()
-    {
-        ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void NotFoundMessage_NamesBothSources()
-    {
-        var message = ConfigPresence.NotFoundMessage(_configPath);
-        message.ShouldContain("SQLite store",
-            customMessage: "the operator must not be sent to 'botnexus init' when the real problem " +
-                           "is a store they expected to be present");
+        ConfigStoreBootstrap.ReleaseConnections(StorePath);
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best effort */ }
     }
 }
