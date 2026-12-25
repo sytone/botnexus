@@ -168,7 +168,7 @@ Grant the `list_locations` tool:
   "infra": {
     "provider": "anthropic",
     "model": "claude-sonnet-5",
-    "systemPrompt": "You help manage homelab infrastructure.",
+    "systemContext": "You help manage homelab infrastructure.",
     "toolIds": ["list_locations", "read", "ls", "grep", "glob", "shell"]
   }
 }

@@ -10,7 +10,7 @@ public enum ActivityRecencyWindow
     /// <summary>No recency constraint - every conversation matches.</summary>
     Any,
 
-    /// <summary>Only conversations whose last activity falls on the local calendar day.</summary>
+    /// <summary>Only conversations updated within the last 24 hours.</summary>
     Today,
 
     /// <summary>Only conversations updated within a rolling 7-day window.</summary>
@@ -1203,7 +1203,7 @@ public static class ActivityDashboardProjection
     private static bool MatchesRecency(DateTimeOffset updatedAt, ActivityRecencyWindow window, DateTimeOffset now) =>
         window switch
         {
-            ActivityRecencyWindow.Today => updatedAt.ToLocalTime().Date == now.ToLocalTime().Date,
+            ActivityRecencyWindow.Today => updatedAt >= now.AddHours(-24),
             ActivityRecencyWindow.Week => updatedAt >= now.AddDays(-7),
             ActivityRecencyWindow.Month => updatedAt >= now.AddDays(-30),
             _ => true

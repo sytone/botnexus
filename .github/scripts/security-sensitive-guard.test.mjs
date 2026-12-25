@@ -55,6 +55,20 @@ test("matchSensitivePaths flags the comment-moderation script and workflow", () 
   );
 });
 
+// The CodeQL language planner and its test gate decide whether the CodeQL scan
+// runs. Both live outside `.github/workflows/`, so they need exact entries; a
+// sibling script that merely shares the prefix must not be swept in.
+test("matchSensitivePaths flags the CodeQL language planner and its tests", () => {
+  assert.deepEqual(
+    matchSensitivePaths([
+      ".github/scripts/codeql-languages.mjs",
+      ".github/scripts/codeql-languages.test.mjs",
+    ]),
+    [".github/scripts/codeql-languages.mjs", ".github/scripts/codeql-languages.test.mjs"]
+  );
+  assert.deepEqual(matchSensitivePaths([".github/scripts/codeql-languages-notes.md"]), []);
+});
+
 test("matchSensitivePaths ignores ordinary source/doc files", () => {
   assert.deepEqual(
     matchSensitivePaths([

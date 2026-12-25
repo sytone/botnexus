@@ -332,7 +332,7 @@ botnexus validate [OPTIONS]
 |---|---|
 | `--remote` | Validate using the running gateway `/api/config/validate` endpoint instead of local files. |
 | `--gateway-url <URL>` | Override the gateway base URL for remote validation (default: `http://localhost:5005`). |
-| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway |
 | `--verbose` | Show detailed validation output. |
 
 ### Examples
@@ -363,7 +363,7 @@ botnexus validate --remote --gateway-url http://api.example.com:8080 --token $en
 
 > The credential configured for the local gateway is never sent to a URL supplied on the command
 > line. A non-loopback `--gateway-url` without `--token` is refused rather than contacted
-> unauthenticated (issue #2747).
+> unauthenticated.
 
 ---
 
@@ -392,7 +392,7 @@ botnexus init [OPTIONS]
 | `--listen-all-interfaces` | Bind the gateway to every network interface (`http://0.0.0.0:5005`) instead of loopback. |
 | `--verbose` | Show the full default configuration in JSON format. |
 
-> **Loopback by default (issue #2798).** A fresh `init` writes `gateway.listenUrl` as `http://localhost:5005`,
+> **Loopback by default.** A fresh `init` writes `gateway.listenUrl` as `http://localhost:5005`,
 > so the portal UI, the SignalR hub, the agent REST API and the gateway admin endpoints are reachable only
 > from the machine the gateway runs on. Binding every interface is an explicit operator decision: pass
 > `--listen-all-interfaces` to have `init` emit `http://0.0.0.0:5005` instead. An existing wildcard bind is
@@ -669,7 +669,7 @@ botnexus agent wizard
 
 ## agent export
 
-Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs.
+Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs. The v1 template retains `systemPrompt` as a legacy wire name; the owned descriptor member is `SystemContext`.
 
 Instead of secrets, the template carries a `requiredSecrets` manifest enumerating the provider credential keys the importing environment must supply (for example the provider's `apiKey`).
 
@@ -739,7 +739,7 @@ botnexus agent import <FILE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--id <ID>` | Target agent id. Defaults to the `--set id=` override, then the template file name (`<id>.agent.json` -> `<id>`). |
-| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemPrompt`, `thinking`, `contextWindow`. |
+| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemContext`, `thinking`, `contextWindow`. `systemPrompt` remains a legacy alias. |
 | `--overwrite` | Replace an existing agent with the resolved id. Without this flag an id collision is refused (no silent overwrite). |
 | `--target <DIR>` | BotNexus home directory. Defaults to `~/.botnexus`. |
 | `--verbose` | Show the schema and applied-override count after import. |
@@ -837,7 +837,7 @@ These options apply to every `conversation` subcommand:
 | `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway. |
 | `--format <FORMAT>` | `table` | Output format: `table` or `json`. |
 
-> **Credentials are never sent to a remote host implicitly (issue #2747).** The CLI's ambient credential is
+> **Credentials are never sent to a remote host implicitly.** The CLI's ambient credential is
 > attached only when the target is loopback. Point `--url` at any non-loopback host and the command is refused
 > unless you supply `--token` explicitly, so a local gateway secret cannot leak to an overridden URL.
 
@@ -1279,13 +1279,14 @@ botnexus config schema --output my-schema.json
 
 ## config store
 
-Manage the SQLite configuration store (`config.sqlite`). When the store is enabled it serves
-configuration to the gateway and **its values win over `config.json`**; the file stays on disk and
-is never modified by these commands.
+Manage the SQLite configuration store (`config.sqlite`). The runtime adds compatibility JSON first
+and SQLite second: SQL wins matching keys, but JSON can still supply keys missing from SQL. This is
+not a SQLite-only runtime cutover. Use the supported CLI rather than hand-editing a generated
+compatibility projection.
 
 ### Usage
 
-```powershell
+```bash
 botnexus config store <COMMAND> [OPTIONS]
 ```
 
@@ -1293,63 +1294,132 @@ botnexus config store <COMMAND> [OPTIONS]
 
 | Subcommand | Description |
 |---|---|
-| `enable` | Create `config.sqlite` from the current `config.json`. The store then serves configuration, with its values winning over the file. |
-| `status` | Report whether the store exists and how many entries it holds. |
-| `disable` | Delete `config.sqlite`. The gateway returns to file-only configuration on the next start. |
+| `enable` | Create `config.sqlite` from the current raw `config.json`. Restart the gateway for the newly created store to take effect. |
+| `status` | Report whether the store exists and how many entries it holds. This is not a parity check. |
+| `parity` | Independently compare complete SQL and compatibility documents without changing configuration; report status and aggregate counts only. |
+| `reconcile` | Preview a validated, complete SQL-first union; no configuration is changed. |
+| `reconcile --apply` | Explicitly persist a newly previewed and rechecked complete union through the canonical writer. |
+| `disable` | Delete the SQLite store without prompting. After restart the gateway uses JSON only; SQL-only or differing values can be lost. |
 
 ### Options
 
 | Option | Default | Description |
 |---|---|---|
-| `--target` | resolved config directory | Directory holding `config.json`; the store is placed alongside it. |
+| `--target` | resolved config directory | BotNexus home holding the compatibility document and adjacent SQLite store. |
+| `--apply` | `false` | For `reconcile` only: persist the validated union. Without it, preview only. |
 
-### Behaviour
+### Behavior and safety
 
-- `enable` reads the **raw** JSON document rather than a bound config object. Binding collapses
-  "key absent" and "key present and null" into the same null, and the store records those two
-  states distinctly — populating from a bound object would silently rewrite every deliberate null
-  as an absence.
-- `enable` reports how many entries were imported and requires a **gateway restart** to take
-  effect. It exits `1` if `config.json` is missing (run `botnexus init` first) or is not a JSON
-  object.
-- `status` exits `0` in both states: it prints `Configuration store not enabled.` when `config.sqlite`
-  is absent, and the entry count plus the store-wins note when it is present.
-- Targeted mutations such as `config set`, `agent`, `locations`, and `provider` writes update
-  `config.json` and the enabled store together. Their success receipt lists the backends actually
-  registered for that write and marks SQLite as winning on read; a partial fan-out is an error and
-  does not print a success receipt.
-- `disable` needs **no `--commit` flag and prompts for nothing** — unlike
-  [`config restore`](#config-restore), which overwrites the source document. The store is a derived
-  copy of `config.json`, which is left untouched, so a disable discards nothing that
-  `config store enable` cannot regenerate. Disabling an absent store is a no-op that exits `0`.
+- `enable` reads the raw JSON object, preserving the distinction between an absent key and an
+  explicit `null`. It exits `1` when the file is missing or is not a JSON object.
+- `status` exits `0` for an absent store and for an existing readable store. An entry count does
+  not prove the SQL and compatibility documents agree.
+- Ordinary targeted edits, including `config set` and purpose-built provider and agent writes,
+  apply the requested changes to registered backends. They preserve unrelated drift rather than
+  reconciling complete documents. A partial fan-out is an error, not a successful migration.
+- Parity inspection and reconciliation preview use SQLite read-only access, including committed
+  write-ahead-log (WAL) data. They do not change configuration values, schema, or revision; initialize
+  or migrate stores; or narrow permissions. SQLite may create or update WAL/shared-memory (SHM)
+  coordination bookkeeping: unchanged sidecar bytes are not guaranteed. Backends are inspected
+  independently, not as one atomic cross-store snapshot. `parity` does not reconcile configuration.
+- `reconcile` keeps SQL values for shared leaf conflicts and imports compatibility-only fields,
+  including unknown fields and explicit nulls, when safe. Unsafe container shapes, ambiguous keys,
+  unsupported schema, lossy representations, and failed validation or section guards cause refusal.
+  Apply requires a current canonical SQL store; reconciliation is not a schema upgrade.
+- Apply rechecks the independently read documents under the normal configuration lock and refuses
+  stale or unsafe state. Persistence is **not a cross-store transaction**. I/O failure or interruption
+  can leave partial changes. Reinspect parity before deciding how to recover or retry.
+- Before applying or intentionally removing a backend, secure independent, recoverable backups of
+  both backends. A JSON-only backup cannot recover SQL-only values. Use a SQLite-aware backup that
+  includes committed write-ahead-log data, not a copy of only the active main database file.
+- `disable` needs no `--commit` flag and prompts for nothing. It does not reconcile or export SQL
+  values first. Do not treat it as a lossless rollback. Resolve drift, recheck parity while writes
+  are stable, and retain backups before any intentional removal. An absent store is a no-op with
+  exit `0`.
+
+### Inspection limits
+
+Parity inspection and reconciliation preview enforce these resource bounds. Inputs exceeding a
+bound cannot supply a readable backend for parity and cause reconciliation to be refused; they
+are not silently truncated. These are inspection limits, not general configuration-write limits.
+
+| Input | Maximum |
+|---|---|
+| Compatibility JSON | 4 MiB (4,194,304 bytes) |
+| SQL entries | 10,000 rows |
+| Aggregate SQL key-path and value data | 4 MiB of UTF-8 bytes; explicit null adds no value bytes |
+| Parsed JSON and rehydrated document depth | 32 |
+
+Additional key/path, node-count, schema, identity, and shape checks can also refuse input. A
+within-limit document is not automatically safe or valid.
+
+### Parity output and exit codes
+
+Output uses fixed status and availability labels. Difference counts appear only when both documents
+can be compared. Keys, values, paths, hashes, and exception payloads are omitted, including in
+verbose mode. Counts are structural: a missing property or subtree counts once, and arrays are
+compared as whole values, not element-by-element counts.
+
+**Illustrative output, not an executed result:**
+
+```text
+Parity: drift
+SQL: readable
+Compatibility: readable
+SQL-only: 1
+Compatibility-only: 2
+Changed: 1
+Read-only inspection; no configuration was changed. Keys and values are omitted.
+```
+
+| Code | Status | Meaning |
+|---|---|---|
+| `0` | `clean` | Both complete documents were readable and equivalent. |
+| `2` | `drift` | Both were readable and differed. |
+| `1` | `unreadable` | At least one backend could not safely supply a complete document. |
+| `3` | `disabled` | SQL absent; compatibility document readable. No comparison. |
+| `3` | `absent` | Both backends absent. No comparison. |
+| `3` | `sql-only` | SQL readable; compatibility document absent. No comparison. |
+
+`sql-only` is not `clean`. A comparison does not prove migration completion, runtime cutover, or
+backup recoverability. A settings snapshot is also not a parity report: with a populated SQL store,
+it returns the canonical writer's SQL-derived document, not the full blended runtime configuration.
+
+### Reconciliation exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Preview passed, or explicit apply completed. Preview success does not mean anything was persisted. |
+| `1` | Refused by safety/state checks, or apply failed. Failure during persistence can be partial. |
+
+An interruption can also leave partial persistence. Do not depend on a particular cancellation exit
+code; inspect the stores before retrying.
 
 ### Examples
 
-**Enable the store:**
+**Enable and inspect the store:**
 
-```powershell
+```bash
 botnexus config store enable
-```
-
-Output:
-
-```text
-Configuration store enabled. ~/.botnexus/config.sqlite
-  184 entries imported from config.json.
-  Restart the gateway for the store to take effect.
-```
-
-**Check status:**
-
-```powershell
 botnexus config store status
 ```
 
-**Return to file-only configuration:**
+**Inspect drift and preview reconciliation without changing configuration:**
 
-```powershell
-botnexus config store disable
+```bash
+botnexus config store parity
+botnexus config store reconcile
 ```
+
+**Apply only after reviewing the preview and securing independent backups:**
+
+```bash
+botnexus config store reconcile --apply
+botnexus config store parity
+```
+
+See [Configuration store](configuration.md#configuration-store-sqlite) for current read behavior,
+backup cautions, and the distinction between reconciliation and backend retirement.
 
 ---
 
@@ -1860,7 +1930,7 @@ botnexus provider copilot test --model gpt-5-mini --prompt "Respond with the sin
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--model <ID>` | `gpt-5-mini` | Copilot model id to round-trip |
+| `--model <ID>` | first invokable discovered model | Copilot model id to round-trip |
 | `--prompt <TEXT>` | `Respond with the single word: ok.` | Prompt to send |
 
 See [GitHub Copilot Provider](providers/github-copilot.md) for full setup and configuration details.
@@ -1948,6 +2018,14 @@ botnexus prompt [COMMAND] [OPTIONS]
 - `render` — Render a template to stdout (substitute parameters)
 - `run` — Render and execute a template against the gateway
 - `create samples` — Copy bundled sample templates into `~/.botnexus/prompts/`
+
+### Audit agent instructions
+
+Use `audit-agent-autonomy` to find duplicated rules, needless waits, and conflicting instructions. The audit starts read-only. It separates problems in instruction files from limits imposed by tools, permissions, or scheduling. It proposes exact edits and waits for approval before changing one file at a time.
+
+1. Run `botnexus prompt create samples` to copy the bundled templates into your BotNexus home. The command replaces existing files with the same sample names. Back up any customized samples first, or use `--target` with a separate home folder to preview the files.
+2. Run `botnexus prompt render audit-agent-autonomy` to preview the prompt without sending it to an agent. Rendering needs an initialized home and an agent. For a separate home, run `botnexus init --target <DIR>` there first and use the same `--target` with both prompt commands. Pass `--agent <ID>` if the home has no default agent.
+3. Paste the rendered prompt into a conversation with the agent you want to audit. In the Portal, you can instead select `audit-agent-autonomy` in the chat prompt picker when the template is installed in that gateway's home. Review the proposed diff before approving any edit.
 
 ### prompt create samples
 
@@ -2115,12 +2193,12 @@ botnexus prompt run <TEMPLATE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--param <KEY=VALUE>` | Template parameter as `key=value`. Repeat for multiple values. |
-| `--agent <ID>` | Target agent ID. Falls back to `gateway.defaultAgentId` if not specified. Supplying the flag with a blank value is an error (issue #3739). |
-| `--session <ID>` | Optional session ID for conversation continuity. If omitted, a new session is created. Supplying the flag with a blank value is an error (issue #3739). |
+| `--agent <ID>` | Target agent ID. Falls back to `gateway.defaultAgentId` if not specified. Supplying the flag with a blank value is an error. |
+| `--session <ID>` | Optional session ID for conversation continuity. If omitted, a new session is created. Supplying the flag with a blank value is an error. |
 | `--config <PATH>` | Explicit path to `config.json`. Defaults to `~/.botnexus/config.json`. |
 | `--target <DIR>` | BotNexus home directory (config, workspace, extensions). Defaults to `~/.botnexus/`. |
 | `--gateway-url <URL>` | Override gateway URL. Defaults to `gateway.listenUrl` from config (or `http://localhost:5005`). |
-| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway |
 | `--verbose` | Show rendering and execution details. |
 
 ### Examples
@@ -2171,8 +2249,7 @@ botnexus prompt run daily-standup --gateway-url http://production.example.com:50
 ```
 
 > As with every gateway-facing command, the ambient local credential is attached only for a
-> loopback target. An overridden, non-loopback `--gateway-url` requires an explicit `--token`
-> (issue #2747).
+> loopback target. An overridden, non-loopback `--gateway-url` requires an explicit `--token`.
 
 **Verbose execution:**
 
@@ -2327,7 +2404,7 @@ Current checks are:
 |---|---|---|
 | Legacy gateway extensions | `legacy-gateway-extensions` | Loader settings still use `gateway.extensions.path`/`enabled`, or shared agent defaults still use `gateway.extensions.defaults`. The fix moves them to `gateway.extensionLoader` and `agents.defaults.extensions` without overwriting canonical values. |
 | Extensions block | `extensions-block` | The `gateway.extensionLoader` block is absent or has extensions disabled. |
-| Skills agent default | `skills-world-default` | The Skills extension has no shared agent default in `agents.defaults.extensions`. |
+| Skills agent default | `skills-world-default` | Core skills have no explicit shared agent settings under `agents.defaults.skills`. |
 | Cron configuration | `cron-enabled` | The cron scheduler block is absent from config. |
 | Memory agent default | `memory-agent-default` | The `agents.defaults.memory` block is absent, so memory indexing is not enabled by default. |
 | Compaction model | `compaction-model` | `gateway.compaction.summarizationModel` names an expensive reasoning model, which may fail or waste tokens on a summarization call. |
@@ -2472,7 +2549,7 @@ botnexus locations delete docs
 
 ## update
 
-Resolve a source release, check out its immutable commit, build, deploy extensions, and restart the BotNexus gateway. The default target is the highest stable `v<semver>` tag. Run without a subcommand to apply the update; use `check` to compare the installed commit with the same resolved target without applying it. This does not update the packaged `BotNexus.Cli` dotnet tool.
+Resolve a source release, check out its immutable commit, build, deploy extensions, and restart the BotNexus gateway. The default target is the highest stable `v<semver>` tag. Run without a subcommand to apply the update; use `check` to compare source and on-disk deployment identity with the same resolved target without applying it. This does not update the packaged `BotNexus.Cli` dotnet tool.
 
 ### Usage
 
@@ -2484,7 +2561,7 @@ botnexus update [COMMAND] [OPTIONS]
 
 | Command | Description |
 |---------|-------------|
-| `check` | Resolve the selected release and compare it with the installed source commit (does not apply it). |
+| `check` | Resolve the selected release, compare source, and check the successful-update receipt against the gateway DLL on disk. Does not apply the update or verify the running revision. |
 
 ### Options
 
@@ -2499,6 +2576,24 @@ botnexus update [COMMAND] [OPTIONS]
 | `--verbose` | `update`, `check` | Show detailed update output. |
 
 `--stash` and `--force` cannot be combined. `--latest` and `--version` also cannot be combined (exit code `2`). Target resolution and failure happen before dirty-tree handling, checkout mutation, or gateway stop.
+
+### Selected source, deployed files, and running revision
+
+These are three separate states:
+
+| State | What the command establishes |
+|---|---|
+| Source is current | The checkout's `HEAD` matches the selected immutable commit SHA. This alone does not establish a successful build or deployment. |
+| Verified deployment on disk | A successful-update receipt matches the source SHA and the SHA-256 hash of `BotNexus.Gateway.Api.dll` on disk, with no tracked modifications or Git-reported untracked files. |
+| Running revision | **Not verified.** A running or healthy gateway is not proof that it loaded the selected revision. |
+
+When `--latest` needs to change the checkout, it selects the fetched `origin/main` SHA and checks out that immutable commit with detached `HEAD`. Detached means the checkout points directly to a commit, not a local branch. Local `main` is not advanced. Exact-release selection also checks out an immutable commit. These selectors do not bypass dirty-tree handling or other checkout safety checks.
+
+The `Selected source` output includes the source name and full SHA. It confirms selection and checkout, not deployment success. If the source already matches, the command reports that separately and still checks deployment.
+
+The receipt is stored beside the gateway DLL as `BotNexus.Gateway.Api.dll.update-identity.json`. It is invalidated before a build and recorded only after the gateway build and restart succeed and failure-isolated extension reconciliation completes, provided the source SHA is unchanged and Git reports no tracked modifications or untracked files both before the build and after restart. A missing, stale, unreadable, corrupt, or mismatched receipt forces reconciliation rather than an “already current” shortcut. After a failed build, retry the normal update even if the checkout already has the selected SHA: it is not deployed-current.
+
+A rebuild can be skipped only when source has not changed, Git reports no tracked modifications or untracked files, the successful receipt still matches the DLL, and no enabled extension repositories require reconciliation. The command separately checks gateway liveness: it leaves a running gateway alone or starts one if none is running. Extension reconciliation can report nonfatal failures, so the receipt does not prove that extension deployment succeeded. The receipt is local reconciliation evidence, not full dependency-closure verification, an attestation, proof of the revision loaded in memory, or a concurrency lock.
 
 ### Uncommitted changes in the deployment repo
 
@@ -2531,9 +2626,10 @@ own remediation line instead of a raw git error.
 
 | Code | Meaning |
 |------|--------|
-| `0` | Up to date |
-| `1` | Updates available |
-| `2` | Check failed |
+| `0` | Selected source is current and the on-disk deployment receipt matches; running revision remains unverified |
+| `1` | Source update available, or deployment is stale/unverified and needs reconciliation |
+| `2` | Check failed or selectors conflict |
+| `130` | Cancelled |
 
 ### Examples
 
@@ -2557,6 +2653,20 @@ botnexus update --stash
 # Update and throw away local edits in the deployment repo
 botnexus update --force
 ```
+
+### Build failures and targeted MSBuild recovery
+
+The compact build output includes errors without diagnostic codes, such as NuGet `error : Value cannot be null. (Parameter 'path1')`. A nonzero build exit with no recognized error includes bounded recent stdout/stderr context; it must not be read as a successful build with zero errors. Use the same update command with `--verbose` for additional build output. Retained lines and diagnostics are bounded, so verbose output is not an unlimited raw log. Remove secrets and private paths before sharing diagnostics.
+
+For that specific NuGet `path1` failure observed with reused MSBuild workers, shutting down the MSBuild server allowed a subsequent build to recover. This is confirmed recovery evidence, not a proven root cause or proof of an SDK regression.
+
+**Wait until related builds are idle.** The following command shuts down the MSBuild server and can affect other builds using it; it does not stop the BotNexus gateway:
+
+```bash
+dotnet build-server shutdown --msbuild
+```
+
+Then retry your normal `botnexus update` command with the same selector and source options. Do not reset the checkout, kill all .NET processes, or delete package caches as part of this recovery. If it still fails, stop and retain the diagnostic output for investigation.
 
 ---
 
@@ -2630,7 +2740,7 @@ Each subcommand takes a `--url <URL>` option pointing at the running gateway (de
 > as the ID, which is why a config-declared job can have a readable ID such as `morning-briefing`.
 > Run `botnexus cron list` and copy the value from its **ID** column.
 
-As with every gateway-facing command, the ambient credential is attached only for a loopback `--url`. An overridden, non-loopback `--url` requires an explicit `--token` (issue #2747).
+As with every gateway-facing command, the ambient credential is attached only for a loopback `--url`. An overridden, non-loopback `--url` requires an explicit `--token`.
 
 ### Examples
 
@@ -2938,7 +3048,7 @@ These options apply to every `debug gateway` subcommand:
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--url <URL>` | `http://localhost:5005` | Gateway base URL |
-| `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway |
 | `--format` | `table` | Output format: `table` or `json` |
 
 **Per-subcommand options:**
@@ -3064,7 +3174,7 @@ botnexus config set gateway.listenUrl http://localhost:8080
 botnexus validate
 
 # Restart gateway (required for port changes)
-.\scripts\start-gateway.ps1 -Port 8080
+botnexus gateway restart
 ```
 
 **Manage multiple agents:**

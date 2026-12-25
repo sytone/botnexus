@@ -29,7 +29,7 @@ namespace BotNexus.Gateway.Api.Controllers;
 /// stashed on <see cref="Conversation.Metadata"/> only — it is NOT promoted into
 /// <see cref="Conversation.Purpose"/> or <see cref="Conversation.Title"/>, both of which
 /// are rendered into the target agent's system prompt by
-/// <c>SystemPromptBuilder.BuildConversationContextSection</c>. Promoting caller-controlled
+/// <c>SystemContextBuilder.BuildConversationContextSection</c>. Promoting caller-controlled
 /// strings into those positions is an XPIA (cross-prompt injection) vector.
 /// </para>
 /// <para>
@@ -382,7 +382,7 @@ public sealed class CrossWorldFederationController(
         }
 
         // Fresh mint path.
-        // Title is a CONSTANT — never caller-derived. SystemPromptBuilder.cs:601 injects Title
+        // Title is a CONSTANT — never caller-derived. SystemContextBuilder.cs:601 injects Title
         // into the target system prompt; caller-controlled text there is an XPIA vector.
         // Initiator is null because cross-world citizens don't resolve in the local registries;
         // source identity is preserved on Metadata only.

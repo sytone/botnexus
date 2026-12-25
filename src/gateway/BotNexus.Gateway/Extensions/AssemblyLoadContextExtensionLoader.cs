@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using BotNexus.Gateway.Configuration;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Gateway.Abstractions.Activity;
@@ -26,7 +27,7 @@ namespace BotNexus.Gateway.Extensions;
 
 public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
 {
-    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
+    internal static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
@@ -123,6 +124,11 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
             try
             {
                 var manifest = ReadAndValidateManifest(_fileSystem, manifestPath, extensionDirectory);
+                if (string.Equals(manifest.Id, CoreSkillsMigration.LegacyExtensionId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogInformation("Ignoring retired extension '{ExtensionId}'; skills are provided by core.", manifest.Id);
+                    continue;
+                }
                 var entryAssemblyPath = ResolveEntryAssemblyPath(extensionDirectory, manifest.EntryAssembly);
                 if (!_fileSystem.File.Exists(entryAssemblyPath))
                     throw new InvalidOperationException($"Entry assembly '{manifest.EntryAssembly}' does not exist.");
@@ -148,6 +154,14 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
     {
         ArgumentNullException.ThrowIfNull(extension);
         ct.ThrowIfCancellationRequested();
+
+        if (string.Equals(extension.Manifest.Id, CoreSkillsMigration.LegacyExtensionId, StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(new ExtensionLoadResult
+            {
+                ExtensionId = extension.Manifest.Id,
+                Success = false,
+                Error = "Skills are built into core. The retired skills extension cannot be loaded."
+            });
 
         lock (_sync)
         {

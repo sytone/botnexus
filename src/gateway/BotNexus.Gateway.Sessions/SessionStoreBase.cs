@@ -34,6 +34,11 @@ public abstract class SessionStoreBase : ISessionStore
 
     public abstract Task<GatewaySession?> GetAsync(SessionId sessionId, CancellationToken cancellationToken = default);
 
+    /// <summary>Fails closed unless the store supports transcript-free ID lookup.</summary>
+    public virtual Task<IReadOnlyList<SessionId>> ListIdsByPrefixAsync(
+        AgentId agentId, string sessionIdPrefix, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This store does not support transcript-free session ID lookup.");
+
     public abstract Task<GatewaySession> GetOrCreateAsync(SessionId sessionId, AgentId agentId, CancellationToken cancellationToken = default);
 
     public abstract Task SaveAsync(GatewaySession session, CancellationToken cancellationToken = default);
@@ -97,6 +102,14 @@ public abstract class SessionStoreBase : ISessionStore
         await SaveAsync(session, cancellationToken).ConfigureAwait(false);
         return SessionSaveOutcome.Persisted;
     }
+
+    /// <inheritdoc />
+    public virtual Task<SessionSaveOutcome> SaveCompactionAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange> metadataChanges,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This session store cannot persist compaction metadata with a fenced history write.");
 
     /// <inheritdoc />
     public virtual async Task<UnresolvedCrashSentinelPage> ListUnresolvedCrashSentinelsAsync(

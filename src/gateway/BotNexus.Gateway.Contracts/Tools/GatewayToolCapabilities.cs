@@ -35,7 +35,7 @@ public sealed record GatewayToolCall(string Id, string Name,
     IReadOnlyDictionary<string, JsonElement> Arguments, string? ThoughtSignature = null);
 
 /// <summary>Invocation-time prompt, timeline, and available tool snapshot.</summary>
-/// <param name="SystemPrompt">Active system prompt; null means absent.</param>
+/// <param name="SystemContext">Active system prompt; null means absent.</param>
 /// <param name="Messages">Ordered JSON message snapshots, preserving each message's original wire shape.</param>
 /// <param name="Tools">Available gateway tools at snapshot time, not just their schema definitions.</param>
 /// <remarks>
@@ -45,7 +45,7 @@ public sealed record GatewayToolCall(string Id, string Name,
 /// to text. Clone elements before source documents are disposed. Runtime object identity and
 /// executable delegates are not JSON metadata and must not be smuggled into these snapshots.
 /// </remarks>
-public sealed record GatewayToolContext(string? SystemPrompt,
+public sealed record GatewayToolContext(string? SystemContext,
     IReadOnlyList<JsonElement> Messages, IReadOnlyList<IGatewayTool> Tools);
 
 /// <summary>Admitted execution snapshot, separating original call arguments from validated arguments.</summary>

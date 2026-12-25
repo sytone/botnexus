@@ -868,7 +868,7 @@ System.Globalization.CultureNotFoundException: Culture is not supported. (Parame
 **Fix:** Run the gateway with globalization invariant mode. Prefer the native
 apphost executable (`BotNexus.Gateway.Api.exe`, or `BotNexus.Gateway.Api` on
 Linux) published next to the DLL — it gives the gateway a distinct process name
-so name-based `dotnet` process kills can't take it down (see #2199):
+so name-based `dotnet` process kills can't take it down:
 ```bash
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 ./BotNexus.Gateway.Api --urls "http://0.0.0.0:5005"

@@ -63,6 +63,32 @@ public sealed partial class InMemorySessionStore : SessionStoreBase
     }
 
     /// <inheritdoc />
+    public override async Task<IReadOnlyList<SessionId>> ListIdsByPrefixAsync(
+        AgentId agentId, string sessionIdPrefix, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sessionIdPrefix);
+        cancellationToken.ThrowIfCancellationRequested();
+        HashSet<ConversationId>? owned = null;
+        if (_conversationStore is not null)
+        {
+            var ownership = await _conversationStore.ListOwnershipAsync(agentId, cancellationToken).ConfigureAwait(false);
+            owned = ownership.Where(item => item.AgentId == agentId)
+                .Select(item => item.ConversationId).ToHashSet();
+        }
+
+        lock (_sync)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _sessions.Values
+                .Where(session => session.SessionId.Value.StartsWith(sessionIdPrefix, StringComparison.Ordinal))
+                .Where(session => owned is null
+                    ? session.AgentId == agentId
+                    : session.ConversationId.IsInitialized() && owned.Contains(session.ConversationId))
+                .Select(session => session.SessionId).ToList();
+        }
+    }
+
+    /// <inheritdoc />
     public override Task<GatewaySession> GetOrCreateAsync(SessionId sessionId, AgentId agentId, CancellationToken cancellationToken = default)
     {
         using var activity = ActivitySource.StartActivity("session.get_or_create", ActivityKind.Internal);
@@ -109,6 +135,30 @@ public sealed partial class InMemorySessionStore : SessionStoreBase
             if (fence.ExpectedContentFingerprint is { } expected &&
                 (current is null || SessionWriteFence.ContentFingerprint(current) != expected))
                 return SessionSaveOutcome.Conflict;
+            _sessions[session.SessionId] = session;
+            return SessionSaveOutcome.Persisted;
+        }
+    }
+
+    /// <inheritdoc />
+    public override async Task<SessionSaveOutcome> SaveCompactionAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange> metadataChanges,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(metadataChanges);
+        await StampLegacyConversationAsync(session, cancellationToken).ConfigureAwait(false);
+        lock (_sync)
+        {
+            var current = _sessions.GetValueOrDefault(fence.ExpectedSessionId);
+            if (!SessionFenceEvaluator.Passes(fence, current))
+                return SessionSaveOutcome.Rebound;
+            if (fence.ExpectedContentFingerprint is { } expected &&
+                (current is null || SessionWriteFence.ContentFingerprint(current) != expected))
+                return SessionSaveOutcome.Conflict;
+            SessionCompactionExtensions.ApplyCompactionMetadata(session.Metadata, metadataChanges);
             _sessions[session.SessionId] = session;
             return SessionSaveOutcome.Persisted;
         }

@@ -15,7 +15,7 @@ deeper topics, see the [Documentation](#documentation-map) section below.
 | Requirement | Version | Notes |
 |---|---|---|
 | **.NET SDK** | **10.0.204 or later** | Pinned in [`global.json`](global.json) with `rollForward: latestMinor`. Earlier SDKs (including .NET 9) are **not** supported. |
-| **PowerShell** | **7+** (`pwsh`) | Required for the repo helper and validation scripts under `scripts/`. |
+| **PowerShell** | **7+** (`pwsh`) | Required for the repo helper and test scripts under `scripts/`. |
 | **Git** | Recent | Worktrees are used heavily (see [Development Workflow](#development-workflow)). |
 
 Verify your SDK:
@@ -62,7 +62,7 @@ dotnet run --project src/gateway/BotNexus.Cli -- serve
 The WebUI and REST API serve at `http://localhost:5005`. For a fuller walkthrough
 see the [Developer Setup guide](docs/getting-started-dev.md).
 
-Install the versioned git hooks (the #1602 `core.bare` guard runs on push; there
+Install the versioned git hooks (the `core.bare` guard runs on push; there
 is deliberately no pre-commit hook - see [Validation](#validation)):
 
 ```powershell
@@ -75,8 +75,11 @@ pwsh scripts/repo/install-hooks.ps1
 
 ### Worktrees and Branches
 
-**All file modifications and commits happen in a dedicated worktree — never
-directly on `main`.** Local `main` stays clean and aligned to `origin/main`.
+**AI agents must make file modifications and commits in a dedicated worktree by
+default. An agent may work directly on `main` only when a human explicitly
+directs it for that task.** This agent-specific rule does not prescribe the
+workflow for human contributors. Keep local `main` clean and aligned to
+`origin/main` except while carrying out explicitly authorized main-branch work.
 
 ```bash
 # Create a worktree + branch off up-to-date main
@@ -115,7 +118,7 @@ All commit messages use [Conventional Commits](https://www.conventionalcommits.o
 ```
 feat(cli): add serve command with gateway and probe subcommands
 fix(gateway): prevent duplicate session writes on concurrent requests
-refactor(scripts): simplify start-gateway.ps1 to delegate to CLI
+refactor(scripts): delegate gateway startup to the CLI
 docs(agents): add conventional commit rules for PRs
 chore(deps): bump Microsoft.Extensions.* to 10.0.1
 ```
@@ -203,18 +206,9 @@ code you are changing.
 **All tests must pass before a change is complete.** Prefer Test-Driven
 Development: write the failing test first, then implement until it passes.
 
-Run only the tests impacted by your change (plus the Architecture and Scenario
-safety-net suites):
-
-```powershell
-scripts/repo/test-impacted.ps1
-```
-
-This uses `dotnet-affected` to select affected test projects and always adds the
-`*.Architecture.Tests` and `*.Scenarios.Tests` projects as a safety net. See
-[Running Impacted Tests](docs/development/running-tests.md) for parameters
-(`-From`, `-Configuration`, `-All`, `-NoBuild`, `-DryRun`) and the Windows
-testhost firewall pre-authorization details.
+Run tests only through `scripts/repo/test/Invoke-Tests.ps1`. The
+[Running tests guide](docs/development/running-tests.md) is the single source for
+which scope and environment to use.
 
 Architecture fitness functions live in
 `tests/architecture/BotNexus.Architecture.Tests/` and structurally enforce the
@@ -223,51 +217,24 @@ Vogen and scenario-suite conventions. Channel-agnostic acceptance tests live und
 Blazor `.razor` component requires a corresponding bUnit component test.
 
 ---
-
 ## Validation
 
-The authoritative pre-push gate is:
-
-```powershell
-scripts/repo/Validate-PreCommit.ps1
-```
-
-Mode is selected via `BOTNEXUS_VALIDATION_MODE` (`local` or `remote`); the
-operational default is **`remote`** (#2158). Local validation spawns real gateway
-processes that outlive their parent and steal the live gateway's scheduled jobs, so
-it is opt-in and must not be run on a host with a live gateway. Select it explicitly
-only when remote infrastructure is genuinely unavailable:
-
-```powershell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Validate-PreCommit.ps1
-```
-
-Install the versioned git hooks (the #1602 `core.bare` guard on push). There is
-deliberately no pre-commit hook - commit-time local validation is banned:
+Required validation is the PR's GitHub Actions run; a change is not ready until
+the current head's required checks pass. Do not use `--no-verify` on commits
+containing code changes. There is deliberately no pre-commit hook; install the
+versioned `core.bare` push guard with:
 
 ```powershell
 pwsh scripts/repo/install-hooks.ps1
 ```
 
-Do not use `--no-verify` on commits containing code changes. A hand-run
-`dotnet build` is encouraged before validating - it costs seconds and starts no
-test host - but it is not itself the validation gate. Do not run `dotnet test`
-or `test-impacted.ps1` on a host with a live gateway: the test host leaks
-gateway processes that outlive it (#2158). Test execution is remote.
-
-**Documentation-only changes skip the test gate.** If your change touches nothing
-but `*.md`, `docs/**`, or `mkdocs.yml`, build the docs instead - it takes about
-twenty seconds and catches dead links:
+Documentation-only changes (`*.md`, `docs/**`) are validated by the docs build,
+which catches dead links:
 
 ```powershell
 npm ci          # first time only
 npm run docs:build
 ```
-
-This is what `deploy-docs.yml` runs. `ci-build-test.yml` already lists `docs/**`
-and `**/*.md` under `paths-ignore`, so a docs-only PR never triggers the test
-workflow. A change touching docs *and* code is a code change - validate it fully.
 
 ---
 

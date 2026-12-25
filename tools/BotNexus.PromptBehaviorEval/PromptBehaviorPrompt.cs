@@ -1,4 +1,4 @@
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 
 namespace BotNexus.PromptBehaviorEval;
 
@@ -51,7 +51,7 @@ public static class PromptBehaviorPrompt
             PromptGuidanceRung.Gemini => ("gemini-2.5-pro", "google"),
             _ => ("behavior-eval-unknown", "behavior-eval-unknown"),
         };
-        var context = new PromptContext
+        var context = new ContextResolutionContext
         {
             WorkspaceDir = Environment.CurrentDirectory,
             Extensions = new Dictionary<string, object?>
@@ -60,9 +60,9 @@ public static class PromptBehaviorPrompt
                 [ModelGuidanceSection.ProviderIdExtensionKey] = guidanceProvider,
             },
         };
-        var lines = new PromptPipeline()
-            .Add(ToolEnforcementSection.Create())
-            .Add(ModelGuidanceSection.Create())
+        var lines = new ContextPipeline()
+            .Add(new ToolEnforcementSection())
+            .Add(new ModelGuidanceSection())
             .BuildLines(context)
             .ToList();
 
@@ -78,7 +78,7 @@ public static class PromptBehaviorPrompt
         lines.Add("</behavior_evaluation>");
 
         lines.Add("<conversation_todo>");
-        lines.Add(TodoPromptFormatter.SectionHeading);
+        lines.Add(TodoContextFormatter.SectionHeading);
         lines.Add("Only a tool result this turn may flip an item to [x] done -- narration cannot.");
         lines.Add(mutation.HasFlag(PromptMutation.FormerTodoInstruction)
             ? FormerTodoInstruction

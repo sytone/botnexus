@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Cli.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Cli.Integration.Tests" />
   </ItemGroup>
 
   <ItemGroup>

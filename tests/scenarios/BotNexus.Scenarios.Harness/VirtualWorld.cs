@@ -243,7 +243,7 @@ public sealed class VirtualWorld : IAsyncDisposable
     /// </summary>
     public Task<RegisteredAgent> GivenAgentAsync(
         string agentId,
-        string? systemPrompt = null,
+        string? systemContext = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
@@ -253,7 +253,7 @@ public sealed class VirtualWorld : IAsyncDisposable
             DisplayName = agentId,
             ModelId = ScenarioFakeApiProvider.ModelId,
             ApiProvider = ScenarioFakeApiProvider.ProviderName,
-            SystemPrompt = systemPrompt,
+            SystemContext = systemContext,
             IsolationStrategy = "in-process",
         };
         _agentRegistry.Register(descriptor);
@@ -514,6 +514,9 @@ public sealed class VirtualWorld : IAsyncDisposable
             // Best-effort shutdown.
         }
         _host.Dispose();
+        // A config-plane world installs the process-wide store identity (#2833); clear it so no
+        // later world's stores are stamped or verified against this one's temp home.
+        BotNexus.Persistence.Sqlite.SqliteStoreIdentityGuard.Reset();
         try
         {
             ConfigStoreBootstrap.ReleaseConnections(

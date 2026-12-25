@@ -169,16 +169,18 @@ public sealed class GatewaySession
     public int MessageCount => Session.MessageCount;
 
     /// <summary>
-    /// The last system prompt rendered for this session at dispatch time.
+    /// The last system context rendered for this session at dispatch time.
     /// In-memory only — cleared on gateway restart. Set by the isolation
     /// strategy on handle creation so the debug inspector can retrieve it.
     /// </summary>
-    public string? LastRenderedSystemPrompt { get; set; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("lastRenderedSystemPrompt")]
+    public string? LastRenderedSystemContext { get; set; }
 
     /// <summary>
-    /// The timestamp at which <see cref="LastRenderedSystemPrompt"/> was last captured.
+    /// The timestamp at which <see cref="LastRenderedSystemContext"/> was last captured.
     /// </summary>
-    public DateTimeOffset? LastRenderedSystemPromptAt { get; set; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("lastRenderedSystemPromptAt")]
+    public DateTimeOffset? LastRenderedSystemContextAt { get; set; }
 
     /// <summary>Session-level metadata for extensibility.</summary>
     public Dictionary<string, object?> Metadata
@@ -234,8 +236,8 @@ public sealed class GatewaySession
         {
             AgentId = AgentId,
             CallerId = CallerId,
-            LastRenderedSystemPrompt = LastRenderedSystemPrompt,
-            LastRenderedSystemPromptAt = LastRenderedSystemPromptAt,
+            LastRenderedSystemContext = LastRenderedSystemContext,
+            LastRenderedSystemContextAt = LastRenderedSystemContextAt,
             _runtime = runtime
         };
     }
@@ -430,7 +432,7 @@ public sealed record SessionEntry
     /// unclean restart and is being auto-replayed (#3046). Like <see cref="IsCompactionSummary"/>, this
     /// marks a <see cref="MessageRole.System"/> entry that MUST survive into the LLM view on cold resume
     /// even though raw system entries are otherwise dropped there (the agent's system prompt is rebuilt
-    /// separately by <c>SystemPromptBuilder</c>).
+    /// separately by <c>SystemContextBuilder</c>).
     /// </summary>
     /// <remarks>
     /// This exists as its own flag rather than reusing an existing role because the two honest choices

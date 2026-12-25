@@ -1,7 +1,5 @@
 # Agent Workspace and Memory Model
 
-**Version:** 1.0  
-**Last Updated:** 2026-04-02  
 **Lead Architect:** Leela
 
 ---
@@ -351,7 +349,7 @@ Recommended sections (not enforced):
 **Technical Details**:
 - File: `{workspace}/MEMORY.md`
 - Encoding: UTF-8 (no BOM)
-- Loaded at session start by `WorkspaceContextBuilder.BuildSystemPromptAsync()`
+- Loaded at session start by `WorkspaceContextBuilder.BuildSystemContextAsync()`
 - Injected in full; the prompt builder applies no per-file character cap
 - Manually edited by agent (via `memory_save` tool) or by human
 - Not auto-generated (preserved across sessions)
@@ -378,7 +376,7 @@ BotNexus implements a two-layer memory model:
 
 ### Auto-Loading Strategy
 
-At system prompt assembly time (`WorkspaceContextBuilder.BuildSystemPromptAsync()`):
+At system prompt assembly time (`WorkspaceContextBuilder.BuildSystemContextAsync()`):
 - **Always included**: `MEMORY.md` (long-term memory)
 - **Conditionally included**: 
   - Today's daily notes (`memory/{today}.md`)
@@ -506,7 +504,7 @@ guaranteed-failing call and a `Tool 'memory_search' is not registered` error tha
 diagnosis.
 
 The capability signal is **resolved in the gateway layer and passed to the memory provider as a
-plain boolean** on `AgentMemoryPromptRequest`. The memory assembly deliberately takes no dependency
+plain boolean** on `AgentMemoryContextRequest`. The memory assembly deliberately takes no dependency
 on the tool-policy provider; the layer entitled to know about security resolves the question and
 hands over the answer, so the injection gate stays a pure function.
 
@@ -689,7 +687,7 @@ During normal turns, treat workspace `MEMORY.md` as read-only. Use `memory_save`
 
 ### Future Consolidation (Planned)
 
-As of 2026-10-10, [#1803](https://github.com/sytone/botnexus/issues/1803) owns the future canonical per-agent memory architecture. [#3843](https://github.com/sytone/botnexus/issues/3843) owns verified Markdown migration and authority cutover; [#3890](https://github.com/sytone/botnexus/issues/3890) owns bounded long-term curation and recent context. These are planned delivery boundaries, not proof that SQL authority or completed long-term consolidation has shipped.
+[#1803](https://github.com/sytone/botnexus/issues/1803) owns the future canonical per-agent memory architecture. [#3843](https://github.com/sytone/botnexus/issues/3843) owns verified Markdown migration and authority cutover; [#3890](https://github.com/sytone/botnexus/issues/3890) owns bounded long-term curation and recent context. These are planned delivery boundaries, not proof that SQL authority or completed long-term consolidation has shipped.
 
 ---
 
@@ -818,7 +816,7 @@ The system prompt is built in this order (separated by `\n\n---\n\n`):
 `MEMORY.md`, `USER.md` and the daily notes under the memory root are **owner-private**: `MEMORY.md`
 is the agent's consolidated long-term memory and `USER.md` is the owner's personal profile (name,
 timezone, working preferences). In a conversation the owner does not exclusively occupy, injecting
-them discloses that content to participants with no claim on it (issue #2846).
+them discloses that content to participants with no claim on it.
 
 The prompt builder therefore takes a **conversation scope**:
 
@@ -866,7 +864,7 @@ compaction, not prompt-time truncation, is what bounds a long-running conversati
 ### Implementation
 
 - File: `WorkspaceContextBuilder.cs`
-- Method: `BuildSystemPromptAsync(descriptor, executionContext, effectiveSettings, scope, cancellationToken)`
+- Method: `BuildSystemContextAsync(descriptor, executionContext, effectiveSettings, scope, cancellationToken)`
 - The `scope` parameter states whether the target conversation is owner-private or shared; see
   [Owner-private files in shared conversations](#owner-private-files-in-shared-conversations)
 - Also provides: `BuildMessagesAsync(agentName, history, currentMessage, channel, chatId, cancellationToken)`
@@ -1093,7 +1091,7 @@ When an agent workspace doesn't exist yet, the system initializes it automatical
 ### Initialization Flow
 
 1. **Workspace Detection**
-   - `WorkspaceContextBuilder.BuildSystemPromptAsync()` is called
+   - `WorkspaceContextBuilder.BuildSystemContextAsync()` is called
    - Calls `IAgentWorkspace.InitializeAsync()` first
 
 2. **Initialization Steps** (in `AgentWorkspace.InitializeAsync()`)
