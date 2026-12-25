@@ -83,6 +83,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions

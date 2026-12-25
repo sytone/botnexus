@@ -60,6 +60,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = Headers.CopilotHeaderCapture.Begin(headerSink, model, options);
         var stream = new LlmStream();

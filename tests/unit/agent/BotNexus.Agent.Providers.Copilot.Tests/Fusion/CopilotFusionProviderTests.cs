@@ -416,6 +416,62 @@ public sealed class CopilotFusionProviderTests
     }
 
     [Theory]
+    [InlineData("github-copilot-messages", true, false)]
+    [InlineData("github-copilot-responses", true, false)]
+    [InlineData("github-copilot-completions", true, false)]
+    [InlineData("github-copilot-messages", true, true)]
+    [InlineData("github-copilot-responses", true, true)]
+    [InlineData("github-copilot-completions", true, true)]
+    [InlineData("github-copilot-messages", false, false)]
+    [InlineData("github-copilot-responses", false, false)]
+    [InlineData("github-copilot-completions", false, false)]
+    public async Task ConcreteAdapters_ValidateLaterToolImageForFusion(string api, bool fusion, bool vision)
+    {
+        using var handler = new RecordingHandler();
+        using var http = new HttpClient(handler);
+        IApiProvider provider = api switch
+        {
+            "github-copilot-messages" => new CopilotMessagesProvider(http),
+            "github-copilot-responses" => new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance),
+            _ => new CopilotCompletionsProvider(http, NullLogger<CopilotCompletionsProvider>.Instance)
+        };
+        IProviderExecutionLease lease = fusion
+            ? new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation")
+            : new PlainLease();
+        var resolution = new ProviderModelResolution(AdapterModel with { Api = api, Input = vision ? ["text", "image"] : ["text"] }, lease);
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var initial = new Context("synthetic prompt", [new UserMessage("hello", 1)], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, initial, generation, execution, (_, _) => ValueTask.CompletedTask);
+        SimpleStreamOptions Options(Context context) => new()
+        {
+            MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation)
+        };
+
+        _ = await provider.StreamSimple(resolution.Model, initial, Options(initial)).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        handler.Sends.ShouldBe(1);
+        var later = new Context("synthetic prompt", [
+            new UserMessage("hello", 1),
+            new ToolResultMessage("call", "tool", [new ImageContent("AAAA", "image/png")], false, 2)
+        ], []);
+
+        if (fusion && !vision)
+        {
+            Should.Throw<ProviderPreparationException>(() => provider.StreamSimple(resolution.Model, later, Options(later)));
+            handler.Sends.ShouldBe(1);
+        }
+        else
+        {
+            _ = await provider.StreamSimple(resolution.Model, later, Options(later)).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            handler.Sends.ShouldBe(2);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ResponsesSse_EndedBindingDuringPayloadCallback_DoesNotSend(bool disposeRun)

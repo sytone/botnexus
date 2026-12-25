@@ -12,17 +12,11 @@ GitHub CLI (`gh`) is not required. Its authenticated state is not a BotNexus cre
 
 ## Configuration
 
-Set the provider on your agent in `config.json`:
+Set the provider and model for an existing agent:
 
-```json
-{
-  "agents": {
-    "my-agent": {
-      "provider": "github-copilot",
-      "model": "claude-sonnet-4"
-    }
-  }
-}
+```bash
+botnexus config set agents.my-agent.provider github-copilot
+botnexus config set agents.my-agent.model claude-sonnet-4
 ```
 
 `provider` names the model-registry provider instance. `model` is the registered model ID, not an API name. These are platform configuration keys; tool and template contracts can separately use `apiProvider` and `modelId`.
@@ -111,16 +105,18 @@ Copilot Fusion lets Copilot choose the concrete model for each run. Discovery re
 | `copilot-fusion-high` | High (`hydrafusion`) | `POST /model/fusion` |
 | `copilot-fusion-max` | Max (`hydrafusion-max`) | `POST /model/fusion` |
 
-Select one like any other model:
+Select one for an existing agent like any other model:
 
-```json
-{ "agents": { "my-agent": { "provider": "github-copilot", "model": "copilot-fusion-high" } } }
+```bash
+botnexus config set agents.my-agent.provider github-copilot
+botnexus config set agents.my-agent.model copilot-fusion-high
 ```
 
 At the start of each run, BotNexus asks Copilot to route the latest user message. Standard asks the `/auto` router for a model. High and Max ask the `/model/fusion` planner for an execution plan. BotNexus then runs the turn on the chosen model through its normal Messages, Responses or Completions path. Each request carries the session token Copilot returned, and for High and Max also the plan step's role (`X-Copilot-Fusion-Call-Role`).
 
 - **Registered models only.** The chosen model must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
 - **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
+- **Image compatibility.** Each inference checks the current context against the chosen model. If an image appears later in the run and the model cannot accept it, the run stops rather than dropping the image.
 - **Single-step plans only.** High and Max run plans with one `generation` step. A plan with several steps or another role stops the run with a preparation error rather than running only part of it.
 - **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
 - **Not supported yet:** multi-step hydrafusion plans, and Enterprise (GHE) hosts ([#4789](https://github.com/sytone/botnexus/issues/4789)).

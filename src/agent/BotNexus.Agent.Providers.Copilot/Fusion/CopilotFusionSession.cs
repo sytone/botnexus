@@ -1,5 +1,8 @@
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Copilot.Headers;
+using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.ProviderExecution;
+using BotNexus.Agent.Providers.Core.Utilities;
 
 namespace BotNexus.Agent.Providers.Copilot.Fusion;
 
@@ -16,6 +19,13 @@ internal static class CopilotFusionSession
     public static void RejectCallerToken(StreamOptions? options)
     {
         if (options?.Headers?.Keys.Any(IsSessionHeader) == true)
+            throw new ProviderPreparationException();
+    }
+
+    public static void ValidateImageInput(LlmModel model, Context context, StreamOptions? options)
+    {
+        if (options?.PreparedInvocation?.GetLiveLease<CopilotFusionLease>() is not null
+            && CopilotHeaders.HasVisionInput(context.Messages) && !ImageModalityGuard.SupportsImages(model))
             throw new ProviderPreparationException();
     }
 
