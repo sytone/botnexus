@@ -30,10 +30,10 @@
     <None Include="StaticHelperClassification.csv" CopyToOutputDirectory="PreserveNewest" />
     <!-- Finite waits are frozen so new timing-based synchronization cannot enter the test suite. -->
     <None Include="TestDelayFlakeBaseline.baseline" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestParallelizationOptOuts.baseline" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../../tools/BotNexus.TestEventCollector/BotNexus.TestEventCollector.csproj" />
     <ProjectReference Include="..\..\..\src\domain\BotNexus.Domain\BotNexus.Domain.csproj" />
     <ProjectReference Include="..\..\..\src\gateway\BotNexus.Gateway\BotNexus.Gateway.csproj" />
     <!-- #2616: controllers and triggers are execution call sites, so their assembly must be scanned. -->
@@ -95,6 +95,11 @@
           DestinationFolder="@(CompatibilityHostArtifact->'%(RootDir)%(Directory)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(Agent365CompatibilityProbeArtifact)"
           DestinationFolder="@(CompatibilityHostArtifact->'%(RootDir)%(Directory)')" SkipUnchangedFiles="true" />
+    <!-- Synthetic lifetime controls run only this existing framework-only executable, with
+         its own framework runtimeconfig; no product host or testhost closure is needed. -->
+    <Copy SourceFiles="@(CompatibilityProbeArtifact)" DestinationFolder="$(TargetDir)process-probe" />
+    <Copy SourceFiles="@(CompatibilityProbeArtifact->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')"
+          DestinationFolder="$(TargetDir)process-probe" />
     <WriteLinesToFile File="$(TargetDir)compatibility-host-artifact.txt"
                       Lines="@(CompatibilityHostArtifact)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(TargetDir)compatibility-extension-artifacts.txt"

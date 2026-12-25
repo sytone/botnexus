@@ -231,8 +231,8 @@ GET /api/agents?includeSubAgents=true&includeBuiltin=true
 
 **Response:** 200 OK
 
-A **lean list projection** (`AgentListItem`), not the full `AgentDescriptor` (#2755). Fields
-such as `systemPrompt`, `fileAccess`, `toolPolicy`, and `extensionConfig` are deliberately **not**
+A **lean list projection** (`AgentListItem`), not the full `AgentDescriptor`. Fields
+such as `systemContext`, `fileAccess`, `toolPolicy`, and `extensionConfig` are deliberately **not**
 returned here - this call is unauthenticated by default and the portal reads at most seven
 fields. Use `GET /api/agents/{agentId}` for the full descriptor.
 
@@ -283,7 +283,7 @@ X-Api-Key: your-api-key
   "displayName": "My Agent",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "You are helpful",
+  "systemContext": "You are helpful",
   "isolationStrategy": "in-process",
   "toolIds": [],
   "subAgentIds": [],
@@ -309,7 +309,7 @@ X-Api-Key: your-api-key
   "displayName": "My Agent",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "You are a helpful assistant",
+  "systemContext": "You are a helpful assistant",
   "isolationStrategy": "in-process"
 }
 ```
@@ -319,7 +319,7 @@ X-Api-Key: your-api-key
 - `displayName` (string, required) — Human-readable display name
 - `modelId` (string, required) — Model identifier (e.g., "gpt-4.1", "claude-sonnet-4-5")
 - `apiProvider` (string, required) — Provider name (e.g., "copilot", "openai", "anthropic")
-- `systemPrompt` (string, optional) — System instruction for the agent
+- `systemContext` (string, optional) — System instruction for the agent
 - `isolationStrategy` (string, optional) — Execution strategy (default: "in-process")
 - `toolIds` (array of strings, optional) — Tool identifiers the agent can access
 - `subAgentIds` (array of strings, optional) — Agent IDs this agent can call as sub-agents
@@ -336,7 +336,7 @@ Content-Type: application/json
   "displayName": "Analyzer",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "Analyze data professionally",
+  "systemContext": "Analyze data professionally",
   "isolationStrategy": "in-process"
 }
 ```
@@ -348,7 +348,7 @@ Content-Type: application/json
   "displayName": "Analyzer",
   "modelId": "gpt-4.1",
   "apiProvider": "copilot",
-  "systemPrompt": "Analyze data professionally",
+  "systemContext": "Analyze data professionally",
   "isolationStrategy": "in-process",
   "toolIds": [],
   "subAgentIds": [],
@@ -389,7 +389,7 @@ Content-Type: application/json
   "displayName": "My Updated Agent",
   "modelId": "claude-sonnet-4-5",
   "apiProvider": "anthropic",
-  "systemPrompt": "You are a refined assistant"
+  "systemContext": "You are a refined assistant"
 }
 ```
 
@@ -400,7 +400,7 @@ Content-Type: application/json
   "displayName": "My Updated Agent",
   "modelId": "claude-sonnet-4-5",
   "apiProvider": "anthropic",
-  "systemPrompt": "You are a refined assistant",
+  "systemContext": "You are a refined assistant",
   "isolationStrategy": "in-process",
   "toolIds": [],
   "subAgentIds": [],
@@ -413,6 +413,46 @@ Content-Type: application/json
 - `404 Not Found` — Agent with the given ID is not registered
 
 ---
+
+### Edit authored agent configuration
+
+**Endpoints:** `GET /api/agents/{agentId}/configuration` and
+`PATCH /api/agents/{agentId}/configuration`
+
+Use this operator-edit contract instead of round-tripping the runtime descriptor.
+GET reads the canonical configuration writer and returns only supported editor
+fields. It excludes opaque metadata, extension settings, and unknown nested keys;
+those values remain stored and are not replaced by an edit. `enabled` accepts an
+explicit boolean: false blocks new work without cancelling existing work; true
+restores admission, with provider authentication checked when work starts. Omission
+preserves the authored state; removing `enabled` restores the enabled code default.
+Explicit null is invalid for this non-nullable state.
+
+PATCH accepts a typed batch of changed fields. For example:
+
+```json
+{
+  "toolTimeoutSeconds": 120,
+  "sessionAccess": { "level": "allowlist", "allowedAgents": ["peer"] },
+  "conversationAccess": { "level": "own" },
+  "toolPolicy": { "alwaysApprove": ["read"], "neverApprove": [], "denied": ["shell"] }
+}
+```
+
+| Input | Stored result |
+| --- | --- |
+| Omitted field | Existing value and presence are unchanged. |
+| Empty list | Explicit empty list; clears that list only. |
+| Explicit `null` | Retains an explicit-null key. Effective behavior uses the current runtime fallback. |
+| `{"inherit":["toolPolicy.denied"]}` | Removes the named supported key. This does not enable merging `agents.defaults`; that runtime merge remains retired. |
+
+Access levels are `own`, `allowlist`, and `all`. Timeout must be positive or null.
+Nested edits preserve unedited sibling keys. A path cannot be both edited and
+removed in one batch. Unknown request fields, invalid values, and invalid candidate
+model capabilities return HTTP 400 without persisting the batch. Missing agents
+and the reserved `defaults` entry return HTTP 404. Successful persistence returns
+`{"saved":true}`; this is not a provider-authentication or in-flight-work receipt.
+The full editor submits one changed-field batch and leaves failed edits dirty.
 
 ### Delete Agent
 
@@ -841,9 +881,8 @@ X-Api-Key: your-api-key
 **Description:** Reports how many *configured* channel adapters actually reached the *started*
 state, naming any that did not. Adapter startup is retried with bounded backoff for transient
 failures (5xx, timeout, socket) and abandoned immediately for terminal ones (invalid token,
-malformed config). Previously the gateway logged `Gateway started with N channel adapter(s)`
-using the configured count even after a failure, so a permanently dead channel was invisible to
-operators - the only symptom was silence on that channel. See issue #2447.
+malformed config). Reporting the started count rather than the configured count keeps a
+permanently dead channel visible to operators instead of surfacing only as silence on that channel.
 
 **Request:**
 ```http
@@ -2254,7 +2293,7 @@ one is required**.
 - `404 Not Found` — the section does not exist (on update, or when assigning a conversation to it)
 
 > **Authorization.** Sections are scoped to an agent's sidebar within a world. The portal transport is
-> currently unauthenticated (#527), so the effective boundary is the agent + world stamped by the
+> unauthenticated by default, so the effective boundary is the agent + world stamped by the
 > store; mutating endpoints resolve the owning agent from the section row.
 
 ---
@@ -2528,8 +2567,8 @@ revision token it was read at. Pair with `PATCH /api/config` to save with optimi
 
 The revision is an **opaque token**, not a digest of the document: it is keyed to the running
 gateway process, so clients must treat it as a value to round-trip verbatim and must not attempt to
-recompute or interpret it. It was previously a bare SHA-256 of the *unredacted* document, which let
-a caller authorised only for this redacted view confirm a guessed secret offline (#3469).
+recompute or interpret it. It is deliberately not a digest of the *unredacted* document, which would
+let a caller authorised only for this redacted view confirm a guessed secret offline.
 
 Because the key is per-process and never persisted, a revision does **not** survive a gateway
 restart: a patch quoting a token minted before a restart returns `409 Conflict` and the client
@@ -3793,8 +3832,8 @@ and the specific delegation surface rather than translating the retired knobs in
 
 ## Secrets
 
-A write-only REST surface over the [file-backed secrets directory](./features/file-backed-secrets)
-(#3528). Each secret is one file under `~/.botnexus/secrets/`: the file name is the key, the file
+A write-only REST surface over the [file-backed secrets directory](./features/file-backed-secrets).
+Each secret is one file under `~/.botnexus/secrets/`: the file name is the key, the file
 content is the value.
 
 **There is deliberately no read-by-key action.** That is the feature, not a gap. The

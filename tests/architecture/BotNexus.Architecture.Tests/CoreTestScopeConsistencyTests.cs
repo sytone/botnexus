@@ -3,68 +3,56 @@ using System.Text.RegularExpressions;
 namespace BotNexus.Architecture.Tests;
 
 /// <summary>
-/// The "core" test scope is spelled in three places: the CI pull-request job, the CI push job, and
-/// the remote container runner's entrypoint. They must agree, because a gate that runs a different
-/// set from the one it claims is worse than no gate -- it reports confidence it has not earned.
-///
-/// This is a real risk rather than a hypothetical one. The push job previously carried its own
-/// hand-written exclusion list that had drifted to also skip BotNexus.Integration.* and
-/// BotNexus.Conversation.*, so those projects never ran in CI at all while the job reported green.
-/// A comment asking future editors to keep them in sync is a wish; this fails the build instead.
+/// The core scope has exactly one definition: the <c>core</c> folder list in <c>tests/dirs.proj</c>.
+/// Local <c>Invoke-Tests.ps1 -Scope core</c> and CI's <c>-Scope ci-core</c> both select it through
+/// <c>BotNexusTestScope=core</c>. A second, name-based filter is how CI once ran scenarios while local
+/// core did not, and how the push job drifted to skip whole projects while reporting green.
 /// </summary>
 public class CoreTestScopeConsistencyTests : ArchitectureTest
 {
-    private const string CoreFilter =
-        "FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E";
+    private static readonly string[] CoreFolders = ["unit", "integration", "architecture", "scenarios"];
 
+    private string CiCorePath =>
+        Repository.Path("scripts", "repo", "test", "test-library", "Invoke-CiCore.ps1");
+
+    private string WorkflowPath =>
+        Repository.Path(".github", "workflows", "ci-build-test.yml");
+
+    private string TraversalPath => Repository.Path("tests", "dirs.proj");
 
     [Fact]
-    public void CoreScope_IsSpelledIdentically_InCiAndTheRemoteRunner()
+    public void Traversal_CoreScopeCoversEveryNonBrowserCategory()
     {
-        var root = Repository.Root;
-        var sources = new Dictionary<string, string>
-        {
-            [".github/workflows/ci-build-test.yml"] = Path.Combine(root, ".github", "workflows", "ci-build-test.yml"),
-            ["infra/buildtest/runner/entrypoint.ps1"] = Path.Combine(root, "infra", "buildtest", "runner", "entrypoint.ps1"),
-        };
+        var match = Regex.Match(File.ReadAllText(TraversalPath),
+            @"'\$\(BotNexusTestScope\)' == 'core'"">(?<globs>[^<]+)<");
+        match.Success.ShouldBeTrue("tests/dirs.proj must define the core scope.");
 
-        foreach (var (label, path) in sources)
-        {
-            Assert.True(File.Exists(path), $"Expected {label} to exist at {path}.");
-            var text = File.ReadAllText(path);
-            Assert.True(
-                text.Contains(CoreFilter, StringComparison.Ordinal),
-                $"{label} does not contain the canonical core filter. Every definition of the core " +
-                $"scope must match exactly, otherwise CI and the remote gate silently run different " +
-                $"test sets. Expected to find: {CoreFilter}");
-        }
+        var folders = match.Groups["globs"].Value.Split(';')
+            .Select(glob => glob.Split('\\', '/')[0])
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        folders.ShouldBe(CoreFolders.Order(StringComparer.Ordinal).ToArray(),
+            "Core must run every category except the quarantined e2e and browser suites.");
     }
 
     [Fact]
-    public void CiWorkflow_DoesNotExcludeProjectsBeyondTheCoreScope()
+    public void CiCore_SelectsTheTraversalCoreScope()
     {
-        var workflow = Path.Combine(Repository.Root, ".github", "workflows", "ci-build-test.yml");
-        var text = File.ReadAllText(workflow);
+        var text = File.ReadAllText(CiCorePath);
+        text.ShouldContain("-p:BotNexusTestScope=core",
+            customMessage: "CI core must select tests through the tests/dirs.proj core scope.");
+        text.ShouldNotContain("FullyQualifiedName",
+            customMessage: "CI core must not restate the scope as a test-name filter.");
+    }
 
-        // Any FullyQualifiedName!~ exclusion must name an E2E project. Excluding anything else
-        // removes a project from the gate entirely, which is how Integration and Conversation
-        // stopped running without anyone noticing.
-        var exclusions = Regex.Matches(text, @"FullyQualifiedName!~(?<target>[A-Za-z0-9_.]+)")
-            .Select(m => m.Groups["target"].Value)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+    [Fact]
+    public void CiWorkflow_RunsCoreOnlyThroughTheFacade()
+    {
+        var text = File.ReadAllText(WorkflowPath);
 
-        Assert.NotEmpty(exclusions);
-
-        var unexpected = exclusions
-            .Where(e => !e.Contains("E2E", StringComparison.Ordinal))
-            .ToList();
-
-        Assert.True(
-            unexpected.Count == 0,
-            "The CI workflow excludes projects outside the agreed core scope: " +
-            string.Join(", ", unexpected) +
-            ". Only E2E/browser projects may be excluded; they are quarantined because a fixture " +
-            "crash reported 265 of 280 tests NotExecuted while the run still exited 0.");
+        Regex.Matches(text, @"Invoke-Tests\.ps1 -Scope ci-core").Count.ShouldBeGreaterThanOrEqualTo(2,
+            "Both the pull-request and push jobs must run CORE through Invoke-Tests.ps1 -Scope ci-core.");
+        text.ShouldNotContain("FullyQualifiedName",
+            customMessage: "The workflow must not restate the core scope as a filter.");
     }
 }

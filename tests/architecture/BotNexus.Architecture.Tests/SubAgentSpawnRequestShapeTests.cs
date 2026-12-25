@@ -10,7 +10,7 @@ namespace BotNexus.Architecture.Tests;
 /// Architecture fitness functions enforcing the Phase 5 / F-6 (#562 step 5)
 /// final shape of <see cref="SubAgentSpawnRequest"/>: the bag of optional
 /// top-level fields (<c>TargetAgentId</c>, <c>Name</c>, <c>ModelOverride</c>,
-/// <c>ApiProviderOverride</c>, <c>ToolIds</c>, <c>SystemPromptOverride</c>,
+/// <c>ApiProviderOverride</c>, <c>ToolIds</c>, <c>SystemContextOverride</c>,
 /// <c>Archetype</c>) has been collapsed into a required <c>Mode</c> property of
 /// type <see cref="SubAgentSpawnMode"/> — a discriminated union of
 /// <see cref="Embody"/> and <see cref="Mirror"/>.
@@ -36,6 +36,7 @@ public sealed class SubAgentSpawnRequestShapeTests : ArchitectureTest
         "ApiProviderOverride",
         "ToolIds",
         "SystemPromptOverride",
+        "SystemContextOverride",
         "Archetype",
     };
 

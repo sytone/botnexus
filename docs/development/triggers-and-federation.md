@@ -230,7 +230,41 @@ var recentMemories = previousSoulSessions
 
 ### agent_converse Tool
 
-Enables peer agent conversations via the `agent_converse` tool.
+Runs a bounded, blocking peer exchange via the `agent_converse` tool. It does not invite
+agents into the human's current conversation or create a continuing shared group thread.
+
+### Collaboration boundaries
+
+For developers integrating peer communication, distinguish the following capabilities.
+This inventory is source-verified on `main` at `8b59da266`; it is not evidence from an
+end-to-end collaborative conversation run.
+
+| Capability | Delivered behavior | What it does not establish |
+| --- | --- | --- |
+| Bilateral exchange | `AgentExchangeService` authorizes the peer, registers two participants in a new normal Conversation and awaits the target handle. `AgentExchangeTurnEngine` constructs objective-based follow-up prompts. | The initiating model does not author each intervening reply. This is not an asynchronous, alternating dialogue. |
+| Asynchronous posting | `ConversationTool.SendMessageAsync` posts through the conversation router and inbound orchestrator with the calling agent's citizen identity, then returns conversation/session IDs on admission. | Admission is not execution completion or correlated reply delivery to the originating conversation. The addressed agent is the conversation owner, not every participant. |
+| Participant metadata | Conversation summary DTOs expose participants; history entries expose an agent ID. | A participant list does not dispatch messages. `ConversationHistoryProjection` uses the owning session's agent ID, not a separate producing speaker on every entry. |
+| Progress visibility | `AgentExchangeProgressEvent` reports handoff milestones to the initiating conversation. | Progress deliberately excludes child output; it is not a reply mailbox or model-wake guarantee. |
+| Shared human/agent thread | The original group-thread scenario remains unverified and incomplete. | Invitation, subsequent-message fan-out, addressed agent selection, per-entry speaker attribution and a participant-roster UI are not delivered together by these primitives. |
+
+The inbound orchestrator already provides bounded per-conversation FIFO admission and
+explicit steering. `DefaultInboundDeliveryResolver` resolves `Auto` to queue; steering
+against an idle or unaddressed handle falls back to queue. These are reusable delivery
+seams, not a durable peer-dialogue protocol or restart-safe reply ledger.
+
+Issue closure is not capability evidence: work in this area has been superseded by the owner's
+normal-Conversation design, closed unmerged, or delivered only API/data-model metadata while
+deferring portal rendering. The table above is the source-backed state. No new
+`SessionType.MultiAgent` is required by the normal-Conversation design.
+
+[Issue #5044](https://github.com/sytone/botnexus/issues/5044) owns the source-backed
+interactive-dialogue proposal, separate bilateral and group scopes, security boundaries
+and future end-to-end acceptance scenarios. That proposal is **planned**, not an
+implemented API, approved architecture, or a usable invitation procedure. Peer message
+content must remain distinct from human authority; participant membership and message
+role alone do not grant approval or additional access.
+
+### Exchange tool parameters
 
 **Tool Definition:**
 
@@ -392,7 +426,7 @@ When `ConverseAsync` detects a `world:` prefix in the target agent ID, it delega
 4. Sends each turn via `CrossWorldChannelAdapter`
 5. Returns the response as an `AgentExchangeResult`
 
-Federation routing was split out of `AgentExchangeService` (#1542) so the peer, permission and call-chain
+Federation routing is separate from `AgentExchangeService` so the peer, permission and call-chain
 logic is testable against just a config plus a fake relay. The shared turn loop, session pinning, transcript
 and seal/archive stay in `AgentExchangeTurnEngine`; the router owns only the cross-world resolution,
 permission gate and per-turn relay.

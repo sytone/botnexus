@@ -454,24 +454,24 @@ public sealed class SessionsController : ControllerBase
 
         // Resolve the system prompt with the live handle as the source of truth. An active
         // InProcessAgentHandle re-renders the prompt every turn and exposes it via
-        // GetContextDiagnostics().SystemPrompt, so reading it here reflects exactly what the
+        // GetContextDiagnostics().SystemContext, so reading it here reflects exactly what the
         // model sees right now — and survives the fact that the stamped field is in-memory only.
-        // Fall back to GatewaySession.LastRenderedSystemPrompt (stamped at handle creation) for
+        // Fall back to GatewaySession.LastRenderedSystemContext (stamped at handle creation) for
         // cold/inactive sessions whose handle is no longer resident (e.g. after an idle eviction).
-        string? systemPrompt = null;
-        DateTimeOffset? systemPromptCapturedAt = null;
+        string? systemContext = null;
+        DateTimeOffset? systemContextCapturedAt = null;
 
         var handle = _supervisor?.GetHandle(session.AgentId, session.SessionId);
         if (handle is IAgentHandleInspector inspector
-            && inspector.GetContextDiagnostics() is { SystemPrompt: { Length: > 0 } livePrompt })
+            && inspector.GetContextDiagnostics() is { SystemContext: { Length: > 0 } livePrompt })
         {
-            systemPrompt = livePrompt;
-            systemPromptCapturedAt = DateTimeOffset.UtcNow;
+            systemContext = livePrompt;
+            systemContextCapturedAt = DateTimeOffset.UtcNow;
         }
         else
         {
-            systemPrompt = session.LastRenderedSystemPrompt;
-            systemPromptCapturedAt = session.LastRenderedSystemPromptAt;
+            systemContext = session.LastRenderedSystemContext;
+            systemContextCapturedAt = session.LastRenderedSystemContextAt;
         }
 
         var isExecutionLive = handle?.IsRunning == true;
@@ -493,8 +493,10 @@ public sealed class SessionsController : ControllerBase
             channelType = session.ChannelType?.Value,
             isExecutionLive,
             lifecycleDiagnostic,
-            systemPrompt = systemPrompt,
-            systemPromptCapturedAt = systemPromptCapturedAt,
+            systemPrompt = systemContext,
+            systemPromptCapturedAt = systemContextCapturedAt,
+            systemContext = systemContext,
+            systemContextCapturedAt = systemContextCapturedAt,
             history = new
             {
                 totalCount,

@@ -1,5 +1,5 @@
 using BotNexus.Gateway.Abstractions.Models;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 using BotNexus.Tools;
 
 namespace BotNexus.Gateway.Isolation;

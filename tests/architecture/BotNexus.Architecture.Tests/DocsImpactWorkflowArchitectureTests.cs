@@ -57,7 +57,7 @@ public sealed class DocsImpactWorkflowArchitectureTests : ArchitectureTest
                 branches: [main]
                 paths:
                   - 'docs/**'
-                  - 'scripts/repo/docs-lint.ps1'
+                  - 'scripts/repo/docs/docs-lint.ps1'
                   - '.github/workflows/docs-lint.yml'
               push:
                 branches: [main]

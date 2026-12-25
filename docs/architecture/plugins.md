@@ -24,7 +24,8 @@ my-plugin/
 
 The native manifest lives at `.botnexus-plugin/plugin.json`. The lifecycle also accepts a
 bounded, experimental Claude import from `.claude-plugin/plugin.json`, as described below.
-Without either manifest, only conventional skills content with an explicit operator-supplied
+A root legacy `plugin.json` also supports the bounded skills-only import described below.
+Without any supported manifest, only conventional skills content with an explicit operator-supplied
 `PluginInstallRequest.Name` is accepted. The source URL and directory name never supply identity.
 
 ## The manifest
@@ -48,6 +49,45 @@ This distinction is load-bearing in the parsed model: an omitted component field
 to `null`, meaning *discover by convention*. It is never normalised to an empty collection,
 which would instead mean *this plugin deliberately has none*.
 
+## Legacy root import: conventional skills and additive metadata
+
+For maintainers importing a legacy portable skills package, the lifecycle accepts root
+`plugin.json` without requiring BotNexus metadata. This is a bounded subset, not full Agent
+Plugins 1.0 support. A `$schema` or `schemaVersion` declaration is rejected rather than
+silently interpreted as legacy. The native parser remains strict and native-only.
+
+The baseline requires a native-compatible `name` and accepts native metadata fields plus a
+string `displayName` (retained in the original file, not projected into native metadata).
+`skills` may be omitted, or name only `skills`, `./skills`, `skills/`, or `./skills/`, as a
+string or single-element array. Skills continue through `PluginSkillRootResolver` and the
+existing discovery and trust policies; this adds no second skill loader.
+
+Optional enhancement metadata is selected in this order:
+
+1. `.botnexus-plugin/plugin.json`
+2. `botnexus-plugin.json`
+
+The enhancement may omit identity and other baseline metadata. Missing fields inherit from
+the baseline; non-conflicting object fields merge recursively. Contradictory duplicate values
+fail with a diagnostic naming both files. The selected nested manifest entry takes precedence
+over the root form; a malformed selected enhancement never falls back. A metadata directory
+containing only preserved components (for example `mcp.json`) does not select a missing manifest;
+in that case the root enhancement is used when present. Both source files stay
+in the exact-file ownership and trust catalog. Removing enhancement metadata on a subsequent
+update leaves the basic legacy package valid.
+
+This import adds no executable capabilities. Known hooks, commands, agents, MCP and LSP
+components are preserved as inactive owned files. Their declarations are classified, not
+interpreted or externally resolved. Native enhancements cannot activate these components or
+redirect/narrow the portable skills directory. A second foreign metadata envelope remains an
+error (except the explicitly selected root marketplace catalog). Unknown fields, duplicate
+JSON fields, links, path aliases and case-insensitive collisions still fail closed.
+
+Receipts record `manifestFormat: "Legacy"`; updates revalidate the source and removal uses the
+existing exact-file receipt, preserving unowned files. Versioned Agent Plugins manifests,
+portable MCP/agent projection, monorepo subpath selection, richer provenance receipts and
+private-source authentication acceptance remain outside this slice of #4726.
+
 ## Experimental Claude import: conventional skills only
 
 This bounded implementation is for plugin authors and maintainers who need conventional
@@ -62,14 +102,15 @@ manifest. Original plugin files remain part of the installed file receipt.
 | Claude `.claude-plugin/plugin.json` only | Required native-compatible `name`; optional `description`, `version`, `author`, `homepage`, `repository`, `license`, `keywords`, validated against native metadata rules. Unknown fields and duplicate fields, including nested duplicates, fail. |
 | Conventional `skills/` | Supported through the existing skill-root resolver and skill discovery. |
 | Claude `skills` declaration | Omitted, `"./skills"`, `"skills"`, or a one-element array containing either path. Empty, custom, additional or escaping paths fail rather than being ignored. |
-| Claude hooks, commands, agents, MCP or LSP declarations | Rejected, even when the declared value is empty. All offending fields are reported. |
-| Discovered behavior in a Claude or manifestless import | `hooks`, `commands`, `agents`, `lsp`, `.mcp.json`, `.lsp.json` and `.botnexus-plugin/mcp.json` paths are rejected, whether files or directories. Omitting declarations cannot bypass the check. |
-| Both manifests | Native whole-manifest authority, with no metadata inheritance. Both manifests must stay within conventional skills; native unsupported component declarations or custom skill paths fail too. Claude content must pass the bounded checks and declare the same identity. A malformed present native manifest fails; there is no Claude fallback. |
+| Claude hooks, commands, agents, MCP or LSP declarations | Preserved but inactive, including empty values. Fixed warnings report each skipped category; unsupported internals are not interpreted. |
+| Discovered behavior in a Claude or manifestless import | Conventional agents, commands, hooks, MCP and LSP paths are classified without opening their payloads. Files remain owned, but cannot activate. |
+| Both manifests | Native whole-manifest authority, with no metadata inheritance. Execution stays skills-only even when native metadata wins; known component declarations are skipped, while custom skill paths still fail. Claude content must pass the bounded checks and declare the same identity. A malformed present native manifest fails; there is no Claude fallback. |
 | Missing both manifests | Requires an explicit `PluginInstallRequest.Name` validated by the native identity schema and at least one regular `skills/<skill>/SKILL.md` file with canonical spelling. Missing or empty skills, a loose root `SKILL.md`, and nested-only skill files do not qualify. No manifest is written to disk. |
 | Missing or invalid manifestless identity | Rejected. No identity is inferred from the source, checkout directory, or skill name. |
 | Present malformed or linked metadata | Rejected, never reinterpreted as manifestless content. Native manifest validation remains authoritative when present. |
 | Claude and manifestless path safety | Staging preflight rejects symbolic links and reparse points (including dangling links), nonportable names, case-insensitive destination collisions, and noncanonical conventional root names. Manifestless skill entry files must be spelled `SKILL.md`. |
-| Marketplace, consent, UI or extra component execution | No expansion in this stage; unsupported content fails rather than producing partial success. |
+| Claude/Copilot marketplace relative selection | Explicit `PluginInstallRequest.MarketplacePluginName` selects one entry from the fetched repository's `.claude-plugin/marketplace.json` or `.github/plugin/marketplace.json`; see the limited matrix below. No automatic reinterpretation of ordinary requests. |
+| Consent, UI or extra component execution | No expansion in this stage; known unsupported components yield explicit partial-support warnings, never execution. |
 
 The installed receipt stores `manifestFormat` as `"Native"` or `"Claude"` for the selected
 manifest, including `"Claude"` for accepted manifestless imports. Manifestless receipts keep the
@@ -85,6 +126,37 @@ The strict native schema and `PluginManifestParser.ParsePluginDirectory` remain 
 The separate adapter is a lifecycle import boundary, not a general Claude manifest parser or
 a promise that arbitrary Claude plugins work in BotNexus.
 
+## Persisted partial-support policy
+
+For developers integrating plugin consumers, `InstalledPlugin.SkillsOnly` is the activation
+boundary. Foreign, manifestless, dual-manifest and explicitly selected marketplace imports
+persist this policy. `SkippedComponents` records the fixed categories `agents`, `commands`,
+`hooks`, `mcp` and `lsp`. The agent source checks policy before opening descriptors. The MCP
+registrar requires a configured `PluginStateStore` and resolves the exact identity and canonical
+direct-child directory before trust evaluation, declaration parsing or server start. Missing,
+unreadable, null or ambiguous policy is refused; a missing record never means native. Linked
+policy/content paths are refused. Standalone native registration is a separate `RegisterNativeAsync`
+path with a validated `NativePluginMcpAdmission` bound to an explicitly configured
+`NativePluginMcpAuthority`. That authority requires a standalone root disjoint from the configured
+installed root. All installed-root descendants are denied regardless of missing, null, blank or
+unreadable installed state. The registrar requires the same authority instance and installed
+boundary, revalidates the admission, and rejects linked paths plus foreign/installed ancestry.
+An absent record or native-shaped nested payload never grants standalone authority. Without
+explicit authority configuration this alternative is unavailable. These are point-in-time
+checks, not a concurrent filesystem-tamper transaction. No foreign hook, command or LSP execution path is added.
+
+Install/update API receipts and get/list projections expose `skillsOnly`, `skippedComponents`
+and `warnings`. The CLI prints this structured JSON unchanged. Warnings use at most six fixed
+messages and contain no publisher-controlled payload, path, command or URL. Skills-only policy
+is reported even when there are no skipped categories. Successful replacement refreshes policy
+and categories; pinned and same-revision operations report the existing installed state.
+
+Older Claude/Legacy records remain skills-only even without the new policy field. Older native
+records keep native behavior, unless they recorded explicit marketplace selection. A stored
+false value cannot override a foreign format. Original manifests are never rewritten. Updates
+still validate before replacing content; removal uses exact file ownership and preserves local
+unowned files. This is not arbitrary schema support, dependency installation or foreign execution.
+
 ## Marketplaces
 
 A marketplace catalog lists plugins available from a publisher. It requires `name`, `owner`
@@ -99,6 +171,45 @@ and `plugins[]`; each entry requires a `name` and a `source`.
   ]
 }
 ```
+
+### Experimental explicit Claude and Copilot marketplace selection
+
+This is one bounded slice of #4640, not full Claude marketplace compatibility. The separate
+`ClaudeMarketplaceSelection` staging helper does not change the native catalog parser or schema.
+It follows [Claude's repository-root relative source rule](https://code.claude.com/docs/en/plugins/marketplace-reference).
+The existing endpoint binds `PluginInstallRequest` directly, so its optional
+`MarketplacePluginName` property is available to API callers as `marketplacePluginName`.
+The CLI forwards the same selection without rewriting the repository URL:
+
+```shell
+botnexus plugin install https://example.test/catalog.git --marketplace-plugin chosen --reference main
+```
+
+The selector probes canonical `.claude-plugin/marketplace.json` and
+`.github/plugin/marketplace.json` paths after tree preflight. Exactly one must be present;
+both present, malformed catalogs and case aliases fail closed, without dialect fallback.
+The latter path supports the inspected Copilot relative-source catalog shape, including
+entry-level descriptive `version`. Generated native catalog requests leave the selector null.
+Marketplace registration persistence, catalog browsing and init/UI selection remain a later stage.
+
+| Capability | Limited support |
+| --- | --- |
+| Fetch and revision | Fetch the whole source once using the existing transport and requested reference. Record its resolved revision, source, reference, `marketplacePluginName`, `marketplaceCatalogPath` and `marketplaceSourcePath`; update replays repository/reference/identity and revalidates the current catalog, refreshing path evidence only on successful replacement. No additional entry source is fetched. |
+| Selected source | String `"./"` or `"./contained/subdir"`, resolved from the fetched root, not `.claude-plugin/`. Nested selection detaches only that subtree before import. Root selection owns the whole root, including its catalog, so all root content must pass the skills-only checks. |
+| Identity | Explicit selector, selected entry name and any plugin manifests must agree exactly and pass native identity rules. Optional request `Name` must agree too. A manifestless selected directory uses the selector as explicit identity and still requires canonical skill files. Catalog-only root metadata is permitted for this case only when `.claude-plugin` contains exactly the canonical `marketplace.json` file. Empty metadata directories and nested catalog-only metadata are rejected. |
+| Catalog shape | JSON object with nonempty `name`, required `owner` object with nonempty string `name`, and `plugins` array. Optional owner `email` and `url` must be strings. Optional descriptive `metadata` (`description`, `version`) and string `$schema` are not executed or fetched. Other catalog metadata fields, including path overrides, fail. Each entry needs a valid name and source. |
+| Selected entry fields | `name`, `source`, and descriptive `description`, `author`, `homepage`, `repository`, `license`, `keywords`. Metadata uses native type validation. Copilot catalogs additionally accept descriptive `version`, validated but never merged into the package manifest. Claude entry version overrides still fail. Component fields, `strict` and unknown selected-entry fields fail, even if null or empty. No inheritance or partial component import. |
+| Unsupported selected sources | Typed objects (including GitHub, git, URL, package and other remote forms), absolute paths, URIs, traversal, backslashes, percent encoding, empty/dot segments, trailing slash except `./`, and nonportable segments fail. |
+| Safety and bounds | Catalog reads stop at 1 MiB plus one byte and reject over-limit UTF-8 bytes. Duplicate fields anywhere and duplicate plugin names fail. The entire fetched source must pass link/reparse-point, portable-name and collision preflight before metadata is opened; this intentionally rejects unsafe unselected siblings too. |
+| Unselected entries | Never fetched, promoted or activated. Their names/source presence and global duplicate fields are checked; unsupported source types or component declarations in unselected entries do not activate anything. |
+| Imported components | Existing conventional-skills discovery, trust checks and exact-file receipts remain in use. Selected native-only manifests have skills-only activation policy too. Known components stay inactive; custom skill paths still fail. Native metadata authority and legacy additive enhancement rules remain unchanged. |
+| Update/removal | A rejected staged candidate preserves the previous receipt and content. A successful update refreshes revision, files and trust catalog; removal deletes only recorded files. Existing pinning and same-revision behavior are unchanged. |
+
+The link-free preflight is deliberately stricter than checking only the selected subtree.
+This stage does not provide arbitrary HTTP catalog loading, full upstream schema validation,
+plugin dependency resolution, marketplace version constraints, component overrides, consent or
+foreign hook execution. A selected root-source plugin with known component declarations can import its skills. Its hooks
+and other unsupported components remain on disk and are explicitly reported as inactive.
 
 ## Schema is the single source of truth
 
@@ -154,6 +265,35 @@ Recording `main` would make the question "has the source moved since install?" u
 and that is precisely the question update exists to answer. The installed record therefore
 carries both: `reference` is what update re-resolves, `resolvedVersion` is what is on disk.
 
+### Git source admission, authentication and diagnostics
+
+The Git fetch boundary admits a conservative source grammar before invoking Git. Supported
+forms are `https://host[:port]/path`, `ssh://[user@]host[:port]/path`, and
+`user@host:path` (including an absolute remote path). Hosts use ASCII letters, digits, dots
+and hyphens; SSH usernames use letters, digits, underscores, dots and hyphens. Repository
+paths use letters, digits, underscores, dots, hyphens, slashes and tildes, with a nonempty
+first segment. IPv6 literals and percent-encoded sources are not supported by this grammar.
+
+HTTPS user information, SSH passwords, query parameters, fragments, whitespace, control
+characters and backslashes are rejected, not stripped or normalized. Other transports,
+Git remote-helper syntax (such as `ext::`), file URLs and local paths are rejected too.
+An SSH username such as `git@` is supported; it is not an inline password. **Local
+user-checkout handoff is not supported.** A checkout accessible to a user's shell is not
+an alternative installation source.
+
+Git owns authentication in the **actual gateway or container environment**. This path does
+not use HTTP marketplace credential providers, browser sessions or cookies. Access from a
+user's shell does not establish access for the gateway. After a fetch failure, check Git
+availability, connectivity and repository access in that actual environment, then retry.
+A Git failure alone does not establish a permission or credential problem.
+
+Source rejections and fetch failures use fixed diagnostics. Fetch exceptions and the lifecycle
+fetch boundary do not expose the raw source, Git stdout/stderr, runner exception messages or
+inner exception chains. Caller-requested cancellation remains cancellation, without runner
+details. This is a bounded fetch-boundary contract (Refs #4151), not a claim that marketplace
+metadata or all plugin state and response projections are private. Admission does not grant
+trust: manifest validation and content trust checks still apply.
+
 ### Install is all-or-nothing
 
 Content is fetched and its manifest validated in a staging directory **outside the plugin
@@ -204,7 +344,7 @@ because the test harness restarts the process on every run. Copying that trigger
 plugin system that silently stops updating and looks healthy while doing it.
 
 The extension therefore contributes an agentless **`plugin-update` cron action** and provisions one
-platform-wide job for it (#2683). The relevant properties:
+platform-wide job for it. The relevant properties:
 
 | Property | Value | Why |
 |---|---|---|
@@ -290,13 +430,13 @@ connection, so "start it and reconsider" would already have done the damage. Und
 failure is logged and registration proceeds; under `Disabled` no verification happens.
 
 `PluginTrustMode` mirrors `SkillTrustMode` member for member, pinned by an architecture fence.
-Plugins reuse the skills trust model (#2682) rather than introducing a second vocabulary,
+Plugins reuse the skills trust model rather than introducing a second vocabulary,
 because two vocabularies is how the enforced set and the reported set drift apart.
 
 ## Skill discovery
 
 A plugin's `skills/` directory participates in the existing skill merge at the **global/shared
-tier** (#2684). `SkillSource` gained a `Plugin` member and `SkillDiscovery` scans plugin skill
+tier**. `SkillSource` has a `Plugin` member and `SkillDiscovery` scans plugin skill
 roots immediately *before* the global directory, which is how the merge dictionary expresses
 "lower priority".
 
@@ -357,7 +497,7 @@ isolation escalation, or file access beyond the installing user's own ceiling.**
 |---|---|---|
 | Identity and presentation | `id`, `displayName`, `emoji`, `description` | Bound and projected |
 | Model selection | `model`, `provider`, `allowedModels`, `thinking`, `contextWindow` | Bound and projected |
-| Prompt content | `systemPrompt` | Bound and projected as inline instructions. |
+| Prompt content | `systemContext` | Bound and projected as inline instructions. |
 | Tool ids and limits | `toolIds`, `maxConcurrentSessions` | Bound and projected |
 | File access | `fileAccess` | Bound, then **narrowed** to the installing user's ceiling |
 | Host provenance | `metadata` | Unsupported as plugin input; ignored. The host writes only `metadata.plugin`. |
@@ -384,7 +524,7 @@ so an author whose declaration did not fully take effect can find out.
 Grant entries and their ceiling entries must be **fully qualified absolute paths**. Relative
 entries (including drive-relative or current-drive-rooted paths on Windows) are dropped: without
 an explicit origin, resolving a grant against the process directory for admission and then the
-agent workspace for use could authorize a different directory (#3941). Use absolute paths even
+agent workspace for use could authorize a different directory. Use absolute paths even
 when the two directories happen to coincide today.
 
 Non-glob denied paths must also be fully qualified, in both the plugin declaration and the
@@ -409,8 +549,8 @@ members and classifies them as *declarable* or *narrowed*; the **fenced set is t
 complement**, never a literal list. A member added tomorrow is fenced tomorrow, and the failure
 mode of forgetting is "the new member is rejected", not "the new member is granted".
 
-`PluginAgentPrivilegeFenceArchitectureTests` pins that structure, in the shape of the #2588
-fingerprint fence: widening the declarable set fails the architecture test until the same
+`PluginAgentPrivilegeFenceArchitectureTests` pins that structure, in the shape of a fingerprint
+fence: widening the declarable set fails the architecture test until the same
 decision is mirrored in it. Growing the plugin privilege surface therefore cannot happen as a
 quiet one-line edit - it requires editing a test whose whole purpose is to be read.
 
@@ -427,7 +567,7 @@ may **declare**.
 
 A plugin ships executable content, so it is a supply-chain surface. Install therefore records a
 SHA-256 **trust catalog** at `<plugin>/trust.json`, generated over the content install actually
-materialised (#2682).
+materialised.
 
 ```json
 {
@@ -443,7 +583,7 @@ materialised (#2682).
 This is the **same catalog format and the same hasher** the skills trust model uses. There is one
 implementation in the platform, `ContentTrustCatalog`; `SkillTrustVerifier` is a documented
 forwarding shim over it. A second hashing mechanism is how the enforced set and the reported set
-drift apart, which is the defect #2682 exists to prevent.
+drift apart, which is the defect a single trust model exists to prevent.
 
 ### Modes
 
@@ -493,3 +633,9 @@ If the catalog cannot be written, the install does **not** fail: the content is 
 reporting a failed install the caller could act on destructively is worse than an unverifiable
 plugin. Failing open here hands out no trust, because a missing catalog is itself a refusal under
 `Enforce`.
+
+## Marketplace registry
+
+See [Marketplace registration](../development/marketplace-registration.md) for the configuration-only
+registry, CLI commands, API contract, and limits. Registration does not clone or install content;
+disabling or removing a registration does not uninstall installed plugins.

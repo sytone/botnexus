@@ -4,8 +4,6 @@ Workspace instruction files can have **model-specific variants** selected by a f
 one agent conversation running on GPT and another running on Claude read different instructions from
 the *same* workspace — without forking the workspace or branching inside the prose.
 
-Introduced by issue #2435.
-
 ## The grammar
 
 ```
@@ -31,7 +29,7 @@ The suffix must satisfy `^[a-z0-9]+(-[a-z0-9]+)*$`:
 | at most a major and a minor | `AGENTS.gpt-5-6.md` | `AGENTS.gpt-5-6-7.md` |
 
 This is **the same grammar** enforced on the `Family` and `Version` values of the
-`[PromptVariant]` attribute. That is deliberate: agents author these files, and a family spelled one
+`[ContextVariant]` attribute. That is deliberate: agents author these files, and a family spelled one
 way in an attribute and another way on disk would resolve differently while looking identical to a
 reader. A conformance test asserts the two patterns are the same string, not merely similar ones.
 
@@ -89,10 +87,10 @@ Once `AGENTS.gpt.md` exists, a shared policy change must be made in N places, an
 not be. Before adding a file variant:
 
 1. **Fix the base file.** Most instructions that seem model-specific are just imprecise.
-2. **Use an attribute-level overlay.** `[PromptVariant]` can reword or drop a *single* rule by id
+2. **Use an attribute-level overlay.** `[ContextVariant]` can reword or drop a *single* rule by id
    while everything else stays anchored to one source of truth. Built-in GPT-6 guidance uses
    `Family = "gpt", Version = "6", MatchMajorVersion = true` to cover all parsed 6.x variants;
-   exact-version overlays can refine it. See the [internal prompt-variant ladder](../development/prompt-pipeline.md#attribute-declared-instruction-variants).
+   exact-version overlays can refine it. See the [internal prompt-variant ladder](../development/context-pipeline.md#attribute-declared-instruction-variants).
    This is separate from workspace filename selection: the attribute opt-in preserves existing
    exact-version semantics, while a filename such as `AGENTS.gpt-6.md` already matches a major version.
 3. **Only then** add a file variant — when a whole document genuinely cannot be shared.

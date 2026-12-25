@@ -42,7 +42,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: false,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
@@ -107,6 +107,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
                 var compatOptions = new OpenAICompatOptions
                 {
                     Temperature = baseOptions.Temperature,
+                    ToolChoiceMode = baseOptions.ToolChoiceMode,
                     MaxTokens = baseOptions.MaxTokens,
                     CancellationToken = baseOptions.CancellationToken,
                     ApiKey = baseOptions.ApiKey,
@@ -145,6 +146,8 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
             if (modified is JsonObject modifiedObject)
                 requestBody = modifiedObject;
         }
+
+        requestBody.EnforceToolFree(options?.ToolChoiceMode, compat.SupportsTools != false);
 
         var requestJson = requestBody.ToJsonString();
         var url = $"{model.BaseUrl.TrimEnd('/')}/chat/completions";
@@ -280,6 +283,15 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
             body["tools"] = ToNode(Array.Empty<object>());
         }
 
+        if (options?.ToolChoiceMode == BotNexus.Agent.Providers.Core.ToolChoice.None)
+        {
+            body.Remove("tools");
+            if (compat.SupportsTools != false)
+                body["tool_choice"] = "none";
+            else
+                body.Remove("tool_choice");
+        }
+
         return body;
     }
 
@@ -340,13 +352,13 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
         var supportsImages = ImageModalityGuard.SupportsImages(model);
 
         // System prompt
-        if (!string.IsNullOrEmpty(context.SystemPrompt))
+        if (!string.IsNullOrEmpty(context.SystemContext))
         {
             var role = compat.SupportsDeveloperRole != false ? "developer" : "system";
             messages.Add(new Dictionary<string, object?>
             {
                 ["role"] = role,
-                ["content"] = context.SystemPrompt,
+                ["content"] = context.SystemContext,
             });
         }
 

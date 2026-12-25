@@ -108,9 +108,9 @@ at your call site.)
 
 ---
 
-## Worked example: the Skills extension
+## Worked example: core skills
 
-The [Skills extension](skills.md) is the reference consumer of the shared durable usage primitive.
+[Core skills](skills.md) are a consumer of the shared durable usage primitive.
 It records `view`, `use`, and `patch` counters plus provenance per skill, isolated under the
 namespace `"skills"`, and surfaces them through the `/api/skills/telemetry` endpoint. Its
 `SqliteSkillUsageStore` is a facade over the same shared `IUsageTelemetry` store the extension seam

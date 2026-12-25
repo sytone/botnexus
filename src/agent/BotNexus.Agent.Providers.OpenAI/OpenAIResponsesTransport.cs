@@ -26,9 +26,9 @@ public static class OpenAIResponsesTransport
         bool resolveApiKey = true) => new(
         Api: api,
         ActivityName: activityName,
-        BuildPayload: static (model, systemPrompt, messages, tools, options) =>
+        BuildPayload: static (model, systemContext, messages, tools, options) =>
             OpenAIResponsesRequestBuilder.Build(
-                model, systemPrompt, messages, tools, options,
+                model, systemContext, messages, tools, options,
                 ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools),
         Parse: (stream, reader, model, options, profileApi, emitError, ct) =>
             ResponsesStreamParser.ParseAsync(

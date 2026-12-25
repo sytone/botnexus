@@ -56,8 +56,9 @@ public sealed record PluginAgentDefinition
     public string? Provider { get; init; }
 
     /// <summary>System prompt text, or <c>null</c>.</summary>
-    [JsonPropertyName("systemPrompt")]
-    public string? SystemPrompt { get; init; }
+    [JsonPropertyName("systemContext")]
+    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPrompt")]
+    public string? SystemContext { get; init; }
 
     /// <summary>
     /// Tool identifiers the agent requests. These name tools the HOST has registered; an id the
@@ -103,7 +104,7 @@ public sealed record PluginAgentDefinition
         Description = Description,
         ModelId = Model ?? string.Empty,
         ApiProvider = Provider ?? string.Empty,
-        SystemPrompt = SystemPrompt,
+        SystemContext = SystemContext,
         ToolIds = ToolIds?.ToArray() ?? [],
         AllowedModelIds = AllowedModels?.ToArray() ?? [],
         Thinking = Thinking,

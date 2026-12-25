@@ -2,6 +2,11 @@
 
 Skills are modular knowledge packages that enhance agent capabilities without code changes. They follow the open [Agent Skills specification](https://agentskills.io/specification) and contain domain-specific instructions, conventions, and reference material that agents load on demand.
 
+Skills are built into core and enabled by default. Settings live under `agents.defaults.skills`
+and `agents.<id>.skills`. Deployments using the retired Skills extension are
+[upgraded automatically](extensions/skills.md#upgrading-from-the-skills-extension), preserving
+explicit feature opt-outs and stored policy values. Skill protections are off until explicitly enabled.
+
 ## Table of contents
 
 1. [What are skills?](#what-are-skills)
@@ -62,7 +67,7 @@ Use conventional commits with imperative mood:
 - `fix: prevent null reference in parser`
 - `docs: update skills guide`
 
-Always run `dotnet test` before committing.
+Always run the tests with `scripts/repo/test/Invoke-Tests.ps1` before committing.
 EOF
 ```
 
@@ -163,7 +168,7 @@ Available to all agents. Stored in `~/.botnexus/skills/`.
 
 Use global skills for team-wide standards, shared conventions, and reusable best practices.
 
-> Global skills are visible to every agent, so editing one changes all-agent behaviour. The `skill_manage` tool can write here by default when the request uses `scope: shared`; set `AllowSharedSkillManagement` to `false` to make this scope read-only. Deletion also needs `AllowSkillDeletion`.
+> Global skills are visible to every agent, so editing one changes all-agent behaviour. The `skill_manage` tool can write here by default with `scope: shared`. With `protectionsEnabled: true`, set `AllowSharedSkillManagement` to `false` to make this scope read-only; deletion then also needs `AllowSkillDeletion`.
 
 ### 2. Per-agent skills
 
@@ -189,6 +194,25 @@ my-project/skills/
 
 Use workspace skills for project-specific conventions that travel with the codebase.
 
+### Skills linked from another repository
+
+Linked skill folders and linked parent directories are allowed by default. Skill protections,
+including scanning, write restrictions, limits, and filesystem boundary checks, are opt-in
+for both new and upgraded worlds. Existing policy settings remain stored but are inactive
+until `protectionsEnabled` is `true`.
+
+To enable protections for agents inheriting the world default, run:
+
+```shell
+botnexus config set agents.defaults.skills.protectionsEnabled true
+```
+
+With protections enabled, linked roots also require `allowSymlinkedSkills: true`.
+See [Allow skills linked from another repository](extensions/skills.md#allow-skills-linked-from-another-repository)
+for commands and per-agent overrides, and
+[Opt into skill protections](extensions/skills.md#opt-into-skill-protections) for the security tradeoff
+and upgrade behavior.
+
 ### Priority and merging
 
 When multiple locations define a skill with the same name, higher-priority sources override lower ones:
@@ -201,10 +225,15 @@ For example, if both `~/.botnexus/skills/security/SKILL.md` and `my-project/skil
 
 ## Agent configuration
 
-Configure skills per-agent in `~/.botnexus/config.json` under `agents.{agent-id}.skills`. As
-everywhere else, `config.json` is a flat top-level document with `camelCase` keys and **no**
-`BotNexus` wrapper — see
-[Canonical document shape and location](configuration.md#canonical-shape):
+Manage per-agent settings through the BotNexus CLI or API:
+
+```shell
+botnexus config set agents.code-reviewer.skills.enabled true
+```
+
+Configuration exports use the following shape, with `camelCase` keys and **no** `BotNexus`
+wrapper — see [Canonical document shape and location](configuration.md#canonical-shape).
+The allow/deny and budget values take effect only after `protectionsEnabled` is `true`.
 
 ```json
 {
@@ -214,6 +243,7 @@ everywhere else, `config.json` is a flat top-level document with `camelCase` key
       "model": "gpt-4.1",
       "skills": {
         "enabled": true,
+        "protectionsEnabled": false,
         "autoLoad": ["git-workflow", "review-criteria"],
         "disabled": ["experimental-skill"],
         "allowed": ["git-workflow", "review-criteria", "testing-standards"],
@@ -230,15 +260,16 @@ everywhere else, `config.json` is a flat top-level document with `camelCase` key
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `enabled` | boolean | `true` | Master switch. When `false`, the skills system is completely disabled for this agent. |
+| `protectionsEnabled` | boolean | `false` | Opt into scanning, trust, permissions, limits, and filesystem boundary checks. Omission also disables protections after an upgrade. |
 | `autoLoad` | string[] | `null` | Skill names to load automatically at session start. These are injected into the prompt without the agent requesting them. |
-| `disabled` | string[] | `null` | Skill names explicitly denied. These are never loaded, regardless of other settings. Uses exact name matching — no wildcards. |
-| `allowed` | string[] | `null` | Allowlist of skill names. When set, only these skills can load. When `null`, all discovered skills are allowed. |
-| `maxLoadedSkills` | int | `20` | Maximum number of skills that can be loaded simultaneously into the prompt. |
-| `maxSkillContentChars` | int | `100000` | Maximum total characters of skill content in the prompt. Prevents context window exhaustion. |
+| `disabled` | string[] | `null` | Skill names denied with protections enabled. Exact matching, no wildcards. |
+| `allowed` | string[] | `null` | Skill allowlist enforced with protections enabled. `null` allows all discovered skills. |
+| `maxLoadedSkills` | int | `20` | Maximum simultaneous skills, enforced only with protections enabled. |
+| `maxSkillContentChars` | int | `100000` | Prompt skill-content budget, enforced only with protections enabled. |
 
 ### How allow and deny interact
 
-The resolver applies filters in this order:
+With protections enabled, the resolver applies filters in this order:
 
 1. If `disabled` contains the skill name → **denied** (always wins)
 2. If `allowed` is set and does not contain the skill name → **denied**
@@ -288,16 +319,16 @@ Skills that fail validation are silently skipped.
 
 `SkillResolver` applies the agent's `SkillsConfig` to determine which skills to load:
 
-- Skills in `disabled` are denied.
-- If `allowed` is set, skills not in the list are denied.
+- With protections enabled, skills in `disabled` are denied.
+- With protections enabled and `allowed` set, skills not in the list are denied.
 - Among eligible skills, those in `autoLoad` or explicitly loaded by the agent are activated.
-- Loading stops when `maxLoadedSkills` or `maxSkillContentChars` is reached. `0` blocks non-empty requests for that budget; a negative value means unlimited.
+- With protections enabled, loading stops when `maxLoadedSkills` or `maxSkillContentChars` is reached. `0` blocks non-empty requests for that budget; a negative value means unlimited. With protections off, these budgets do not block loading.
 
 The resolver produces **loaded**, **available** (eligible but not loaded), and **denied** lists. It also records a structured rejection for each requested skill refused by the count or content budget. Each rejection includes the configured limit, current usage, and requested increment.
 
 ### 4. Prompt injection
 
-`SkillPromptBuilder` generates a prompt section wrapped in sentinel markers:
+`SkillContextBuilder` generates a prompt section wrapped in sentinel markers:
 
 ```text
 <!-- SKILLS_CONTEXT -->
@@ -366,9 +397,9 @@ Once loaded, the skill content is available in the agent's context for the rest 
 
 - **Skill not found:** `Skill 'unknown-skill' not found. Use action 'list' to see available skills.`
 - **Already loaded:** `Skill 'git-workflow' is already loaded.`
-- **Denied by config:** `Skill 'experimental' is not available for this agent.` The response does not expose the denied skill's path or content.
-- **Count budget exceeded:** the response includes `reason=count_limit` and the configured, current, and requested skill counts.
-- **Content budget exceeded:** the response includes `reason=content_limit` and the configured, current, and requested character counts.
+- **Denied by config (protections enabled):** `Skill 'experimental' is not available for this agent.` The response does not expose the denied skill's path or content.
+- **Count budget exceeded (protections enabled):** the response includes `reason=count_limit` and the configured, current, and requested skill counts.
+- **Content budget exceeded (protections enabled):** the response includes `reason=content_limit` and the configured, current, and requested character counts.
 
 A budget refusal does not include the skill body and does not raise either budget. If discovery found authorized support files under `references/`, `templates/`, `scripts/`, or `assets/`, the response names the resolved root tier and lists those relative paths. The agent can then use `view_file` to load one bounded support file. A denied skill remains unreadable through `view_file`; a missing skill or support file is reported separately.
 
@@ -494,7 +525,7 @@ See [detailed checklist](references/checklist-details.md) for expanded criteria.
 - [ ] Unit tests for new public methods
 - [ ] Test names describe what they verify
 - [ ] Edge cases have dedicated tests
-- [ ] All tests pass locally with `dotnet test`
+- [ ] All tests pass with `scripts/repo/test/Invoke-Tests.ps1`
 
 ## Security
 - [ ] No hardcoded secrets or credentials

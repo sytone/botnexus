@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Persistence.Sqlite.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Persistence.Sqlite.Integration.Tests" />
   </ItemGroup>
 
 </Project>

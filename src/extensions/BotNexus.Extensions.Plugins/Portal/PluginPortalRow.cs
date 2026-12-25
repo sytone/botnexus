@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 using System.Text.Json.Serialization;
 
 namespace BotNexus.Extensions.Plugins.Portal;
@@ -102,6 +103,18 @@ public sealed record PluginPortalRow
     /// <summary>Number of files the install recorded, so a modified count is interpretable.</summary>
     [JsonPropertyName("fileCount")]
     public required int FileCount { get; init; }
+
+    /// <summary>Whether only conventional skills may be consumed.</summary>
+    [JsonPropertyName("skillsOnly")]
+    public bool SkillsOnly { get; init; }
+
+    /// <summary>Known components preserved without activation.</summary>
+    [JsonPropertyName("skippedComponents")]
+    public IReadOnlyList<string> SkippedComponents { get; init; } = [];
+
+    /// <summary>Fixed, bounded partial-support diagnostics.</summary>
+    [JsonPropertyName("warnings")]
+    public IReadOnlyList<string> Warnings { get; init; } = [];
 
     /// <summary>Integrity state of the content on disk.</summary>
     [JsonPropertyName("trustState")]

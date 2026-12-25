@@ -131,6 +131,10 @@ public sealed class WasmPayloadDependencyArchitectureTests : ArchitectureTest
         ["Microsoft.AspNetCore.SignalR.Client"] =
             "The SignalR transport the client uses to talk to the gateway. Non-negotiable - it is " +
             "the client's only channel to the server.",
+        ["Microsoft.Extensions.Validation"] =
+            "Already a runtime dependency of WebAssembly via Components.Web -> Components.Forms. " +
+            "The clients reference it directly to pin the patched version centrally, not to add " +
+            "a new browser capability or dependency graph.",
     };
 
     /// <summary>

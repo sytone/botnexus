@@ -6,7 +6,7 @@
     Playwright end-to-end tests targeting the *mobile* Blazor site
     (BotNexus.Extensions.Channels.SignalR.BlazorClient.Mobile), driven in a
     mobile-emulated viewport. Counterpart to the mobile bUnit tests in
-    tests/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Mobile.Tests.
+    tests/unit/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Mobile.Tests.
 
     Skip behaviour:
       Browser-dependent tests use [SkippableFact] and skip cleanly when the mobile

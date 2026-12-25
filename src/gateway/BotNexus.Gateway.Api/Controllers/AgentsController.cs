@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Api.Controllers;
 
@@ -39,6 +40,7 @@ public sealed class AgentsController : ControllerBase
     private readonly IAgentWebhookProvisioner? _webhookProvisioner;
     private readonly ILogger<AgentsController> _logger;
     private readonly AgentLifecycleService _lifecycle;
+    private readonly ModelRegistry? _modelRegistry;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AgentsController"/> class.
@@ -56,8 +58,10 @@ public sealed class AgentsController : ControllerBase
         IExtensionLoader? extensionLoader = null,
         ISessionStore? sessions = null,
         IConversationStore? conversations = null,
-        ISessionCompactionDiagnostics? compactionDiagnostics = null)
+        ISessionCompactionDiagnostics? compactionDiagnostics = null,
+        IOptionsMonitor<PlatformConfig>? platformConfig = null)
     {
+        _modelRegistry = modelRegistry;
         _compactionDiagnostics = compactionDiagnostics;
         _sessions = sessions;
         _conversations = conversations;
@@ -69,7 +73,7 @@ public sealed class AgentsController : ControllerBase
         _skillReviewProvisioner = skillReviewProvisioner;
         _webhookProvisioner = webhookProvisioner;
         _logger = logger ?? NullLogger<AgentsController>.Instance;
-        _lifecycle = new AgentLifecycleService(registry, configurationWriter, _agentChangeNotifiers, heartbeatProvisioner, skillReviewProvisioner, webhookProvisioner, NullLogger<AgentLifecycleService>.Instance, modelRegistry, extensionLoader);
+        _lifecycle = new AgentLifecycleService(registry, configurationWriter, _agentChangeNotifiers, heartbeatProvisioner, skillReviewProvisioner, webhookProvisioner, NullLogger<AgentLifecycleService>.Instance, modelRegistry, extensionLoader, platformConfig);
     }
 
     /// <summary>
@@ -93,7 +97,7 @@ public sealed class AgentsController : ControllerBase
     /// #2755: this endpoint returns the lean <see cref="AgentListItem"/> projection, not the full
     /// <see cref="AgentDescriptor"/>. The domain model was previously serialised directly, putting 36
     /// properties per agent on the portal's cold-boot path where consumers read at most seven, and
-    /// broadcasting <c>systemPrompt</c>/<c>fileAccess</c>/<c>toolPolicy</c>/<c>extensionConfig</c> on a
+    /// broadcasting <c>systemContext</c>/<c>fileAccess</c>/<c>toolPolicy</c>/<c>extensionConfig</c> on a
     /// call that is unauthenticated by default (#506). Clients needing the full shape use
     /// <c>GET /api/agents/{agentId}</c>.
     /// </remarks>
@@ -264,6 +268,38 @@ public sealed class AgentsController : ControllerBase
             return BadRequest(new { error = $"Route agentId '{agentId}' does not match payload agentId '{descriptor.AgentId}'." });
         try { return Ok(await _lifecycle.ApplyAsync(AgentProposalKind.Update, descriptor, cancellationToken)); }
         catch (AgentLifecycleException ex) { return LifecycleError(ex); }
+    }
+
+    /// <summary>Reads authored operator configuration from the canonical store, not the runtime descriptor.</summary>
+    [HttpGet("{agentId}/configuration")]
+    public async Task<IActionResult> GetConfiguration(string agentId, [FromServices] PlatformConfigWriter writer, CancellationToken cancellationToken)
+    {
+        if (!TryParseAgentId(agentId, out var parsed, out var error)) return BadRequest(new { error });
+        var key = parsed.GetValueOrDefault().Value;
+        var document = await writer.ReadDocumentAsync(cancellationToken);
+        var storedKey = document.FindEntryKey("agents", key);
+        if (storedKey is null || storedKey.Equals("defaults", StringComparison.OrdinalIgnoreCase)) return NotFound();
+        var root = new System.Text.Json.Nodes.JsonObject
+        {
+            ["agents"] = new System.Text.Json.Nodes.JsonObject
+            {
+                [storedKey] = System.Text.Json.Nodes.JsonNode.Parse(document.DescribeEntry("agents", storedKey) ?? "{}")
+            }
+        };
+        return Content(root.ReadEditableConfiguration(AgentId.From(storedKey)).ToJsonString(), "application/json");
+    }
+
+    /// <summary>Atomically edits only explicitly supplied operator fields.</summary>
+    [HttpPatch("{agentId}/configuration")]
+    public async Task<IActionResult> PatchConfiguration(string agentId, [FromBody] AgentConfigurationPatch patch, [FromServices] PlatformConfigWriter writer, CancellationToken cancellationToken)
+    {
+        if (!TryParseAgentId(agentId, out var parsed, out var error)) return BadRequest(new { error });
+        var key = parsed.GetValueOrDefault().Value;
+        if (key.Equals("defaults", StringComparison.OrdinalIgnoreCase)) return NotFound();
+        var errors = await AgentConfigurationEditor.ApplyAsync(writer, parsed.GetValueOrDefault(), patch, cancellationToken, _modelRegistry);
+        if (errors.Contains("Agent not found.")) return NotFound();
+        if (errors.Count > 0) return BadRequest(new { errors });
+        return Ok(new { saved = true });
     }
 
     private ActionResult LifecycleError(AgentLifecycleException ex) => ex.Kind switch
@@ -503,8 +539,8 @@ public sealed class AgentsController : ControllerBase
     /// could reference (and it could not reference one in <c>BotNexus.Domain</c> anyway - see
     /// <c>AgentConfigContracts.cs</c>). The portal therefore mirrors this shape in a private DTO, and
     /// <c>AgentConfigContractTests</c> pins the two together by calling this method. Note the token
-    /// counts are <b>nested</b> under <c>sections.systemPrompt.tokens</c>: the portal originally
-    /// declared a flat <c>SystemPromptTokens</c>, which silently never bound and rendered an em-dash.
+    /// counts are <b>nested</b> under <c>sections.systemContext.tokens</c>: the portal originally
+    /// declared a flat <c>SystemContextTokens</c>, which silently never bound and rendered an em-dash.
     /// If you flatten or rename anything here, that test reddens - fix the portal DTO, do not relax it.
     /// <para>
     /// This is <c>public</c> rather than <c>internal</c>+<c>InternalsVisibleTo</c> on purpose (#2795):
@@ -564,7 +600,8 @@ public sealed class AgentsController : ControllerBase
                 : (double?)null,
             sections = new
             {
-                systemPrompt = new { tokens = diag.SystemPromptTokens, chars = diag.SystemPromptChars },
+                systemPrompt = new { tokens = diag.SystemContextTokens, chars = diag.SystemContextChars },
+                systemContext = new { tokens = diag.SystemContextTokens, chars = diag.SystemContextChars },
                 toolDefinitions = new { tokens = diag.ToolDefinitionTokens, toolCount = diag.ToolCount },
                 conversationHistory = new { tokens = diag.HistoryTokens, entryCount = diag.HistoryEntryCount },
                 // These are children of conversationHistory, not additional top-level consumption.
@@ -576,7 +613,8 @@ public sealed class AgentsController : ControllerBase
 
     /// <summary>Full system prompt for a running agent session.</summary>
     [HttpGet("{agentId}/sessions/{sessionId}/context/system-prompt")]
-    public ActionResult GetSystemPrompt(string agentId, string sessionId)
+    [HttpGet("{agentId}/sessions/{sessionId}/context/system-context")]
+    public ActionResult GetSystemContext(string agentId, string sessionId)
     {
         var handle = GetAgentHandle(agentId, sessionId);
         if (handle is null) return NotFound("No active handle.");
@@ -584,9 +622,10 @@ public sealed class AgentsController : ControllerBase
         if (diag is null) return NotFound("Handle does not support diagnostics.");
         return Ok(new
         {
-            systemPrompt = diag.SystemPrompt,
-            chars = diag.SystemPromptChars,
-            estimatedTokens = diag.SystemPromptTokens
+            systemPrompt = diag.SystemContext,
+            systemContext = diag.SystemContext,
+            chars = diag.SystemContextChars,
+            estimatedTokens = diag.SystemContextTokens
         });
     }
 
