@@ -104,7 +104,6 @@ $artifactPath = Join-Path $OutputPath 'remote'
 New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
 $exitCode = 1
-$validationComplete = $false
 $sourceBlob = "$runId/source.tar.gz"
 $uploaded = $false
 try {
@@ -176,7 +175,6 @@ try {
         $exitCode = [int]$result.exitCode
         if ($exitCode -eq 0) {
             Assert-SourceSnapshotResult -Result $result -Digest $manifest.digest -RunId $runId -Mode $runnerMode
-            $validationComplete = $true
         }
     }
     else {
@@ -188,7 +186,6 @@ try {
 }
 catch {
     $exitCode = 1
-    $validationComplete = $false
     Write-Warning "Remote test run failed: $($_.Exception.Message)"
 }
 finally {
@@ -198,7 +195,4 @@ finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$trxPaths = @(Get-ChildItem -LiteralPath $artifactPath -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty FullName)
-New-BotNexusTestResult -Scope $Scope -Environment $Environment -ExitCode $exitCode `
-    -OutputPath $OutputPath -TrxPaths $trxPaths -ValidationComplete $validationComplete
+exit [int]$exitCode

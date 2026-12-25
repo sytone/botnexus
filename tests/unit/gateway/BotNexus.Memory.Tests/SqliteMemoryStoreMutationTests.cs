@@ -219,73 +219,55 @@ public sealed class SqliteMemoryStoreMutationTests
     [Fact]
     public async Task InitializeAsync_PreExistingSchema_AddsNullableFieldsWithoutFabricatingMeaning()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(directory, "memory.db");
-        Directory.CreateDirectory(directory);
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         await CreateOldSchemaAsync(dbPath);
 
-        try
-        {
-            await using var store = new SqliteMemoryStore(dbPath, new FileSystem());
-            await store.InitializeAsync();
-            var loaded = await store.GetByIdAsync("legacy");
+        await using var store = new SqliteMemoryStore(dbPath, new FileSystem());
+        await store.InitializeAsync();
+        var loaded = await store.GetByIdAsync("legacy");
 
-            loaded.ShouldNotBeNull();
-            loaded!.Revision.ShouldBe(1);
-            loaded.Role.ShouldBeNull();
-            loaded.Category.ShouldBeNull();
-            loaded.TagsJson.ShouldBeNull();
-            loaded.Provenance.ShouldBeNull();
-            loaded.NormalizedProvenance.ShouldBe(MemoryProvenance.Unknown);
-            loaded.CorrectsId.ShouldBeNull();
-            loaded.SupersedesId.ShouldBeNull();
-            loaded.SupersededById.ShouldBeNull();
-            loaded.OriginKind.ShouldBeNull();
-            loaded.OriginReference.ShouldBeNull();
-            loaded.EmbeddingStatus.ShouldBeNull();
-            (await ReadSchemaVersionAsync(dbPath)).ShouldBe(2);
-            (await CountFtsMatchesAsync(dbPath, "archivedlegacyterm")).ShouldBe(0);
-        }
-        finally
-        {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            Directory.Delete(directory, recursive: true);
-        }
+        loaded.ShouldNotBeNull();
+        loaded!.Revision.ShouldBe(1);
+        loaded.Role.ShouldBeNull();
+        loaded.Category.ShouldBeNull();
+        loaded.TagsJson.ShouldBeNull();
+        loaded.Provenance.ShouldBeNull();
+        loaded.NormalizedProvenance.ShouldBe(MemoryProvenance.Unknown);
+        loaded.CorrectsId.ShouldBeNull();
+        loaded.SupersedesId.ShouldBeNull();
+        loaded.SupersededById.ShouldBeNull();
+        loaded.OriginKind.ShouldBeNull();
+        loaded.OriginReference.ShouldBeNull();
+        loaded.EmbeddingStatus.ShouldBeNull();
+        (await ReadSchemaVersionAsync(dbPath)).ShouldBe(2);
+        (await CountFtsMatchesAsync(dbPath, "archivedlegacyterm")).ShouldBe(0);
     }
 
     [Fact]
     public async Task InitializeAsync_TwoStoresUpgradeLegacySchemaConcurrently_CompletesOneAtomicTransition()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(directory, "memory.db");
-        Directory.CreateDirectory(directory);
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         await CreateOldSchemaAsync(dbPath);
 
-        try
-        {
-            await using var first = new SqliteMemoryStore(dbPath, new FileSystem());
-            await using var second = new SqliteMemoryStore(dbPath, new FileSystem());
-            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var first = new SqliteMemoryStore(dbPath, new FileSystem());
+        await using var second = new SqliteMemoryStore(dbPath, new FileSystem());
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            var firstInitialization = InitializeAfterSignalAsync(first, start.Task);
-            var secondInitialization = InitializeAfterSignalAsync(second, start.Task);
-            start.SetResult();
-            await Task.WhenAll(firstInitialization, secondInitialization);
+        var firstInitialization = InitializeAfterSignalAsync(first, start.Task);
+        var secondInitialization = InitializeAfterSignalAsync(second, start.Task);
+        start.SetResult();
+        await Task.WhenAll(firstInitialization, secondInitialization);
 
-            (await ReadSchemaVersionAsync(dbPath)).ShouldBe(2);
-            (await CountFtsMatchesAsync(dbPath, "legacy")).ShouldBe(1);
-            (await CountFtsMatchesAsync(dbPath, "archivedlegacyterm")).ShouldBe(0);
+        (await ReadSchemaVersionAsync(dbPath)).ShouldBe(2);
+        (await CountFtsMatchesAsync(dbPath, "legacy")).ShouldBe(1);
+        (await CountFtsMatchesAsync(dbPath, "archivedlegacyterm")).ShouldBe(0);
 
-            var inserted = await first.InsertAsync(
-                MemoryStoreTestContext.CreateEntry("after-upgrade", "agent-a", "afterupgradeuniqueterm"));
-            inserted.Revision.ShouldBe(1);
-            (await second.SearchAsync("afterupgradeuniqueterm")).ShouldHaveSingleItem().Id.ShouldBe("after-upgrade");
-        }
-        finally
-        {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            Directory.Delete(directory, recursive: true);
-        }
+        var inserted = await first.InsertAsync(
+            MemoryStoreTestContext.CreateEntry("after-upgrade", "agent-a", "afterupgradeuniqueterm"));
+        inserted.Revision.ShouldBe(1);
+        (await second.SearchAsync("afterupgradeuniqueterm")).ShouldHaveSingleItem().Id.ShouldBe("after-upgrade");
     }
 
     private static async Task InitializeAfterSignalAsync(SqliteMemoryStore store, Task start)

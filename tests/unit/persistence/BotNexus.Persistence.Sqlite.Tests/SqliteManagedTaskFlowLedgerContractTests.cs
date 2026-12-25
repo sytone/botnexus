@@ -9,23 +9,11 @@ namespace BotNexus.Persistence.Sqlite.Tests;
 /// </summary>
 public sealed class SqliteManagedTaskFlowLedgerContractTests : IDisposable
 {
-    private readonly string _directory =
-        Directory.CreateTempSubdirectory("botnexus-managed-task-ledger-").FullName;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    private string DbPath => Path.Combine(_directory, "ledger.db");
+    private string DbPath => _db.DataSource;
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolsUnder(_directory);
-        try
-        {
-            Directory.Delete(_directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup; a held SQLite WAL handle on Windows must not fail the suite.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 
     [Fact]
     public async Task Created_run_steps_and_bounds_are_durable_and_immutable()

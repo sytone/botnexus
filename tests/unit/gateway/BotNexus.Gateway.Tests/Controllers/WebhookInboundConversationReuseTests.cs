@@ -22,7 +22,7 @@ namespace BotNexus.Gateway.Tests.Controllers;
 /// </summary>
 public sealed class WebhookInboundConversationReuseTests : IAsyncLifetime
 {
-    private string _dbPath = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
     private SqliteWebhookRegistrationStore _registrations = null!;
     private SqliteWebhookRunStore _runs = null!;
     private InMemoryConversationStore _conversations = null!;
@@ -33,9 +33,8 @@ public sealed class WebhookInboundConversationReuseTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"webhook-inbound-seam-{Guid.NewGuid():N}.db");
-        _registrations = new SqliteWebhookRegistrationStore(_dbPath);
-        _runs = new SqliteWebhookRunStore(_dbPath);
+        _registrations = new SqliteWebhookRegistrationStore(_db.DataSource);
+        _runs = new SqliteWebhookRunStore(_db.DataSource);
         await _registrations.InitializeAsync();
         await _runs.InitializeAsync();
         _conversations = new InMemoryConversationStore();
@@ -49,24 +48,7 @@ public sealed class WebhookInboundConversationReuseTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (File.Exists(path))
-            {
-                try
-                {
-                    File.Delete(path);
-                }
-                catch (IOException)
-                {
-                    // Full-suite parallelism can briefly retain a SQLite handle after pool
-                    // clearing. The unique temp path prevents cross-test contamination.
-                }
-            }
-        }
-
+        _db.Dispose();
         return Task.CompletedTask;
     }
 

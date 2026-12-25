@@ -271,7 +271,7 @@ pointer click leaves nothing behind while keyboard traversal always shows one.
 **generated**, never hand-edited:
 
 ```bash
-python3 scripts/generate-icons.py
+python3 scripts/dev/generate-icons.py
 ```
 
 That writes `IconLibrary.g.cs` and the per-icon tone rules in `app.css`. To change an

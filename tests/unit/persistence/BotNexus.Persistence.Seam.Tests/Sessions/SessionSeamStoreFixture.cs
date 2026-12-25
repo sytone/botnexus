@@ -4,13 +4,12 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Sessions;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Persistence.Seam.Tests.Sessions;
 
 /// <summary>
-/// Real on-disk SQLite database for session seam tests (issue #3327, clauses 1-2).
+/// Real SQLite database (in memory) for session seam tests (issue #3327, clauses 1-2).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,7 +24,7 @@ namespace BotNexus.Persistence.Seam.Tests.Sessions;
 /// </para>
 /// <para>
 /// <c>Pooling=False</c> keeps every store instance on its own connection, so a "fresh store"
-/// verification read genuinely goes to disk rather than being answered by the writer's own
+/// verification read genuinely goes to the shared database rather than being answered by the writer's own
 /// <see cref="SqliteSessionStore"/> LRU cache. The conversation store is shared across instances
 /// on purpose: P9-I (#674) hydrates <see cref="GatewaySession.AgentId"/> from
 /// <see cref="Conversation.AgentId"/> on every load, so each store must resolve the same
@@ -36,19 +35,9 @@ internal sealed class SessionSeamStoreFixture : IDisposable
 {
     private readonly InMemoryConversationStore _conversations = new();
 
-    public SessionSeamStoreFixture()
-    {
-        DatabasePath = Path.Combine(Path.GetTempPath(), $"botnexus-session-seam-{Guid.NewGuid():N}.db");
-        ConnectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = DatabasePath,
-            Pooling = false,
-        }.ToString();
-    }
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public string DatabasePath { get; }
-
-    public string ConnectionString { get; }
+    public string ConnectionString => _db.ConnectionString;
 
     /// <summary>Creates a store with its OWN cache — call twice to get two independent actors.</summary>
     public SqliteSessionStore CreateStore()
@@ -87,20 +76,7 @@ internal sealed class SessionSeamStoreFixture : IDisposable
         return new SeededSession(store, session, SessionWriteFence.Capture(session), conversationId);
     }
 
-    public void Dispose()
-    {
-        // NOT ClearAllPools(): process-global, disposes sibling tests' live handles (#3324, #3392,
-        // #3475). This fixture opens with Pooling=False, so the scoped clear is a cheap no-op that
-        // still releases anything an ad-hoc connection pooled under the same string.
-        SqlitePoolCleanup.ClearPoolForConnectionString(ConnectionString);
-        if (File.Exists(DatabasePath))
-        {
-            // SQLite file handles can linger briefly on Windows; cleanup is best effort and must
-            // never turn into a test failure of its own.
-            try { File.Delete(DatabasePath); }
-            catch (IOException) { }
-        }
-    }
+    public void Dispose() => _db.Dispose();
 }
 
 /// <summary>A seeded session plus the actor that wrote it and the fence captured at run start.</summary>

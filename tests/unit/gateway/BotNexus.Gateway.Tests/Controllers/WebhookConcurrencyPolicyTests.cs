@@ -32,7 +32,7 @@ public sealed class WebhookConcurrencyPolicyTests : IAsyncLifetime
 {
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(30);
 
-    private string _dbPath = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
     private SqliteWebhookRegistrationStore _registrations = null!;
     private SqliteWebhookRunStore _runs = null!;
     private InMemoryConversationStore _conversations = null!;
@@ -41,9 +41,8 @@ public sealed class WebhookConcurrencyPolicyTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"webhook-concurrency-{Guid.NewGuid():N}.db");
-        _registrations = new SqliteWebhookRegistrationStore(_dbPath);
-        _runs = new SqliteWebhookRunStore(_dbPath);
+        _registrations = new SqliteWebhookRegistrationStore(_db.DataSource);
+        _runs = new SqliteWebhookRunStore(_db.DataSource);
         await _registrations.InitializeAsync();
         await _runs.InitializeAsync();
         _conversations = new InMemoryConversationStore();
@@ -53,16 +52,7 @@ public sealed class WebhookConcurrencyPolicyTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (File.Exists(path))
-            {
-                try { File.Delete(path); }
-                catch (IOException) { /* parallel suites can briefly retain a handle */ }
-            }
-        }
+        _db.Dispose();
         return Task.CompletedTask;
     }
 

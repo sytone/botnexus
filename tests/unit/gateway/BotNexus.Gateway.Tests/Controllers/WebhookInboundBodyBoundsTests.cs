@@ -32,7 +32,7 @@ public sealed class WebhookInboundBodyBoundsTests : IAsyncLifetime
 {
     private const int Ceiling = 4096;
 
-    private string _dbPath = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
     private SqliteWebhookRegistrationStore _registrations = null!;
     private SqliteWebhookRunStore _runs = null!;
     private InMemoryConversationStore _conversations = null!;
@@ -43,9 +43,8 @@ public sealed class WebhookInboundBodyBoundsTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"webhook-bounds-{Guid.NewGuid():N}.db");
-        _registrations = new SqliteWebhookRegistrationStore(_dbPath);
-        _runs = new SqliteWebhookRunStore(_dbPath);
+        _registrations = new SqliteWebhookRegistrationStore(_db.DataSource);
+        _runs = new SqliteWebhookRunStore(_db.DataSource);
         await _registrations.InitializeAsync();
         await _runs.InitializeAsync();
 
@@ -63,15 +62,7 @@ public sealed class WebhookInboundBodyBoundsTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
-        {
-            var path = _dbPath + suffix;
-            if (!File.Exists(path)) continue;
-            try { File.Delete(path); }
-            catch (IOException) { /* parallel suite may briefly retain the handle */ }
-        }
-
+        _db.Dispose();
         return Task.CompletedTask;
     }
 

@@ -2,8 +2,6 @@
 
 For users observing delegated work and reviewing its results in the BotNexus Blazor UI.
 
-**Status:** Result-delivery guidance describes the change for [#4793](https://github.com/sytone/botnexus/issues/4793). An installed gateway must include this change to use awaited spawning and explicit joining.
-
 The BotNexus Blazor UI lets you observe sub-agent sessions in real time. When an agent spawns a sub-agent to handle a task, you can watch its progress, see what tools it calls, and review its complete conversation history.
 
 ## What Are Sub-Agent Sessions?

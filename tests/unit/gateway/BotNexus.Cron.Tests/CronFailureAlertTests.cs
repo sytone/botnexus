@@ -144,34 +144,24 @@ public sealed class CronFailureAlertTests
     {
         // The read-path-trusting-unwritten-state trap (#2488/#2324/#2340/#2548/#2556):
         // a row written before the alert columns existed must read as alerts-off.
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-cron-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDirectory);
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        try
-        {
-            await WriteLegacySchemaRowAsync(dbPath, "legacy-job");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
+        await WriteLegacySchemaRowAsync(dbPath, "legacy-job");
 
-            var store = new SqliteCronStore(dbPath, new FileSystem());
-            await store.InitializeAsync();
+        var store = new SqliteCronStore(dbPath, new FileSystem());
+        await store.InitializeAsync();
 
-            var job = await store.GetAsync(JobId.From("legacy-job"));
-            job.ShouldNotBeNull();
-            job!.FailureAlertsEnabled.ShouldBeFalse();
-            job.FailureAlertConversationId.ShouldBeNull();
+        var job = await store.GetAsync(JobId.From("legacy-job"));
+        job.ShouldNotBeNull();
+        job!.FailureAlertsEnabled.ShouldBeFalse();
+        job.FailureAlertConversationId.ShouldBeNull();
 
-            var sink = new RecordingAlertSink();
-            var scheduler = CreateScheduler(store, [new ThrowingAction("boom", "kaboom")], sink);
-            var run = await scheduler.RunNowAsync(JobId.From("legacy-job"));
+        var sink = new RecordingAlertSink();
+        var scheduler = CreateScheduler(store, [new ThrowingAction("boom", "kaboom")], sink);
+        var run = await scheduler.RunNowAsync(JobId.From("legacy-job"));
 
-            run.Status.ShouldBe(CronRunStatus.Error);
-            sink.Alerts.ShouldBeEmpty();
-        }
-        finally
-        {
-            // NOT ClearAllPools(): process-global, disposes sibling tests' live handles (#3324).
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            try { Directory.Delete(tempDirectory, recursive: true); } catch (IOException) { }
-        }
+        run.Status.ShouldBe(CronRunStatus.Error);
+        sink.Alerts.ShouldBeEmpty();
     }
 
     private static async Task WriteLegacySchemaRowAsync(string dbPath, string jobId)

@@ -78,6 +78,7 @@ Paths are relative to `docs/`. The inventory covers Markdown sources; assets, sc
 | `design-system.md` | Developer guide |
 | `development/agent-execution.md` | Architecture guide |
 | `development/app-integration-surfaces.md` | Developer guide |
+| `development/ci-runners.md` | Developer guide |
 | `development/cli-wizard.md` | Developer guide |
 | `development/code-standards.md` | Developer guide |
 | `development/comment-moderation.md` | Developer guide |

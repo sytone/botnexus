@@ -3,14 +3,12 @@
 When the persisted model changes, the compatibility path you add to keep old data
 loading is a **time-boxed migration step, not a permanent runtime branch**.
 
-This convention exists because `LegacyConversationResolver` (issue #615) violated it.
-A one-time backfill for sessions persisted before `Session.ConversationId` was
-guaranteed non-null was still an always-on component on the session load path months
-after the migration issue closed. In that time it accrued a per-agent `SemaphoreSlim`,
-cross-process race caveats, first-wins active-session binding, a security guard against
-XPIA title-impersonation, and an obligation to be updated by every subsequent
-conversation-model change (see PR #2308, which had to stamp it with a provenance value
-it could not actually know). A one-time migration had become permanent architecture.
+This convention exists because a lazy compat path never finishes. A one-time backfill
+left on the load path - `LegacyConversationResolver`, which fills in sessions persisted
+before `Session.ConversationId` was guaranteed non-null, is the worked example - accrues
+locking, cross-process race caveats, security guards against abuse of the legacy path,
+and an obligation to be updated by every later model change, including stamping values
+it cannot actually know. A one-time migration becomes permanent architecture.
 
 ## The rule
 
@@ -77,10 +75,10 @@ migration code looks right. When you delete, remove the whole surface:
 Per `AGENTS.md`, tests are never net-deleted. If the shim's behaviour has a replacement,
 its tests are migrated to the replacement. If the behaviour is genuinely gone (the whole
 point of deleting a completed migration), the tests go with it - but the architecture
-test that pins the *invariant* the migration established must remain. For #615 that
-invariant is "every persisted session carries a real conversation id", pinned by
-`SessionConversationIdNonNullableArchitectureTests`; it outlives the resolver that
-established it.
+test that pins the *invariant* the migration established must remain. For the
+conversation-id backfill that invariant is "every persisted session carries a real
+conversation id", pinned by `SessionConversationIdNonNullableArchitectureTests`; it
+outlives the resolver that established it.
 
 ## Checklist
 
@@ -98,9 +96,3 @@ When removing one:
 - [ ] Type, call sites, locks, security guards, and telemetry all removed together
 - [ ] Tests migrated to the replacement, or removed with the behaviour
 - [ ] The invariant the migration established is still pinned by an architecture test
-
-## Related
-
-- #2311 - retire `LegacyConversationResolver`, adopt this convention
-- #615 - the original Phase 9 / P9-B conversation-id backfill
-- #2310 / PR #2321 - the single conversation-creation seam the resolver now mints through

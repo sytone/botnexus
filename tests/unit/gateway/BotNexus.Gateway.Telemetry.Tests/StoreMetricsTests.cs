@@ -109,33 +109,24 @@ public sealed class StoreMetricsTests
     {
         using var collector = new BotNexus.Gateway.Telemetry.Snapshot.MetricsSnapshotCollector();
         var metrics = new StoreMetrics(new BotNexusMetrics());
-        var directory = Path.Combine(Path.GetTempPath(), nameof(StoreMetricsTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var store = new SqliteConversationStore(
-                $"Data Source={Path.Combine(directory, "conversations.db")};Pooling=False",
-                NullLogger<SqliteConversationStore>.Instance,
-                worldContext: null,
-                storeMetrics: metrics);
-            await store.CreateAsync(NewConversation("first"));
-            await store.CreateAsync(NewConversation("second"));
+        using var db = new InMemorySqliteDatabase();
+        var store = new SqliteConversationStore(
+            db.ConnectionString,
+            NullLogger<SqliteConversationStore>.Instance,
+            worldContext: null,
+            storeMetrics: metrics);
+        await store.CreateAsync(NewConversation("first"));
+        await store.CreateAsync(NewConversation("second"));
 
-            var rows = await store.ListAsync();
+        var rows = await store.ListAsync();
 
-            rows.Count.ShouldBe(2);
-            var measurement = collector.Snapshot().Instruments
-                .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
-                .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "conversation"
-                    && item.Tags.GetValueOrDefault("operation") == "list");
-            measurement.Value.ShouldBe(2);
-            measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
-        }
-        finally
-        {
-            BotNexus.Testing.SqlitePoolCleanup.ClearPoolsUnder(directory);
-            Directory.Delete(directory, recursive: true);
-        }
+        rows.Count.ShouldBe(2);
+        var measurement = collector.Snapshot().Instruments
+            .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
+            .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "conversation"
+                && item.Tags.GetValueOrDefault("operation") == "list");
+        measurement.Value.ShouldBe(2);
+        measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
     }
 
     [Fact]
@@ -143,34 +134,25 @@ public sealed class StoreMetricsTests
     {
         using var collector = new BotNexus.Gateway.Telemetry.Snapshot.MetricsSnapshotCollector();
         var metrics = new StoreMetrics(new BotNexusMetrics());
-        var directory = Path.Combine(Path.GetTempPath(), nameof(StoreMetricsTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            var conversations = new InMemoryConversationStore();
-            var store = new SqliteSessionStore(
-                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
-                NullLogger<SqliteSessionStore>.Instance,
-                conversations,
-                storeMetrics: metrics);
-            await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("first"), AgentId = AgentId.From("agent") });
-            await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("second"), AgentId = AgentId.From("agent") });
+        using var db = new InMemorySqliteDatabase();
+        var conversations = new InMemoryConversationStore();
+        var store = new SqliteSessionStore(
+            db.ConnectionString,
+            NullLogger<SqliteSessionStore>.Instance,
+            conversations,
+            storeMetrics: metrics);
+        await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("first"), AgentId = AgentId.From("agent") });
+        await store.SaveAsync(new GatewaySession { SessionId = SessionId.From("second"), AgentId = AgentId.From("agent") });
 
-            var rows = await store.ListAsync();
+        var rows = await store.ListAsync();
 
-            rows.Count.ShouldBe(2);
-            var measurement = collector.Snapshot().Instruments
-                .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
-                .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "session"
-                    && item.Tags.GetValueOrDefault("operation") == "list");
-            measurement.Value.ShouldBe(2);
-            measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
-        }
-        finally
-        {
-            BotNexus.Testing.SqlitePoolCleanup.ClearPoolsUnder(directory);
-            Directory.Delete(directory, recursive: true);
-        }
+        rows.Count.ShouldBe(2);
+        var measurement = collector.Snapshot().Instruments
+            .Single(item => item.Name == StoreMetrics.RowsInstrumentName)
+            .Measurements.Single(item => item.Tags.GetValueOrDefault("store") == "session"
+                && item.Tags.GetValueOrDefault("operation") == "list");
+        measurement.Value.ShouldBe(2);
+        measurement.Tags.Keys.ShouldBe(new[] { "operation", "outcome", "store" }, ignoreOrder: true);
     }
 
     [Fact]

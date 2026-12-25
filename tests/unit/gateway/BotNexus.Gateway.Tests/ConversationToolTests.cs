@@ -559,8 +559,8 @@ public sealed class ConversationToolTests
     [Fact]
     public async Task SendMessage_WithSqliteStore_ReopensDurablyAndPreservesMetadataAndBindings()
     {
-        var databasePath = Path.Combine(Path.GetTempPath(), $"botnexus-2167-{Guid.NewGuid():N}.sqlite");
-        var connectionString = $"Data Source={databasePath};Pooling=False";
+        var db = new InMemorySqliteDatabase();
+        var connectionString = db.ConnectionString;
         try
         {
             var conversationStore = new SqliteConversationStore(
@@ -612,8 +612,7 @@ public sealed class ConversationToolTests
         }
         finally
         {
-            SqlitePoolCleanup.ClearPoolFor(databasePath);
-            if (File.Exists(databasePath)) File.Delete(databasePath);
+            db.Dispose();
         }
     }
 

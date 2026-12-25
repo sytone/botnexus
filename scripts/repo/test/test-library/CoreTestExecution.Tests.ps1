@@ -8,7 +8,6 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $runnerPath = Join-Path $repoRoot 'scripts/repo/test/test-library/Invoke-CiCore.ps1'
 $facadePath = Join-Path $repoRoot 'scripts/repo/test/Invoke-Tests.ps1'
 $workflowPath = Join-Path $repoRoot '.github/workflows/ci-build-test.yml'
-$contractPath = Join-Path $repoRoot 'scripts/repo/test/test-library/Assert-TestResultContract.ps1'
 $diagnosticsPath = Join-Path $repoRoot 'scripts/repo/test/test-library/CoreTestFailureDiagnostics.ps1'
 $failures = [Collections.Generic.List[string]]::new()
 
@@ -23,7 +22,7 @@ if (Test-Path -LiteralPath $runnerPath -PathType Leaf) {
     $runner = Get-Content -LiteralPath $runnerPath -Raw
     Assert-True ($runner -match 'Invoke-BoundedProcess') 'The CORE runner must enforce a child-process deadline.'
     Assert-True ($runner -match 'Get-UnfinishedTestProjects') 'The CORE runner must identify projects without terminal results.'
-    Assert-True ($runner -match 'Set-Content -LiteralPath \$CompletionPath') 'The CORE runner must emit a completion receipt.'
+    Assert-True ($runner -match 'Set-Content -LiteralPath \$completionPath') 'The CORE runner must emit a completion receipt.'
     Assert-True ($runner -match 'exit 124') 'A timed-out CORE runner must use a distinct timeout exit code.'
     Assert-True ($runner -match '--blame-hang-timeout') 'The CORE runner must request VSTest hang diagnostics below the job deadline.'
     Assert-True ($runner -match 'Get-CoreTestFailureDiagnostics') 'A failed CORE run must render bounded failure diagnostics.'
@@ -44,7 +43,7 @@ if (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) {
 </TestRun>
 '@
         Set-Content -LiteralPath $trxPath -Value $trx -Encoding utf8
-        $logPath = Join-Path $tempRoot 'core-test-process.log'
+        $logPath = Join-Path $tempRoot 'test.log'
         Set-Content -LiteralPath $logPath -Value 'unrelated complete process log' -Encoding utf8
         $trxOutput = Get-CoreTestFailureDiagnostics -TrxPaths @($trxPath) -LogPath $logPath -MaxCharacters 1200
         Assert-True ($trxOutput -match 'Example\.Fails') 'A failed TRX test name must be surfaced.'
@@ -79,9 +78,8 @@ if (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) {
 $workflow = Get-Content -LiteralPath $workflowPath -Raw
 Assert-True ($workflow -match 'Invoke-Tests\.ps1 -Scope ci-core -Environment local') 'GitHub CORE must use the bounded scope through the facade.'
 Assert-True ($workflow -notmatch 'run: dotnet test tests/dirs\.proj --no-build --filter') 'GitHub CORE must not invoke an unbounded aggregate test host.'
-Assert-True ($workflow -match "CompletionPath.*completion-core\.json") 'GitHub CORE must pass the completion receipt to the facade.'
-Assert-True ($workflow -notmatch 'Assert-TestResultContract') 'GitHub CORE must enter only through the facade; ci-core applies the result contract.'
-Assert-True ($facade -match "(?s)Invoke-CiCore\.ps1.*Assert-TestResultContract\.ps1.*-MinimumTotal 12000") 'ci-core must always apply the fail-closed result contract after the bounded run.'
+Assert-True ($facade -match "(?s)Invoke-CiCore\.ps1.*Get-RunnerTestResult -TrxPaths \`$trxPaths -MinimumTotal \`$minimumTotal") 'Every scope, ci-core included, must be judged by the fail-closed result contract.'
+Assert-True ($facade -match '\$minimumTotal = 12000') 'ci-core must require a plausible total so a collapsed run cannot pass.'
 $coreJob = [regex]::Match($workflow, '(?ms)^  core-tests:\r?\n(?:(?!^  [a-zA-Z0-9_-]+:).)*').Value
 Assert-True ($coreJob -match '(?ms)^\s+- name: Provision file watcher capacity\r?\n(?:(?!^\s+- name:).)*^\s+run: sudo sysctl -w fs\.inotify\.max_user_instances=8192 fs\.inotify\.max_user_watches=524288\s*$.*^\s+- name: Test \(core\)\s*$') 'GitHub CORE must provision Linux file watcher capacity before running tests.'
 foreach ($jobName in @('core-tests', 'full-tests')) {
@@ -111,11 +109,6 @@ Assert-True (-not (Test-CoverageOidcContract ($workflow -replace '(?m)^  core-te
 Assert-True (-not (Test-CoverageOidcContract ($workflow -replace 'use_oidc: true', 'use_oidc: false'))) 'The coverage contract must reject unauthenticated coverage.'
 Assert-True (-not (Test-CoverageOidcContract ($workflow -replace 'fail_ci_if_error: true', 'fail_ci_if_error: false'))) 'The coverage contract must reject masked upload failure.'
 Assert-True (-not (Test-CoverageOidcContract ($workflow -replace '- name: Upload coverage', '- name: Unrelated step'))) 'The coverage contract must reject inputs outside the named Codecov step.'
-
-$contract = Get-Content -LiteralPath $contractPath -Raw
-Assert-True ($contract -match '\[Parameter\(Mandatory\)\]\[string\] \$CompletionPath') 'The result contract must require a completion receipt.'
-Assert-True ($contract -match 'unfinishedProjects') 'The result contract must reject unfinished expected projects.'
-Assert-True ($contract -match 'completion\.exitCode -ne 0') 'The result contract must reject a non-zero test-process exit.'
 
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Error $_ -ErrorAction Continue }

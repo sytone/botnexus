@@ -1,6 +1,5 @@
 # BotNexus Architecture Overview
 
-**Last Updated:** 2026-04  
 **Status:** Canonical high-level reference
 
 ---

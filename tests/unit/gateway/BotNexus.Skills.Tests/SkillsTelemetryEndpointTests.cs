@@ -9,18 +9,16 @@ namespace BotNexus.Skills.Tests;
 /// <summary>
 /// Tests the skill usage telemetry read endpoints (#1833): <c>GET /api/skills/telemetry</c> and
 /// <c>GET /api/skills/telemetry/{skillName}</c>. Drives the endpoint handlers directly with a real
-/// SQLite-backed store in a temp directory, mirroring the store-level tests.
+/// SQLite-backed store held in memory, mirroring the store-level tests.
 /// </summary>
 public sealed class SkillsTelemetryEndpointTests : IDisposable
 {
-    private readonly string _dir;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly SqliteSkillUsageStore _store;
 
     public SkillsTelemetryEndpointTests()
     {
-        _dir = Path.Combine(Path.GetTempPath(), "botnexus-skill-telemetry-endpoint", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_dir);
-        _store = new SqliteSkillUsageStore(Path.Combine(_dir, "skill-usage.db"));
+        _store = new SqliteSkillUsageStore(_db.DataSource);
     }
 
     [Fact]
@@ -87,14 +85,6 @@ public sealed class SkillsTelemetryEndpointTests : IDisposable
     public void Dispose()
     {
         _store.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        try
-        {
-            if (Directory.Exists(_dir))
-                Directory.Delete(_dir, recursive: true);
-        }
-        catch
-        {
-            // Best-effort temp cleanup.
-        }
+        _db.Dispose();
     }
 }

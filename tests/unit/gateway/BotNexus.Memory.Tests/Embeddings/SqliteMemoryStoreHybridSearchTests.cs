@@ -15,24 +15,15 @@ public sealed class SqliteMemoryStoreHybridSearchTests : IAsyncLifetime
     private const int Dimensions = 4;
     private static readonly EmbeddingIdentity Identity = new("stub-model", "fp-1", Dimensions);
 
-    private string _tempDirectory = string.Empty;
-    private string _dbPath = string.Empty;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public Task InitializeAsync()
-    {
-        _tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-hybrid-tests", Guid.NewGuid().ToString("N"));
-        _dbPath = Path.Combine(_tempDirectory, "memory.db");
-        return Task.CompletedTask;
-    }
+    private string _dbPath => _db.DataSource;
+
+    public Task InitializeAsync() => Task.CompletedTask;
 
     public Task DisposeAsync()
     {
-        SqlitePoolCleanup.ClearPoolFor(_dbPath);
-        if (Directory.Exists(_tempDirectory))
-        {
-            try { Directory.Delete(_tempDirectory, true); } catch (IOException) { }
-        }
-
+        _db.Dispose();
         return Task.CompletedTask;
     }
 

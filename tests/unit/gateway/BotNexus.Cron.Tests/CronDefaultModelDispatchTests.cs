@@ -17,12 +17,10 @@ public sealed class CronDefaultModelDispatchTests
     public async Task Dispatch_ResolvedOnce_PersistsAuditWithoutChangingJob()
         => await VerifyDispatchAsync();
 
-    private static async Task VerifyDispatchAsync(string? directory = null)
+    private static async Task VerifyDispatchAsync()
     {
-        directory ??= Path.Combine(Environment.GetEnvironmentVariable("BOTNEXUS_4604_TEST_ROOT") ?? Path.GetTempPath(), "cron-routing", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        var db = Path.Combine(directory, "cron.db");
-        var store = new SqliteCronStore(db, new FileSystem());
+        using var db = new InMemorySqliteDatabase();
+        var store = new SqliteCronStore(db.DataSource, new FileSystem());
         var job = new CronJob { Id = JobId.From("routing"), Name = "Routing", Schedule = "* * * * *", ActionType = "agent-prompt", AgentId = AgentId.From("owner"), Message = "test" };
         await store.CreateAsync(job);
         var registry = new Mock<IAgentRegistry>();

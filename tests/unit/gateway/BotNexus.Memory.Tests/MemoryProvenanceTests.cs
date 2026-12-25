@@ -116,62 +116,39 @@ public sealed class MemoryProvenanceTests
     [Fact]
     public async Task InitializeAsync_OnPreProvenanceDatabase_OpensAndBackfillsLazily()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDirectory);
-        var dbPath = Path.Combine(tempDirectory, "legacy-memory.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
 
-        try
-        {
-            await CreatePreProvenanceDatabaseAsync(dbPath);
+        await CreatePreProvenanceDatabaseAsync(dbPath);
 
-            var store = new SqliteMemoryStore(dbPath);
-            await store.InitializeAsync();
+        var store = new SqliteMemoryStore(dbPath);
+        await store.InitializeAsync();
 
-            var legacy = await store.GetByIdAsync("legacy-1");
-            legacy.ShouldNotBeNull();
-            legacy!.Content.ShouldBe("written before provenance existed");
-            // Not backfilled to a trusted value: NULL is the honest record, and it reads as unknown.
-            legacy.Provenance.ShouldBeNull();
-            legacy.NormalizedProvenance.ShouldBe(MemoryProvenance.Unknown);
-            MemoryProvenance.IsFirstParty(legacy.Provenance).ShouldBeFalse();
+        var legacy = await store.GetByIdAsync("legacy-1");
+        legacy.ShouldNotBeNull();
+        legacy!.Content.ShouldBe("written before provenance existed");
+        // Not backfilled to a trusted value: NULL is the honest record, and it reads as unknown.
+        legacy.Provenance.ShouldBeNull();
+        legacy.NormalizedProvenance.ShouldBe(MemoryProvenance.Unknown);
+        MemoryProvenance.IsFirstParty(legacy.Provenance).ShouldBeFalse();
 
-            // The upgraded schema must accept new provenance-bearing writes.
-            await store.InsertAsync(
-                MemoryStoreTestContext.CreateEntry("new-1", "agent-1", "written after the upgrade") with
-                {
-                    Provenance = MemoryProvenance.Agent
-                });
-            var upgraded = await store.GetByIdAsync("new-1");
-            upgraded.ShouldNotBeNull();
-            upgraded!.Provenance.ShouldBe(MemoryProvenance.Agent);
-
-            // Idempotent: a second initialize of the same file must not fail on duplicate columns.
-            var second = new SqliteMemoryStore(dbPath);
-            await second.InitializeAsync();
-            (await second.GetByIdAsync("legacy-1")).ShouldNotBeNull();
-
-            await store.DisposeAsync();
-            await second.DisposeAsync();
-        }
-        finally
-        {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            if (Directory.Exists(tempDirectory))
+        // The upgraded schema must accept new provenance-bearing writes.
+        await store.InsertAsync(
+            MemoryStoreTestContext.CreateEntry("new-1", "agent-1", "written after the upgrade") with
             {
-                for (var attempt = 0; attempt < 5; attempt++)
-                {
-                    try
-                    {
-                        Directory.Delete(tempDirectory, true);
-                        break;
-                    }
-                    catch (IOException) when (attempt < 4)
-                    {
-                        await Task.Delay(50);
-                    }
-                }
-            }
-        }
+                Provenance = MemoryProvenance.Agent
+            });
+        var upgraded = await store.GetByIdAsync("new-1");
+        upgraded.ShouldNotBeNull();
+        upgraded!.Provenance.ShouldBe(MemoryProvenance.Agent);
+
+        // Idempotent: a second initialize of the same file must not fail on duplicate columns.
+        var second = new SqliteMemoryStore(dbPath);
+        await second.InitializeAsync();
+        (await second.GetByIdAsync("legacy-1")).ShouldNotBeNull();
+
+        await store.DisposeAsync();
+        await second.DisposeAsync();
     }
 
     /// <summary>

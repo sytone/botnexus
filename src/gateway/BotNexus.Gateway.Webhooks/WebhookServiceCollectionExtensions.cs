@@ -50,10 +50,7 @@ public static class WebhookServiceCollectionExtensions
                 sp.GetService<ILogger<SqliteWebhookRegistrationStore>>()));
 
         services.AddSingleton<IWebhookRunStore>(sp =>
-            new SqliteWebhookRunStore(
-                dbPath,
-                fileSystem ?? sp.GetService<IFileSystem>(),
-                sp.GetService<ILogger<SqliteWebhookRunStore>>()));
+            new SqliteWebhookRunStore(dbPath, fileSystem ?? sp.GetService<IFileSystem>()));
 
         // #3807: the inbound route is anonymous and must read the body before it can verify the
         // HMAC, so the pre-auth read needs its own byte ceiling and in-flight cap. Singleton

@@ -34,7 +34,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
 {
     private readonly string _directory;
     private readonly string _configPath;
-    private readonly string _storePath;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly FileSystem _fileSystem = new();
 
     public ConfigWriteNegativeCaseTests()
@@ -42,12 +42,11 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
         _directory = Path.Combine(Path.GetTempPath(), $"bn-neg-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
         _configPath = Path.Combine(_directory, "config.json");
-        _storePath = Path.Combine(_directory, "config.db");
     }
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolFor(_storePath);
+        _db.Dispose();
         try
         {
             Directory.Delete(_directory, recursive: true);
@@ -143,7 +142,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
             }
             """)!.AsObject();
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(original);
         var rehydrated = ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync());
 
@@ -181,7 +180,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
             {"providers":{"gpt-4.1":{"apiKey":"sk-dotted"},"plain":{"apiKey":"sk-plain"}}}
             """)!.AsObject();
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(document);
         var rehydrated = ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync());
 
@@ -219,7 +218,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
             },
         };
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(document);
         var rehydrated = ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync());
 
@@ -389,7 +388,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
     {
         var document = JsonNode.Parse("{\"gateway\":{\"value\":" + literal + "}}")!.AsObject();
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(document);
         var entries = await store.ReadEntriesAsync();
 
@@ -412,7 +411,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
 
         (await ReadBackAsync())["gateway"]!["port"]!.GetValue<int>().ShouldBe(1);
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(new JsonObject());
         (await store.ReadEntriesAsync()).Count.ShouldBe(0);
     }
@@ -433,7 +432,7 @@ public sealed class ConfigWriteNegativeCaseTests : IDisposable
 
         var document = new JsonObject { ["root"] = current };
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(document);
         var rehydrated = ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync());
 

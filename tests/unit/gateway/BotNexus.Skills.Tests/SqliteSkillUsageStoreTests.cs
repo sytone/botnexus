@@ -6,22 +6,14 @@ namespace BotNexus.Skills.Tests;
 
 /// <summary>
 /// Tests for <see cref="SqliteSkillUsageStore"/> (#1833): counter increments, upsert-on-first-touch,
-/// provenance/pin metadata, ordering, and read paths. Uses a real on-disk SQLite file in a temp dir
+/// provenance/pin metadata, ordering, and read paths. Uses a real SQLite database held in memory
 /// because the store opens genuine SQLite connections (MockFileSystem cannot back Microsoft.Data.Sqlite).
 /// </summary>
 public sealed class SqliteSkillUsageStoreTests : IDisposable
 {
-    private readonly string _dir;
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public SqliteSkillUsageStoreTests()
-    {
-        _dir = Path.Combine(Path.GetTempPath(), "botnexus-skill-telemetry-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_dir);
-        _dbPath = Path.Combine(_dir, "skill-usage.db");
-    }
-
-    private SqliteSkillUsageStore NewStore() => new(_dbPath);
+    private SqliteSkillUsageStore NewStore() => new(_db.DataSource);
 
     // ── happy paths ────────────────────────────────────────────────────────────
 
@@ -137,16 +129,5 @@ public sealed class SqliteSkillUsageStoreTests : IDisposable
         await Should.ThrowAsync<ArgumentException>(async () => await store.RecordViewAsync("  "));
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            if (Directory.Exists(_dir))
-                Directory.Delete(_dir, recursive: true);
-        }
-        catch
-        {
-            // Best-effort temp cleanup; a locked WAL file on Windows must not fail the test run.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 }

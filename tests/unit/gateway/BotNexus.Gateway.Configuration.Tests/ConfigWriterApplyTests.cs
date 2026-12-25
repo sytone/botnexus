@@ -18,19 +18,18 @@ public sealed class ConfigWriterApplyTests : IDisposable
 {
     private readonly string _directory;
     private readonly string _configPath;
-    private readonly string _storePath;
+    private readonly InMemorySqliteDatabase _db = new();
 
     public ConfigWriterApplyTests()
     {
         _directory = Path.Combine(Path.GetTempPath(), $"bn-apply-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
         _configPath = Path.Combine(_directory, "config.json");
-        _storePath = Path.Combine(_directory, "config.db");
     }
 
     public void Dispose()
     {
-        SqlitePoolCleanup.ClearPoolFor(_storePath);
+        _db.Dispose();
         try
         {
             Directory.Delete(_directory, recursive: true);
@@ -118,7 +117,7 @@ public sealed class ConfigWriterApplyTests : IDisposable
             }
             """);
 
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         await store.WriteDocumentAsync(before);
 
         var after = before.DeepClone().AsObject();
@@ -167,7 +166,7 @@ public sealed class ConfigWriterApplyTests : IDisposable
         after["channels"]!["telegram"]!["enabled"] = true;
 
         // The store starts EMPTY.
-        var store = new SqliteConfigStore($"Data Source={_storePath}");
+        var store = new SqliteConfigStore(_db.ConnectionString);
         var fanOut = new FanOutConfigurationWriter(
             [new JsonConfigurationWriter(_configPath, new FileSystem()), new SqliteConfigurationWriter(store, "config.db")]);
 

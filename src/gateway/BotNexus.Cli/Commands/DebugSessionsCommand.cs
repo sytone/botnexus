@@ -176,7 +176,7 @@ internal sealed class DebugSessionsCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
         var sql = BuildListQuery(agent, status, limit);
 
         using var cmd = connection.CreateCommand();
@@ -243,7 +243,7 @@ internal sealed class DebugSessionsCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT id, conversation_id, channel_type, caller_id, session_type, status, metadata, created_at, updated_at FROM sessions WHERE id = @id";
@@ -334,7 +334,7 @@ internal sealed class DebugSessionsCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT content, timestamp FROM session_history WHERE session_id = @id AND is_compaction_summary = 1 ORDER BY timestamp DESC LIMIT 1";
@@ -519,7 +519,7 @@ internal sealed class DebugSessionsCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
         var stats = new SessionStats();
 
         // Total sessions
@@ -614,12 +614,6 @@ internal sealed class DebugSessionsCommand
             """;
     }
 
-    private static SqliteConnection OpenReadOnly(string dbPath)
-    {
-        var connection = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
-        connection.Open();
-        return connection;
-    }
 
     private static string Truncate(string value, int maxLength)
         => TextTruncation.SafeTruncate(value, maxLength, "…")!;

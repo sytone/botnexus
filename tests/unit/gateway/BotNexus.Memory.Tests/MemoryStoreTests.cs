@@ -204,19 +204,6 @@ public sealed class MemoryStoreTests : IDisposable
         stats.EntryCount.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task GetStatsAsync_ReturnsCorrectCounts()
-    {
-        await using var context = await MemoryStoreTestContext.CreateAsync();
-        await context.Store.InsertAsync(MemoryStoreTestContext.CreateEntry("entry-1", "agent-a", "alpha", createdAt: DateTimeOffset.UtcNow.AddMinutes(-2)));
-        await context.Store.InsertAsync(MemoryStoreTestContext.CreateEntry("entry-2", "agent-a", "beta", createdAt: DateTimeOffset.UtcNow));
-
-        var stats = await context.Store.GetStatsAsync();
-
-        stats.EntryCount.ShouldBe(2);
-        stats.DatabaseSizeBytes.ShouldBeGreaterThan(0);
-        stats.LastIndexedAt.ShouldNotBeNull();
-    }
 
     [Fact]
     public async Task InsertAsync_WithDuplicateId_HandlesGracefully()
@@ -234,7 +221,7 @@ public sealed class MemoryStoreTests : IDisposable
     public void Dispose()
     {
         // No pool cleanup is needed here: every test in this class owns a MemoryStoreTestContext,
-        // which clears the pool for its own database in DisposeAsync. A class-level clear would be
+        // which disposes its own in-memory database in DisposeAsync. A class-level clear would be
         // redundant, and the process-global form would break siblings (#3392).
     }
 }

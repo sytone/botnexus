@@ -142,13 +142,13 @@ public sealed class SubAgentInspectionTests
         var fs = new MockFileSystem();
         var conversations = new InMemoryConversationStore();
         var root = Path.Combine(Path.GetTempPath(), "retained-inspection-" + Guid.NewGuid().ToString("N"));
+        var db = new InMemorySqliteDatabase();
         var memory = new InMemorySessionStore();
         BotNexus.Gateway.Abstractions.Sessions.ISessionStore Store() => kind switch
         {
             "memory" => memory,
             "file" => new FileSessionStore(root, NullLogger<FileSessionStore>.Instance, fs, conversations),
-            _ => new SqliteSessionStore(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
-                { DataSource = root + ".db", Pooling = false }.ToString(), NullLogger<SqliteSessionStore>.Instance, conversations)
+            _ => new SqliteSessionStore(db.ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversations)
         };
         try
         {
@@ -165,8 +165,7 @@ public sealed class SubAgentInspectionTests
         }
         finally
         {
-            if (kind == "sqlite")
-                foreach (var suffix in new[] { ".db", ".db-wal", ".db-shm" }) File.Delete(root + suffix);
+            db.Dispose();
         }
     }
 
@@ -293,13 +292,13 @@ public sealed class SubAgentInspectionTests
         var fs = new MockFileSystem();
         var conversations = new InMemoryConversationStore();
         var root = Path.Combine(Path.GetTempPath(), "terminal-inspection-" + Guid.NewGuid().ToString("N"));
+        var db = new InMemorySqliteDatabase();
         var memory = new InMemorySessionStore();
         BotNexus.Gateway.Abstractions.Sessions.ISessionStore Store() => kind switch
         {
             "memory" => memory,
             "file" => new FileSessionStore(root, NullLogger<FileSessionStore>.Instance, fs, conversations),
-            _ => new SqliteSessionStore(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
-                { DataSource = root + ".db", Pooling = false }.ToString(), NullLogger<SqliteSessionStore>.Instance, conversations)
+            _ => new SqliteSessionStore(db.ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversations)
         };
         try
         {
@@ -324,8 +323,7 @@ public sealed class SubAgentInspectionTests
         }
         finally
         {
-            if (kind == "sqlite")
-                foreach (var suffix in new[] { ".db", ".db-wal", ".db-shm", ".db.botnexus-fk-validation", ".db.botnexus-fk-validation.lock" }) File.Delete(root + suffix);
+            db.Dispose();
         }
     }
 
@@ -340,13 +338,13 @@ public sealed class SubAgentInspectionTests
         var fs = new MockFileSystem();
         var conversations = new InMemoryConversationStore();
         var root = Path.Combine(Path.GetTempPath(), "legacy-inspection-" + Guid.NewGuid().ToString("N"));
+        var db = new InMemorySqliteDatabase();
         var memory = new InMemorySessionStore();
         BotNexus.Gateway.Abstractions.Sessions.ISessionStore Store(BotNexus.Gateway.Abstractions.Security.ISecretRedactor? redactor = null) => kind switch
         {
             "memory" => memory,
             "file" => new FileSessionStore(root, NullLogger<FileSessionStore>.Instance, fs, conversations, redactor),
-            _ => new SqliteSessionStore(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
-                { DataSource = root + ".db", Pooling = false }.ToString(), NullLogger<SqliteSessionStore>.Instance, conversations, redactor: redactor)
+            _ => new SqliteSessionStore(db.ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversations, redactor: redactor)
         };
         try
         {
@@ -380,8 +378,7 @@ public sealed class SubAgentInspectionTests
         }
         finally
         {
-            if (kind == "sqlite")
-                foreach (var suffix in new[] { ".db", ".db-wal", ".db-shm", ".db.botnexus-fk-validation", ".db.botnexus-fk-validation.lock" }) File.Delete(root + suffix);
+            db.Dispose();
         }
     }
 
@@ -400,8 +397,8 @@ public sealed class SubAgentInspectionTests
         var fs = new MockFileSystem();
         var conversations = new InMemoryConversationStore();
         var root = Path.Combine(Path.GetTempPath(), "pre-envelope-inspection-" + Guid.NewGuid().ToString("N"));
-        var connectionString = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
-            { DataSource = root + ".db", Pooling = false }.ToString();
+        var db = new InMemorySqliteDatabase();
+        var connectionString = db.ConnectionString;
         var memory = new InMemorySessionStore();
         BotNexus.Gateway.Abstractions.Sessions.ISessionStore Store() => kind switch
         {
@@ -479,8 +476,7 @@ public sealed class SubAgentInspectionTests
         }
         finally
         {
-            if (kind == "sqlite")
-                foreach (var suffix in new[] { ".db", ".db-wal", ".db-shm", ".db.botnexus-fk-validation", ".db.botnexus-fk-validation.lock" }) File.Delete(root + suffix);
+            db.Dispose();
         }
     }
 

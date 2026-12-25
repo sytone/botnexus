@@ -8,6 +8,8 @@ No project may be added at the `tests/` root: the root-project exemption list is
 
 Under `tests/integration/`, use `<Name>.Integration.Tests` for both the project folder and the `.csproj` stem. This is separate from the unit-test mirror rule. Not every project under `tests/` is runnable: `BotNexus.Scenarios.Harness`, for example, is a reusable class library.
 
+Unit tests run SQLite in memory with `InMemorySqliteDatabase`; tests that need a physical database file belong in the matching `tests/integration/<Project>.Integration.Tests` project. See [SQLite placement](../docs/development/test-taxonomy.md#sqlite-in-memory-unless-the-file-is-the-point).
+
 Use [Test taxonomy](../docs/development/test-taxonomy.md) to choose between project-local unit tests, architecture rules, real integration seams, persistence seams, channel/browser E2E, and deterministic scenarios. This is contributor routing guidance, not new semantic enforcement.
 
 ## Provider wire contracts
@@ -149,6 +151,7 @@ and environment to use.
 - **No warning suppression** — fix nullable and async warnings instead of using `#nullable disable` or `#pragma warning disable`
 - **Isolation** — tests must not depend on external services or user config
 - **Naming** — `MethodUnderTest_Scenario_ExpectedResult`
+- **Parallel by default** — do not disable xUnit parallelization (assembly `DisableTestParallelization`, a `DisableParallelization` collection, or a serial `xunit.runner.json`). Isolate the state instead. Only process-wide state with no isolating alternative may opt out, with its reason listed in `tests/architecture/BotNexus.Architecture.Tests/TestParallelizationOptOuts.baseline`; `TestParallelizationOptOutFenceTests` enforces this.
 
 ### Asynchronous Coordination
 

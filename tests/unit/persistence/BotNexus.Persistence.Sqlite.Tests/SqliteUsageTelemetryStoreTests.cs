@@ -5,23 +5,14 @@ namespace BotNexus.Persistence.Sqlite.Tests;
 
 /// <summary>
 /// Tests for the generic <see cref="SqliteUsageTelemetryStore"/> (#1850): namespaced counter
-/// upserts, provenance/pin metadata, ordering, read paths, and namespace isolation. Uses a real
-/// on-disk SQLite file in a temp dir because the store opens genuine SQLite connections
-/// (MockFileSystem cannot back Microsoft.Data.Sqlite).
+/// upserts, provenance/pin metadata, ordering, read paths, and namespace isolation. Uses a shared
+/// in-memory SQLite database so restart scenarios still see the same data.
 /// </summary>
 public sealed class SqliteUsageTelemetryStoreTests : IDisposable
 {
-    private readonly string _dir;
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public SqliteUsageTelemetryStoreTests()
-    {
-        _dir = Path.Combine(Path.GetTempPath(), "botnexus-usage-telemetry-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_dir);
-        _dbPath = Path.Combine(_dir, "usage.db");
-    }
-
-    private SqliteUsageTelemetryStore NewStore() => new(_dbPath);
+    private SqliteUsageTelemetryStore NewStore() => new(_db.DataSource);
 
     [Fact]
     public async Task Increment_CreatesRow_AndAccumulatesCounter()
@@ -176,16 +167,5 @@ public sealed class SqliteUsageTelemetryStoreTests : IDisposable
         await Should.ThrowAsync<ArgumentException>(async () => await store.IncrementAsync("skills", "k", "  "));
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            if (Directory.Exists(_dir))
-                Directory.Delete(_dir, recursive: true);
-        }
-        catch
-        {
-            // Best-effort temp cleanup; a locked WAL file on Windows must not fail the test run.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 }

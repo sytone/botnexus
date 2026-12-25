@@ -298,9 +298,8 @@ public sealed class AgentLifecycleAtomicityTests
         // End-to-end over the REAL SQLite cron store: the mock-based tests above prove the call
         // site exists; this proves the store is actually empty afterwards, which is the defect
         // the issue reports.
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-3524", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem());
+        var db = new InMemorySqliteDatabase();
+        var store = new SqliteCronStore(db.DataSource, new FileSystem());
         await store.InitializeAsync();
 
         try
@@ -333,12 +332,7 @@ public sealed class AgentLifecycleAtomicityTests
         }
         finally
         {
-            SqlitePoolCleanup.ClearPoolFor(dbPath);
-            if (Directory.Exists(tempDirectory))
-            {
-                try { Directory.Delete(tempDirectory, recursive: true); }
-                catch (IOException) { /* best-effort temp cleanup */ }
-            }
+            db.Dispose();
         }
     }
 

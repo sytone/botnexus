@@ -59,6 +59,7 @@
     <InternalsVisibleTo Include="BotNexus.Gateway.Api.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Configuration.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Configuration.Integration.Tests" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Templates\**\*.md" />

@@ -193,18 +193,12 @@ public sealed class SqliteSessionStoreSessionParticipantBackCompatTests
     {
         public StoreFixture()
         {
-            DirectoryPath = Path.Combine(
-                AppContext.BaseDirectory,
-                "SqliteSessionStoreSessionParticipantBackCompatTests",
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(DirectoryPath);
-            DatabasePath = Path.Combine(DirectoryPath, "sessions.db");
-            ConnectionString = $"Data Source={DatabasePath};Pooling=False";
+            ConnectionString = _db.ConnectionString;
             Conversations = new InMemoryConversationStore();
         }
 
-        public string DirectoryPath { get; }
-        public string DatabasePath { get; }
+        private readonly InMemorySqliteDatabase _db = new();
+
         public string ConnectionString { get; }
         public InMemoryConversationStore Conversations { get; }
 
@@ -213,10 +207,6 @@ public sealed class SqliteSessionStoreSessionParticipantBackCompatTests
             // to the fixture's per-test InMemoryConversationStore when not overridden.
             => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversationStore ?? Conversations);
 
-        public void Dispose()
-        {
-            if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
-        }
+        public void Dispose() => _db.Dispose();
     }
 }

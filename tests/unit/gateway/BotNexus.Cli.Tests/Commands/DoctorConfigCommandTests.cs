@@ -9,33 +9,8 @@ using System.Text.Json.Nodes;
 namespace BotNexus.Cli.Tests.Commands;
 
 [Collection("AnsiConsole")]
-public sealed class DoctorConfigCommandTests : IDisposable
+public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
 {
-    private readonly IAnsiConsole _originalConsole;
-    private readonly StringWriter _consoleOutput;
-
-    public DoctorConfigCommandTests()
-    {
-        // DoctorConfig prompts via the ambient AnsiConsole. Under `dotnet test`
-        // a terminal may be reported as interactive while stdin has no data, so
-        // AnsiConsole.Confirm would block the test host forever (regression #2196).
-        // Inject a non-interactive console so tests never prompt; the production
-        // guard (Console.IsInputRedirected) covers the piped/automation path.
-        _originalConsole = AnsiConsole.Console;
-        _consoleOutput = new StringWriter();
-        AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
-        {
-            Out = new AnsiConsoleOutput(_consoleOutput),
-            Interactive = InteractionSupport.No
-        });
-    }
-
-    public void Dispose()
-    {
-        AnsiConsole.Console = _originalConsole;
-        _consoleOutput.Dispose();
-    }
-
     private static async Task<string> WriteTempConfigAsync(string json)
     {
         var dir = Path.Combine(Path.GetTempPath(), $"botnexus-doctor-test-{Guid.NewGuid():N}");
@@ -209,8 +184,8 @@ public sealed class DoctorConfigCommandTests : IDisposable
 
             result.ShouldBe(0);
             (await File.ReadAllTextAsync(configPath)).ShouldBe(before);
-            _consoleOutput.ToString().ShouldContain("legacy-gateway-extensions");
-            _consoleOutput.ToString().ShouldContain("would apply");
+            ConsoleOutput.ToString().ShouldContain("legacy-gateway-extensions");
+            ConsoleOutput.ToString().ShouldContain("would apply");
         }
         finally
         {
@@ -245,77 +220,6 @@ public sealed class DoctorConfigCommandTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task DoctorConfig_StoreOnlyLegacyExtensions_DryRunDoesNotCreateJsonOrChangeStore()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-doctor-store-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        var configPath = Path.Combine(directory, "config.json");
-        var storePath = Path.Combine(directory, ConfigStoreBootstrap.StoreFileName);
-        var store = new BotNexus.Gateway.Configuration.Store.SqliteConfigStore($"Data Source={storePath}");
-        await store.WriteDocumentAsync(JsonNode.Parse(LegacyExtensionsJson)!.AsObject());
-        var before = ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync()).ToJsonString();
-        try
-        {
-            var result = await new DoctorConfigCommand().ExecuteAsync(
-                configPath, autoApply: true, dryRun: true, verbose: false, CancellationToken.None);
-
-            result.ShouldBe(0);
-            File.Exists(configPath).ShouldBeFalse();
-            ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync()).ToJsonString().ShouldBe(before);
-        }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task DoctorConfig_StoreOnlyLegacyExtensions_YesWritesCanonicalStoreWithoutCreatingProjection()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), $"botnexus-doctor-store-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        var configPath = Path.Combine(directory, "config.json");
-        var storePath = Path.Combine(directory, ConfigStoreBootstrap.StoreFileName);
-        var store = new BotNexus.Gateway.Configuration.Store.SqliteConfigStore($"Data Source={storePath}");
-        await store.WriteDocumentAsync(JsonNode.Parse(LegacyExtensionsJson).ShouldBeOfType<JsonObject>());
-        File.Exists(configPath).ShouldBeFalse();
-        var writer = CliConfigMutation.CreateWriter(configPath);
-        var authority = writer.Backends.Where(backend => backend.WinsOnRead).ShouldHaveSingleItem();
-        authority.Name.ShouldBe("sqlite");
-        authority.Location.ShouldBe(storePath);
-        JsonNode.DeepEquals(JsonNode.Parse((await writer.ReadDocumentAsync()).ToJsonString()),
-            JsonNode.Parse(LegacyExtensionsJson)).ShouldBeTrue();
-        try
-        {
-            var result = await new DoctorConfigCommand().ExecuteAsync(
-                configPath, autoApply: true, dryRun: false, verbose: false, CancellationToken.None);
-
-            result.ShouldBe(0);
-            File.Exists(configPath).ShouldBeFalse("ordinary doctor repairs must not recreate an absent projection");
-            var stored = ConfigDocument.Parse(ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync()).ToJsonString());
-            LegacyGatewayExtensionsMigration.IsApplicable(stored).ShouldBeFalse();
-            stored.TryGetString("gateway.extensionLoader.path", out var loaderPath).ShouldBeTrue();
-            loaderPath.ShouldBe("legacy/extensions");
-            stored.GetBool("gateway.extensionLoader.enabled").ShouldBeTrue(
-                "the legacy migration preserves false, then the separately accepted extensions-block doctor check enables the loader");
-            stored.ToJsonString().ShouldContain("canonicalUnknown");
-            stored.ToJsonString().ShouldContain("\"token\": null");
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
-            var reloaded = await CliConfigMutation.ReadAsync(configPath, CancellationToken.None);
-            JsonNode.DeepEquals(JsonNode.Parse(reloaded.ToJsonString()),
-                JsonNode.Parse(stored.ToJsonString())).ShouldBeTrue();
-            PlatformConfigLoader.ValidateRawJson(reloaded.ToJsonString()).ShouldBeEmpty();
-            File.Exists(configPath).ShouldBeFalse();
-        }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -339,8 +243,8 @@ public sealed class DoctorConfigCommandTests : IDisposable
 
             result.ShouldBe(1);
             (await File.ReadAllTextAsync(configPath)).ShouldBe(before);
-            _consoleOutput.ToString().ShouldContain("gateway.extensionLoader");
-            _consoleOutput.ToString().ShouldContain("not modified");
+            ConsoleOutput.ToString().ShouldContain("gateway.extensionLoader");
+            ConsoleOutput.ToString().ShouldContain("not modified");
         }
         finally
         {
@@ -379,27 +283,4 @@ public sealed class DoctorConfigCommandTests : IDisposable
             config.Set(path, true);
         }
     }
-
-    private const string LegacyExtensionsJson = """
-        {
-          "gateway": {
-            "extensions": {
-              "path": "legacy/extensions",
-              "enabled": false,
-              "defaults": {
-                "canonical": { "enabled": false, "legacy": "loses" },
-                "legacy-only": { "token": null }
-              }
-            }
-          },
-          "agents": {
-            "defaults": {
-              "extensions": {
-                "canonical": { "enabled": true, "canonicalUnknown": 9 }
-              }
-            }
-          }
-        }
-        """;
-
 }

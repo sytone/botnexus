@@ -1,19 +1,19 @@
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Webhooks;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Webhooks.Tests;
 
-public sealed class WebhookRunRetentionTests
+public sealed class WebhookRunRetentionTests : IDisposable
 {
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly SqliteWebhookRunStore _store;
 
     public WebhookRunRetentionTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-test-retention-{Guid.NewGuid():N}.db");
-        _store = new SqliteWebhookRunStore(_dbPath, logger: NullLogger<SqliteWebhookRunStore>.Instance);
+        _store = new SqliteWebhookRunStore(_db.DataSource);
     }
+
+    public void Dispose() => _db.Dispose();
 
     private WebhookRun MakeRun(
         WebhookRunStatus status = WebhookRunStatus.Completed,

@@ -170,6 +170,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
         internal const string SubAgentPayload = "subagent durable payload";
 
         private readonly string _directory;
+        private readonly InMemorySqliteDatabase _db;
         private readonly ServiceProvider _services;
         private readonly IDisposable _runIdentitySubscription;
         private readonly List<AgentStreamEvent> _published = [];
@@ -178,6 +179,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
 
         private Fixture(
             string directory,
+            InMemorySqliteDatabase db,
             ServiceProvider services,
             SqliteSessionStore innerStore,
             IAgentHandle handle,
@@ -193,6 +195,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
             PersistenceOutcome persistenceOutcome)
         {
             _directory = directory;
+            _db = db;
             _services = services;
             InnerStore = innerStore;
             Handle = (InProcessAgentHandle)handle;
@@ -242,9 +245,10 @@ public sealed class StreamingTurnPersistenceBoundaryTests
         {
             var directory = Path.Combine(Path.GetTempPath(), "botnexus-5197", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
+            var db = new InMemorySqliteDatabase();
             var conversationStore = new InMemoryConversationStore();
             var innerStore = new SqliteSessionStore(
-                $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False",
+                db.ConnectionString,
                 NullLogger<SqliteSessionStore>.Instance,
                 conversationStore);
             var agentId = AgentId.From("agent-5197");
@@ -441,6 +445,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
 
             return new Fixture(
                 directory,
+                db,
                 serviceProvider,
                 innerStore,
                 handle,
@@ -479,6 +484,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
             _runIdentitySubscription.Dispose();
             await Handle.DisposeAsync();
             await _services.DisposeAsync();
+            _db.Dispose();
             Directory.Delete(_directory, recursive: true);
         }
 

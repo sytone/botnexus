@@ -52,7 +52,8 @@ public sealed class WebhookCallbackTransportSecurityTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddBotNexusWebhooks(Path.Combine(Path.GetTempPath(), $"webhook-callback-{Guid.NewGuid():N}.db"));
+        using var db = new InMemorySqliteDatabase();
+        services.AddBotNexusWebhooks(db.DataSource);
         await using var provider = services.BuildServiceProvider();
         var factory = provider.GetRequiredService<IHttpClientFactory>();
         using var client = factory.CreateClient("WebhookCallback");

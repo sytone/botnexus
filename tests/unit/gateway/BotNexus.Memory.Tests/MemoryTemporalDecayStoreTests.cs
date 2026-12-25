@@ -43,12 +43,7 @@ public sealed class MemoryTemporalDecayStoreTests
         report.TemporalDecay.ShouldBe(new MemoryTemporalDecayPolicy(true, halfLifeDays));
     }
 
-    private static async Task<MemoryStoreTestContext> CreateAsync(MemoryTemporalDecayPolicy policy)
-    {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "memory.db");
-        var store = new SqliteMemoryStore(dbPath, new FileSystem(), temporalDecayPolicy: () => policy);
-        await store.InitializeAsync();
-        return new MemoryStoreTestContext(tempDirectory, dbPath, store);
-    }
+    private static Task<MemoryStoreTestContext> CreateAsync(MemoryTemporalDecayPolicy policy)
+        => MemoryStoreTestContext.CreateAsync(
+            dataSource => new SqliteMemoryStore(dataSource, new FileSystem(), temporalDecayPolicy: () => policy));
 }
