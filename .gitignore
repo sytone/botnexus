@@ -74,6 +74,9 @@ cognitive-coverage/
 # dotnet-affected output
 .affected/
 
+# Local maintenance tooling and artifacts
+/scripts/maintenance/
+
 # In-app user guide: copied from docs/user-guide at build time (see CopyUserGuide).
 src/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient/wwwroot/guide/
 dirs.sln

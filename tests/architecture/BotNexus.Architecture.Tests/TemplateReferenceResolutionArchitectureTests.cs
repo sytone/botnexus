@@ -6,20 +6,16 @@ namespace BotNexus.Architecture.Tests;
 
 /// <summary>
 /// Architecture fitness function: every deployment template path referenced by
-/// a tracked file under <c>infra/</c> or <c>docs/</c> must itself resolve to a
+/// a tracked file under <c>examples/</c> or <c>docs/</c> must itself resolve to a
 /// tracked file.
 /// </summary>
 /// <remarks>
 /// <para>
-/// This fence exists because of #3139. PR #3107 merged
-/// <c>infra/buildtest/README-migration.md</c>, which instructs an operator to run
-/// <c>az deployment group create --template-file infra/buildtest/network.bicep</c>
-/// as the mandatory FIRST step of a one-way migration — but
-/// <c>network.bicep</c> was never <c>git add</c>-ed. The documentation and the
-/// <c>main.bicep</c> changes merged; the template the documentation depends on
-/// did not exist in the repository at any commit. The only copy was an
-/// untracked working-tree artefact and was subsequently destroyed with the
-/// worktree, so it had to be re-authored from the procedure.
+/// This fence exists because of #3139: a merged migration guide instructed an
+/// operator to run <c>az deployment group create --template-file network.bicep</c>
+/// as the mandatory first step of a one-way migration, but the template was never
+/// <c>git add</c>-ed. The only copy was an untracked working-tree artefact that was
+/// later destroyed with the worktree.
 /// </para>
 /// <para>
 /// A dangling template reference is uniquely expensive: it is discovered by the
@@ -50,7 +46,7 @@ public sealed class TemplateReferenceResolutionArchitectureTests : ArchitectureT
         RegexOptions.Compiled);
 
     // Any repo-relative-looking .bicep / .bicepparam path mentioned in prose or
-    // script, e.g. `infra/buildtest/network.bicep`. A bare filename with no
+    // script, e.g. `infra/main.bicep`. A bare filename with no
     // directory segment (`main.bicep`) is NOT matched: it is ambiguous prose,
     // not a path assertion.
     private static readonly Regex QualifiedTemplatePath = new(
@@ -132,7 +128,7 @@ public sealed class TemplateReferenceResolutionArchitectureTests : ArchitectureT
         var scanned = ScannedFiles(tracked).ToList();
         scanned.Count.ShouldBeGreaterThan(
             30,
-            $"Expected the infra/docs sweep to inspect a substantial file set; saw {scanned.Count}. " +
+            $"Expected the examples/docs sweep to inspect a substantial file set; saw {scanned.Count}. " +
             "A collapsed count means the enumeration broke, not that the repo shrank.");
 
         var references = scanned
@@ -142,12 +138,11 @@ public sealed class TemplateReferenceResolutionArchitectureTests : ArchitectureT
             .ToList();
 
         references.ShouldContain(
-            r => r.EndsWith("infra/buildtest/network.bicep", StringComparison.OrdinalIgnoreCase),
-            "The extractor must find the network.bicep reference in README-migration.md — " +
-            "that is the exact reference #3139 was about.");
+            r => r.EndsWith("infra/main.bicep", StringComparison.OrdinalIgnoreCase),
+            "The extractor must find the infra/main.bicep reference in the teams-proxy example README.");
         references.ShouldContain(
-            r => r.EndsWith("infra/buildtest/main.bicep", StringComparison.OrdinalIgnoreCase),
-            "The extractor must find the main.bicep reference in README-migration.md.");
+            r => r.EndsWith("infra/main.bicepparam", StringComparison.OrdinalIgnoreCase),
+            "The extractor must find the infra/main.bicepparam reference in the service-bus example README.");
     }
 
     /// <summary>
@@ -163,17 +158,17 @@ public sealed class TemplateReferenceResolutionArchitectureTests : ArchitectureT
             .Select(p => p.Replace('\\', '/'))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        const string source = "infra/buildtest/README-migration.md";
+        const string source = "examples/teams-proxy/README.md";
 
-        Resolves("infra/buildtest/network.bicep", source, tracked).ShouldBeTrue(
-            "network.bicep is tracked on this branch; the resolver must accept it.");
-        Resolves("infra/buildtest/does-not-exist.bicep", source, tracked).ShouldBeFalse(
+        Resolves("infra/main.bicep", source, tracked).ShouldBeTrue(
+            "examples/teams-proxy/infra/main.bicep is tracked; the resolver must accept it relative to the README.");
+        Resolves("infra/does-not-exist.bicep", source, tracked).ShouldBeFalse(
             "A dangling template reference must be rejected — this is the whole point of the fence.");
     }
 
     private static IEnumerable<string> ScannedFiles(IEnumerable<string> tracked)
         => tracked.Where(p =>
-            (p.StartsWith("infra/", StringComparison.OrdinalIgnoreCase) ||
+            (p.StartsWith("examples/", StringComparison.OrdinalIgnoreCase) ||
              p.StartsWith("docs/", StringComparison.OrdinalIgnoreCase)) &&
             !AllowedFiles.Contains(Path.GetFileName(p)) &&
             ScannedExtensions.Contains(Path.GetExtension(p)));

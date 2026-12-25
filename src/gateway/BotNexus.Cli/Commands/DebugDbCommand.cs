@@ -107,7 +107,7 @@ internal sealed class DebugDbCommand
 
             try
             {
-                using var connection = OpenReadOnly(dbFile.Path);
+                using var connection = ReadOnlySqlite.Open(dbFile.Path);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;";
 
@@ -168,7 +168,7 @@ internal sealed class DebugDbCommand
 
             try
             {
-                using var connection = OpenReadOnly(dbFile.Path);
+                using var connection = ReadOnlySqlite.Open(dbFile.Path);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;";
 
@@ -403,18 +403,6 @@ internal sealed class DebugDbCommand
         return (long)(cmd.ExecuteScalar() ?? 0);
     }
 
-    private static SqliteConnection OpenReadOnly(string dbPath)
-    {
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadOnly
-        }.ToString();
-
-        var connection = new SqliteConnection(connectionString);
-        connection.Open();
-        return connection;
-    }
 
     internal static string FormatSize(long bytes) => bytes switch
     {

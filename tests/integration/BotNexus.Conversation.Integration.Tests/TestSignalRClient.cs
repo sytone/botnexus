@@ -1,0 +1,225 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using BotNexus.Extensions.Channels.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.Extensions.Logging;
+
+namespace BotNexus.Conversation.Tests;
+
+/// <summary>
+/// SignalR test client that mirrors portal behavior: event registration, connection lifecycle and
+/// message flow match what the Blazor client does.
+/// </summary>
+public class TestSignalRClient : IAsyncDisposable
+{
+    // Generated from IGatewayHubClient (#3318) rather than restated here. The hand-written array
+    // this replaced carried 13 of the interface's 24 events, so eleven declared events were
+    // unobservable to this suite - a regression in any of them looked like a quiet passing run.
+    private static readonly string[] AllHubEvents = HubEvents.All;
+
+    private readonly HubConnection _connection;
+    private readonly ConcurrentDictionary<string, List<ReceivedEvent>> _events = new();
+    private readonly ConcurrentDictionary<string, bool> _streamingSessions = new();
+    private readonly ConcurrentDictionary<(string Session, string Event), TaskCompletionSource<ReceivedEvent>> _signals = new();
+    private readonly TestLogger _log;
+    private string? _activeSessionId;
+
+    public TestSignalRClient(HttpMessageHandler handler, TestLogger log)
+    {
+        _log = log;
+        _connection = new HubConnectionBuilder()
+            .WithUrl("http://candidate.test/hub/gateway?clientVersion=integration-test", options =>
+            {
+                options.HttpMessageHandlerFactory = _ => handler;
+                options.Transports = HttpTransportType.LongPolling;
+            })
+            .ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Warning))
+            .Build();
+
+        RegisterEventHandlers();
+        RegisterLifecycleHandlers();
+    }
+
+    public string? ActiveSessionId => _activeSessionId;
+
+    private void RegisterEventHandlers()
+    {
+        foreach (var method in AllHubEvents)
+        {
+            _connection.On<JsonElement>(method, payload =>
+            {
+                var sessionId = ExtractSessionId(payload);
+                var contentDelta = payload.TryGetProperty("contentDelta", out var cd)
+                    ? cd.GetString() : null;
+
+                var evt = new ReceivedEvent(method, DateTimeOffset.UtcNow, payload, contentDelta);
+                var eventList = _events.GetOrAdd(sessionId, _ => []);
+                lock (eventList) { eventList.Add(evt); }
+                _signals.GetOrAdd((sessionId, method), _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult(evt);
+
+                // Track streaming state per session (as the portal client does)
+                if (method == "MessageStart")
+                    _streamingSessions[sessionId] = true;
+                else if (method is "MessageEnd" or "Error")
+                    _streamingSessions.TryRemove(sessionId, out _);
+
+                _log.Write($"📨 [{method}] sid={Truncate(sessionId, 12)} {FormatDelta(contentDelta)}");
+            });
+        }
+    }
+
+    private void RegisterLifecycleHandlers()
+    {
+        _connection.Reconnecting += _ =>
+        {
+            _log.Write("⚠️  Connection lost. Reconnecting...");
+            return Task.CompletedTask;
+        };
+
+        _connection.Reconnected += async _ =>
+        {
+            _log.Write("✅ Reconnected. Re-subscribing...");
+            try
+            {
+                await _connection.InvokeAsync<JsonElement>("SubscribeAll");
+                _log.Write("✅ Re-subscribed after reconnect.");
+            }
+            catch (Exception ex)
+            {
+                _log.Write($"❌ Re-subscribe failed: {ex.Message}");
+            }
+        };
+
+        _connection.Closed += ex =>
+        {
+            _log.Write($"❌ Connection closed: {ex?.Message ?? "clean"}");
+            return Task.CompletedTask;
+        };
+    }
+
+    public async Task ConnectAsync(CancellationToken ct)
+    {
+        await _connection.StartAsync(ct);
+        _log.Write("Connected to hub.");
+    }
+
+    public async Task<JsonElement> SubscribeAllAsync(CancellationToken ct)
+    {
+        var result = await _connection.InvokeAsync<JsonElement>("SubscribeAll", ct);
+        _log.Write($"SubscribeAll OK");
+        return result;
+    }
+
+    /// <summary>
+    /// Mirrors hubInvoke('SendMessage') with connection-state guard (hub.js:19-24).
+    /// </summary>
+    public async Task<SendMessageResult> SendMessageAsync(
+        string agentId, string content, CancellationToken ct, string channelType = "signalr")
+    {
+        if (_connection.State != HubConnectionState.Connected)
+        {
+            _log.Write($"⚠️  SKIP SendMessage — state: {_connection.State}");
+            throw new InvalidOperationException($"Cannot send: connection state is {_connection.State}");
+        }
+
+        var result = await _connection.InvokeAsync<JsonElement>("SendMessage", agentId, channelType, content, (string?)null, ct);
+        var sessionId = result.GetProperty("sessionId").GetString()
+            ?? throw new Exception("No sessionId in SendMessage response");
+        var returnedAgentId = result.TryGetProperty("agentId", out var aid) ? aid.GetString() : agentId;
+        var returnedChannel = result.TryGetProperty("channelType", out var cht) ? cht.GetString() : channelType;
+
+        _activeSessionId = sessionId;
+        _log.Write($"→ SendMessage agent={agentId} session={Truncate(sessionId, 12)}");
+
+        return new SendMessageResult(sessionId, returnedAgentId ?? agentId, returnedChannel ?? channelType);
+    }
+
+    public async Task SteerAsync(string agentId, string sessionId, string content, CancellationToken ct)
+    {
+        if (_connection.State != HubConnectionState.Connected) return;
+        await _connection.InvokeAsync("Steer", agentId, sessionId, content, ct);
+        _log.Write($"→ Steer agent={agentId} session={Truncate(sessionId, 12)}");
+    }
+
+    public async Task FollowUpAsync(string agentId, string sessionId, string content, CancellationToken ct)
+    {
+        if (_connection.State != HubConnectionState.Connected) return;
+        await _connection.InvokeAsync("FollowUp", agentId, sessionId, content, ct);
+        _log.Write($"→ FollowUp agent={agentId} session={Truncate(sessionId, 12)}");
+    }
+
+    public async Task AbortAsync(string agentId, string sessionId, CancellationToken ct)
+    {
+        if (_connection.State != HubConnectionState.Connected) return;
+        await _connection.InvokeAsync("Abort", agentId, sessionId, ct);
+        _log.Write($"→ Abort agent={agentId} session={Truncate(sessionId, 12)}");
+    }
+
+    public async Task ResetSessionAsync(string agentId, string sessionId, CancellationToken ct)
+    {
+        await _connection.InvokeAsync("ResetSession", agentId, sessionId, ct);
+        _log.Write($"↺ ResetSession agent={agentId} session={Truncate(sessionId, 12)}");
+    }
+
+    public IReadOnlyList<ReceivedEvent> GetEvents(string sessionId)
+    {
+        if (!_events.TryGetValue(sessionId, out var list)) return [];
+        lock (list) { return list.ToList().AsReadOnly(); }
+    }
+
+    public bool IsStreaming(string sessionId) =>
+        _streamingSessions.TryGetValue(sessionId, out var s) && s;
+
+    public async Task<ReceivedEvent> WaitForEventAsync(string sessionId, string eventType,
+        TimeSpan timeout, CancellationToken ct)
+    {
+        var signal = _signals.GetOrAdd((sessionId, eventType), _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+        return await signal.Task.WaitAsync(timeout, ct);
+    }
+
+    public async Task<IReadOnlyList<ReceivedEvent>> WaitForMessageCompleteAsync(
+        string sessionId, TimeSpan timeout, CancellationToken ct)
+    {
+        await WaitForEventAsync(sessionId, "MessageStart", timeout, ct);
+        await WaitForEventAsync(sessionId, "MessageEnd", timeout, ct);
+        return GetEvents(sessionId);
+    }
+
+    public void AssertEventOrder(string sessionId, params string[] expectedOrder)
+    {
+        var events = GetEvents(sessionId);
+        var methods = events.Select(e => e.Method).ToList();
+        var lastIndex = -1;
+        foreach (var expected in expectedOrder)
+        {
+            var idx = methods.FindIndex(lastIndex + 1, m => m == expected);
+            if (idx < 0)
+                throw new Exception($"Event order: expected '{expected}' after index {lastIndex}. " +
+                    $"Got: [{string.Join(", ", methods)}]");
+            lastIndex = idx;
+        }
+    }
+
+    private static string ExtractSessionId(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("sessionId", out var sid)) return "unknown";
+        return sid.ValueKind switch
+        {
+            JsonValueKind.String => sid.GetString() ?? "unknown",
+            JsonValueKind.Object when sid.TryGetProperty("value", out var val) => val.GetString() ?? "unknown",
+            _ => "unknown"
+        };
+    }
+
+    private static string Truncate(string s, int len) =>
+        s.Length <= len ? s : s[..len] + "...";
+
+    private static string FormatDelta(string? d) =>
+        d is not null ? $"delta=\"{Truncate(d, 50)}\"" : "";
+
+    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+}
+
+public record SendMessageResult(string SessionId, string AgentId, string ChannelType);
+public record ReceivedEvent(string Method, DateTimeOffset ReceivedAt, JsonElement Payload, string? ContentDelta);

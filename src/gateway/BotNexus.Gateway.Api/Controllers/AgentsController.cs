@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Api.Controllers;
 
@@ -39,6 +40,7 @@ public sealed class AgentsController : ControllerBase
     private readonly IAgentWebhookProvisioner? _webhookProvisioner;
     private readonly ILogger<AgentsController> _logger;
     private readonly AgentLifecycleService _lifecycle;
+    private readonly ModelRegistry? _modelRegistry;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AgentsController"/> class.
@@ -56,8 +58,10 @@ public sealed class AgentsController : ControllerBase
         IExtensionLoader? extensionLoader = null,
         ISessionStore? sessions = null,
         IConversationStore? conversations = null,
-        ISessionCompactionDiagnostics? compactionDiagnostics = null)
+        ISessionCompactionDiagnostics? compactionDiagnostics = null,
+        IOptionsMonitor<PlatformConfig>? platformConfig = null)
     {
+        _modelRegistry = modelRegistry;
         _compactionDiagnostics = compactionDiagnostics;
         _sessions = sessions;
         _conversations = conversations;
@@ -69,7 +73,7 @@ public sealed class AgentsController : ControllerBase
         _skillReviewProvisioner = skillReviewProvisioner;
         _webhookProvisioner = webhookProvisioner;
         _logger = logger ?? NullLogger<AgentsController>.Instance;
-        _lifecycle = new AgentLifecycleService(registry, configurationWriter, _agentChangeNotifiers, heartbeatProvisioner, skillReviewProvisioner, webhookProvisioner, NullLogger<AgentLifecycleService>.Instance, modelRegistry, extensionLoader);
+        _lifecycle = new AgentLifecycleService(registry, configurationWriter, _agentChangeNotifiers, heartbeatProvisioner, skillReviewProvisioner, webhookProvisioner, NullLogger<AgentLifecycleService>.Instance, modelRegistry, extensionLoader, platformConfig);
     }
 
     /// <summary>
@@ -88,20 +92,22 @@ public sealed class AgentsController : ControllerBase
     /// reviewer, writer, analyst). These are spawn/converse targets rather than top-level
     /// user-created agents and are hidden by default.
     /// </param>
+    /// <param name="includeDisabled">Include disabled registrations for management, not runtime picking.</param>
     /// <remarks>
     /// #2755: this endpoint returns the lean <see cref="AgentListItem"/> projection, not the full
     /// <see cref="AgentDescriptor"/>. The domain model was previously serialised directly, putting 36
     /// properties per agent on the portal's cold-boot path where consumers read at most seven, and
-    /// broadcasting <c>systemPrompt</c>/<c>fileAccess</c>/<c>toolPolicy</c>/<c>extensionConfig</c> on a
+    /// broadcasting <c>systemContext</c>/<c>fileAccess</c>/<c>toolPolicy</c>/<c>extensionConfig</c> on a
     /// call that is unauthenticated by default (#506). Clients needing the full shape use
     /// <c>GET /api/agents/{agentId}</c>.
     /// </remarks>
     [HttpGet]
     public ActionResult<IReadOnlyList<AgentListItem>> List(
         [FromQuery] bool includeSubAgents = false,
-        [FromQuery] bool includeBuiltin = false)
+        [FromQuery] bool includeBuiltin = false,
+        [FromQuery] bool includeDisabled = false)
     {
-        var agents = _registry.GetAll()
+        var agents = _registry.GetAll(includeDisabled)
             .Where(a => includeSubAgents || a.Kind != AgentKind.SubAgent)
             .Where(a => includeBuiltin || !a.IsBuiltIn)
             .Select(AgentListItem.FromDescriptor)
@@ -115,7 +121,7 @@ public sealed class AgentsController : ControllerBase
     {
         if (!TryParseAgentId(agentId, out var typedAgentId, out var error))
             return BadRequest(new { error });
-        var descriptor = _registry.Get(typedAgentId!.Value);
+        var descriptor = _registry.Get(typedAgentId!.Value, includeDisabled: true);
         return descriptor is not null ? Ok(descriptor) : NotFound();
     }
 
@@ -195,7 +201,7 @@ public sealed class AgentsController : ControllerBase
         if (config.ValueKind != System.Text.Json.JsonValueKind.Object)
             return BadRequest(new { error = "Extension configuration must be a JSON object." });
 
-        var previous = _registry.Get(typedAgentId!.Value);
+        var previous = _registry.Get(typedAgentId!.Value, includeDisabled: true);
         if (previous is null)
             return NotFound();
 
@@ -228,7 +234,7 @@ public sealed class AgentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(extensionId) || extensionId.Length > 128)
             return BadRequest(new { error = "Extension ID must be between 1 and 128 characters." });
 
-        var previous = _registry.Get(typedAgentId!.Value);
+        var previous = _registry.Get(typedAgentId!.Value, includeDisabled: true);
         if (previous is null)
             return NotFound();
 
@@ -264,6 +270,38 @@ public sealed class AgentsController : ControllerBase
         catch (AgentLifecycleException ex) { return LifecycleError(ex); }
     }
 
+    /// <summary>Reads authored operator configuration from the canonical store, not the runtime descriptor.</summary>
+    [HttpGet("{agentId}/configuration")]
+    public async Task<IActionResult> GetConfiguration(string agentId, [FromServices] PlatformConfigWriter writer, CancellationToken cancellationToken)
+    {
+        if (!TryParseAgentId(agentId, out var parsed, out var error)) return BadRequest(new { error });
+        var key = parsed.GetValueOrDefault().Value;
+        var document = await writer.ReadDocumentAsync(cancellationToken);
+        var storedKey = document.FindEntryKey("agents", key);
+        if (storedKey is null || storedKey.Equals("defaults", StringComparison.OrdinalIgnoreCase)) return NotFound();
+        var root = new System.Text.Json.Nodes.JsonObject
+        {
+            ["agents"] = new System.Text.Json.Nodes.JsonObject
+            {
+                [storedKey] = System.Text.Json.Nodes.JsonNode.Parse(document.DescribeEntry("agents", storedKey) ?? "{}")
+            }
+        };
+        return Content(root.ReadEditableConfiguration(AgentId.From(storedKey)).ToJsonString(), "application/json");
+    }
+
+    /// <summary>Atomically edits only explicitly supplied operator fields.</summary>
+    [HttpPatch("{agentId}/configuration")]
+    public async Task<IActionResult> PatchConfiguration(string agentId, [FromBody] AgentConfigurationPatch patch, [FromServices] PlatformConfigWriter writer, CancellationToken cancellationToken)
+    {
+        if (!TryParseAgentId(agentId, out var parsed, out var error)) return BadRequest(new { error });
+        var key = parsed.GetValueOrDefault().Value;
+        if (key.Equals("defaults", StringComparison.OrdinalIgnoreCase)) return NotFound();
+        var errors = await AgentConfigurationEditor.ApplyAsync(writer, parsed.GetValueOrDefault(), patch, cancellationToken, _modelRegistry);
+        if (errors.Contains("Agent not found.")) return NotFound();
+        if (errors.Count > 0) return BadRequest(new { errors });
+        return Ok(new { saved = true });
+    }
+
     private ActionResult LifecycleError(AgentLifecycleException ex) => ex.Kind switch
     {
         AgentLifecycleFailureKind.Validation => BadRequest(new { error = ex.Message }),
@@ -287,7 +325,7 @@ public sealed class AgentsController : ControllerBase
             return BadRequest(new { error = routeError });
 
         var typedAgentId = parsedAgentId!.Value;
-        var existingDescriptor = _registry.Get(typedAgentId);
+        var existingDescriptor = _registry.Get(typedAgentId, includeDisabled: true);
 
         // 1) Delete config first. If this fails the registry still holds the agent (no divergence).
         try
@@ -386,7 +424,7 @@ public sealed class AgentsController : ControllerBase
     public async Task<ActionResult<AgentHealthResponse>> GetHealth(string agentId, CancellationToken cancellationToken)
     {
         var typedAgentId = AgentId.From(agentId);
-        if (_registry.Get(typedAgentId) is null)
+        if (_registry.Get(typedAgentId, includeDisabled: true) is null)
             return NotFound();
         var instances = (_supervisor.GetAllInstances() ?? [])
             .Where(instance => string.Equals(instance.AgentId.Value, agentId, StringComparison.OrdinalIgnoreCase))
@@ -501,8 +539,8 @@ public sealed class AgentsController : ControllerBase
     /// could reference (and it could not reference one in <c>BotNexus.Domain</c> anyway - see
     /// <c>AgentConfigContracts.cs</c>). The portal therefore mirrors this shape in a private DTO, and
     /// <c>AgentConfigContractTests</c> pins the two together by calling this method. Note the token
-    /// counts are <b>nested</b> under <c>sections.systemPrompt.tokens</c>: the portal originally
-    /// declared a flat <c>SystemPromptTokens</c>, which silently never bound and rendered an em-dash.
+    /// counts are <b>nested</b> under <c>sections.systemContext.tokens</c>: the portal originally
+    /// declared a flat <c>SystemContextTokens</c>, which silently never bound and rendered an em-dash.
     /// If you flatten or rename anything here, that test reddens - fix the portal DTO, do not relax it.
     /// <para>
     /// This is <c>public</c> rather than <c>internal</c>+<c>InternalsVisibleTo</c> on purpose (#2795):
@@ -518,6 +556,14 @@ public sealed class AgentsController : ControllerBase
     /// window is genuinely unknown, and both it and the derived <c>usagePercent</c> are emitted as
     /// JSON <c>null</c> rather than as a plausible-looking constant, because a consumer can detect an
     /// absent number and cannot detect a wrong one.
+    /// </para>
+    /// <para>
+    /// Only counts are exposed, never prompt, schema, tool description or history content.
+    /// <c>userAssistant</c> and <c>toolResult</c> subdivide <c>conversationHistory</c>; they must not
+    /// be added to that parent. Independent integer truncation can leave a 0–2 token gap between
+    /// the three top-level sections and total, or 0–1 between history and its two children
+    /// (below integer saturation). Embedded skills remain in their enclosing category, not a
+    /// separately inferred skills charge.
     /// </para>
     /// </remarks>
     /// <param name="agentId">The agent the session belongs to.</param>
@@ -554,16 +600,21 @@ public sealed class AgentsController : ControllerBase
                 : (double?)null,
             sections = new
             {
-                systemPrompt = new { tokens = diag.SystemPromptTokens, chars = diag.SystemPromptChars },
+                systemPrompt = new { tokens = diag.SystemContextTokens, chars = diag.SystemContextChars },
+                systemContext = new { tokens = diag.SystemContextTokens, chars = diag.SystemContextChars },
                 toolDefinitions = new { tokens = diag.ToolDefinitionTokens, toolCount = diag.ToolCount },
-                conversationHistory = new { tokens = diag.HistoryTokens, entryCount = diag.HistoryEntryCount }
+                conversationHistory = new { tokens = diag.HistoryTokens, entryCount = diag.HistoryEntryCount },
+                // These are children of conversationHistory, not additional top-level consumption.
+                userAssistant = new { tokens = diag.UserAssistantTokens, chars = diag.UserAssistantChars },
+                toolResult = new { tokens = diag.ToolResultTokens, chars = diag.ToolResultChars }
             }
         };
     }
 
     /// <summary>Full system prompt for a running agent session.</summary>
     [HttpGet("{agentId}/sessions/{sessionId}/context/system-prompt")]
-    public ActionResult GetSystemPrompt(string agentId, string sessionId)
+    [HttpGet("{agentId}/sessions/{sessionId}/context/system-context")]
+    public ActionResult GetSystemContext(string agentId, string sessionId)
     {
         var handle = GetAgentHandle(agentId, sessionId);
         if (handle is null) return NotFound("No active handle.");
@@ -571,9 +622,10 @@ public sealed class AgentsController : ControllerBase
         if (diag is null) return NotFound("Handle does not support diagnostics.");
         return Ok(new
         {
-            systemPrompt = diag.SystemPrompt,
-            chars = diag.SystemPromptChars,
-            estimatedTokens = diag.SystemPromptTokens
+            systemPrompt = diag.SystemContext,
+            systemContext = diag.SystemContext,
+            chars = diag.SystemContextChars,
+            estimatedTokens = diag.SystemContextTokens
         });
     }
 

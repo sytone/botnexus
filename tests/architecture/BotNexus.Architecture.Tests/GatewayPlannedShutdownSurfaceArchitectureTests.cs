@@ -18,7 +18,6 @@ public sealed class GatewayPlannedShutdownSurfaceArchitectureTests : Architectur
     private const string ProcessHandle = CliRoot + "/Services/GatewayProcessHandle.cs";
     private const string ForegroundLifecycle = CliRoot + "/Services/ForegroundGatewayLifecycle.cs";
     private const string ServiceLifecycle = CliRoot + "/Services/GatewayServiceLifecycle.cs";
-    private const string SyncScript = "scripts/botnexus-sync.sh";
 
     private static readonly string[] ServiceManagers =
     [
@@ -33,10 +32,6 @@ public sealed class GatewayPlannedShutdownSurfaceArchitectureTests : Architectur
 
     private static readonly Regex RawServiceTermination = new(
         @"\bsystemctl\b[^\r\n]*\bstop\b|\bsc(?:\.exe)?\b[^\r\n]*\bstop\b",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static readonly Regex RawGatewayKill = new(
-        @"(?m)^\s*(?!#)(?:kill\s+(?!-0\b)|[^\r\n]*\bkill\s+-9\b|Stop-Process\b|taskkill\b)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     [Fact]
@@ -98,18 +93,6 @@ public sealed class GatewayPlannedShutdownSurfaceArchitectureTests : Architectur
     }
 
     [Fact]
-    public void SyncScript_UsesSupportedGatewayStop_AndContainsNoRawKillPath()
-    {
-        var source = Read(SyncScript);
-
-        Regex.IsMatch(source, @"\bgateway\s+stop\b", RegexOptions.CultureInvariant).ShouldBeTrue(
-            "the shipped sync script must stop through the BotNexus CLI so authentication, planned intent, " +
-            "bounded waiting, identity checks, and escalation stay owned by GatewayProcessManager");
-        RawGatewayKill.Matches(source).Select(match => match.Value.Trim()).ShouldBeEmpty(
-            "the shipped sync script must not maintain a parallel kill/kill -9 gateway shutdown path");
-    }
-
-    [Fact]
     public void GatewayTerminationPrimitives_AreOwnedOnlyByGatewayProcessManager()
     {
         var offenders = new[] { GatewayCommand, ServeCommand }.Where(relative => Regex.IsMatch(
@@ -154,7 +137,6 @@ public sealed class GatewayPlannedShutdownSurfaceArchitectureTests : Architectur
         gateway.ShouldContain("attachedOption");
         Read(ServeCommand).ShouldContain("ServeGatewayAsync");
         Read(UpdateCommand).ShouldContain("Stopping gateway");
-        File.Exists(Resolve(SyncScript)).ShouldBeTrue();
         ServiceManagers.ShouldAllBe(relative => File.Exists(Resolve(relative)));
     }
 

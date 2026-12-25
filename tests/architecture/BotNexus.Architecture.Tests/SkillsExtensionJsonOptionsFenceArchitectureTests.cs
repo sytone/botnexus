@@ -21,17 +21,17 @@ namespace BotNexus.Architecture.Tests;
 /// keep sharing a seam, and it stays green when a FOURTH reader is added with the bare overload -
 /// which is precisely how the defect reached three sites. This fence pins the mechanism instead:
 /// inside the Skills extension, an options-less deserialize call is a build failure, and the one
-/// case-insensitive options instance lives in <c>SkillsExtensionJson</c>.
+/// case-insensitive options instance lives in <c>SkillsJson</c>.
 /// </para>
 /// <para>
 /// The scan strips comments first, or the fence fires on the prose in this very repository that
 /// legitimately quotes the banned shape (the #2813 / #2955 lesson).
 /// </para>
 /// </remarks>
-public sealed class SkillsExtensionJsonOptionsFenceArchitectureTests : ArchitectureTest
+public sealed class SkillsJsonOptionsFenceArchitectureTests : ArchitectureTest
 {
     private const string SeamFile =
-        "src/extensions/BotNexus.Extensions.Skills/SkillsExtensionJson.cs";
+        "src/gateway/BotNexus.Skills/SkillsJson.cs";
 
     /// <summary>
     /// No Skills-extension deserialization may use the options-less overload. Adding a fourth
@@ -48,7 +48,7 @@ public sealed class SkillsExtensionJsonOptionsFenceArchitectureTests : Architect
 
         offenders.ShouldBeEmpty(
             "Every JSON deserialization in the Skills extension must pass explicit " +
-            "JsonSerializerOptions - use SkillsExtensionJson.Options (or a Bind/Resolve helper on " +
+            "JsonSerializerOptions - use SkillsJson.Options (or a Bind/Resolve helper on " +
             "that type). System.Text.Json is case-sensitive by default, so an options-less call " +
             "silently drops every camelCase key an operator wrote and falls back to the property " +
             "default. That is #3495: three call sites, one silently-false gate, a fleet of agents " +
@@ -70,7 +70,7 @@ public sealed class SkillsExtensionJsonOptionsFenceArchitectureTests : Architect
 
         declarations.ShouldBe(
             [SeamFile],
-            "SkillsExtensionJson.Options must be the only JsonSerializerOptions instance the " +
+            "SkillsJson.Options must be the only JsonSerializerOptions instance the " +
             "Skills extension constructs. A second instance is a second binding policy, and the " +
             "whole point of #3495 is that duplicated policy drifts silently.\nDeclarations: "
             + string.Join(", ", declarations));
@@ -98,9 +98,9 @@ public sealed class SkillsExtensionJsonOptionsFenceArchitectureTests : Architect
         HasOptionsLessDeserialization("JsonSerializer.Deserialize<TrustCatalog>(json, JsonOptions);")
             .ShouldBeFalse("Detector must not fire on a call that DOES pass options positionally.");
         HasOptionsLessDeserialization(
-                "JsonSerializer.DeserializeAsync<T>(body, options: SkillsExtensionJson.Options, cancellationToken: ct)")
+                "JsonSerializer.DeserializeAsync<T>(body, options: SkillsJson.Options, cancellationToken: ct)")
             .ShouldBeFalse("Detector must not fire when options are passed by name.");
-        HasOptionsLessDeserialization("SkillsExtensionJson.Bind<SkillsConfig>(element)")
+        HasOptionsLessDeserialization("SkillsJson.Bind<SkillsConfig>(element)")
             .ShouldBeFalse("Detector must not fire on the shared seam's own helper calls.");
 
         JsonOptionsDeclarationProbe()
@@ -112,7 +112,7 @@ public sealed class SkillsExtensionJsonOptionsFenceArchitectureTests : Architect
 
         var seam = StripComments(File.ReadAllText(Path.Combine(Repository.Root, SeamFile)));
         JsonOptionsDeclarationProbe().IsMatch(seam).ShouldBeTrue(
-            "SkillsExtensionJson must itself declare the shared options instance, or the " +
+            "SkillsJson must itself declare the shared options instance, or the " +
             "single-declaration assertion above is satisfied by a scan that matches nothing.");
         seam.ShouldContain(
             "PropertyNameCaseInsensitive = true",
@@ -185,7 +185,7 @@ public sealed class SkillsExtensionJsonOptionsFenceArchitectureTests : Architect
     private IReadOnlyList<string> SkillsSourceFiles()
     {
         var extension = Path.Combine(
-            Repository.Root, "src", "extensions", "BotNexus.Extensions.Skills");
+            Repository.Root, "src", "gateway", "BotNexus.Skills");
 
         return Directory
             .EnumerateFiles(extension, "*.cs", SearchOption.AllDirectories)

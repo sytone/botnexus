@@ -34,7 +34,7 @@ public sealed class ContentTrustCatalogFenceArchitectureTests : ArchitectureTest
 {
     /// <summary>The single permitted trust-hash implementation.</summary>
     private const string SharedImplementation =
-        "src/extensions/BotNexus.Extensions.Plugins/Security/ContentTrustCatalog.cs";
+        "src/gateway/BotNexus.Skills/Security/ContentTrustCatalog.cs";
 
     /// <summary>
     /// Files permitted to compute a SHA-256 hash <i>in a trust-catalogue context</i>. Each entry is
@@ -93,7 +93,7 @@ public sealed class ContentTrustCatalogFenceArchitectureTests : ArchitectureTest
     {
         var content = EnumMembers(SharedImplementation, "ContentTrustMode");
         var skills = EnumMembers(
-            "src/extensions/BotNexus.Extensions.Skills/Security/SkillTrustVerifier.cs",
+            "src/gateway/BotNexus.Skills/Security/SkillTrustVerifier.cs",
             "SkillTrustMode");
         var plugins = EnumMembers(
             "src/extensions/BotNexus.Extensions.Mcp/Plugins/PluginTrust.cs",

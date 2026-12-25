@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core.Utilities;
+using BotNexus.Agent.Providers.Copilot.Headers;
 
 namespace BotNexus.Agent.Providers.Copilot.Discovery;
 
@@ -89,6 +90,28 @@ public sealed class CopilotDiscoveryClient
     }
 
     /// <summary>
+    /// Fetches current qualified metadata using the supplied credential and allowlisted endpoint.
+    /// Authentication, version, network, malformed and oversized responses fail without /models fallback.
+    /// Cancellation propagates. Standard eligibility is evidence only, not invocation authorization.
+    /// </summary>
+    public async Task<CopilotMetadataResponse> GetMetadataAsync(
+        string endpointBase, string copilotSessionToken, CancellationToken cancellationToken = default)
+    {
+        if (!CopilotEndpointAllowlist.IsAllowedApiEndpoint(endpointBase))
+            throw new ArgumentException("Copilot metadata endpoint is unsupported.", nameof(endpointBase));
+        ArgumentException.ThrowIfNullOrWhiteSpace(copilotSessionToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpointBase.TrimEnd('/') + "/meta");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", copilotSessionToken);
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.MetadataVersion);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException("Copilot metadata request failed.", null, response.StatusCode);
+        var json = await BoundedHttpContent.ReadStringWithLimitAsync(response.Content, MaxDiscoveryResponseBytes, cancellationToken).ConfigureAwait(false);
+        return CopilotMetadataParser.Parse(json);
+    }
+
+    /// <summary>
     /// Lists every model the authenticated user can invoke through GitHub Copilot.
     /// <paramref name="endpointBase"/> must be the <c>endpoints.api</c> value
     /// returned by <see cref="GetUserAsync"/> (enterprise vs individual);
@@ -115,10 +138,7 @@ public sealed class CopilotDiscoveryClient
         request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {copilotSessionToken}");
         request.Headers.TryAddWithoutValidation("Accept", "application/json");
         request.Headers.TryAddWithoutValidation("Content-Type", "application/json");
-        request.Headers.TryAddWithoutValidation("Copilot-Integration-Id", "copilot-developer-cli");
-        request.Headers.TryAddWithoutValidation("Editor-Version", "copilot/1.0.59");
-        request.Headers.TryAddWithoutValidation("User-Agent", "BotNexus-CLI/1.0");
-        request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2026-06-01");
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion);
 
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();

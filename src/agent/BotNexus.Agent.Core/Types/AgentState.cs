@@ -29,7 +29,7 @@ public class AgentState
     /// Sent to the LLM at the start of each context. Set to null to omit.
     /// Changes take effect on the next PromptAsync/ContinueAsync call.
     /// </remarks>
-    public string? SystemPrompt { get; set; }
+    public string? SystemContext { get; set; }
 
     /// <summary>
     /// Gets or sets the active model definition.

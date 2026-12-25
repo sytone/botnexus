@@ -32,7 +32,7 @@
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <!--
       The generator is not part of the src <-> tests mirror convention's src tree, and its own
-      test project (tests/tools/BotNexus.SourceGenerators.Tests) covers it directly.
+      test project (tests/unit/tools/BotNexus.SourceGenerators.Tests) covers it directly.
     -->
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>

@@ -52,7 +52,8 @@ public sealed class PlatformConfigAgentWriter : IAgentConfigurationWriter
             entry["provider"] = descriptor.ApiProvider;
             entry["model"] = descriptor.ModelId;
             entry["displayName"] = descriptor.DisplayName;
-            entry["enabled"] = true;
+            // Omission is not an enable request: preserve stored state on partial/legacy saves.
+            entry["enabled"] = descriptor.Enabled ?? entry["enabled"]?.GetValue<bool>() ?? true;
 
             // Simple scalar surface.
             SetOptionalString(entry, "emoji", descriptor.Emoji);
@@ -82,6 +83,10 @@ public sealed class PlatformConfigAgentWriter : IAgentConfigurationWriter
             SetOptionalObject(entry, "metadata", descriptor.Metadata);
             SetOptionalObject(entry, "isolationOptions", descriptor.IsolationOptions);
             SetOptionalNode(entry, "memory", descriptor.Memory);
+            if (descriptor.Skills is { } skills)
+                entry["skills"] = JsonNode.Parse(skills.GetRawText());
+            else
+                entry.Remove("skills");
             SetOptionalNode(entry, "soul", descriptor.Soul);
             SetOptionalNode(entry, "heartbeat", descriptor.Heartbeat);
             SetOptionalNode(entry, "dateTimeInjection", descriptor.DateTimeInjection);

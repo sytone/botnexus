@@ -31,7 +31,6 @@ builder.Services.AddScoped<PlatformConfigService>();
 // #1893: dynamic option sources for config select widgets (e.g. provider model dropdowns).
 builder.Services.AddScoped<IModelOptionsProvider, HttpModelOptionsProvider>();
 builder.Services.AddScoped<GatewayInfoService>();
-builder.Services.AddScoped<ExtensionFeatureService>();
 builder.Services.AddScoped<IUpdateStatusService, UpdateStatusService>();
 builder.Services.AddScoped<LocationsApiClient>();
 builder.Services.AddScoped<CronApiClient>();

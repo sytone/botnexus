@@ -10,13 +10,10 @@ namespace BotNexus.Extensions.Channels.Matrix;
 /// token.
 /// </summary>
 /// <remarks>
-/// Follows the established BotNexus store shape: a per-operation connection from the shared
-/// <see cref="SqliteConnectionFactory"/> (#1541) so the standard busy-timeout policy applies on
-/// every open, filesystem-aware journal mode via <see cref="SqliteWalMaintenance"/>, a write lock
-/// serialising upserts, and a declared schema version enforced by
-/// <see cref="SqliteSchemaMigrator"/> (#2835).
+/// Lifecycle (directory, journal mode, DDL, schema version, write serialisation) is the shared
+/// <see cref="SqliteStoreDatabase"/> (#5263).
 /// </remarks>
-public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore, IDisposable, IAsyncDisposable
+public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore
 {
     /// <summary>
     /// The schema version this build writes and understands. Bump it in the same commit as a schema
@@ -30,11 +27,7 @@ public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore, IDispo
     /// </summary>
     private static readonly SqliteSchemaMigration[] Migrations = [];
 
-    private readonly string _dbPath;
-    private readonly string _connectionString;
-    private readonly SqliteWalMaintenance _walMaintenance = new();
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
+    private readonly SqliteStoreDatabase _db;
 
     /// <summary>
     /// Creates a store persisting to <paramref name="dbPath"/>. The parent directory is created on
@@ -43,9 +36,15 @@ public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore, IDispo
     /// <param name="dbPath">Absolute path of the SQLite database file.</param>
     public SqliteMatrixSyncCursorStore(string dbPath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
-        _dbPath = dbPath;
-        _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
+        _db = new SqliteStoreDatabase(dbPath, """
+            CREATE TABLE IF NOT EXISTS matrix_sync_cursor (
+                agent_id TEXT NOT NULL,
+                account_name TEXT NOT NULL,
+                since_token TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (agent_id, account_name)
+            );
+            """, CurrentSchemaVersion, Migrations);
     }
 
     /// <inheritdoc />
@@ -53,10 +52,8 @@ public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore, IDispo
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         ArgumentException.ThrowIfNullOrWhiteSpace(accountName);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var connection = SqliteConnectionFactory.Create(_connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT since_token FROM matrix_sync_cursor
@@ -75,13 +72,9 @@ public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore, IDispo
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         ArgumentException.ThrowIfNullOrWhiteSpace(accountName);
         ArgumentException.ThrowIfNullOrWhiteSpace(sinceToken);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, ct) =>
         {
-            await using var connection = SqliteConnectionFactory.Create(_connectionString);
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO matrix_sync_cursor (agent_id, account_name, since_token, updated_at)
@@ -96,68 +89,7 @@ public sealed class SqliteMatrixSyncCursorStore : IMatrixSyncCursorStore, IDispo
             command.Parameters.AddWithValue(
                 "$now",
                 DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
     }
-
-    private async Task InitializeAsync(CancellationToken cancellationToken)
-    {
-        if (_initialized)
-            return;
-
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (_initialized)
-                return;
-
-            Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-
-            await using var connection = SqliteConnectionFactory.Create(_connectionString);
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-            await _walMaintenance
-                .ApplyJournalModeAsync(connection, _dbPath, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS matrix_sync_cursor (
-                    agent_id TEXT NOT NULL,
-                    account_name TEXT NOT NULL,
-                    since_token TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY (agent_id, account_name)
-                );
-                """;
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-            connection.Apply(CurrentSchemaVersion, Migrations);
-
-            _initialized = true;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
-    /// <inheritdoc />
-    public ValueTask DisposeAsync()
-    {
-        Dispose();
-        return ValueTask.CompletedTask;
-    }
-
-    /// <summary>
-    /// Releases the write lock. Implemented alongside <see cref="DisposeAsync"/> because
-    /// <c>ServiceProvider.Dispose()</c> throws for a singleton that is <b>only</b>
-    /// <see cref="IAsyncDisposable"/>, and a host that disposes its container synchronously must not
-    /// be broken by registering this store.
-    /// </summary>
-    public void Dispose() => _writeLock.Dispose();
 }

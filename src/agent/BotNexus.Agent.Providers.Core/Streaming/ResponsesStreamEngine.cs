@@ -120,7 +120,7 @@ public static class ResponsesStreamEngine
         }
 
         var messages = MessageTransformer.TransformMessages(context.Messages, model);
-        var payload = profile.BuildPayload(model, context.SystemPrompt, messages, context.Tools, options);
+        var payload = profile.BuildPayload(model, context.SystemContext, messages, context.Tools, options);
 
         if (options?.OnPayload is not null)
         {
@@ -128,6 +128,8 @@ public static class ResponsesStreamEngine
             if (modified is JsonObject obj)
                 payload = obj;
         }
+
+        payload.EnforceToolFree(options?.ToolChoiceMode);
 
         var requestUri = profile.BuildRequestUri?.Invoke(model) ?? new Uri($"{model.BaseUrl.TrimEnd('/')}/responses");
         using var request = new HttpRequestMessage(HttpMethod.Post, requestUri);

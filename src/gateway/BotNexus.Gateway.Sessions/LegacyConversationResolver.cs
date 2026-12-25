@@ -204,7 +204,7 @@ public sealed class LegacyConversationResolver
         // user-planted row with the reserved "legacy:{agentId}" title cannot impersonate
         // the resolver-owned row. Without this guard a caller could pre-create a
         // conversation with the legacy title and attacker-controlled Instructions; the
-        // resolver would adopt it, and SystemPromptBuilder would inject the attacker's
+        // resolver would adopt it, and SystemContextBuilder would inject the attacker's
         // text into the agent's system prompt (XPIA via prompt injection — #615 critique).
         var expectedInitiator = CitizenId.Of(agentId);
         return conversations.FirstOrDefault(c =>

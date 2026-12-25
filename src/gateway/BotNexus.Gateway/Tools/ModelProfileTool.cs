@@ -4,7 +4,7 @@ using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Gateway.Prompts;
+using BotNexus.Gateway.Context;
 
 namespace BotNexus.Gateway.Tools;
 
@@ -24,7 +24,7 @@ namespace BotNexus.Gateway.Tools;
 /// </para>
 /// <para>
 /// <b>Everything reported is read from the shipping machinery, never re-derived.</b> The resolved
-/// rungs come from <see cref="PromptVariantRegistry.ResolveDeclarations"/> — the same frozen corpus the
+/// rungs come from <see cref="ContextVariantRegistry.ResolveDeclarations"/> — the same frozen corpus the
 /// prompt path resolves against — the version comes from <see cref="ModelFamilyVersion"/> (#2374),
 /// the family from <see cref="ModelFamilyDetector"/>, the on-disk variants from
 /// <see cref="ContextFileVariants"/> (#2435), and the capabilities from the provider's own
@@ -42,11 +42,15 @@ public sealed class ModelProfileTool : IAgentTool
     /// <summary>The instruction files whose variants are worth reporting without being asked.</summary>
     private static readonly string[] DefaultBaseFiles = ["AGENTS.md", "SOUL.md", "WORLD.md", "IDENTITY.md", "USER.md", "TOOLS.md"];
 
+    /// <summary>Concrete host profile supplied atomically for a prepared dynamic run.</summary>
+    public sealed record ActiveProfile(string ModelId, string ProviderId, ProviderCapabilities Capabilities);
+
+    private readonly Func<ActiveProfile?>? _activeProfile;
     private readonly string? _modelId;
     private readonly string? _providerId;
     private readonly ProviderCapabilities _capabilities;
     private readonly string? _workspaceDir;
-    private readonly PromptVariantRegistry _registry;
+    private readonly ContextVariantRegistry _registry;
     private readonly Func<string, IReadOnlyList<string>> _listDirectory;
 
     /// <summary>
@@ -56,7 +60,7 @@ public sealed class ModelProfileTool : IAgentTool
     /// <param name="providerId">The active provider instance key, e.g. <c>github-copilot</c>.</param>
     /// <param name="capabilities">The capabilities declared by the serving provider (#2432).</param>
     /// <param name="workspaceDir">The agent workspace directory scanned for variant files.</param>
-    /// <param name="registry">The frozen variant registry; defaults to <see cref="PromptVariantRegistry.Shared"/>.</param>
+    /// <param name="registry">The frozen variant registry; defaults to <see cref="ContextVariantRegistry.Shared"/>.</param>
     /// <param name="listDirectory">
     /// Bare-file-name enumerator for a directory. Injected so the variant scan is testable without a
     /// real filesystem; defaults to a non-throwing directory listing.
@@ -66,14 +70,16 @@ public sealed class ModelProfileTool : IAgentTool
         string? providerId,
         ProviderCapabilities? capabilities = null,
         string? workspaceDir = null,
-        PromptVariantRegistry? registry = null,
-        Func<string, IReadOnlyList<string>>? listDirectory = null)
+        ContextVariantRegistry? registry = null,
+        Func<string, IReadOnlyList<string>>? listDirectory = null,
+        Func<ActiveProfile?>? activeProfile = null)
     {
+        _activeProfile = activeProfile;
         _modelId = modelId;
         _providerId = providerId;
         _capabilities = capabilities ?? ProviderCapabilities.Default;
         _workspaceDir = workspaceDir;
-        _registry = registry ?? PromptVariantRegistry.Shared;
+        _registry = registry ?? ContextVariantRegistry.Shared;
         _listDirectory = listDirectory ?? SafeListDirectory;
     }
 
@@ -136,6 +142,13 @@ public sealed class ModelProfileTool : IAgentTool
     /// <returns>The rendered report.</returns>
     internal string BuildReport(string? requestedBaseFile)
     {
+        if (_activeProfile is not null)
+        {
+            var active = _activeProfile();
+            return active is null ? "## Model identity\n- unresolved: no successful concrete preparation for the current run."
+                : new ModelProfileTool(active.ModelId, active.ProviderId, active.Capabilities,
+                    _workspaceDir, _registry, _listDirectory).BuildReport(requestedBaseFile);
+        }
         var family = ModelFamilyDetector.GetModelFamily(_modelId, _providerId);
         var sb = new StringBuilder();
 
@@ -152,7 +165,7 @@ public sealed class ModelProfileTool : IAgentTool
         sb.AppendLine("## Declared provider capabilities (#2432)");
         sb.AppendLine("These are DECLARED by the provider, not probed. A capability that is false means the platform applies no workaround for it.");
         sb.AppendLine($"- recoversLeakedToolCallMarkup: `{_capabilities.RecoversLeakedToolCallMarkup}`");
-        sb.AppendLine($"- systemPromptPlacement: `{_capabilities.SystemPromptPlacement}`");
+        sb.AppendLine($"- systemPromptPlacement: `{_capabilities.SystemContextPlacement}`");
 
         AppendResolvedRungs(sb, family);
         AppendVariantFiles(sb, requestedBaseFile);
@@ -189,7 +202,7 @@ public sealed class ModelProfileTool : IAgentTool
         }
     }
 
-    private static string DescribeRung(PromptVariantDeclaration declaration) =>
+    private static string DescribeRung(ContextVariantDeclaration declaration) =>
         declaration.IsDefault
             ? "default"
             : declaration.Version is null

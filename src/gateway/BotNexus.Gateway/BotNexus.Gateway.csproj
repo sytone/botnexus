@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Integration.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,13 +24,14 @@
     <ProjectReference Include="..\BotNexus.Gateway.Dispatching\BotNexus.Gateway.Dispatching.csproj" />
     <ProjectReference Include="..\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
     <ProjectReference Include="..\BotNexus.Tools\BotNexus.Tools.csproj" />
+    <ProjectReference Include="..\BotNexus.Skills\BotNexus.Skills.csproj" />
     <ProjectReference Include="..\BotNexus.Memory\BotNexus.Memory.csproj" />
     <ProjectReference Include="..\BotNexus.Cron\BotNexus.Cron.csproj" />
     <ProjectReference Include="..\BotNexus.Gateway.Channels\BotNexus.Gateway.Channels.csproj" />
     <ProjectReference Include="..\..\agent\BotNexus.Agent.Core\BotNexus.Agent.Core.csproj" />
     <ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
     <ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Copilot\BotNexus.Agent.Providers.Copilot.csproj" />
-    <ProjectReference Include="..\BotNexus.Gateway.Prompts\BotNexus.Gateway.Prompts.csproj" />
+    <ProjectReference Include="..\BotNexus.Gateway.Context\BotNexus.Gateway.Context.csproj" />
     <ProjectReference Include="..\BotNexus.Gateway.Telemetry.Abstractions\BotNexus.Gateway.Telemetry.Abstractions.csproj" />
   </ItemGroup>
 

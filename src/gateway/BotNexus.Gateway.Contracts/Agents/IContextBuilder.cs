@@ -23,7 +23,7 @@ public interface IContextBuilder
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The composed system prompt text.</returns>
-    Task<string> BuildSystemPromptAsync(
+    Task<string> BuildSystemContextAsync(
         AgentDescriptor descriptor,
         AgentExecutionContext? executionContext,
         EffectiveExecutionSettings? effectiveSettings = null,
@@ -48,11 +48,11 @@ public interface IContextBuilder
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The composed system prompt text.</returns>
-    Task<string> BuildSystemPromptAsync(
+    Task<string> BuildSystemContextAsync(
         AgentDescriptor descriptor,
         AgentExecutionContext? executionContext,
         EffectiveExecutionSettings? effectiveSettings,
         ConversationScope scope,
         CancellationToken cancellationToken = default)
-        => BuildSystemPromptAsync(descriptor, executionContext, effectiveSettings, cancellationToken);
+        => BuildSystemContextAsync(descriptor, executionContext, effectiveSettings, cancellationToken);
 }

@@ -13,6 +13,13 @@ public sealed record AgentDescriptor : ICitizen
     /// <summary>Unique agent identifier (e.g., "coding-agent", "chat-assistant").</summary>
     public required AgentId AgentId { get; init; }
 
+    /// <summary>
+    /// Whether new runtime work may be admitted. Null on a submitted update preserves the
+    /// current state; new registrations default to enabled. Disabled agents remain administrable
+    /// and already-admitted work is not cancelled.
+    /// </summary>
+    public bool? Enabled { get; init; }
+
     /// <summary>Human-readable display name.</summary>
     public required string DisplayName { get; init; }
 
@@ -113,7 +120,8 @@ public sealed record AgentDescriptor : ICitizen
     public required string ApiProvider { get; init; }
 
     /// <summary>System prompt template for the agent.</summary>
-    public string? SystemPrompt { get; init; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPrompt")]
+    public string? SystemContext { get; init; }
 
     /// <summary>
     /// Tool identifiers this agent has access to.
@@ -247,7 +255,6 @@ public sealed record AgentDescriptor : ICitizen
     /// <summary>
     /// Extension-specific configuration keyed by extension ID.
     /// Extensions read their own config from this bag using their ID as the key.
-    /// Example: <c>ExtensionConfig["botnexus-skills"]</c> for skills config.
     /// </summary>
     public IReadOnlyDictionary<string, System.Text.Json.JsonElement> ExtensionConfig { get; init; } =
         new Dictionary<string, System.Text.Json.JsonElement>();
@@ -255,7 +262,13 @@ public sealed record AgentDescriptor : ICitizen
     /// <summary>Raw <c>agents.defaults.extensions</c> values, kept separate from named-agent values.</summary>
     public IReadOnlyDictionary<string, System.Text.Json.JsonElement> DefaultExtensionConfig { get; init; } =
         new Dictionary<string, System.Text.Json.JsonElement>();
-/// <summary>Conversation retention policy override for this agent. Null means world default applies.</summary>
+
+    /// <summary>Authored core skill settings; null inherits the agent defaults.</summary>
+    public System.Text.Json.JsonElement? Skills { get; init; }
+
+    /// <summary>Server-owned core skill defaults, kept separate to preserve permission inheritance.</summary>
+    public System.Text.Json.JsonElement? DefaultSkills { get; init; }
+    /// <summary>Conversation retention policy override for this agent. Null means world default applies.</summary>
     public AgentConversationRetentionConfig? ConversationRetention { get; init; }
 
     /// <summary>

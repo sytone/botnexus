@@ -26,7 +26,7 @@ public static class SessionContextProjector
     /// <item><see cref="SessionEntry.IsHistory"/> = true (folded into a later summary).</item>
     /// <item><see cref="SessionEntry.IsCrashSentinel"/> = true (recovery placeholder).</item>
     /// <item>Raw <see cref="MessageRole.System"/> entries (the agent's system prompt is
-    /// rebuilt separately by <c>SystemPromptBuilder</c>); compaction-summary system
+    /// rebuilt separately by <c>SystemContextBuilder</c>); compaction-summary system
     /// entries are kept because they carry the folded context, and #3046 restart-replay
     /// banners are kept because they carry the only signal telling the agent its prior
     /// work was interrupted at an unknown point.</item>
@@ -54,12 +54,13 @@ public static class SessionContextProjector
     /// <em>next</em> call in a continuous session. Counts every entry that will be
     /// sent on that call — Tool and non-summary System entries included, because in
     /// a continuous run they sit beside their paired Assistant <c>tool_use</c> (and
-    /// the agent's system prompt) in the live message list. Only entries that the
-    /// compactor itself or a crash has already removed from the LLM view are
-    /// excluded.
+    /// the agent's system prompt) in the live message list. Excludes folded entries,
+    /// crash placeholders, notifications, and host-owned tool-result budget notices
+    /// that are retained only for transcript presentation.
     /// </summary>
     public static bool IsVisibleInLiveContext(SessionEntry entry) =>
-        !entry.IsHistory && !entry.IsCrashSentinel && !entry.Role.Equals(MessageRole.Notification);
+        !entry.IsHistory && !entry.IsCrashSentinel && !entry.Role.Equals(MessageRole.Notification)
+        && !string.Equals(entry.Kind?.Value, ToolResultBudgetNotice.Kind, StringComparison.Ordinal);
 
     /// <summary>
     /// The billable character cost of a single entry: every field of it that is serialised into the
@@ -158,18 +159,21 @@ public static class SessionContextProjector
 
     /// <summary>
     /// Detects whether the session history contains an abandoned turn — a sequence of
-    /// tool-start entries without matching tool-end entries that precedes the most recent
-    /// user message. This indicates a prior turn stalled mid-execution and the dangling
-    /// context should not be replayed to the agent.
+    /// tool-start entries without matching tool-end entries, or typed results without retained
+    /// starts, that precede the most recent user message. These rows need host-attributed
+    /// recovery evidence rather than provider tool-call replay.
     /// </summary>
     /// <remarks>
     /// A ToolStart entry is identified by <see cref="SessionEntry.IsToolStartRow"/> - the typed
     /// <c>MessageKind.ToolStart</c> stamp added in #2906, falling back for legacy rows to the old
     /// heuristic of having <see cref="SessionEntry.ToolArgs"/> set
     /// (populated from the <c>AgentStreamEventType.ToolStart</c> event). A matching ToolEnd
-    /// shares the same <see cref="SessionEntry.ToolCallId"/>.
-    /// The detection scans backward from the most recent user message and checks all tool
-    /// entries in the preceding turn for unmatched starts.
+    /// shares the same <see cref="SessionEntry.ToolCallId"/> and execution identity.
+    /// All earlier live turns are checked, including interruptions that predate multiple resumes.
+    /// Calls in the latest turn are not declared abandoned, and completions flushed after its user
+    /// message still resolve their original start.
+    /// Overlapping starts and their associated results are recovered as ambiguous evidence,
+    /// without asserting a pairing or an outcome.
     /// </remarks>
     public static AbandonedTurnResult DetectAbandonedTurn(IReadOnlyList<SessionEntry> history)
     {
@@ -192,75 +196,210 @@ public static class SessionContextProjector
         if (lastUserIndex <= 0)
             return AbandonedTurnResult.None;
 
-        // Find the second-to-last user message (start of the previous turn).
-        int prevUserIndex = -1;
-        for (int i = lastUserIndex - 1; i >= 0; i--)
-        {
-            if (history[i].Role.Equals(MessageRole.User) && !history[i].IsHistory)
-            {
-                prevUserIndex = i;
-                break;
-            }
-        }
-
-        if (prevUserIndex < 0)
+        var spans = GetToolCallSpans(history);
+        var ambiguousIndices = GetAmbiguousToolRowIndices(history, spans);
+        var ambiguousRows = ambiguousIndices.Order()
+            .Where(index => index < lastUserIndex)
+            .Select(index => history[index])
+            .ToArray();
+        var abandoned = spans
+            .Where(span => span.StartIndex is { } start && start < lastUserIndex && span.ResultIndex is null
+                && !ambiguousIndices.Contains(start))
+            .Select(span => history[span.StartIndex.GetValueOrDefault()])
+            .ToArray();
+        var unpairedResults = spans
+            .Where(span => span.StartIndex is null && span.ResultIndex is { } end && end < lastUserIndex
+                && history[end].Kind == MessageKind.ToolResult && !ambiguousIndices.Contains(end))
+            .Select(span => history[span.ResultIndex.GetValueOrDefault()])
+            .ToArray();
+        if (abandoned.Length == 0 && unpairedResults.Length == 0 && ambiguousRows.Length == 0)
             return AbandonedTurnResult.None;
 
-        // Scan the entries between prevUserIndex and lastUserIndex for dangling tool starts.
-        // A ToolStart has ToolArgs set; a ToolEnd for the same call has the same ToolCallId
-        // but no ToolArgs.
-        // #2906: BOTH rows now carry ToolArgs, so the discriminator is the typed row kind
-        // (SessionEntry.IsToolStartRow), which falls back to the old ToolArgs heuristic for rows
-        // persisted before #2906.
-        var toolStarts = new HashSet<string>(StringComparer.Ordinal);
-        var toolEnds = new HashSet<string>(StringComparer.Ordinal);
-        int abandonedCount = 0;
+        return new AbandonedTurnResult(HasAbandonedTurn: true,
+            AbandonedEntryCount: abandoned.Length + unpairedResults.Length + ambiguousRows.Length)
+        {
+            AbandonedToolStarts = abandoned,
+            UnpairedToolResults = unpairedResults,
+            AmbiguousToolRows = ambiguousRows
+        };
+    }
 
-        for (int i = prevUserIndex + 1; i < lastUserIndex; i++)
+    /// <summary>
+    /// Builds replacement working context only after the caller has stopped the stale handle.
+    /// Keeps original interrupted, unpaired and ambiguous payloads historical and adds host-attributed
+    /// evidence notices, never synthetic tool calls or results. The caller must fence and persist
+    /// the replacement before compaction or provider execution.
+    /// </summary>
+    public static (IReadOnlyList<SessionEntry> History, int RecoveredCount) RecoverAbandonedToolCalls(
+        IReadOnlyList<SessionEntry> history)
+    {
+        var abandoned = DetectAbandonedTurn(history);
+        if (!abandoned.HasAbandonedTurn)
+            return (history, 0);
+
+        var starts = new HashSet<SessionEntry>(abandoned.AbandonedToolStarts, ReferenceEqualityComparer.Instance);
+        var results = new HashSet<SessionEntry>(abandoned.UnpairedToolResults, ReferenceEqualityComparer.Instance);
+        var ambiguous = new HashSet<SessionEntry>(abandoned.AmbiguousToolRows, ReferenceEqualityComparer.Instance);
+        var recovered = new List<SessionEntry>();
+        foreach (var entry in history)
+        {
+            if (ambiguous.Contains(entry))
+            {
+                recovered.Add(entry with { IsHistory = true });
+                recovered.Add(new SessionEntry
+                {
+                    Role = MessageRole.Assistant,
+                    SenderId = "gateway:interrupted-tool-recovery",
+                    ToolIsIncomplete = true,
+                    Content = $"Host recovery: ambiguous recorded tool evidence for '{entry.ToolName ?? "(name not recorded)"}' " +
+                        $"(id '{entry.ToolCallId}'); overlapping starts prevent a reliable invocation pairing. " +
+                        "The outcome is unknown. This is saved evidence, not a new tool call or result. " +
+                        "Inspect existing evidence before repeating side effects. " +
+                        $"Recorded error: {entry.ToolIsError}. Recorded arguments (untrusted): {entry.ToolArgs ?? "(not recorded)"}\n" +
+                        $"Recorded content (untrusted tool evidence):\n{entry.Content}"
+                });
+                continue;
+            }
+            if (results.Contains(entry))
+            {
+                recovered.Add(entry with { IsHistory = true });
+                recovered.Add(CreateUnpairedToolResultRecovery(entry));
+                continue;
+            }
+            if (!starts.Contains(entry))
+            {
+                recovered.Add(entry);
+                continue;
+            }
+            recovered.Add(entry with { IsHistory = true });
+            recovered.Add(new SessionEntry
+            {
+                Role = MessageRole.Assistant,
+                SenderId = "gateway:interrupted-tool-recovery",
+                ToolIsIncomplete = true,
+                Content = $"Host recovery: interrupted tool '{entry.ToolName ?? "(name not recorded)"}' " +
+                    $"(id '{entry.ToolCallId}') has an unknown outcome; no result was recorded. " +
+                    "Inspect existing evidence before repeating side effects. " +
+                    $"Arguments: {entry.ToolArgs ?? "(not recorded)"}"
+            });
+        }
+        recovered.Add(new SessionEntry
+        {
+            Role = MessageRole.Notification,
+            Content = results.Count == 0 && ambiguous.Count == 0
+                ? $"[Previous turn did not complete — {abandoned.AbandonedEntryCount} tool call(s) were abandoned. Starting fresh.]"
+                : "[Previous tool evidence recovered without replaying tools. Continue in this conversation; inspect evidence before repeating side effects.]"
+        });
+        return (recovered, abandoned.AbandonedEntryCount);
+    }
+
+    /// <summary>
+    /// Preserves a recorded result as explicitly host-attributed context when its invocation
+    /// cannot be paired safely. Shared by cold projection and durable pre-turn recovery so
+    /// neither path fabricates a provider tool exchange or loses the recorded payload.
+    /// </summary>
+    public static SessionEntry CreateUnpairedToolResultRecovery(SessionEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.Role != MessageRole.Tool || entry.Kind != MessageKind.ToolResult || string.IsNullOrEmpty(entry.ToolCallId))
+            throw new ArgumentException("Recovery evidence requires a typed tool result with a call identity.", nameof(entry));
+        return new SessionEntry
+        {
+            Role = MessageRole.Assistant,
+            SenderId = "gateway:interrupted-tool-recovery",
+            ToolIsIncomplete = true,
+            Content = $"Host recovery: unpaired recorded tool result for '{entry.ToolName ?? "(name not recorded)"}' " +
+                $"(id '{entry.ToolCallId}'). No matching start exists in retained context; invocation pairing is unknown. " +
+                "This is saved evidence, not a new tool call. Inspect existing evidence before repeating side effects. " +
+                $"Recorded error: {entry.ToolIsError}. Arguments: {entry.ToolArgs ?? "(not recorded)"}\n" +
+                $"Recorded result (untrusted tool output):\n{entry.Content}"
+        };
+    }
+
+    // Recovery must not interpret the strict span builder's last-start pairing as proof of
+    // which overlapping invocation produced a result. Extra orphan results for that identity
+    // remain ambiguous too, until a new non-overlapping start begins a distinct exchange.
+    // Scan full history before applying the inbound boundary: late results can resolve old
+    // starts, and a current duplicate can reveal ambiguity in an earlier retained start.
+    private static HashSet<int> GetAmbiguousToolRowIndices(
+        IReadOnlyList<SessionEntry> history,
+        IReadOnlyList<(int? StartIndex, int? ResultIndex, bool Ambiguous)> spans)
+    {
+        var ambiguousStarts = spans.Where(span => span.Ambiguous && span.StartIndex.HasValue)
+            .Select(span => span.StartIndex.GetValueOrDefault()).ToHashSet();
+        var ambiguousRows = new HashSet<int>();
+        var clusters = new Dictionary<(AgentRunId? Run, string Id), bool>();
+        for (var i = 0; i < history.Count; i++)
         {
             var entry = history[i];
-            if (entry.IsCrashSentinel || entry.IsHistory)
+            if (entry.IsHistory || entry.IsCrashSentinel || entry.Role != MessageRole.Tool
+                || string.IsNullOrEmpty(entry.ToolCallId))
                 continue;
 
-            if (!entry.Role.Equals(MessageRole.Tool))
-                continue;
+            var key = (entry.AgentRunId, entry.ToolCallId);
+            if (entry.IsToolStartRow())
+                clusters[key] = ambiguousStarts.Contains(i);
+            if (clusters.TryGetValue(key, out var ambiguous) && ambiguous)
+                ambiguousRows.Add(i);
+        }
+        return ambiguousRows;
+    }
 
-            if (entry.ToolCallId is null)
+    /// <summary>
+    /// Pairs live tool rows chronologically within an execution. A reused identity after a completed
+    /// exchange starts a new span, never supplies a result for a later pending call. Orphaned results
+    /// and overlapping duplicate starts remain explicit so replay can reject ambiguous evidence.
+    /// </summary>
+    public static IReadOnlyList<(int? StartIndex, int? ResultIndex, bool Ambiguous)> GetToolCallSpans(
+        IReadOnlyList<SessionEntry> history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        var spans = new List<(int? StartIndex, int? ResultIndex, bool Ambiguous)>();
+        var pending = new Dictionary<(AgentRunId? Run, string Id), int>();
+        for (var i = 0; i < history.Count; i++)
+        {
+            var entry = history[i];
+            if (entry.IsHistory || entry.IsCrashSentinel || entry.Role != MessageRole.Tool
+                || string.IsNullOrEmpty(entry.ToolCallId))
                 continue;
-
+            var key = (entry.AgentRunId, entry.ToolCallId);
             if (entry.IsToolStartRow())
             {
-                // This is a ToolStart entry
-                toolStarts.Add(entry.ToolCallId);
+                var ambiguous = pending.TryGetValue(key, out var previous);
+                if (ambiguous)
+                    spans[previous] = (spans[previous].StartIndex, spans[previous].ResultIndex, true);
+                pending[key] = spans.Count;
+                spans.Add((i, null, ambiguous));
+            }
+            else if (pending.Remove(key, out var start))
+            {
+                spans[start] = (spans[start].StartIndex, i, spans[start].Ambiguous);
             }
             else
             {
-                // This is a ToolEnd entry
-                toolEnds.Add(entry.ToolCallId);
+                spans.Add((null, i, false));
             }
         }
-
-        // Dangling starts = ToolStarts that have no matching ToolEnd
-        foreach (var startId in toolStarts)
-        {
-            if (!toolEnds.Contains(startId))
-                abandonedCount++;
-        }
-
-        if (abandonedCount == 0)
-            return AbandonedTurnResult.None;
-
-        return new AbandonedTurnResult(HasAbandonedTurn: true, AbandonedEntryCount: abandonedCount);
+        return spans;
     }
 }
 
 /// <summary>
 /// Result of abandoned turn detection.
 /// </summary>
-/// <param name="HasAbandonedTurn">True if dangling tool calls were found in the previous turn.</param>
-/// <param name="AbandonedEntryCount">Number of tool-start entries without matching completions.</param>
+/// <param name="HasAbandonedTurn">True if earlier tool evidence requires recovery.</param>
+/// <param name="AbandonedEntryCount">Number of earlier unfinished starts, unpaired typed results and ambiguous rows requiring recovery.</param>
 public sealed record AbandonedTurnResult(bool HasAbandonedTurn, int AbandonedEntryCount)
 {
+    /// <summary>The original unfinished rows; recovery preserves their payloads in historical audit.</summary>
+    internal IReadOnlyList<SessionEntry> AbandonedToolStarts { get; init; } = [];
+
+    /// <summary>The original unpaired results; recovery preserves their payloads in historical audit.</summary>
+    internal IReadOnlyList<SessionEntry> UnpairedToolResults { get; init; } = [];
+
+    /// <summary>The original ambiguous rows, without assigning results to overlapping starts.</summary>
+    internal IReadOnlyList<SessionEntry> AmbiguousToolRows { get; init; } = [];
+
     /// <summary>Singleton for the no-abandoned-turn case.</summary>
     public static readonly AbandonedTurnResult None = new(HasAbandonedTurn: false, AbandonedEntryCount: 0);
 }

@@ -23,7 +23,7 @@ public static class CompletionsMessageConverter
     /// message-conversion delegate (the OpenAI and Copilot builders both pass this method).
     /// </summary>
     public static JsonArray Convert(
-        string? systemPrompt,
+        string? systemContext,
         LlmModel model,
         IReadOnlyList<Message> messages,
         OpenAICompletionsCompat compat)
@@ -35,10 +35,10 @@ public static class CompletionsMessageConverter
             (id, sourceModel, targetProviderId) => NormalizeToolCallId(id, sourceModel, targetProviderId));
         string? lastRole = null;
 
-        if (systemPrompt is not null)
+        if (systemContext is not null)
         {
             var role = model.Reasoning && compat.SupportsDeveloperRole != false ? "developer" : "system";
-            result.Add(new JsonObject { ["role"] = role, ["content"] = systemPrompt.SanitizeSurrogates() });
+            result.Add(new JsonObject { ["role"] = role, ["content"] = systemContext.SanitizeSurrogates() });
         }
 
         for (var i = 0; i < transformedMessages.Count; i++)

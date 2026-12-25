@@ -18,7 +18,7 @@ using BotNexus.Gateway.Abstractions.Models;
 /// widening it becomes a deliberate edit rather than a side effect.
 /// </para>
 /// <para>
-/// <b>Security.</b> The full descriptor carries <c>systemPrompt</c>, <c>fileAccess</c>
+/// <b>Security.</b> The full descriptor carries <c>systemContext</c>, <c>fileAccess</c>
 /// (allowed/denied path lists), <c>toolPolicy</c>, <c>memory</c> and <c>extensionConfig</c> —
 /// configuration detail that was being broadcast on a list call that is unauthenticated by
 /// default (see #506). None of those fields appear here.
@@ -31,7 +31,7 @@ using BotNexus.Gateway.Abstractions.Models;
 /// demonstrably reads it: <c>Pages/Agents.razor:92-93</c> renders them as table columns in
 /// the agent-management grid, binding them via its local <c>AgentRow</c> record
 /// (<c>Agents.razor:119-125</c>). No other field survives that test — notably
-/// <c>AgentRow.SystemPrompt</c> is declared but never rendered or read, so it is deliberately
+/// <c>AgentRow.SystemContext</c> is declared but never rendered or read, so it is deliberately
 /// not projected.
 /// </para>
 /// <para>
@@ -51,6 +51,7 @@ using BotNexus.Gateway.Abstractions.Models;
 /// default so an existing consumer of this DTO keeps binding unchanged, and omitted from the JSON
 /// when null so an agent that has never written one costs the list payload nothing.
 /// </param>
+/// <param name="Enabled">Admission state shown in the agent-management grid.</param>
 public sealed record AgentListItem(
     string AgentId,
     string DisplayName,
@@ -64,7 +65,8 @@ public sealed record AgentListItem(
     // boot payload nothing.
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Summary = null)
+    string? Summary = null,
+    bool Enabled = true)
 {
     /// <summary>
     /// Projects a full <see cref="AgentDescriptor"/> down to its list-view fields.
@@ -81,5 +83,6 @@ public sealed record AgentListItem(
         descriptor.IsBuiltIn,
         descriptor.ApiProvider,
         descriptor.ModelId,
-        descriptor.Summary);
+        descriptor.Summary,
+        descriptor.Enabled ?? true);
 }

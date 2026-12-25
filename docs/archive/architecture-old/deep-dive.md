@@ -145,7 +145,7 @@ The agent loop is the heart of the system. Here's a detailed sequence diagram sh
    Emit: AgentStartEvent
 
 2. AgentLoopRunner.RunAsync() appends prompts to timeline
-   └─ Creates AgentContext(systemPrompt, messages, tools)
+   └─ Creates AgentContext(systemContext, messages, tools)
    Emit: TurnStartEvent, MessageStartEvent, MessageEndEvent
 
 3. Enter main loop: while (!abort && !done) {
@@ -157,7 +157,7 @@ The agent loop is the heart of the system. Here's a detailed sequence diagram sh
    │ }
    │
    ├─ Step 3b: Build LLM request
-   │ var context = new AgentContext(systemPrompt, messages, tools)
+   │ var context = new AgentContext(systemContext, messages, tools)
    │ var providerMessages = MessageConverter.ToProviderMessages(messages)
    │ // Convert to provider format (Anthropic, OpenAI, etc.)
    │
@@ -273,7 +273,7 @@ Example provider flow (Anthropic):
    │  {
    │      "model": "claude-sonnet-4",
    │      "max_tokens": 4096,
-   │      "system": context.SystemPrompt,
+   │      "system": context.SystemContext,
    │      "messages": [ { "role": "user", "content": "..." }, ... ],
    │      "tools": [ { "name": "read", "input_schema": {...} }, ... ]
    │  }
@@ -587,7 +587,7 @@ INPUT: User calls agent.PromptAsync("Fix the bug in auth.cs")
 │  ├─ Pop UserAgentMessage from queue
 │  ├─ Append to timeline: timeline.Add(UserAgentMessage("Fix the bug..."))
 │  │
-│  ├─ Create AgentContext(systemPrompt, timeline, tools)
+│  ├─ Create AgentContext(systemContext, timeline, tools)
 │  │  └─ timeline: [UserAgentMessage, ...]
 │  │
 │  ├─ MessageConverter.ToProviderMessages()

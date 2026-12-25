@@ -69,6 +69,7 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
                 migration.Errors);
         }
 
+        CoreSkillsMigration.Apply(document);
         var rawJson = document.ToJsonString();
         using var parsed = JsonDocument.Parse(rawJson);
         var root = parsed.RootElement;
@@ -78,9 +79,22 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
         PopulateVersionFromRawJson(config, root);
         PlatformConfigLoader.ExtractAgentDefaults(config, root);
         var rawDefaultExtensions = config.AgentDefaults?.Extensions;
+        // Keep authored empty objects and their constructor defaults, but reset bindable lists:
+        // binding into lists populated by ExtractAgentDefaults would append duplicate items.
         config.AgentDefaults ??= new AgentDefaultsConfig();
+        config.AgentDefaults.ToolIds = null;
+        if (config.AgentDefaults.FileAccess is { } defaultFileAccess)
+        {
+            defaultFileAccess.AllowedReadPaths = null;
+            defaultFileAccess.AllowedWritePaths = null;
+            defaultFileAccess.DeniedPaths = null;
+        }
         configuration.GetSection("agents:defaults").Bind(config.AgentDefaults);
         config.AgentDefaults.Extensions = rawDefaultExtensions;
+        config.AgentDefaults.Skills = root.TryGetProperty("agents", out var rawAgents)
+            && rawAgents.ValueKind == JsonValueKind.Object
+            ? ReadSkills(rawAgents.EnumerateObject().LastOrDefault(property =>
+                property.Name.Equals("defaults", StringComparison.OrdinalIgnoreCase)).Value) : null;
         PopulateJsonElementFields(config, root);
 
         // Loader values are the one typed subtree introduced by this migration. Materialize that
@@ -95,6 +109,8 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
             if (!HasHigherPrecedenceValue(providers, rawProviderIndex, "gateway:extensionLoader:enabled"))
                 config.Gateway.ExtensionLoader.Enabled = rawLoader.Enabled;
         }
+
+        CollectionShapeConfiguration.Apply(providers, config);
     }
 
     private static bool HasHigherPrecedenceValue(
@@ -129,12 +145,15 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
             config.Gateway.Extensions = bag;
         });
 
-        if (config.Agents is null || !root.TryGetProperty("agents", out var agentsElement))
+        if (config.Agents is null || !root.TryGetProperty("agents", out var agentsElement)
+            || agentsElement.ValueKind != JsonValueKind.Object)
             return;
 
         foreach (var (agentId, agentConfig) in config.Agents)
         {
-            if (!agentsElement.TryGetProperty(agentId, out var agentElement))
+            var agentElement = agentsElement.EnumerateObject().LastOrDefault(property =>
+                property.Name.Equals(agentId, StringComparison.OrdinalIgnoreCase)).Value;
+            if (agentElement.ValueKind != JsonValueKind.Object)
                 continue;
             if (agentElement.TryGetProperty("metadata", out var metadata))
                 agentConfig.Metadata = metadata.Clone();
@@ -147,7 +166,17 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
                     property => property.Value.Clone(),
                     StringComparer.OrdinalIgnoreCase);
             }
+            agentConfig.Skills = ReadSkills(agentElement);
         }
+    }
+
+    private static JsonElement? ReadSkills(JsonElement agent)
+    {
+        if (agent.ValueKind != JsonValueKind.Object)
+            return null;
+        var skills = agent.EnumerateObject().LastOrDefault(property =>
+            property.Name.Equals("skills", StringComparison.OrdinalIgnoreCase)).Value;
+        return skills.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : skills.Clone();
     }
 
     private static void PopulateExtensionBag(JsonElement root, string scope, Action<Dictionary<string, JsonElement>> setter)
@@ -176,18 +205,20 @@ public sealed class PlatformConfigPostConfigure(IConfiguration configuration, st
         NullifyInvalidExtensionBag(config.World?.Extensions);
         NullifyInvalidExtensionBag(config.Gateway?.Extensions);
         NullifyInvalidExtensionBag(config.AgentDefaults?.Extensions);
+        if (config.AgentDefaults?.Skills is { ValueKind: JsonValueKind.Undefined })
+            config.AgentDefaults.Skills = null;
 
         if (config.Agents is null)
             return;
         foreach (var agentConfig in config.Agents.Values)
         {
+            if (agentConfig.Skills is { ValueKind: JsonValueKind.Undefined })
+                agentConfig.Skills = null;
             if (agentConfig.Metadata.HasValue && agentConfig.Metadata.Value.ValueKind == JsonValueKind.Undefined)
                 agentConfig.Metadata = null;
             if (agentConfig.IsolationOptions.HasValue && agentConfig.IsolationOptions.Value.ValueKind == JsonValueKind.Undefined)
                 agentConfig.IsolationOptions = null;
             NullifyInvalidExtensionBag(agentConfig.Extensions);
-            if (agentConfig.Extensions is { Count: 0 })
-                agentConfig.Extensions = null;
         }
     }
 }

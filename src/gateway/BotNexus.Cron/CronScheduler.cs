@@ -376,8 +376,14 @@ public sealed class CronScheduler(
     internal const string PlannedRestartReason =
         "Cron run interrupted by a planned gateway restart; this occurrence was terminalized and was not reported as successful.";
 
+    /// <summary>
+    /// Executes a manual occurrence inline, rejecting new admission during planned shutdown.
+    /// A run whose durable start write has begun retains its normal execution lifecycle.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Planned shutdown has closed cron admission.</exception>
     public async Task<CronRun> RunNowAsync(JobId jobId, CancellationToken cancellationToken = default)
     {
+        ThrowIfPlannedShutdown();
         await _cronStore.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
         var job = await _cronStore.GetAsync(jobId, cancellationToken).ConfigureAwait(false)
@@ -394,14 +400,19 @@ public sealed class CronScheduler(
     /// write). Once the run identity exists, execution uses the scheduler lifetime instead. The
     /// existing <see cref="RunActionAsync"/> path still owns the normal timeout or unlimited
     /// sentinel, active-run registration, operator cancellation, and same-job serialization.
+    /// Planned shutdown rejects new admission without a run row; it does not retrospectively
+    /// reject an accepted run or an in-progress durable start write.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">Planned shutdown has closed cron admission.</exception>
     public async Task<CronRun> AcceptRunNowAsync(JobId jobId, CancellationToken cancellationToken = default)
     {
+        ThrowIfPlannedShutdown();
         await _cronStore.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
         var job = await _cronStore.GetAsync(jobId, cancellationToken).ConfigureAwait(false)
             ?? throw new KeyNotFoundException($"Cron job '{jobId}' was not found.");
         var triggeredAt = _timeProvider.GetUtcNow();
+        ThrowIfPlannedShutdown();
 
         // Preserve the authoritative expiry gate before writing a run row. An expired job is not
         // accepted as background work, matching RunNowAsync's existing suppression behaviour.
@@ -469,7 +480,7 @@ public sealed class CronScheduler(
     /// is archived next (best-effort) before the job row is removed, so a failure to
     /// archive surfaces an error and leaves the job intact for retry. Session cleanup (#2893)
     /// runs next and is best-effort in the opposite direction - a session-store failure is logged
-    /// and never aborts the delete.
+    /// and does not abort the delete. Caller cancellation aborts the operation.
     /// #3517: the archive is SKIPPED (with a warning) when cancellation was not actually observed,
     /// because a still-live run holds the conversation's write stripe and the archive is then
     /// guaranteed to fail. Aborting the delete on that guaranteed failure is what produced the
@@ -645,8 +656,9 @@ public sealed class CronScheduler(
     /// </list>
     /// <para>
     /// Best-effort by construction: the whole sweep is wrapped so a session-store outage is logged
-    /// and swallowed rather than aborting the delete. Leaving the job row behind because reclamation
-    /// failed would make the delete permanently unachievable against a broken store, which is a worse
+    /// and swallowed rather than aborting the delete, except when the caller cancels. Leaving the
+    /// job row behind because reclamation failed would make the delete permanently unachievable
+    /// against a broken store, which is a worse
     /// outcome than the leak this method exists to prevent. It runs after the conversation archive
     /// (which does still abort the delete on failure) and before the job row is removed.
     /// </para>
@@ -663,22 +675,27 @@ public sealed class CronScheduler(
         {
             using var scope = _scopeFactory.CreateScope();
             var sessions = scope.ServiceProvider.GetRequiredService<ISessionStore>();
-            var owned = await sessions.ListAsync(agentId, cancellationToken).ConfigureAwait(false);
+            var owned = await sessions.ListIdsByPrefixAsync(agentId, prefix, cancellationToken).ConfigureAwait(false);
 
-            foreach (var session in owned)
+            foreach (var sessionId in owned)
             {
-                if (!session.SessionId.Value.StartsWith(prefix, StringComparison.Ordinal))
-                    continue;
-
-                await sessions.DeleteAsync(session.SessionId, cancellationToken).ConfigureAwait(false);
+                await sessions.DeleteAsync(sessionId, cancellationToken).ConfigureAwait(false);
                 deleted++;
             }
+        }
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogInformation(
+                ex,
+                "Cleanup for cron job '{JobId}' was cancelled; the job delete was not attempted. Some sessions may already have been deleted.",
+                job.Id);
+            throw;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(
                 ex,
-                "Failed to delete owned cron run sessions for job '{JobId}' (prefix '{Prefix}'). The job delete continues; any surviving sessions are orphaned.",
+                "Failed to delete owned cron run sessions for job '{JobId}' (prefix '{Prefix}'). The job delete will be attempted if the request has not been cancelled; surviving sessions may be orphaned.",
                 job.Id,
                 prefix);
             return;
@@ -745,6 +762,9 @@ public sealed class CronScheduler(
 
     private async Task ProcessTickAsync(CancellationToken ct)
     {
+        if (IsPlannedShutdown)
+            return;
+
         // #2410: the reaper is periodic as well as startup-bound - a run can be orphaned by a crash
         // of a sibling process while this scheduler keeps ticking. Failures here must never abort the
         // tick, so they are logged and swallowed.
@@ -757,7 +777,13 @@ public sealed class CronScheduler(
             _logger.LogWarning(ex, "Orphaned cron run reaping failed during tick.");
         }
 
+        if (IsPlannedShutdown)
+            return;
+
         var jobs = await _cronStore.ListAsync(ct: ct).ConfigureAwait(false);
+        if (IsPlannedShutdown)
+            return;
+
         var now = _timeProvider.GetUtcNow();
 
         // Phase 1 (sequential): resolve NextRunAt for uninitialised or stale jobs.
@@ -765,6 +791,9 @@ public sealed class CronScheduler(
         var dueJobs = new List<(CronJob Job, CronExpression Expression)>();
         foreach (var job in jobs.Where(j => j.Enabled))
         {
+            if (IsPlannedShutdown)
+                return;
+
             // #2634 (schedule time): an expired job is dropped from the due scan entirely, so it
             // never even reaches the execute phase. This is the cheap early-out; it is NOT the
             // authoritative gate (see IsExpired's call site in RunActionAsync) because a manual
@@ -821,6 +850,9 @@ public sealed class CronScheduler(
                 ? floor
                 : correctedNextRun;
 
+            if (IsPlannedShutdown)
+                return;
+
             if (effectiveNextRun > now)
                 continue;
 
@@ -860,9 +892,9 @@ public sealed class CronScheduler(
 
             // #4688: claim the job BEFORE launching. TryAdd is the atomic guard that stops a later
             // tick from re-dispatching a job that is still running.
-            if (_stopping)
+            if (_stopping || IsPlannedShutdown)
             {
-                _logger.LogDebug("Cron scheduler is stopping; not dispatching job '{JobId}'.", job.Id);
+                _logger.LogDebug("Cron scheduler admission is closed; not dispatching job '{JobId}'.", job.Id);
                 break;
             }
 
@@ -907,11 +939,11 @@ public sealed class CronScheduler(
             // even cancelled _dispatchCts) while it was in flight. The _stopping check above ran
             // BEFORE that await, so re-check here: dispatching now would launch a run on an
             // already-cancelled token that escapes the drain snapshot and stamps a doomed run row.
-            if (_stopping || _disposed)
+            if (_stopping || _disposed || IsPlannedShutdown)
             {
                 _inFlight.TryRemove(job.Id.Value, out _);
                 _logger.LogWarning(
-                    "Cron job '{JobId}' was claimed but skipped due to scheduler shutdown; it will run at its next scheduled time.",
+                    "Cron job '{JobId}' was rescheduled but not admitted due to scheduler shutdown; it will run at its next scheduled time.",
                     job.Id);
                 break;
             }
@@ -959,6 +991,7 @@ public sealed class CronScheduler(
             {
                 await slots.WaitAsync(ct).ConfigureAwait(false);
                 acquired = true;
+                ThrowIfPlannedShutdown();
 
                 // #4731 review P1: RE-READ the job after the (possibly long) wait for a slot and
                 // revalidate against the fresh row. The due-scan snapshot is stale by now: the job
@@ -975,6 +1008,12 @@ public sealed class CronScheduler(
                 }
 
                 await RunActionAsync(current, CronTriggerType.Scheduled, triggeredAt, ct, acceptedRun: null, dispatch: queued).ConfigureAwait(false);
+            }
+            catch (PlannedShutdownAdmissionException)
+            {
+                // No durable run was admitted. This is suppression, not an action failure;
+                // do not invent terminal history or cancel work that was already admitted.
+                _logger.LogDebug("Cron admission closed for queued job '{JobId}' during planned shutdown.", job.Id);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1152,6 +1191,9 @@ public sealed class CronScheduler(
         CronRun? acceptedRun,
         QueuedCronDispatch? dispatch = null)
     {
+        if (acceptedRun is null)
+            ThrowIfPlannedShutdown();
+
         // #2634 (fire time -- the AUTHORITATIVE expiry gate). Checked BEFORE the run row is stamped
         // so an expired job produces no run at all and, critically, never invokes its action.
         //
@@ -1314,15 +1356,99 @@ public sealed class CronScheduler(
 
             var scope = _scopeFactory.CreateScope();
             executionScope = scope;
+            if (jobForRun.PreconditionCommand is not null)
+            {
+                if (!NormalizeActionType(jobForRun.ActionType).Equals("agent-prompt", StringComparison.OrdinalIgnoreCase)
+                    || string.IsNullOrWhiteSpace(jobForRun.PreconditionCommand))
+                    throw new InvalidOperationException("preconditionCommand requires an agent-prompt job and a nonempty command.");
+                var probeContext = new CronExecutionContext
+                {
+                    Job = jobForRun, RunId = run.Id, TriggeredAt = triggeredAt,
+                    TriggerType = triggerType, Services = scope.ServiceProvider
+                };
+                // A failed probe throws into the existing error/alert path. No model fallback.
+                bool hasWork;
+                try
+                {
+                    hasWork = await Actions.CommandCronAction.EvaluatePreconditionAsync(probeContext, runCt).ConfigureAwait(false);
+                    runCt.ThrowIfCancellationRequested();
+                    if (!hasWork)
+                    {
+                        await _cronStore.RecordRunCompleteAsync(run.Id, CronRunStatus.NoWork, null, ct: ct).ConfigureAwait(false);
+                        await FinalizeRunAsync(job.Id, jobForRun, triggeredAt, CronRunStatus.NoWork, null, ct: ct).ConfigureAwait(false);
+                        return run with { Status = CronRunStatus.NoWork, CompletedAt = _timeProvider.GetUtcNow() };
+                    }
+                }
+                catch (OperationCanceledException) when (runCt.IsCancellationRequested)
+                {
+                    var status = activeRun.OperatorCancelled ? CronRunStatus.Aborted : CronRunStatus.Error;
+                    var reason = activeRun.OperatorCancelled ? OperatorAbortReason : ResolveHostAbortReason();
+                    await RecordAbortedRunAsync(run.Id, jobForRun, triggeredAt, status, reason).ConfigureAwait(false);
+                    if (!activeRun.OperatorCancelled) throw;
+                    return run with { Status = status, CompletedAt = _timeProvider.GetUtcNow(), Error = reason };
+                }
+            }
+            CronModelSelection? modelSelection = null;
+            if (CronModelRouting.UsesModel(jobForRun.ActionType))
+            {
+                var agents = scope.ServiceProvider.GetService<BotNexus.Gateway.Abstractions.Agents.IAgentRegistry>();
+                var descriptor = jobForRun.AgentId is { } owner ? agents?.Get(owner) : null;
+                var globalModel = _optionsMonitor.CurrentValue.DefaultModel;
+                if (descriptor is null && (!string.IsNullOrWhiteSpace(globalModel) || !string.IsNullOrWhiteSpace(jobForRun.Model)))
+                    throw new InvalidOperationException("Cron model routing requires a registered owning agent.");
+                if (descriptor is not null)
+                {
+                    var isExchange = jobForRun.ActionType.Equals("agent-converse", StringComparison.OrdinalIgnoreCase);
+                    var hasPin = !string.IsNullOrWhiteSpace(jobForRun.Model) || !string.IsNullOrWhiteSpace(globalModel);
+                    if (isExchange && hasPin)
+                    {
+                        var targetId = jobForRun.Metadata?.GetValueOrDefault("targetAgentId")?.ToString();
+                        var target = !string.IsNullOrWhiteSpace(targetId) ? agents?.Get(AgentId.From(targetId)) : null;
+                        if (target is null && !string.IsNullOrWhiteSpace(targetId))
+                        {
+                            var matches = agents?.GetAll().Where(a => string.Equals(a.DisplayName, targetId, StringComparison.OrdinalIgnoreCase)).ToList();
+                            if (matches?.Count == 1) target = matches[0];
+                        }
+                        if (target is null)
+                            throw new InvalidOperationException("Pinned cron exchange models require a registered local target so model permissions can be verified.");
+                        descriptor = target;
+                    }
+                    var conversations = scope.ServiceProvider.GetService<IConversationStore>();
+                    var conversation = jobForRun.ConversationId is { } conversationId && conversations is not null
+                        ? await conversations.GetAsync(conversationId, ct).ConfigureAwait(false) : null;
+                    // Exchanges and heartbeats resolve their actual conversations inside their
+                    // runtimes. Without an authored scheduling pin, preserve that fallback rather
+                    // than pinning a different job conversation or inventing an effective audit.
+                    var runtimeOwnsFallback = isExchange || jobForRun.ActionType.Equals("heartbeat", StringComparison.OrdinalIgnoreCase);
+                    if (!runtimeOwnsFallback || hasPin)
+                        modelSelection = CronModelRouting.Resolve(jobForRun.ActionType, jobForRun.Model, globalModel,
+                            conversation?.ModelOverride, descriptor,
+                            scope.ServiceProvider.GetService<BotNexus.Agent.Providers.Core.Registry.ModelRegistry>());
+                    if (modelSelection is not null)
+                    {
+                        if (jobForRun.ActionType.Equals("agent-converse", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var initiator = jobForRun.AgentId is { } initiatorId ? agents?.Get(initiatorId) : null;
+                            if (initiator is null || !AgentModelPermission.IsPermitted(initiator, modelSelection.ModelId))
+                                throw new InvalidOperationException("Cron exchange model is not permitted for the initiating agent.");
+                        }
+                        await _cronStore.RecordRunModelAsync(run.Id, modelSelection, ct).ConfigureAwait(false);
+                        run = run with { EffectiveModel = modelSelection };
+                    }
+                }
+            }
             var context = new CronExecutionContext
             {
-                Job = jobForRun,
+                Job = modelSelection is null ? jobForRun : jobForRun with { Model = modelSelection.QualifiedModel },
+                EffectiveModel = modelSelection,
                 RunId = run.Id,
                 TriggeredAt = triggeredAt,
                 TriggerType = triggerType,
                 Services = scope.ServiceProvider,
-                PersistSessionIdAsync = (sessionId, cancellationToken) =>
-                    _cronStore.RecordRunSessionAsync(run.Id, sessionId, cancellationToken)
+                PersistSessionIdAsync = async (sessionId, cancellationToken) =>
+                {
+                    await _cronStore.RecordRunSessionAsync(run.Id, sessionId, cancellationToken).ConfigureAwait(false);
+                }
             };
             executionContext = context;
 
@@ -2273,14 +2399,16 @@ public sealed class CronScheduler(
         int? timeoutSeconds,
         CancellationToken ct)
     {
-        var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // #2904: null is unlimited: keep ambient cancellation, but arm no deadline. Use the
+        // scheduler clock for the timer as well as duration, so cancellation is deterministic when
+        // a caller supplies a timer-aware TimeProvider (#4102).
+        using var deadlineCts = timeoutSeconds is int armedTimeout
+            ? new CancellationTokenSource(TimeSpan.FromSeconds(armedTimeout), _timeProvider)
+            : null;
+        var timeoutCts = deadlineCts is null
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+            : CancellationTokenSource.CreateLinkedTokenSource(ct, deadlineCts.Token);
         var retainTimeoutSource = false;
-
-        // #2904: a null timeout is the explicit "unlimited" sentinel. Arming no CancelAfter is the
-        // whole point - the linked source still exists so the ambient token (gateway shutdown /
-        // explicit cancel) cancels the run promptly, but nothing else can end it (AC2).
-        if (timeoutSeconds is int armedTimeout)
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(armedTimeout));
 
         // #2641 AC2: the scheduler owns the run clock. Stamped in a finally so it is recorded on
         // EVERY exit - success, timeout, and host/operator cancellation alike - because a run that
@@ -2292,6 +2420,7 @@ public sealed class CronScheduler(
             if (timeoutSeconds is null)
             {
                 await actionTask.ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 return new ActionExecutionResult(null, null);
             }
 
@@ -2302,6 +2431,11 @@ public sealed class CronScheduler(
                 // Host/operator cancellation keeps its established semantics: wait for the action
                 // to observe cancellation so teardown and active-run cancellation remain ordered.
                 await actionTask.ConfigureAwait(false);
+                // #4102: returning normally is not proof of success: actions may swallow
+                // cancellation. Reconcile provenance before resolving ok/no_tool_calls. Ambient
+                // host/operator intent wins if observed here, even when the deadline fired first.
+                ct.ThrowIfCancellationRequested();
+                timeoutCts.Token.ThrowIfCancellationRequested();
                 return new ActionExecutionResult(null, null);
             }
 
@@ -2320,10 +2454,19 @@ public sealed class CronScheduler(
                     // Expected per-job timeout cancellation.
                 }
 
+                ct.ThrowIfCancellationRequested();
                 _logger.LogWarning(
                     "Cron job timed out after {TimeoutSeconds}s. JobId: {JobId}, ActionType: {ActionType}",
                     timeoutSeconds, context.Job.Id, context.Job.ActionType);
                 return new ActionExecutionResult($"Job exceeded {timeoutSeconds}s timeout", null);
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                // Preserve ambient cancellation's ordered teardown if it arrived during the
+                // cooperative window, rather than attributing that cancellation to the deadline.
+                await actionTask.ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
             }
 
             _logger.LogWarning(
@@ -2560,11 +2703,27 @@ public sealed class CronScheduler(
         }
     }
 
+    private bool IsPlannedShutdown => _plannedShutdownState?.CurrentShutdownIsPlanned == true;
+
+    private sealed class PlannedShutdownAdmissionException()
+        : InvalidOperationException("Cron run admission is closed during planned shutdown.");
+
+    private void ThrowIfPlannedShutdown()
+    {
+        if (IsPlannedShutdown)
+            throw new PlannedShutdownAdmissionException();
+    }
+
     private async Task<CronRun> RecordLocallyAdmittedRunStartAsync(JobId jobId, CancellationToken ct)
     {
         await _runReconciliationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            // Recheck after waiting for the existing admission/reconciliation gate. Once this
+            // write begins, retain ownership through completion even if shutdown is then marked.
+            // The gateway marker does not share this gate: this is a process-local state check,
+            // not an atomic cross-process shutdown fence or a rollback of an in-progress write.
+            ThrowIfPlannedShutdown();
             var run = await _cronStore.RecordRunStartAsync(jobId, ct).ConfigureAwait(false);
             if (!_startupCohortCaptured)
                 _runsAdmittedBeforeCohortCapture.Add(run.Id);
@@ -3120,6 +3279,7 @@ public sealed class CronScheduler(
                     Model = configuredJob.Model,
                     WebhookUrl = normalizedWebhookUrl,
                     ShellCommand = configuredJob.ShellCommand,
+                    PreconditionCommand = configuredJob.PreconditionCommand,
                     Enabled = configuredJob.Enabled,
                     System = configuredJob.System,
                     DeleteAfterRun = configuredJob.DeleteAfterRun,
@@ -3151,6 +3311,7 @@ public sealed class CronScheduler(
                 Model = configuredJob.Model,
                 WebhookUrl = normalizedWebhookUrl,
                 ShellCommand = configuredJob.ShellCommand,
+                PreconditionCommand = configuredJob.PreconditionCommand,
                 Enabled = configuredJob.Enabled,
                 System = configuredJob.System,
                 DeleteAfterRun = configuredJob.DeleteAfterRun,

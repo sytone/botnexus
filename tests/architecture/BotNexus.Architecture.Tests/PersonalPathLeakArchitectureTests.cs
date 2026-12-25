@@ -49,8 +49,8 @@ public sealed class PersonalPathLeakArchitectureTests : ArchitectureTest
         "vscode",     // VS Code dev container
         "codespace",  // GitHub Codespaces
         "circleci",   // CircleCI
-        "agent",      // generic test fixture (tests/extensions/BotNexus.Extensions.Skills.Tests/SkillManagerToolTests.cs)
-        "user",       // generic test fixture (tests/gateway/BotNexus.Gateway.Tests/PlatformConfigurationTests.cs)
+        "agent",      // generic test fixture (tests/unit/gateway/BotNexus.Skills.Tests/SkillManagerToolTests.cs)
+        "user",       // generic test fixture (tests/unit/gateway/BotNexus.Gateway.Tests/PlatformConfigurationTests.cs)
         "you",        // generic docs placeholder for the reader (docs/guides/watchdog-setup.md)
     };
 
@@ -60,7 +60,7 @@ public sealed class PersonalPathLeakArchitectureTests : ArchitectureTest
     private static readonly HashSet<string> GenericWindowsAccounts = new(StringComparer.OrdinalIgnoreCase)
     {
         "username",   // generic docs placeholder (docs/development/workspace-and-memory.md)
-        "test",       // generic test fixture (tests/gateway/BotNexus.Cron.Tests/CronOptionsPromptTemplateResolverTests.cs)
+        "test",       // generic test fixture (tests/unit/gateway/BotNexus.Cron.Tests/CronOptionsPromptTemplateResolverTests.cs)
         "you",        // generic docs placeholder for the reader (docs/cli-reference.md)
     };
 

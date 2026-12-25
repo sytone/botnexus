@@ -1,9 +1,8 @@
 # Seam-test reviewer checklist (epic #2084)
 
-Issue #2086 requires a deterministic convention for the seam tests in the channel event
-projection epic. Fully automating "this test uses a real collaborator, not a mock" is not
+Seam tests in the channel event projection epic need a deterministic convention. Fully automating "this test uses a real collaborator, not a mock" is not
 soundly decidable from static text — a hand-written fake and a real collaborator are the same
-shape — so per the issue's own allowance this is enforced as a **structural check plus a
+shape — so this is enforced as a **structural check plus a
 reviewer checklist** rather than a mock-detection regex. A noisy fence gets disabled, which is
 worse than no fence.
 
@@ -12,16 +11,16 @@ worse than no fence.
 `ChannelKnowledgeFenceArchitectureTests` (tests/architecture/BotNexus.Architecture.Tests):
 
 - **Rule 7** asserts every host-side `BotNexus.Extensions.Channels.*` project can reach the
-  generic `IConversationEventSink` seam (#2085) via `BotNexus.Gateway.Contracts` or
+  generic `IConversationEventSink` seam via `BotNexus.Gateway.Contracts` or
   `BotNexus.Gateway.Channels`. A channel extension that cannot reference the seam structurally
   cannot participate in it, so this is the soundly checkable half of the guard.
 - **Rule 1** asserts the converse: no generic project references a concrete channel extension.
 - `Scan_ActuallyReachesTheSourceTree` asserts minimum scan counts so a misrooted scan cannot
-  pass green (#2349).
+  pass green.
 
 ## What a reviewer must check by hand
 
-When a PR in epic #2084 (#2087–#2091) declares a test as **seam coverage**:
+When a PR in epic #2084 (#2088–#2091) declares a test as **seam coverage**:
 
 1. The test constructs the **real** publisher (`ConversationEventPublisher`) — not a stand-in
    for it. The publisher is the seam; substituting it tests nothing.

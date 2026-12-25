@@ -1,7 +1,5 @@
 using BotNexus.Domain.Primitives;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using System.IO.Abstractions;
 using BotNexus.Persistence.Sqlite;
 
@@ -13,79 +11,39 @@ namespace BotNexus.Gateway.Webhooks;
 /// </summary>
 public sealed class SqliteWebhookRunStore(
     string dbPath,
-    IFileSystem? fileSystem = null,
-    ILogger<SqliteWebhookRunStore>? logger = null) : IWebhookRunStore
+    IFileSystem? fileSystem = null) : IWebhookRunStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteWebhookRunStore> _logger = logger ?? NullLogger<SqliteWebhookRunStore>.Instance;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
-
     /// <summary>The schema version of the shared webhook database understood by this store.</summary>
     public const int CurrentSchemaVersion = WebhookSqliteSchema.CurrentVersion;
 
-    public async Task InitializeAsync(CancellationToken ct = default)
-    {
-        if (_initialized) return;
+    private readonly SqliteStoreDatabase _db = new(dbPath, """
+        CREATE TABLE IF NOT EXISTS webhook_runs (
+            id TEXT PRIMARY KEY,
+            webhook_id TEXT NOT NULL,
+            conversation_id TEXT NULL,
+            session_id TEXT NULL,
+            status TEXT NOT NULL,
+            accepted_at TEXT NOT NULL,
+            started_at TEXT NULL,
+            completed_at TEXT NULL,
+            agent_response TEXT NULL,
+            error TEXT NULL,
+            callback_url TEXT NULL,
+            agent_action INTEGER NOT NULL DEFAULT 1
+        );
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_initialized) return;
+        CREATE INDEX IF NOT EXISTS idx_webhook_runs_webhook_id_accepted_at
+        ON webhook_runs(webhook_id, accepted_at DESC);
+        """, CurrentSchemaVersion, WebhookSqliteSchema.Migrations, fileSystem);
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
-            // #1436: filesystem-aware journal mode (WAL on local disk, DELETE on network
-            // mounts) with bounded wal_autocheckpoint, consolidated into the shared helper.
-            await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
-
-            await using var cmd = connection.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS webhook_runs (
-                    id TEXT PRIMARY KEY,
-                    webhook_id TEXT NOT NULL,
-                    conversation_id TEXT NULL,
-                    session_id TEXT NULL,
-                    status TEXT NOT NULL,
-                    accepted_at TEXT NOT NULL,
-                    started_at TEXT NULL,
-                    completed_at TEXT NULL,
-                    agent_response TEXT NULL,
-                    error TEXT NULL,
-                    callback_url TEXT NULL,
-                    agent_action INTEGER NOT NULL DEFAULT 1
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_webhook_runs_webhook_id_accepted_at
-                ON webhook_runs(webhook_id, accepted_at DESC);
-                """;
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-            connection.Apply( CurrentSchemaVersion, WebhookSqliteSchema.Migrations);
-
-            _initialized = true;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
+    public Task InitializeAsync(CancellationToken ct = default) => _db.InitializeAsync(ct);
 
     public async Task<WebhookRun> CreateAsync(WebhookRun run, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(run);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO webhook_runs
@@ -96,19 +54,12 @@ public sealed class SqliteWebhookRunStore(
             BindRun(cmd, run);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return run;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task<WebhookRun?> GetAsync(WebhookRunId runId, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             SELECT id, webhook_id, conversation_id, session_id, status, accepted_at, started_at, completed_at, agent_response, error, callback_url, agent_action
@@ -124,13 +75,9 @@ public sealed class SqliteWebhookRunStore(
     public async Task<WebhookRun> UpdateAsync(WebhookRun run, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(run);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO webhook_runs
@@ -149,11 +96,7 @@ public sealed class SqliteWebhookRunStore(
             BindRun(cmd, run);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return run;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<WebhookRun>> ListByWebhookAsync(
@@ -161,10 +104,7 @@ public sealed class SqliteWebhookRunStore(
         int limit = 20,
         CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             SELECT id, webhook_id, conversation_id, session_id, status, accepted_at, started_at, completed_at, agent_response, error, callback_url, agent_action
@@ -185,13 +125,8 @@ public sealed class SqliteWebhookRunStore(
 
     public async Task<int> PurgeOlderThanAsync(DateTimeOffset cutoff, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 DELETE FROM webhook_runs
@@ -202,15 +137,8 @@ public sealed class SqliteWebhookRunStore(
             cmd.Parameters.AddWithValue("$cutoff", cutoff.ToString("O"));
             var deleted = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return deleted;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
-
-    private SqliteConnection CreateConnection()
-        => SqliteConnectionFactory.Create(_connectionString);
 
     private static void BindRun(SqliteCommand cmd, WebhookRun r)
     {

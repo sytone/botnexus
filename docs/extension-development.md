@@ -193,7 +193,6 @@ One flat folder per extension, named by the manifest `id`. An actual
 ├── botnexus-qmd/
 ├── botnexus-servicebus/
 ├── botnexus-signalr/
-├── botnexus-skills/
 ├── botnexus-telegram/
 └── botnexus-web/
 ```
@@ -233,7 +232,7 @@ project sets `CopyLocalLockFileAssemblies` and declares its own copy target. The
       dependency closure must ship in the extension output directory. Library projects do not copy
       transitive managed dependencies by default, and the ALC cannot resolve one the host has not
       already loaded - it fails with FileNotFoundException at load/dispose time and can crash the
-      host. See issues #2184 and #2001.
+      host.
     -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <RootNamespace>BotNexus.Extensions.ExecTool</RootNamespace>
@@ -1382,8 +1381,6 @@ The default source shape uses `ProjectReference` entries below `$(BotNexusRepoRo
 Both shapes must fail with the resolved missing path. Neither shape may search another machine path, download an unversioned DLL, or commit BotNexus contract assemblies to the extension repository. Pin the BotNexus revision in continuous integration and release automation.
 
 ### Register the repository
-
-**Main branch:** the lifecycle below is implemented on `main` at `a753ffe23` (including [#4505](https://github.com/Sytone/botnexus/pull/4505)). Check that your installed version includes it before using these commands.
 
 > [!WARNING]
 > A compiled extension runs inside the gateway with full gateway trust and the gateway process's operating-system permissions. Its build can also execute repository-defined MSBuild tasks with the build process's permissions. Registration is not a sandbox or code-signing decision. Review the repository, dependencies and requested revision before enabling it. Enabled registrations participate in later lifecycle operations, not only an explicit sync.

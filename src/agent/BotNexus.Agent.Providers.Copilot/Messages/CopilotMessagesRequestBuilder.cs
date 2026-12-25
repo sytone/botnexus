@@ -35,7 +35,7 @@ internal static class CopilotMessagesRequestBuilder
             ["stream"] = true
         };
 
-        if (context.SystemPrompt is { } systemPrompt)
+        if (context.SystemContext is { } systemContext)
         {
             var cacheControl = CopilotMessagesMessageConverter.BuildCacheControl(
                 options?.CacheRetention ?? CacheRetention.Short,
@@ -46,7 +46,7 @@ internal static class CopilotMessagesRequestBuilder
                 new Dictionary<string, object?>
                 {
                     ["type"] = "text",
-                    ["text"] = systemPrompt.SanitizeSurrogates(),
+                    ["text"] = systemContext.SanitizeSurrogates(),
                     ["cache_control"] = cacheControl
                 }
             });
@@ -78,13 +78,13 @@ internal static class CopilotMessagesRequestBuilder
             body["tool_choice"] = BuildToolChoiceNode(toolChoice);
         }
 
-        if (model.Reasoning && copilotOpts?.ThinkingEnabled == true)
+        if (model.Reasoning && !CopilotThinkingPolicy.IsDisabled(model) && copilotOpts?.ThinkingEnabled == true)
         {
-            if (isAdaptiveThinkingModel(model.Id))
+            if (CopilotThinkingPolicy.IsAdaptive(model))
             {
-                body["thinking"] = ToNode(new Dictionary<string, object?> { ["type"] = "adaptive" });
-                if (copilotOpts.Effort is not null)
-                    body["output_config"] = ToNode(new Dictionary<string, object?> { ["effort"] = copilotOpts.Effort });
+                body["thinking"] = BuildAdaptiveThinking();
+                if (CopilotThinkingPolicy.SelectEffort(model, copilotOpts.Effort ?? "low") is { } effort)
+                    body["output_config"] = ToNode(new Dictionary<string, object?> { ["effort"] = effort });
             }
             else if (copilotOpts.ThinkingBudgetTokens is { } budget)
             {
@@ -103,16 +103,17 @@ internal static class CopilotMessagesRequestBuilder
                 });
             }
         }
-        else if (model.Reasoning && copilotOpts?.ThinkingEnabled == false)
+        else if (model.Reasoning && !CopilotThinkingPolicy.IsDisabled(model) && copilotOpts?.ThinkingEnabled == false)
         {
             // Adaptive thinking models (Opus 4.6, Sonnet 4.6) do not support
             // thinking: {type: disabled} — the API returns an empty response.
             // Instead, use adaptive mode with minimal effort so the model still
             // produces output text without expensive reasoning.
-            if (isAdaptiveThinkingModel(model.Id))
+            if (CopilotThinkingPolicy.IsAdaptive(model))
             {
-                body["thinking"] = ToNode(new Dictionary<string, object?> { ["type"] = "adaptive" });
-                body["output_config"] = ToNode(new Dictionary<string, object?> { ["effort"] = "low" });
+                body["thinking"] = BuildAdaptiveThinking();
+                if (CopilotThinkingPolicy.SelectEffort(model, "low") is { } effort)
+                    body["output_config"] = ToNode(new Dictionary<string, object?> { ["effort"] = effort });
             }
             else
             {
@@ -123,8 +124,21 @@ internal static class CopilotMessagesRequestBuilder
         if (options?.Temperature.HasValue == true && copilotOpts?.ThinkingEnabled != true)
             body["temperature"] = options.Temperature.Value;
 
+        if (options?.ToolChoiceMode == BotNexus.Agent.Providers.Core.ToolChoice.None)
+        {
+            body.Remove("tools");
+            body["tool_choice"] = new JsonObject { ["type"] = "none" };
+        }
+
         return body;
     }
+
+    private static JsonObject BuildAdaptiveThinking() => new()
+    {
+        ["type"] = "adaptive",
+        ["display"] = "summarized",
+        ["block_binding"] = new JsonObject { ["prefix_mismatch_behavior"] = "drop_block" }
+    };
 
     private static JsonNode? ToNode<T>(T value)
     {

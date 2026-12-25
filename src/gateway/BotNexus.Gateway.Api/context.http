@@ -1,0 +1,14 @@
+# Set BOTNEXUS_API_BASE_URL for an isolated instance and supply its authentication header.
+# Replace agentId and sessionId with a live diagnostic-capable session.
+@baseUrl = {{$processEnv BOTNEXUS_API_BASE_URL}}
+@agentId = example-agent
+@sessionId = example-session
+
+### Canonical context endpoint: 200 with systemContext and its legacy alias
+GET {{baseUrl}}/api/agents/{{agentId}}/sessions/{{sessionId}}/context/system-context
+
+### Legacy route: same response and diagnostic preconditions
+GET {{baseUrl}}/api/agents/{{agentId}}/sessions/{{sessionId}}/context/system-prompt
+
+### Missing handle: 404
+GET {{baseUrl}}/api/agents/{{agentId}}/sessions/missing-session/context/system-context

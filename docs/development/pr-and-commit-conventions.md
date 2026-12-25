@@ -232,19 +232,11 @@ been individually verified against the code that actually shipped. A conjunction
 
 ### Why this rule exists
 
-Three issues were closed on the strength of their first clause. None was caught by review; all three
-were caught months later by independent re-measurement, because a closed issue reads as settled and
-the unshipped half becomes invisible.
-
-| Issue | Clause that shipped | Clause that did not | How the gap surfaced |
-|---|---|---|---|
-| [#1780](https://github.com/Sytone/botnexus/issues/1780) | `Cache-Control` headers | **ETag** / `Last-Modified` — so conditional GETs stayed impossible and ~32 KB brotli was re-downloaded on every page load, on both surfaces, indefinitely | Weekly portal profiling → #2413 / PR #2422 |
-| [#2104](https://github.com/Sytone/botnexus/issues/2104) | retry-storm suppression | **branch deletion after failed removal** — still live, orphaned `fix/2248` and `fix/2293` | Weekly tool-failure forensics → #2419 |
-| [#2105](https://github.com/Sytone/botnexus/issues/2105) | M365 wrapper parameter schemas | **safe aliases** — failure rate went from 8/wk at close to 152/wk across 9 agents, the largest tool-failure cluster in the repo | Weekly tool-failure forensics → #2414 |
-
-#1780 is the sharpest case: the missing capability was **named in the issue title** and the issue was
-still closed without it. This is the same failure family as a vacuous test — a green signal that does
-not prove the property it is trusted to prove.
+An issue closed on the strength of its first clause reads as settled, so the unshipped half becomes
+invisible. Review does not catch it; only independent re-measurement does, often much later. The
+missing capability can even be **named in the issue title** and still be dropped. This is the same
+failure family as a vacuous test — a green signal that does not prove the property it is trusted to
+prove.
 
 ### The rules
 
@@ -267,21 +259,22 @@ not prove the property it is trusted to prove.
    individually checkable.
 5. **Re-measurement outranks closure.** Recurring analysis runs (tool-failure forensics, portal
    profiling, log analysis) must re-check previously-closed findings rather than assume them resolved.
-   That is what caught all three cases above.
+   That is how partially shipped issues are caught.
 
 ### Worked example
 
-A PR that shipped `Cache-Control` but not `ETag` for #1780 should have carried `Refs #1780` in the
-body, left the issue open, and closed with a comment shaped like this:
+For an issue titled "add `Cache-Control` and `ETag` headers", a PR that shipped `Cache-Control` but not
+`ETag` should carry `Refs #128` in the body and leave the issue open. Once the remainder is filed
+separately, the issue closes with a comment shaped like this:
 
 ```markdown
-Clause coverage for #1780:
+Clause coverage for #128:
 
-- [x] `Cache-Control` on both static surfaces — `StaticAssetHeaders.cs`, PR #1801.
+- [x] `Cache-Control` on both static surfaces — `StaticAssetHeaders.cs`, PR #129.
 - [ ] **ETag / `Last-Modified`** — NOT covered. Conditional GETs remain impossible;
-      the asset is re-downloaded on every load. Split out as #2413.
+      the asset is re-downloaded on every load. Split out as #130.
 
-Closing as partially superseded: remaining clause tracked in #2413.
+Closing as partially superseded: remaining clause tracked in #130.
 ```
 
 The unticked box is the point. A close comment that lists only what shipped is indistinguishable from
@@ -329,20 +322,19 @@ knowledge, **say so in the PR body and state whether generation was considered.*
 The test is not "is this repetitive". It is: **if these two copies disagree, what happens?**
 
 - *A compile error, or a loud failure* → hand-maintenance is fine. Say that and move on.
-- *Nothing — it reads as a clean pass* → this is the recurring defect family in this repo (#2764 a
-  doctor check reading a path nothing binds; #2767 one flag name declared twice with nothing binding
-  them; #2700 a fence scoped where the violation could not occur). Generation is the lever that
+- *Nothing — it reads as a clean pass* → this is the recurring defect family in this repo (a doctor
+  check reading a path nothing binds; one flag name declared twice with nothing binding them; a fence
+  scoped where the violation could not occur). Generation is the lever that
   **removes** the second copy rather than defending it with one more fence.
 
 One sentence in the PR body discharges this — for example *"the new hub event is declared only on
 `IGatewayHubClient`; the client registration is hand-written and would fail silently if omitted —
-covered by the generator candidate in #2770"*. This is a prompt to answer the question, not a gate:
+covered by the generator candidate in #N"*. This is a prompt to answer the question, not a gate:
 no workflow blocks on it.
 
 Prefer an **attribute** over a **declarative file**. An attribute sits on the thing it describes and
 moves with it; a file is a second place to remember and can be orphaned. Use a file only where the
-data must be enumerable *before* any code references it — `feature-flags.json` (#2769) is so far the
-only such case.
+data must be enumerable *before* any code references it — `feature-flags.json` is one such case.
 
 The ranked inventory of candidate sites, with measured drift and the candidates explicitly rejected,
 lives in [Source generator survey](./source-generator-survey.md).
@@ -354,7 +346,7 @@ model of the sensitive-file guard: it runs on `pull_request_target` but checks o
 base copy** of its own script, reads changed files from the API rather than a working tree, and treats
 the PR title and body as inert text that is regex-matched and never executed.
 
-**The guard blocks non-advisory violations (#4153).** It reads the machine-readable contract from
+**The guard blocks non-advisory violations.** It reads the machine-readable contract from
 `.github/pr-contract.json`, annotates the run, writes a job summary, and fails malformed PR metadata.
 The head-SHA-bound maintainer waiver remains available for reviewed exceptions.
 
@@ -389,8 +381,7 @@ COMMIT_MESSAGES
 
 With `COMMIT_MESSAGES` and the single-commit branches this repo ships, GitHub pre-fills the textarea with
 the subject line only, so a merge performed without editing it lands a commit with an **empty body** — no
-why-paragraph, no `Refs:`, no `Validated-by:`, no `Co-authored-by:`. Measured over the last 40 commits on
-`main`: 30 had a body on their source branch and none of them retained it.
+why-paragraph, no `Refs:`, no `Validated-by:`, no `Co-authored-by:`.
 
 Until the setting is changed, **the merger must paste the PR body into the squash textarea by hand.**
 Applying the setting is tracked by [#3731](https://github.com/Sytone/botnexus/issues/3731); it is a

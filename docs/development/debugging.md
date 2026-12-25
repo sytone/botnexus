@@ -36,13 +36,9 @@ breakpoints anywhere in the solution and they bind normally.
 
 ### Attach to a running Gateway
 
-If you started the Gateway with `.\scripts\dev-loop.ps1` or
-`.\scripts\start-gateway.ps1`, attach your debugger to the `BotNexus.Gateway`
+If you started the Gateway with `botnexus serve` (or
+`dotnet run --project src/gateway/BotNexus.Cli -- serve --source .`), attach your debugger to the `BotNexus.Gateway`
 process. In VS Code: **Run → Attach to .NET Process** and pick the Gateway PID.
-
-> **Tip:** Run without the test/build phases when you only need to debug:
-> `.\scripts\start-gateway.ps1 -SkipBuild` starts faster once you have a good
-> build.
 
 ### Logs
 
@@ -67,7 +63,7 @@ pipeline rather than guessing. These walkthroughs map the exact call path:
 
 - [Message flow](message-flow.md) — channel dispatch, routing, session lifecycle.
 - [LLM request lifecycle](llm-request-lifecycle.md) — how a user message becomes an LLM API call.
-- [Prompt pipeline](prompt-pipeline.md) — system-prompt construction and caching.
+- [Prompt pipeline](context-pipeline.md) — system-prompt construction and caching.
 - [Agent execution](agent-execution.md) — agent lifecycle, isolation, instance management.
 
 Set a breakpoint at the stage the walkthrough identifies rather than at the
@@ -156,7 +152,7 @@ bug, then fix until it passes.
 
 - [Developer setup](../getting-started-dev.md) — build, run, and configure BotNexus.
 - [Gateway crash diagnostics](gateway-crash-diagnostics.md) — minidumps and fault breadcrumbs.
-- [Message flow](message-flow.md), [LLM request lifecycle](llm-request-lifecycle.md), [Prompt pipeline](prompt-pipeline.md) — runtime walkthroughs.
+- [Message flow](message-flow.md), [LLM request lifecycle](llm-request-lifecycle.md), [Prompt pipeline](context-pipeline.md) — runtime walkthroughs.
 - [WebUI connection](webui-connection.md) — SignalR hub and multi-session model.
 - [Extension development](../extension-development.md) — building providers, channels, and tools.
 - [Running tests](running-tests.md) — impacted-test selection and local test flow.

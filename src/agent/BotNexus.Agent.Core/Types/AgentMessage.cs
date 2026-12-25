@@ -105,7 +105,7 @@ public sealed record ToolResultAgentMessage(
 /// <param name="Content">The system message content.</param>
 /// <remarks>
 /// System messages are typically placed at the start of the timeline.
-/// Use AgentContext.SystemPrompt to set a persistent system message instead.
+/// Use AgentContext.SystemContext to set a persistent system message instead.
 /// </remarks>
 public sealed record SystemAgentMessage(string Content) : AgentMessage("system");
 

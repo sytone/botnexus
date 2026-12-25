@@ -37,17 +37,20 @@ public sealed class AgentExchangeTurnEngine
     private readonly IConversationStore _conversationStore;
     private readonly ILogger _logger;
     private readonly AgentExchangeBudgetTracker? _budgetTracker;
+    private readonly TimeProvider _timeProvider;
 
     public AgentExchangeTurnEngine(
         ISessionStore sessionStore,
         IConversationStore conversationStore,
         ILogger logger,
-        AgentExchangeBudgetTracker? budgetTracker)
+        AgentExchangeBudgetTracker? budgetTracker,
+        TimeProvider? timeProvider = null)
     {
         _sessionStore = sessionStore;
         _conversationStore = conversationStore;
         _logger = logger;
         _budgetTracker = budgetTracker;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -259,15 +262,13 @@ public sealed class AgentExchangeTurnEngine
     /// as "no deadline": a caller that hands over a past instant has already spent its budget, and
     /// silently granting it a fresh unbounded one would be the opposite of what it asked for.
     /// </remarks>
-    private static CancellationTokenSource? CreateDeadlineSource(DateTimeOffset? deadline)
+    private CancellationTokenSource? CreateDeadlineSource(DateTimeOffset? deadline)
     {
         if (deadline is not { } instant)
             return null;
 
-        var remaining = instant - DateTimeOffset.UtcNow;
-        var cts = new CancellationTokenSource();
-        cts.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-        return cts;
+        var remaining = instant - _timeProvider.GetUtcNow();
+        return new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, _timeProvider);
     }
 
     /// <summary>
@@ -279,7 +280,7 @@ public sealed class AgentExchangeTurnEngine
     /// <para>
     /// <strong>Security:</strong> the caller-supplied <c>objective</c> is intentionally NOT
     /// stored in <see cref="Conversation.Purpose"/>. <c>Purpose</c> is consumed by
-    /// <c>SystemPromptBuilder.BuildConversationContextSection</c> and injected into the target
+    /// <c>SystemContextBuilder.BuildConversationContextSection</c> and injected into the target
     /// agent's system prompt as a trusted "## Conversation Context" instruction. Promoting
     /// caller-controlled text into that privileged position is an XPIA vector
     /// (initiator → target via Purpose). The objective is preserved on

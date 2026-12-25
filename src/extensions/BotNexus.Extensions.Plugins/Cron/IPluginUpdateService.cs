@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 using BotNexus.Extensions.Plugins.Lifecycle;
 
 namespace BotNexus.Extensions.Plugins.Cron;

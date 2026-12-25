@@ -1,0 +1,77 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $ResultsDirectory,
+    [int] $TimeoutSeconds = 2100,
+    [int] $HangTimeoutMinutes = 10,
+    [switch] $CollectCoverage
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = (Get-Location).Path
+. (Join-Path $PSScriptRoot 'RunnerTimeout.ps1')
+. (Join-Path $PSScriptRoot 'CoreTestFailureDiagnostics.ps1')
+
+New-Item -ItemType Directory -Path $ResultsDirectory -Force | Out-Null
+$completionPath = Join-Path $ResultsDirectory 'completion.json'
+$logPath = Join-Path $ResultsDirectory 'test.log'
+$arguments = @(
+    'test', 'tests/dirs.proj', '-p:BotNexusTestScope=core', '--no-build', '--nologo', '--tl:off',
+    '--logger', 'trx;LogFilePrefix=ci', '--results-directory', $ResultsDirectory,
+    '--blame-hang', '--blame-hang-dump-type', 'none',
+    '--blame-hang-timeout', "$HangTimeoutMinutes`m"
+)
+if ($CollectCoverage) { $arguments += '--collect:XPlat Code Coverage' }
+
+$run = Invoke-BoundedProcess -FilePath 'dotnet' -ArgumentList $arguments `
+    -LogPath $logPath -TimeoutSeconds $TimeoutSeconds
+
+$trxPaths = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter '*.trx' -Recurse -File -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty FullName)
+$completed = @(Get-CompletedTestAssemblies -TrxPaths $trxPaths)
+$expected = @(Get-ExpectedTestProjects -ProjectPaths @(Get-TraversalProjectPaths -TraversalPath (Join-Path $repoRoot 'tests/dirs.proj') -Scope 'core'))
+$unfinished = @(Get-UnfinishedTestProjects -ExpectedProjects $expected -CompletedAssemblies $completed)
+
+$receipt = [ordered]@{
+    version = 1
+    processExited = -not $run.TimedOut
+    timedOut = $run.TimedOut
+    exitCode = $run.ExitCode
+    elapsedSeconds = [Math]::Round($run.ElapsedSeconds, 2)
+    deadlineSeconds = $TimeoutSeconds
+    hangTimeoutMinutes = $HangTimeoutMinutes
+    expectedProjectCount = $expected.Count
+    completedAssemblies = $completed
+    unfinishedProjects = $unfinished
+    logPath = [IO.Path]::GetFileName($logPath)
+}
+$receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $completionPath -Encoding utf8NoBOM
+
+if ($run.TimedOut) {
+    $attribution = if ($unfinished.Count -gt 0) {
+        "Outstanding test projects: $($unfinished -join ', ')."
+    }
+    else {
+        'Every expected project emitted result rows, but the aggregate dotnet test process remained alive. Inspect test.log and blame-hang sequence files for the surviving test host.'
+    }
+    Write-Host "::error::CORE test process exceeded ${TimeoutSeconds}s. $attribution"
+    exit 124
+}
+
+if ($run.ExitCode -ne 0) {
+    Write-Host "::error::CORE test process exited with code $($run.ExitCode). Failure details follow."
+    $diagnostics = Get-CoreTestFailureDiagnostics -TrxPaths $trxPaths -LogPath $logPath
+    Write-Host 'CORE test failure diagnostics (bounded):'
+    foreach ($line in ($diagnostics -split '\r?\n')) { Write-Host $line }
+    exit $run.ExitCode
+}
+
+if ($unfinished.Count -gt 0) {
+    Write-Host "::error::CORE test process exited without terminal results from: $($unfinished -join ', ')."
+    exit 1
+}
+
+Write-Host "CORE test process completed: $($expected.Count) expected projects reported; elapsed=$([Math]::Round($run.ElapsedSeconds, 1))s."
+exit 0
