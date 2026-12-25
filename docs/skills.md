@@ -67,7 +67,7 @@ Use conventional commits with imperative mood:
 - `fix: prevent null reference in parser`
 - `docs: update skills guide`
 
-Always run `dotnet test` before committing.
+Always run the tests with `scripts/repo/test/Invoke-Tests.ps1` before committing.
 EOF
 ```
 
@@ -525,7 +525,7 @@ See [detailed checklist](references/checklist-details.md) for expanded criteria.
 - [ ] Unit tests for new public methods
 - [ ] Test names describe what they verify
 - [ ] Edge cases have dedicated tests
-- [ ] All tests pass locally with `dotnet test`
+- [ ] All tests pass with `scripts/repo/test/Invoke-Tests.ps1`
 
 ## Security
 - [ ] No hardcoded secrets or credentials

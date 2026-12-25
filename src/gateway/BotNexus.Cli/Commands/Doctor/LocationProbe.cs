@@ -1,5 +1,6 @@
 using BotNexus.Domain.Paths;
 using BotNexus.Domain.World;
+using BotNexus.Persistence.Sqlite;
 using Microsoft.Data.Sqlite;
 
 namespace BotNexus.Cli.Commands.Doctor;
@@ -141,8 +142,8 @@ internal static class LocationProbe
         try
         {
             var builder = new SqliteConnectionStringBuilder(connectionString);
-            var dataSource = builder.DataSource?.Trim();
-            if (!string.IsNullOrWhiteSpace(dataSource) && !dataSource.Equals(":memory:", StringComparison.OrdinalIgnoreCase))
+            var dataSource = builder.DataSource.Trim();
+            if (!SqliteDataSource.IsInMemory(connectionString))
             {
                 var expandedPath = HomePathExpander.Expand(dataSource);
                 if (!Path.IsPathRooted(expandedPath))

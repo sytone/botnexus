@@ -235,8 +235,8 @@ Set under the agent's `extensionConfig` as `botnexus-github`:
 
 The tools are contributed **only** when this key exists, so an agent with no entry gets no GitHub
 tools at all. That is deliberate, but it also means the extension delivers nothing until an operator
-adds the key - which is exactly how a merged, tested and deployed tool surface recorded zero calls
-for two weeks (#3750) while agents kept shelling out to `gh`.
+adds the key. A deployed tool surface without it records zero calls while agents keep shelling out
+to `gh`.
 
 The key lives on the **agent**, in `~/.botnexus/config.json`, alongside the other `extensions`
 entries. Note the outer property is `extensions` in the file; it surfaces on the agent descriptor as
@@ -277,7 +277,7 @@ platform-level `GitHub` section documented under [Configuration](#configuration)
 
 ### Diagnosing "I configured it and there are still no tools"
 
-Both failure paths contribute zero tools, and they are told apart by their log line (#3750 AC4):
+Both failure paths contribute zero tools, and they are told apart by their log line:
 
 | Condition | Level | Line |
 | --- | --- | --- |

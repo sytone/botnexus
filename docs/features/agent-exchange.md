@@ -134,7 +134,7 @@ The `agent-converse` cron action respects budget enforcement — if a pair is in
 
 An `agent_converse` call is blocking: the delegating agent waits for the target to finish. Without
 further plumbing that means a silent gap - the exchange runs in its own conversation and session,
-invisible from the thread that started it. Three mechanisms close that gap (#3176).
+invisible from the thread that started it. Three mechanisms close that gap.
 
 ### 1. The tool result names the child exchange
 
@@ -187,9 +187,8 @@ narrows that list to the exchanges belonging to one specific parent thread.
 
 ### Cancellation results
 
-A cancelled `agent_converse` call never returns the bare .NET text `A task was canceled.` (issue
-#3577). The tool catches cancellation at its own boundary and returns a structured JSON report
-instead, so the caller can choose between retrying, waiting and giving up:
+A cancelled `agent_converse` call never returns the bare .NET text `A task was canceled.` The tool
+catches cancellation at its own boundary and returns a structured JSON report instead, so the caller can choose between retrying, waiting and giving up:
 
 ```json
 {
@@ -218,10 +217,9 @@ agent id and tool call id, so a single occurrence is enough to correlate the too
 transcript row and diagnose the trigger.
 
 > A caller-initiated cancellation (the ambient turn token firing) is reported as `callerAborted`
-> rather than propagating as a bare cancellation (issue #3698). It was previously excluded from the
-> report by a `when (!cancellationToken.IsCancellationRequested)` guard, which left the largest
-> single cancellation class — parallel fan-outs abandoned when their turn ended — surfacing as the
-> opaque `A task was canceled.` text. It is still not a peer failure: `cancelledBy` is `caller`,
+> rather than propagating as a bare cancellation, because it is the largest single cancellation
+> class — parallel fan-outs abandoned when their turn ended — and would otherwise surface as the
+> opaque `A task was canceled.` text. It is not a peer failure: `cancelledBy` is `caller`,
 > `targetState` is `unknown` because the peer is never probed, and `retryAdvised` is `false`.
 
 ### REST Endpoint

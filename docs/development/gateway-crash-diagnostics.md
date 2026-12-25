@@ -1,11 +1,9 @@
 # Gateway Crash Diagnostics
 
-When the gateway process dies, BotNexus now leaves behind enough evidence to root-cause
+When the gateway process dies, BotNexus leaves behind enough evidence to root-cause
 the failure — even for a **silent hard exit** (stack overflow, `Environment.FailFast`,
 native abort) that raises no catchable managed exception and produces no WER dump under the
 default process configuration.
-
-This is the observability layer added for issue #1901.
 
 ## What gets captured
 
@@ -70,9 +68,8 @@ Every other field is unchanged, so the record stays greppable by `reason=` and b
 `gateway fault breadcrumb`. Alerting should key on **`[FTL]`** for "the process is dying" and
 on `reason=` for everything else.
 
-#2633 downgraded the *level* for the non-terminating case but left the marker text in place,
-so `[FTL]`-keyed monitoring kept paging for a healthy process; #3382 completed that fix by
-making the marker follow the same `terminating` signal the level already followed.
+The marker follows the same `terminating` signal as the log level. If the level were lowered
+while the marker text stayed, `[FTL]`-keyed monitoring would page for a healthy process.
 
 ### 3. Unclean-termination warning on next boot
 

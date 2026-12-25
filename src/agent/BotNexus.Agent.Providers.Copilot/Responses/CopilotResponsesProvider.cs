@@ -82,6 +82,8 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// <inheritdoc />
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
@@ -100,12 +102,19 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// <inheritdoc />
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, _logger);
         var apiKey = credential.Value;
         var reasoning = ModelRegistry.SupportsExtraHigh(model) ? options?.Reasoning : SimpleOptionsHelper.ClampReasoning(options?.Reasoning);
         var responsesOptions = new CopilotResponsesOptions
         {
             ApiKey = apiKey,
+            ContextWindow = options?.ContextWindow,
+            Reasoning = options?.Reasoning,
+            ThinkingBudgets = options?.ThinkingBudgets,
+            AccountIdentity = options?.AccountIdentity,
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
             ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens,
@@ -119,7 +128,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             Metadata = options?.Metadata
         };
         if (reasoning is not null && model.Reasoning)
-            responsesOptions.ReasoningEffort = MapThinkingLevel(model, reasoning.Value);
+            responsesOptions.ReasoningEffort = CopilotThinkingPolicy.SelectEffort(model, MapThinkingLevel(model, reasoning.Value));
         return Stream(model, context, responsesOptions);
     }
 
@@ -131,11 +140,11 @@ public sealed class CopilotResponsesProvider : IApiProvider
     {
         using var activity = ProviderDiagnostics.Source.StartActivity("provider.copilot-responses.stream", ActivityKind.Client);
         var descriptor = CopilotResolvedModelDescriptors.Get(model);
-        activity?.SetTag("botnexus.provider.transport.advertised", string.Join(',', descriptor.AdvertisedEndpoints));
+        activity?.SetTag("botnexus.provider.transport.advertised", string.Join(',', descriptor.AdvertisedEndpoints ?? []));
         activity?.SetTag("botnexus.provider.transport.selected", "websocket");
         _logger.LogDebug(
             "Copilot Responses transport selected {Transport} for {Model}; advertised endpoints: {AdvertisedEndpoints}",
-            "websocket", model.Id, string.Join(", ", descriptor.AdvertisedEndpoints));
+            "websocket", model.Id, string.Join(", ", descriptor.AdvertisedEndpoints ?? []));
 
         var semanticOutput = false;
         AssistantMessage? partial = null;
@@ -369,9 +378,11 @@ public sealed class CopilotResponsesProvider : IApiProvider
             foreach (var (key, value) in model.Headers) headers[key] = value;
         var hasImages = CopilotHeaders.HasVisionInput(messages);
         var headerOptions = CopilotInteractionId.WithResolvedInteractionId((options as CopilotResponsesOptions)?.HeaderOptions);
-        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions)) headers[key] = value;
+        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions))) headers[key] = value;
         if (options?.Headers is not null)
             foreach (var (key, value) in options.Headers) headers[key] = value;
+        foreach (var (key, value) in CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion, headerOptions)) headers[key] = value;
+        Fusion.CopilotFusionSession.Apply(headers, options);
         return headers;
     }
 
@@ -393,8 +404,10 @@ public sealed class CopilotResponsesProvider : IApiProvider
         {
             var hasImages = CopilotHeaders.HasVisionInput(messages);
             var headerOptions = CopilotInteractionId.WithResolvedInteractionId((options as CopilotResponsesOptions)?.HeaderOptions);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions))
+            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
+            CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
+            Fusion.CopilotFusionSession.Apply(request, options);
         },
         ThrowForError: static (response, errorBody, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, errorBody, "Copilot Responses", redactor),

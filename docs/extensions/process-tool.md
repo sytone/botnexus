@@ -40,9 +40,9 @@ Returns the launching agent's tracked background processes with their PIDs, comm
 Returns whether a process is running or exited, its exit code (if exited), and output-capture state. Optionally waits for process exit and both redirected streams to reach a terminal outcome.
 
 > **Unit note.** `timeoutMs` is milliseconds, unlike the `shell` and `watch_file` tools whose `timeout`
-> argument is seconds. The argument was renamed so the unit is unambiguous from the name: the agent
-> runtime previously inferred seconds from the bare name `timeout`, which inflated this tool's
-> cancellation budget by 1000x (issue #2955). Each tool now declares its own unit to the executor.
+> argument is seconds. The name carries the unit so it is unambiguous: inferring seconds from a bare
+> `timeout` would inflate this tool's cancellation budget by 1000x. Each tool declares its own unit
+> to the executor.
 
 ### `output`
 

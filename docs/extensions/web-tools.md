@@ -110,7 +110,7 @@ Set `allowPrivateNetworks: true` only for self-hosted deployments where agents l
 #### Reaching this gateway from an agent
 
 The refusal covers the gateway's own loopback endpoints, so an agent **cannot** call
-`http://localhost:5005/health` or `/api/logs/recent` with `web_fetch`. As of #2691 this restriction
+`http://localhost:5005/health` or `/api/logs/recent` with `web_fetch`. This restriction
 is stated in the tool's own description rather than discovered at call time, so an agent can pick a
 working approach before burning a turn. The sanctioned alternative is to issue the request from the
 `shell`/`exec` tool against the local API.

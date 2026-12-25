@@ -3,9 +3,6 @@
 When a cron job fires, its output has to land *somewhere*. This page documents which conversation
 a job is bound to, who decides that, and when.
 
-Until BotNexus [#2412](https://github.com/Sytone/botnexus/issues/2412) these defaults existed only
-in code and had to be inferred by reading `CronTool`, `CronScheduler` and `CronTrigger` together.
-
 ## The binding
 
 `CronJob.ConversationId` is the canonical link from a cron job to its long-lived conversation.
@@ -82,7 +79,7 @@ The default is deliberately narrow. It applies **only** when all of the followin
 5. the conversation is neither human-facing (`HumanAgent`) nor the agent's default home thread.
    This guard prevents implicit adoption; an explicit caller-selected binding still wins.
 
-Any of those failing yields `null`, which is byte-identical to the pre-#2412 behaviour.
+Any of those failing yields `null`, so the job keeps the isolated default.
 
 ## `/loop`: recurring turns in your current conversation
 
@@ -155,12 +152,12 @@ one, plus the bounds in force and which one was applied:
 ```
 
 Reporting only the effective value would make a loop pinned at the floor indistinguishable from one
-genuinely pacing itself - the #3244 finding that a bound whose application is invisible cannot be
+genuinely pacing itself - a bound whose application is invisible cannot be
 reasoned about, and therefore cannot be fixed.
 
 Two further properties are load-bearing:
 
-- **The write targets `BackoffUntil`, not `NextRunAt`.** Per #3350 those are different facts:
+- **The write targets `BackoffUntil`, not `NextRunAt`.** Those are different facts:
   `NextRunAt` is the scheduler's expression cache and is corrected freely, so a deliberate deferral
   written there would be indistinguishable from a stale cache and silently corrected away.
 - **Scope follows the same `CanManage` rule as `history` and `costs`.** A `next_check` against

@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Skills.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Skills.Integration.Tests" />
   </ItemGroup>
 
   <ItemGroup>
