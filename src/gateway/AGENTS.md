@@ -44,5 +44,6 @@ Three independent tools provide command/process execution:
 ## Key architectural rules
 
 - **Gateway.Api has zero extension knowledge.** No references to SignalR, MCP, or any extension project. Extensions are loaded dynamically from `~/.botnexus/extensions/` by the extension loader.
+- **Extension routes and authentication belong to the extension.** Never add extension names, route literals, or special cases to gateway middleware. An endpoint that cannot use the gateway API key may opt in to `AllowAnonymous()` on its own route, but must authenticate the request itself before processing its body; keep the opt-in scoped to the intended HTTP method. Gateway authentication reads metadata from the selected endpoint after routing. Test the real routing and unauthorized paths, and keep `GatewayExtensionRouteFenceArchitectureTests` and `ChannelKnowledgeFenceArchitectureTests` green.
 - **Gateway.Abstractions is the extension contract surface.** Extensions reference Abstractions for interfaces like `IChannelAdapter`, `IEndpointContributor`, `IAgentTool`.
 - **Gateway.Contracts is for lightweight shared types.** Types here can be referenced by both gateway internals and extensions without pulling in the full gateway.

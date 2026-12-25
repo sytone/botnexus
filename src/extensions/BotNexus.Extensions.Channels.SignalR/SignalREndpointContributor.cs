@@ -47,6 +47,14 @@ public class SignalREndpointContributor : IEndpointContributor
 
         app.Use(async (context, next) =>
         {
+            // A selected endpoint owns its request; the SPA fallback must not shadow it.
+            if (context.GetEndpoint() is not null ||
+                (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)))
+            {
+                await next();
+                return;
+            }
+
             var path = context.Request.Path.Value ?? "";
 
             // Only handle requests under this prefix. Canonicalize the exact mobile root before
