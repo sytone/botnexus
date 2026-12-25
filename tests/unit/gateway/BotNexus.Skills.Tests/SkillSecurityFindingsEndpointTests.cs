@@ -1,12 +1,12 @@
 using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json;
-using BotNexus.Extensions.Skills.Security;
+using BotNexus.Skills.Security;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 
-namespace BotNexus.Extensions.Skills.Tests;
+namespace BotNexus.Skills.Tests;
 
 public sealed class SkillSecurityFindingsEndpointTests
 {
@@ -59,27 +59,24 @@ public sealed class SkillSecurityFindingsEndpointTests
             {
                 defaults = new
                 {
-                    extensions = new Dictionary<string, object>
+                    skills = new
                     {
-                        [SkillsExtensionJson.ExtensionId] = new
+                        securityAcknowledgements = new[]
                         {
-                            securityAcknowledgements = new[]
+                            new
                             {
-                                new
-                                {
-                                    skill = "shelling-skill",
-                                    ruleId = "dangerous-exec",
-                                    file = "scripts/run.mjs",
-                                    severity = "Critical",
-                                    findingId,
-                                    sha256 = hash
-                                }
+                                skill = "shelling-skill",
+                                ruleId = "dangerous-exec",
+                                file = "scripts/run.mjs",
+                                severity = "Critical",
+                                findingId,
+                                sha256 = hash
                             }
                         }
                     }
                 }
             }
-        }, SkillsExtensionJson.Options));
+        }, SkillsJson.Options));
 
         var result = await SkillsEndpointContributor.GetSecurityFindings(
             AdminContext(), fixture.FileSystem, fixture.Writer, SkillsRoot);
@@ -116,7 +113,7 @@ public sealed class SkillSecurityFindingsEndpointTests
             Path.IsPathRooted(finding.RelativePath).ShouldBeFalse();
             finding.RelativePath.Split('/').Any(segment => segment == "." || segment == "..").ShouldBeFalse();
         }
-        var json = JsonSerializer.Serialize(response, SkillsExtensionJson.Options);
+        var json = JsonSerializer.Serialize(response, SkillsJson.Options);
         json.ShouldNotContain(SkillsRoot);
         json.ShouldNotContain("malicious source marker");
         json.ShouldNotContain("evidence", Case.Insensitive);

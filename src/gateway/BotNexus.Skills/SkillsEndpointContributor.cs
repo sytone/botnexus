@@ -115,7 +115,7 @@ public sealed class SkillsEndpointContributor(
         {
             using var document = System.Text.Json.JsonDocument.Parse(json);
             var node = document.RootElement;
-            foreach (var name in new[] { "agents", "defaults", "extensions", SkillsExtensionJson.ExtensionId, "securityAcknowledgements" })
+            foreach (var name in new[] { "agents", "defaults", "skills", "securityAcknowledgements" })
             {
                 if (node.ValueKind != System.Text.Json.JsonValueKind.Object)
                     return [];
@@ -132,7 +132,7 @@ public sealed class SkillsEndpointContributor(
                     return [];
             }
             return System.Text.Json.JsonSerializer.Deserialize<List<SkillSecurityAcknowledgement>>(
-                node.GetRawText(), SkillsExtensionJson.Options) ?? [];
+                node.GetRawText(), SkillsJson.Options) ?? [];
         }
         catch (System.Text.Json.JsonException)
         {
