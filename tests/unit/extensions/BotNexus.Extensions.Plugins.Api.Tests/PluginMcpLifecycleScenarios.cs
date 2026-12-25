@@ -55,22 +55,25 @@ public static class PluginMcpLifecycleScenarios
             ("missing executable releases production manager ownership", MissingExecutableManager),
             ("missing executable install compensates through real manager", MissingExecutableInstall),
             ("install + removal await async runtime boundary", AwaitedBoundaries),
+            ("skills-only foreign plugin keeps MCP inactive", SkillsOnlyInactive),
         })
         {
             try { await run(); Console.WriteLine($"PASS {name}"); }
             catch (Exception ex) { failures.Add(name + ": " + ex.Message); Console.WriteLine($"FAIL {name}: {ex.Message}"); }
         }
         if (failures.Count > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, failures));
-        Console.WriteLine("All 33 lifecycle safety scenarios passed (no gateway/test host, child process, or network).");
+        Console.WriteLine("All 34 lifecycle safety scenarios passed (no gateway/test host, child process, or network).");
     }
 
+    // Must satisfy GitPluginSourcePolicy; the fake fetcher never contacts it.
+    private const string FakeSource = "https://example.test/plugin.git";
     private const string SensitiveDiagnostic = "https://user:credential-secret@example.test/mcp?token=secret-value";
 
     private static async Task CandidateCollision(string local, string candidate, bool unownCatalog)
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         if (unownCatalog)
         {
             var receipt = f.Store.Find("alpha") ?? throw new InvalidOperationException("missing receipt");
@@ -94,7 +97,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         var receipt = f.Store.Find("alpha") ?? throw new InvalidOperationException("missing receipt");
         // A deterministic invalid backup target after at least one copy; no OS-specific locks.
         f.Store.Upsert(receipt with { Files = receipt.Files.Concat(["payload.txt/child"]).ToArray() });
@@ -113,11 +116,11 @@ public static class PluginMcpLifecycleScenarios
         await using var f = new Fixture();
         f.Host.FailStart = 1;
         f.Fetch.Enqueue("alpha", "v1", "old");
-        var install = await f.Manager.InstallAsync(new() { Source = "fake" });
+        var install = await f.Manager.InstallAsync(new() { Source = FakeSource });
         AssertSafe(install);
         f.Host.FailStart = 0;
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         f.Host.FailStop = true;
         AssertSafe(await f.Manager.RemoveAsync("alpha"));
         f.Host.FailStop = false;
@@ -141,7 +144,7 @@ public static class PluginMcpLifecycleScenarios
         await using var manager = new McpServerManager();
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         var transport = new StdioMcpTransport("never-executed");
         var property = typeof(StdioMcpTransport).GetProperty("TerminationBoundary", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("missing process boundary");
@@ -329,10 +332,10 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "one", explicitPath: true);
-        Check((await f.Manager.InstallAsync(new() { Source = "fake" })).IsSuccess, "install failed");
+        Check((await f.Manager.InstallAsync(new() { Source = FakeSource })).IsSuccess, "install failed");
         Check(f.Host.Running.SetEquals(["plugin:alpha:one"]), "declared server did not start");
         f.Fetch.Enqueue("beta", "v1", "one", explicitPath: true);
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         f.Host.Running.Add("user-configured");
         Check(f.Manager.Remove("alpha").IsSuccess, "sync removal failed");
         Check(f.Host.Running.SetEquals(["plugin:beta:one", "user-configured"]), "removal crossed ownership or leaked alpha");
@@ -343,10 +346,10 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "one");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         Check(f.Host.Running.Contains("plugin:alpha:one"), "null mcpServers lost convention discovery");
         f.Fetch.Enqueue("beta", "v1", null);
-        Check((await f.Manager.InstallAsync(new() { Source = "fake" })).IsSuccess, "no-server plugin failed");
+        Check((await f.Manager.InstallAsync(new() { Source = FakeSource })).IsSuccess, "no-server plugin failed");
         Check(f.Host.Starts == 1, "empty plugin started a server");
     }
 
@@ -354,7 +357,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture(deny: true);
         f.Fetch.Enqueue("alpha", "v1", "one");
-        Check(!(await f.Manager.InstallAsync(new() { Source = "fake" })).IsSuccess, "denied activation reported install success");
+        Check(!(await f.Manager.InstallAsync(new() { Source = FakeSource })).IsSuccess, "denied activation reported install success");
         Check(f.Host.Starts == 0, "Enforce started a server before denial");
         Check(f.Store.Find("alpha") is null, "denied install not rolled back");
     }
@@ -364,7 +367,7 @@ public static class PluginMcpLifecycleScenarios
         await using var f = new Fixture();
         f.Host.FailStart = 2;
         f.Fetch.Enqueue("alpha", "v1", "one,two");
-        Check(!(await f.Manager.InstallAsync(new() { Source = "fake" })).IsSuccess, "partial activation reported success");
+        Check(!(await f.Manager.InstallAsync(new() { Source = FakeSource })).IsSuccess, "partial activation reported success");
         Check(f.Host.Starts == 2 && f.Host.Running.Count == 0, "partial startup leaked servers");
         Check(f.Store.Find("alpha") is null && !Directory.Exists(f.PluginDir), "failed install left content/receipt");
     }
@@ -374,7 +377,7 @@ public static class PluginMcpLifecycleScenarios
         await using var f = new Fixture();
         f.Host.CancelStart = 2;
         f.Fetch.Enqueue("alpha", "v1", "one,two");
-        await ExpectCancellation(() => f.Manager.InstallAsync(new() { Source = "fake" }));
+        await ExpectCancellation(() => f.Manager.InstallAsync(new() { Source = FakeSource }));
         Check(f.Host.Running.Count == 0 && f.Store.Find("alpha") is null, "cancelled install not compensated");
     }
 
@@ -384,7 +387,7 @@ public static class PluginMcpLifecycleScenarios
         f.Host.FailStart = 2;
         f.Host.FailStop = true;
         f.Fetch.Enqueue("alpha", "v1", "one,two");
-        var result = await f.Manager.InstallAsync(new() { Source = "fake" });
+        var result = await f.Manager.InstallAsync(new() { Source = FakeSource });
         Check(!result.IsSuccess && result.Errors.Any(e => e.Message.Contains("compensation", StringComparison.OrdinalIgnoreCase)), "failed compensation not explicit");
         Check(f.Store.Find("alpha") is not null && Directory.Exists(f.PluginDir), "lost recovery receipt while server might run");
         f.Host.FailStop = false;
@@ -395,7 +398,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "one");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         f.Host.FailStop = true;
         Check(!f.Manager.Remove("alpha").IsSuccess, "failed teardown reported Removed");
         Check(f.Store.Find("alpha") is not null && File.Exists(Path.Combine(f.PluginDir, "payload.txt")), "teardown deleted content/receipt too early");
@@ -408,7 +411,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         File.WriteAllText(Path.Combine(f.PluginDir, "local.txt"), "keep");
         f.Fetch.Enqueue("alpha", "v2", "new", explicitPath: true);
         Check((await f.Manager.UpdateAsync("alpha")).IsSuccess, "update failed");
@@ -424,7 +427,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         File.WriteAllText(Path.Combine(f.PluginDir, "local.txt"), "keep");
         f.Host.FailStart = cancel ? 0 : 2;
         f.Host.CancelStart = cancel ? 2 : 0;
@@ -456,7 +459,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "one");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         // Direct exercise also catches ownership loss independently of lifecycle result conversion.
         if (f.Host.Starts == 0) await f.Registrar.RegisterAsync("alpha", f.PluginDir);
         f.Host.FailStop = true;
@@ -469,7 +472,7 @@ public static class PluginMcpLifecycleScenarios
     {
         await using var f = new Fixture();
         f.Fetch.Enqueue("alpha", "v1", "old");
-        await f.Manager.InstallAsync(new() { Source = "fake" });
+        await f.Manager.InstallAsync(new() { Source = FakeSource });
         f.Host.FailStop = true;
         f.Fetch.Enqueue("alpha", "v2", "new");
         Check(!(await f.Manager.UpdateAsync("alpha")).IsSuccess, "failed old teardown reported update success");
@@ -483,7 +486,7 @@ public static class PluginMcpLifecycleScenarios
         await using var f = new Fixture();
         f.Host.StartRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Fetch.Enqueue("alpha", "v1", "one");
-        var installing = f.Manager.InstallAsync(new() { Source = "fake" });
+        var installing = f.Manager.InstallAsync(new() { Source = FakeSource });
         await f.Host.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Check(!installing.IsCompleted, "install did not await activation");
         f.Host.StartRelease.SetResult();
@@ -495,6 +498,18 @@ public static class PluginMcpLifecycleScenarios
         Check(f.Store.Find("alpha") is not null && File.Exists(Path.Combine(f.PluginDir, "payload.txt")), "remove deleted before teardown completed");
         f.Host.StopRelease.SetResult();
         Check((await removing).IsSuccess && f.Host.Running.Count == 0, "awaited removal failed");
+    }
+
+    private static async Task SkillsOnlyInactive()
+    {
+        await using var f = new Fixture();
+        f.Fetch.ForeignFormat = true;
+        f.Fetch.Enqueue("alpha", "v1", "one");
+        var install = await f.Manager.InstallAsync(new() { Source = FakeSource });
+        Check(install.IsSuccess, "skills-only plugin with inactive MCP content failed to install: " + string.Join("; ", install.Errors.Select(e => e.Message)));
+        Check(f.Store.Find("alpha")?.SkillsOnly == true, "foreign plugin was not recorded as skills-only");
+        Check(f.Host.Starts == 0 && f.Registrar.GetRegisteredServerNames("alpha").Count == 0, "inactive MCP content was started");
+        Check((await f.Manager.RemoveAsync("alpha")).IsSuccess && f.Store.Find("alpha") is null, "skills-only removal failed");
     }
 
     private static async Task StrictManagerRejectsMissingTransport()
@@ -532,7 +547,7 @@ public static class PluginMcpLifecycleScenarios
         f.Fetch.Command = Path.Combine(f.PluginDir, "absent-directory", "missing-server.exe");
         Check(!File.Exists(f.Fetch.Command), "missing executable unexpectedly exists");
         f.Fetch.Enqueue("alpha", "v1", "missing");
-        var result = await f.Manager.InstallAsync(new() { Source = "fake" });
+        var result = await f.Manager.InstallAsync(new() { Source = FakeSource });
         Check(!result.IsSuccess, "missing executable reported successful install");
         Check(f.Store.Find("alpha") is null, "never-started process retained failed-install receipt");
         Check(!File.Exists(Path.Combine(f.PluginDir, "payload.txt")), "never-started process retained failed-install files");
@@ -540,7 +555,7 @@ public static class PluginMcpLifecycleScenarios
         // Cleanup is idempotent, and a repeated failed install must not become stuck as installed.
         await f.Registrar.UnregisterAsync("alpha");
         f.Fetch.Enqueue("alpha", "v1", "missing");
-        Check(!(await f.Manager.InstallAsync(new() { Source = "fake" })).IsSuccess, "repeated missing executable install succeeded");
+        Check(!(await f.Manager.InstallAsync(new() { Source = FakeSource })).IsSuccess, "repeated missing executable install succeeded");
         Check(f.Store.Find("alpha") is null && manager.GetClients().Count == 0, "repeated launch failure retained recovery ownership");
     }
 
@@ -577,10 +592,12 @@ public static class PluginMcpLifecycleScenarios
             var host = serverHost ?? Host;
             services.AddSingleton<IMcpServerHost>(host);
             services.AddSingleton<IPluginTrustEvaluator>(new Trust(deny));
-            Registrar = new PluginMcpServerRegistrar(host, new Trust(deny));
-            services.AddSingleton(Registrar);
+            // Production admission requires the authoritative installed store.
+            services.AddSingleton(sp => new PluginMcpServerRegistrar(host, new Trust(deny),
+                installedStore: sp.GetRequiredService<PluginStateStore>()));
             new PluginLifecycleServiceContributor().ConfigureServices(services);
             _provider = services.BuildServiceProvider();
+            Registrar = _provider.GetRequiredService<PluginMcpServerRegistrar>();
             Manager = _provider.GetRequiredService<PluginLifecycleManager>();
             var staging = typeof(PluginLifecycleManager).GetProperty("StagingRoot", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException("isolated staging seam missing");
@@ -645,6 +662,7 @@ public static class PluginMcpLifecycleScenarios
         public string Command { get; set; } = "never-executed";
         public string? ExtraFile { get; set; }
         public bool FailFetch { get; set; }
+        public bool ForeignFormat { get; set; }
         public void Enqueue(string name, string version, string? servers, bool explicitPath = false) => _queue.Enqueue((name, version, servers, explicitPath));
         public Task<PluginFetchResult> FetchAsync(string source, string? reference, string stagingDirectory, CancellationToken cancellationToken = default)
         {
@@ -652,7 +670,7 @@ public static class PluginMcpLifecycleScenarios
             var item = _queue.Dequeue();
             var manifest = new Dictionary<string, object> { ["name"] = item.Name };
             if (item.Explicit) manifest["mcpServers"] = "custom/servers.json";
-            Write(".botnexus-plugin/plugin.json", JsonSerializer.Serialize(manifest));
+            Write(ForeignFormat ? ".claude-plugin/plugin.json" : ".botnexus-plugin/plugin.json", JsonSerializer.Serialize(manifest));
             Write("payload.txt", item.Version);
             if (item.Servers is not null)
             {
