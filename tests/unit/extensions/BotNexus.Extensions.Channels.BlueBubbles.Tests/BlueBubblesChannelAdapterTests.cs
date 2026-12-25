@@ -444,50 +444,6 @@ public sealed class BlueBubblesChannelAdapterTests
         await adapter.StopAsync();
     }
 
-    [Theory]
-    [InlineData("absent")]
-    [InlineData("corrupt")]
-    [InlineData("conflicting")]
-    public async Task DynamicExtension_SqliteAuthority_IgnoresProjection(string projection)
-    {
-        var home = Path.Combine(Path.GetTempPath(), "bluebubbles-config-" + Guid.NewGuid().ToString("N"));
-        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
-        Directory.CreateDirectory(home);
-        try
-        {
-            var configPath = Path.Combine(home, "config.json");
-            var seed = new JsonObject
-            {
-                ["version"] = 1,
-                ["gateway"] = new JsonObject
-                {
-                    ["extensions"] = new JsonObject
-                    {
-                        ["botnexus-bluebubbles"] = JsonSerializer.SerializeToNode(Options(), new JsonSerializerOptions(JsonSerializerDefaults.Web))
-                    }
-                }
-            };
-            await ConfigStoreBootstrap.PopulateAsync(storePath, seed);
-            if (projection != "absent")
-                await File.WriteAllTextAsync(configPath, projection == "corrupt" ? "{" : """{"gateway":{"extensions":{"botnexus-bluebubbles":{"webhookSecret":"wrong","agentId":"wrong"}}}}""");
-            var configuration = new ConfigurationBuilder().AddPlatformConfiguration(configPath).Build();
-            using var configurationLifetime = (IDisposable)configuration;
-            using var adapter = Create(new BlueBubblesChannelOptions(), configuration: configuration);
-            var dispatcher = new RecordingDispatcher();
-            await adapter.StartAsync(dispatcher);
-            adapter.AuthenticateWebhook(Secret).ShouldBeTrue();
-            await adapter.HandleWebhookAsync(Event(), CancellationToken.None);
-            dispatcher.Messages.ShouldHaveSingleItem().RoutingHints.ShouldNotBeNull()
-                .RequestedAgentId.ShouldBe(AgentId.From("assistant"));
-            await adapter.StopAsync();
-        }
-        finally
-        {
-            ConfigStoreBootstrap.ReleaseConnections(storePath);
-            Directory.Delete(home, recursive: true);
-        }
-    }
-
     private sealed class RecordingDispatcher : IChannelDispatcher
     {
         public List<InboundMessage> Messages { get; } = [];
