@@ -2,6 +2,7 @@ using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
+using BotNexus.Gateway.Configuration.Tests;
 using BotNexus.Gateway.Configuration.Writers;
 
 namespace BotNexus.Gateway.Configuration.Integration.Tests;

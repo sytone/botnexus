@@ -21,5 +21,6 @@
   <ItemGroup>
     <Compile Include="..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
     <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Configuration.Tests\ExactModelCapacityFixture.cs" Link="Shared\ExactModelCapacityFixture.cs" />
+    <Compile Include="..\..\unit\gateway\BotNexus.Gateway.Configuration.Tests\TestConfigAuthorityFactory.cs" Link="Shared\TestConfigAuthorityFactory.cs" />
   </ItemGroup>
 </Project>
