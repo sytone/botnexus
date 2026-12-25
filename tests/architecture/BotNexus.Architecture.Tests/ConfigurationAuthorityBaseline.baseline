@@ -31,7 +31,7 @@ config-json|src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs|5
 config-json|src/gateway/BotNexus.Cli/Commands/SatelliteCommand.cs|5
 config-json|src/gateway/BotNexus.Cli/Commands/ServeCommand.cs|2
 config-json|src/gateway/BotNexus.Cli/Commands/SessionCommands.cs|1
-config-json|src/gateway/BotNexus.Cli/Commands/SubAgentCommand.cs|2
+config-json|src/gateway/BotNexus.Cli/Commands/SubAgentCommand.cs|1
 config-json|src/gateway/BotNexus.Cli/Commands/UpdateCommand.cs|1
 config-json|src/gateway/BotNexus.Cli/Commands/ValidateCommand.cs|2
 config-json|src/gateway/BotNexus.Cli/ConfigPresence.cs|1
@@ -52,7 +52,6 @@ config-json|src/gateway/BotNexus.Gateway.Configuration/ConfigBackupRestoreServic
 config-json|src/gateway/BotNexus.Gateway.Configuration/ConfigBackupService.cs|4
 config-json|src/gateway/BotNexus.Gateway.Configuration/ConfigHydrationService.cs|5
 config-json|src/gateway/BotNexus.Gateway.Configuration/ConfigSectionGuard.cs|4
-config-json|src/gateway/BotNexus.Gateway.Configuration/ConfigStoreBootstrap.cs|3
 config-json|src/gateway/BotNexus.Gateway.Configuration/CrossProcessConfigLock.cs|4
 config-json|src/gateway/BotNexus.Gateway.Configuration/ExtensionLifecycleReconciler.cs|1
 config-json|src/gateway/BotNexus.Gateway.Configuration/IConfigSchemaContributor.cs|1
@@ -73,7 +72,6 @@ config-json|src/gateway/BotNexus.Gateway.Configuration/Store/SqliteConfigStore.c
 config-json|src/gateway/BotNexus.Gateway.Configuration/Validation/AgentDescriptorValidator.cs|1
 config-json|src/gateway/BotNexus.Gateway.Configuration/WorldId.cs|4
 config-json|src/gateway/BotNexus.Gateway.Configuration/WorldIdPersistenceService.cs|1
-config-json|src/gateway/BotNexus.Gateway.Configuration/Writers/ConfigWriterFactory.cs|2
 config-json|src/gateway/BotNexus.Gateway.Configuration/Writers/JsonConfigurationWriter.cs|1
 config-json|src/gateway/BotNexus.Gateway.Webhooks/WebhookRegistration.cs|1
 config-json|src/gateway/BotNexus.Gateway.Webhooks/WebhookSecretHelper.cs|1
@@ -85,4 +83,4 @@ config-json|src/gateway/BotNexus.Gateway/Extensions/ToolServiceCollectionExtensi
 config-json|src/gateway/BotNexus.Gateway/Security/ApiKeyGatewayAuthHandler.cs|1
 config-json|src/gateway/BotNexus.Gateway/Security/FileSecretProvider.cs|1
 config-json|src/gateway/BotNexus.Memory/SharedMemoryStoreConfig.cs|1
-direct-writer|src/gateway/BotNexus.Gateway.Configuration/Writers/ConfigWriterFactory.cs|4
+direct-writer|src/gateway/BotNexus.Gateway.Configuration/Writers/ConfigWriterFactory.cs|3

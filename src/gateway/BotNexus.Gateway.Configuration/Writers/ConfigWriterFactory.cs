@@ -29,4 +29,10 @@ public static class ConfigWriterFactory
         var writer = new AuthorityConfigurationWriter(authority.Store, authority.Location, configPath, fileSystem, backup);
         return (writer, authority);
     }
+
+    // The factory is the single reviewed place that constructs concrete backend writers
+    // (ConfigurationAuthorityFenceArchitectureTests); the authority writer only composes them.
+    internal static (SqliteConfigurationWriter Authority, JsonConfigurationWriter Projection) CreateAuthorityBackends(
+        Store.IConfigStore store, string storePath, string configPath, IFileSystem fileSystem, ConfigBackupService? backup)
+        => (new SqliteConfigurationWriter(store, storePath), new JsonConfigurationWriter(configPath, fileSystem, backup));
 }

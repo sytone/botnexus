@@ -23,8 +23,8 @@ public sealed class AuthorityConfigurationWriter : IConfigurationWriter
         IFileSystem fileSystem, ConfigBackupService? backup)
     {
         _store = store;
-        _authority = new SqliteConfigurationWriter(store, storePath);
-        _projection = new JsonConfigurationWriter(configPath, fileSystem, backup);
+        (_authority, _projection) = ConfigWriterFactory.CreateAuthorityBackends(
+            store, storePath, configPath, fileSystem, backup);
         _fileSystem = fileSystem;
         _configPath = configPath;
     }
