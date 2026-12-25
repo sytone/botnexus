@@ -1,6 +1,5 @@
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Webhooks;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Webhooks.Tests;
 
@@ -11,7 +10,7 @@ public sealed class WebhookRunRetentionTests : IDisposable
 
     public WebhookRunRetentionTests()
     {
-        _store = new SqliteWebhookRunStore(_db.DataSource, logger: NullLogger<SqliteWebhookRunStore>.Instance);
+        _store = new SqliteWebhookRunStore(_db.DataSource);
     }
 
     public void Dispose() => _db.Dispose();

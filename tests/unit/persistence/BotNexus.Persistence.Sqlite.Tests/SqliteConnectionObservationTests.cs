@@ -5,6 +5,14 @@ using SQLitePCL;
 
 namespace BotNexus.Persistence.Sqlite.Tests;
 
+/// <summary>
+/// The observation counters are process-wide and these tests assert exact deltas, so they run
+/// alone after the parallel collections rather than racing other tests' factory connections.
+/// </summary>
+[CollectionDefinition(nameof(SqliteConnectionObservationTests), DisableParallelization = true)]
+public sealed class SqliteConnectionObservationCollection;
+
+[Collection(nameof(SqliteConnectionObservationTests))]
 public sealed class SqliteConnectionObservationTests
 {
     [Fact]

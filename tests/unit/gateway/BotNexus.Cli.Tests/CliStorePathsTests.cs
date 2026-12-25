@@ -4,10 +4,6 @@ using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Cli.Tests;
 
-/// <summary>Serialises the env-var-mutating store resolution tests.</summary>
-[CollectionDefinition("cli-store-paths", DisableParallelization = true)]
-public sealed class CliStorePathsCollection;
-
 /// <summary>
 /// Covers the shared tolerant session/cron store resolver introduced by issue #3126.
 /// <para>
@@ -20,7 +16,6 @@ public sealed class CliStorePathsCollection;
 /// These tests mutate <c>BOTNEXUS_DATA_DIR</c>, so the class is not parallelised against itself.
 /// </para>
 /// </summary>
-[Collection("cli-store-paths")]
 public sealed class CliStorePathsTests : IDisposable
 {
     private readonly string _home;

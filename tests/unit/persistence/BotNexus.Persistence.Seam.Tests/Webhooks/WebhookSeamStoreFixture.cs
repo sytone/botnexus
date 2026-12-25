@@ -14,7 +14,7 @@ internal sealed class WebhookSeamStoreFixture : IDisposable
         => new(_registrationDb.DataSource, logger: NullLogger<SqliteWebhookRegistrationStore>.Instance);
 
     public SqliteWebhookRunStore CreateRunStore()
-        => new(_runDb.DataSource, logger: NullLogger<SqliteWebhookRunStore>.Instance);
+        => new(_runDb.DataSource);
 
     public async Task<WebhookRegistration> SeedRegistrationAsync()
     {

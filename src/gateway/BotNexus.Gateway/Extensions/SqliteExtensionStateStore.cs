@@ -16,70 +16,28 @@ public sealed class SqliteExtensionStateStore(
     ILogger<SqliteExtensionStateStore>? logger = null)
     : Abstractions.Extensions.IExtensionStateStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteExtensionStateStore> _logger = logger ?? NullLogger<SqliteExtensionStateStore>.Instance;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
-
     /// <summary>The schema version this build of the extension-state store understands.</summary>
     public const int CurrentSchemaVersion = 1;
 
-    private static readonly SqliteSchemaMigration[] Migrations = [];
+    private readonly SqliteStoreDatabase _db = new(dbPath, """
+        CREATE TABLE IF NOT EXISTS extension_state (
+            extension_id TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (extension_id, key)
+        );
+        """, CurrentSchemaVersion, [], fileSystem);
+    private readonly ILogger<SqliteExtensionStateStore> _logger = logger ?? NullLogger<SqliteExtensionStateStore>.Instance;
 
-    public async Task InitializeAsync(CancellationToken ct = default)
-    {
-        if (_initialized)
-            return;
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_initialized)
-                return;
-
-            if (!SqliteDataSource.IsInMemory(_connectionString))
-                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
-            // #1436: filesystem-aware journal mode (WAL on local disk, DELETE on network
-            // mounts) with bounded wal_autocheckpoint, consolidated into the shared helper.
-            await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS extension_state (
-                    extension_id TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    value TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY (extension_id, key)
-                );
-                """;
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-            connection.Apply( CurrentSchemaVersion, Migrations);
-
-            _initialized = true;
-            _logger.LogDebug("Extension state store initialized at {DbPath}.", _dbPath);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
+    public Task InitializeAsync(CancellationToken ct = default) => _db.InitializeAsync(ct);
 
     public async Task<string?> GetAsync(string extensionId, string key, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(extensionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -99,14 +57,9 @@ public sealed class SqliteExtensionStateStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(extensionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(value);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO extension_state (extension_id, key, value, updated_at)
@@ -120,25 +73,16 @@ public sealed class SqliteExtensionStateStore(
             command.Parameters.AddWithValue("$value", value);
             command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task DeleteAsync(string extensionId, string key, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(extensionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 DELETE FROM extension_state
@@ -147,20 +91,14 @@ public sealed class SqliteExtensionStateStore(
             command.Parameters.AddWithValue("$extensionId", extensionId);
             command.Parameters.AddWithValue("$key", key);
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<string>> ListKeysAsync(string extensionId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(extensionId);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -182,14 +120,9 @@ public sealed class SqliteExtensionStateStore(
     public async Task ClearAsync(string extensionId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(extensionId);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 DELETE FROM extension_state
@@ -199,13 +132,7 @@ public sealed class SqliteExtensionStateStore(
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
             _logger.LogInformation("Cleared all state for extension '{ExtensionId}'.", extensionId);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
-    private SqliteConnection CreateConnection()
-        => SqliteConnectionFactory.Create(_connectionString);
 }
