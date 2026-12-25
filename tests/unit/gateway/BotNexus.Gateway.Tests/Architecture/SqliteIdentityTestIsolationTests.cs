@@ -108,7 +108,7 @@ public sealed class SqliteIdentityTestIsolationTests
         while (current is not null)
         {
             if (File.Exists(Path.Combine(current.FullName, "Directory.Packages.props")))
-                return Path.Combine(current.FullName, "tests", "gateway", "BotNexus.Gateway.Tests");
+                return Path.Combine(current.FullName, "tests", "unit", "gateway", "BotNexus.Gateway.Tests");
             current = current.Parent;
         }
         throw new InvalidOperationException("Could not locate repository root from test base directory.");

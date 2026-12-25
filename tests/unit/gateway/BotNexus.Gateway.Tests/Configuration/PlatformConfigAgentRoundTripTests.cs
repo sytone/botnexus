@@ -12,6 +12,7 @@ using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
+using BotNexus.Persistence.Sqlite;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Configuration;
@@ -28,6 +29,7 @@ namespace BotNexus.Gateway.Tests.Configuration;
 /// <see cref="PlatformConfigLoader"/> + <see cref="PlatformConfigAgentSource"/>) against a
 /// temporary config file - not a mocked writer.
 /// </summary>
+[Collection("IntegrationTests")]
 public sealed class PlatformConfigAgentRoundTripTests : IDisposable
 {
     private readonly string _rootPath = Path.Combine(
@@ -40,6 +42,8 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
 
     public PlatformConfigAgentRoundTripTests()
     {
+        // This nonparallel fixture owns a clean identity scope, including any prior host's memo.
+        SqliteStoreIdentityGuard.Reset();
         Directory.CreateDirectory(_rootPath);
         _configPath = Path.Combine(_rootPath, "config.json");
         _home = new BotNexusHome(_fileSystem, _rootPath);
@@ -524,6 +528,8 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
 
     public void Dispose()
     {
+        // Release this fixture's process-wide identity before another physical store test runs.
+        SqliteStoreIdentityGuard.Reset();
         if (Directory.Exists(_rootPath))
             Directory.Delete(_rootPath, recursive: true);
     }

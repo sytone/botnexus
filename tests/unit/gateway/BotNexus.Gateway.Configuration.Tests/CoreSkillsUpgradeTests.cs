@@ -20,7 +20,7 @@ public sealed class CoreSkillsUpgradeTests
             """)).ToArray();
         fs.AddFile(path, new MockFileData(bytes));
 
-        var config = PlatformConfigurationSources.BuildSnapshot(path, fs);
+        var config = PlatformConfigurationSources.BuildSnapshot(path, fs, new TestConfigAuthorityFactory());
 
         config.AgentDefaults?.Skills?.GetProperty("enabled").GetBoolean().ShouldBeFalse();
         config.AgentDefaults?.Skills?.GetProperty("allowed")[0].GetString().ShouldBe("reviewed");
