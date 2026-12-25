@@ -10,7 +10,7 @@ using Moq;
 using Shouldly;
 using Xunit;
 
-namespace BotNexus.Gateway.Tests.Providers;
+namespace BotNexus.Gateway.Integration.Tests.Providers;
 
 /// <summary>
 /// Pins dependent-agent checks to the canonical SQLite before-document, including cleanup of
