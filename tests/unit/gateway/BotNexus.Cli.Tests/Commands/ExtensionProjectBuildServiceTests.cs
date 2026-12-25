@@ -166,6 +166,19 @@ public sealed class ExtensionProjectBuildServiceTests
         Directory.GetFiles(liveDeployment).ShouldBe([sentinel]);
     }
 
+    [Fact]
+    public async Task DotNetRunner_KillsBuildAndReportsTimeoutWhenDeadlineElapses()
+    {
+        using var fixture = ExtensionBuildFixture.Create("SourceReference");
+        var runner = new DotNetExtensionProjectBuildRunner(verbose: false, timeout: TimeSpan.FromMilliseconds(1));
+        var invocation = new ExtensionProjectBuildInvocation(
+            Path.GetFullPath(fixture.ProjectPath), fixture.BotNexusRepoRoot, Path.GetFullPath(fixture.StagingDirectory));
+
+        var exception = await Should.ThrowAsync<TimeoutException>(() => runner.RunAsync(invocation, CancellationToken.None));
+
+        exception.Message.ShouldContain(invocation.ProjectPath);
+    }
+
     private static async Task BuildBinaryReferencePrerequisiteAsync(string repoRoot)
     {
         var project = Path.Combine(repoRoot, "src", "domain", "BotNexus.Domain", "BotNexus.Domain.csproj");
@@ -176,16 +189,13 @@ public sealed class ExtensionProjectBuildServiceTests
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (var argument in new[] { "build", project, "-c", "Release", "--nologo", "--tl:off" })
+        foreach (var argument in new[] { "build", project, "-c", "Release", "--nologo", "--tl:off", "--disable-build-servers" })
             startInfo.ArgumentList.Add(argument);
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Could not start binary-reference prerequisite build.");
-        var standardOutput = process.StandardOutput.ReadToEndAsync();
-        var standardError = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = await standardOutput + await standardError;
-        process.ExitCode.ShouldBe(0, output);
+        // The streamer bounds exit and both output pipes, and kills the tree on cancellation.
+        using var deadline = new CancellationTokenSource(DotNetExtensionProjectBuildRunner.DefaultTimeout);
+        var exitCode = await BuildOutputStreamer.RunProcessAsync(startInfo, verbose: false, deadline.Token);
+        exitCode.ShouldBe(0, $"binary-reference prerequisite build of {project}");
     }
 
     private sealed class RecordingExtensionBuildRunner(Action? onRun = null) : IExtensionProjectBuildRunner
