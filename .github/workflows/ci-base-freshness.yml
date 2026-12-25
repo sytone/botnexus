@@ -40,7 +40,7 @@ jobs:
   # ---------------------------------------------------------------------------
   base-freshness:
     name: base freshness (tree-wide rules on merged tree)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -107,12 +107,8 @@ jobs:
       # because the file and its test move together.
       - name: Tree-wide architecture rules against merged tree
         id: rules
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet test tests/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj \
-            --logger "trx;LogFileName=merged.trx" \
-            --results-directory "$GITHUB_WORKSPACE/artifacts/base-freshness"
+        shell: pwsh
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope architecture -Environment local -OutputPath "$env:GITHUB_WORKSPACE/artifacts/base-freshness"
 
       # AC4: name the failure class explicitly so nobody has to read two sets of logs
       # to work out whether they broke it or inherited it.
@@ -149,5 +145,5 @@ jobs:
         if: always()
         with:
           name: base-freshness-results
-          path: artifacts/base-freshness/*.trx
+          path: artifacts/base-freshness/**/*.trx
           if-no-files-found: warn

@@ -3,8 +3,6 @@ namespace BotNexus.Extensions.Plugins.Lifecycle;
 /// <summary>One bounded vocabulary for inactive foreign components and public diagnostics.</summary>
 public static class PluginComponentPolicy
 {
-    private static readonly string[] Categories = ["agents", "commands", "hooks", "mcp", "lsp"];
-
     /// <summary>Maps a known foreign manifest field to its inactive category; unknown fields stay errors.</summary>
     internal static string? CategoryForField(string field) => field switch
     {
@@ -36,15 +34,12 @@ public static class PluginComponentPolicy
 
     /// <summary>Filters persisted diagnostics to the fixed, bounded vocabulary in stable order.</summary>
     public static IReadOnlyList<string> Normalize(IEnumerable<string> categories) =>
-        Categories.Where(category => categories.Contains(category, StringComparer.Ordinal)).ToArray();
+        BotNexus.Domain.Plugins.PluginComponentDiagnostics.Normalize(categories);
 
     /// <summary>Returns fixed messages only: no publisher text, paths, commands or credentials.</summary>
     public static IReadOnlyList<string> Warnings(bool skillsOnly, IEnumerable<string> skipped)
     {
-        if (!skillsOnly) return [];
-        return new[] { "Skills-only support: foreign components remain inactive." }
-            .Concat(Normalize(skipped).Select(category => $"Skipped {category}: preserved as inactive content (partial support)."))
-            .ToArray();
+        return BotNexus.Domain.Plugins.PluginComponentDiagnostics.Warnings(skillsOnly, skipped);
     }
 
     internal static IReadOnlyList<string> Declared(PluginManifest manifest) => Normalize(new[]

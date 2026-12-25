@@ -9,7 +9,7 @@ namespace BotNexus.Architecture.Tests;
 public sealed class ReleaseHistoryManifestArchitectureTests : ArchitectureTest
 {
     private string WorkflowPath => Repository.Path(".github", "workflows", "release-cli.yml");
-    private string ProducerPath => Repository.Path("scripts", "repo", "New-ReleaseHistoryManifest.ps1");
+    private string ProducerPath => Repository.Path("scripts", "repo", "release", "New-ReleaseHistoryManifest.ps1");
     private string ContractPath => Repository.Path("docs", "development", "release-history-manifest.md");
 
     [Fact]

@@ -1,7 +1,5 @@
 # Agent Workspace and Memory Model
 
-**Version:** 1.0  
-**Last Updated:** 2026-04-02  
 **Lead Architect:** Leela
 
 ---
@@ -689,7 +687,7 @@ During normal turns, treat workspace `MEMORY.md` as read-only. Use `memory_save`
 
 ### Future Consolidation (Planned)
 
-As of 2026-10-10, [#1803](https://github.com/sytone/botnexus/issues/1803) owns the future canonical per-agent memory architecture. [#3843](https://github.com/sytone/botnexus/issues/3843) owns verified Markdown migration and authority cutover; [#3890](https://github.com/sytone/botnexus/issues/3890) owns bounded long-term curation and recent context. These are planned delivery boundaries, not proof that SQL authority or completed long-term consolidation has shipped.
+[#1803](https://github.com/sytone/botnexus/issues/1803) owns the future canonical per-agent memory architecture. [#3843](https://github.com/sytone/botnexus/issues/3843) owns verified Markdown migration and authority cutover; [#3890](https://github.com/sytone/botnexus/issues/3890) owns bounded long-term curation and recent context. These are planned delivery boundaries, not proof that SQL authority or completed long-term consolidation has shipped.
 
 ---
 
@@ -818,7 +816,7 @@ The system prompt is built in this order (separated by `\n\n---\n\n`):
 `MEMORY.md`, `USER.md` and the daily notes under the memory root are **owner-private**: `MEMORY.md`
 is the agent's consolidated long-term memory and `USER.md` is the owner's personal profile (name,
 timezone, working preferences). In a conversation the owner does not exclusively occupy, injecting
-them discloses that content to participants with no claim on it (issue #2846).
+them discloses that content to participants with no claim on it.
 
 The prompt builder therefore takes a **conversation scope**:
 

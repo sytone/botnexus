@@ -326,9 +326,12 @@ public sealed class SqliteAgentProposalStore : IAgentProposalStore, IDisposable,
             if (_initialized)
                 return;
 
-            var directory = _fileSystem.Path.GetDirectoryName(DatabasePath);
-            if (!string.IsNullOrWhiteSpace(directory))
-                _fileSystem.Directory.CreateDirectory(directory);
+            if (!SqliteDataSource.IsInMemory(_connectionString))
+            {
+                var directory = _fileSystem.Path.GetDirectoryName(DatabasePath);
+                if (!string.IsNullOrWhiteSpace(directory))
+                    _fileSystem.Directory.CreateDirectory(directory);
+            }
 
             await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);

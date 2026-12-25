@@ -2,8 +2,6 @@
 
 For agents and developers delegating bounded tasks and retrieving their results.
 
-**Status:** Describes the tool-result completion contract introduced for [#4793](https://github.com/sytone/botnexus/issues/4793). An installed gateway must include this change to use awaited spawning and explicit joining.
-
 ---
 
 ## Table of Contents
@@ -176,7 +174,7 @@ Use `grantedWritePaths` when the sub-agent must produce files in a specific dire
 example a git worktree) — it is narrower than `shareWorkspace`, which hands over the whole
 parent workspace. Handing a write-capable sub-agent only `grantedPaths` logs a warning at
 spawn time, because every `write`/`edit` outside its own workspace would otherwise be
-refused mid-run (#2650).
+refused mid-run.
 
 #### Embody vs mirror: `targetAgentId` is exclusive
 
@@ -187,7 +185,7 @@ with an error naming only the conflicting fields actually supplied. Mirror mode 
 pass-through of the target's descriptor; only `task` differs from that agent's normal operation.
 Reserved archetype ids are never valid `targetAgentId` values.
 
-`name` is **not** a descriptor field and is accepted in mirror mode (#3570): it labels the *run*
+`name` is **not** a descriptor field and is accepted in mirror mode: it labels the *run*
 (titling the child conversation and coming back on the run's `name`), exactly like the
 run-scoped `maxTurns` and `timeoutSeconds`, and changes nothing about the mirrored agent.
 
@@ -212,7 +210,7 @@ With explicit `background: true`, the response is admission information. Illustr
 }
 ```
 
-**On a spawn failure (#2633):** a spawn that fails for a configuration reason — most commonly
+**On a spawn failure:** a spawn that fails for a configuration reason — most commonly
 the descriptor naming a `model` that is not registered for its `apiProvider` — is returned to the
 calling agent as a tool error rather than escaping as a host fault:
 
@@ -376,7 +374,7 @@ produce more reliable handoffs than one large task with a larger turn or timeout
 #### Clamp disclosure on the tool result
 
 When a ceiling actually reduces the request, the `spawn_subagent` result carries a `budgetClamp` object in both default and background modes so the
-calling agent can re-scope the delegated task against the budget it really has (issue #2789). The field is
+calling agent can re-scope the delegated task against the budget it really has. The field is
 emitted **only** when something was clamped - its presence is the signal, so a result without it needs no
 interpretation.
 

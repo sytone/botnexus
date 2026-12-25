@@ -17,61 +17,23 @@ public sealed class SqliteNavOrderStore(
     IFileSystem? fileSystem = null,
     ILogger<SqliteNavOrderStore>? logger = null) : INavOrderStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteNavOrderStore> _logger = logger ?? NullLogger<SqliteNavOrderStore>.Instance;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
-
     /// <summary>The schema version this build of the nav-order store understands.</summary>
     public const int CurrentSchemaVersion = 1;
 
-    private static readonly SqliteSchemaMigration[] Migrations = [];
+    private readonly SqliteStoreDatabase _db = new(dbPath, """
+        CREATE TABLE IF NOT EXISTS nav_order (
+            nav_key TEXT PRIMARY KEY,
+            sort_order INTEGER NOT NULL
+        );
+        """, CurrentSchemaVersion, [], fileSystem);
+    private readonly ILogger<SqliteNavOrderStore> _logger = logger ?? NullLogger<SqliteNavOrderStore>.Instance;
 
     /// <inheritdoc />
-    public async Task InitializeAsync(CancellationToken ct = default)
-    {
-        if (_initialized)
-            return;
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_initialized)
-                return;
-
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
-            await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS nav_order (
-                    nav_key TEXT PRIMARY KEY,
-                    sort_order INTEGER NOT NULL
-                );
-                """;
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-            connection.Apply( CurrentSchemaVersion, Migrations);
-
-            _initialized = true;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
+    public Task InitializeAsync(CancellationToken ct = default) => _db.InitializeAsync(ct);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<NavItemOrder>> ListAsync(CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
         var overrides = await ReadOverridesAsync(ct).ConfigureAwait(false);
 
         // Layer stored overrides on top of the built-in defaults so every built-in key always
@@ -91,13 +53,9 @@ public sealed class SqliteNavOrderStore(
     public async Task SetOrderAsync(string key, int order, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO nav_order (nav_key, sort_order)
@@ -108,40 +66,27 @@ public sealed class SqliteNavOrderStore(
             command.Parameters.AddWithValue("$order", order);
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Set nav order override '{NavKey}' = {Order}.", key, order);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task ResetAsync(string key, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM nav_order WHERE nav_key = $key";
             command.Parameters.AddWithValue("$key", key);
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Reset nav order override '{NavKey}' to default.", key);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     private async Task<Dictionary<string, int>> ReadOverridesAsync(CancellationToken ct)
     {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT nav_key, sort_order FROM nav_order";
 
@@ -153,6 +98,4 @@ public sealed class SqliteNavOrderStore(
         return overrides;
     }
 
-    private SqliteConnection CreateConnection()
-        => SqliteConnectionFactory.Create(_connectionString);
 }

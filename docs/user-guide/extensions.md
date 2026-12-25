@@ -446,6 +446,9 @@ Examples:
 
 ### Skill Discovery
 
+Skills are built into core, not an optional extension. They are enabled by default; existing
+extension settings are [migrated automatically](../extensions/skills.md#upgrading-from-the-skills-extension).
+
 Skills are stored in:
 - **Project skills**: `~/.botnexus/skills/` (global)
 - **Agent skills**: `~/.botnexus/agents/<agentId>/skills/` (agent-specific)
@@ -468,12 +471,10 @@ Agent: Based on the git-workflow skill, here's how to proceed...
 {
   "agents": {
     "developer": {
-      "extensions": {
-        "botnexus-skills": {
-          "enabled": true,
-          "autoLoad": ["git-workflow", "coding-standards"],
-          "maxLoadedSkills": 20
-        }
+      "skills": {
+        "enabled": true,
+        "autoLoad": ["git-workflow", "coding-standards"],
+        "maxLoadedSkills": 20
       }
     }
   }
@@ -486,15 +487,13 @@ Per-agent skill settings:
 
 ```json
 {
-  "extensions": {
-    "botnexus-skills": {
-      "enabled": true,
-      "autoLoad": ["git-workflow", "coding-standards"],
-      "disabled": ["deprecated-skill"],
-      "allowed": null,
-      "maxLoadedSkills": 20,
-      "maxSkillContentChars": 100000
-    }
+  "skills": {
+    "enabled": true,
+    "autoLoad": ["git-workflow", "coding-standards"],
+    "disabled": ["deprecated-skill"],
+    "allowed": null,
+    "maxLoadedSkills": 20,
+    "maxSkillContentChars": 100000
   }
 }
 ```
@@ -835,7 +834,7 @@ npx -y @modelcontextprotocol/server-filesystem /workspace
 1. Skill file exists in `~/.botnexus/skills/` or agent's `skills/` directory
 2. Skill name matches filename (without `.md`)
 3. Skill not in agent's `disabled` list
-4. `botnexus-skills` extension enabled for agent
+4. `agents.<id>.skills.enabled` is not false, including inherited defaults
 
 **Verify:**
 ```bash

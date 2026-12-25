@@ -1,6 +1,5 @@
 # BotNexus C4 Diagrams
 
-**Status:** Second slice — C4 model diagrams (partially addresses #220)
 **Scope:** [C4 model](https://c4model.com/) System Context and Container views for the
 BotNexus platform, expressed in [Mermaid](https://mermaid.js.org/) so they render in both
 GitHub Markdown preview and the published MkDocs site. Every element below is grounded in

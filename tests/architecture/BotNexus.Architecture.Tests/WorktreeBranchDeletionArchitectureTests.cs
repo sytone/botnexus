@@ -20,7 +20,7 @@ namespace BotNexus.Architecture.Tests;
 /// (<c>fix/2248-view-readonly-source</c>, <c>fix/2293-portal-recursion</c>).
 /// </para>
 /// <para>
-/// The hardened helper <c>scripts/repo/Remove-Worktree.ps1</c> already does the
+/// The hardened helper <c>scripts/repo/worktree/Remove-Worktree.ps1</c> already does the
 /// right thing (bounded retry, structured <c>locked</c> outcome, branch deletion
 /// only after a fully successful removal). The regression vector was
 /// <i>documentation</i>: skill files and agent instructions taught the chained
@@ -28,7 +28,7 @@ namespace BotNexus.Architecture.Tests;
 /// </para>
 /// <para>Accepted forms:</para>
 /// <list type="bullet">
-///   <item><description><c>pwsh -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ... -DeleteBranch</c></description></item>
+///   <item><description><c>pwsh -File scripts/repo/worktree/Remove-Worktree.ps1 -WorktreePath ... -DeleteBranch</c></description></item>
 ///   <item><description>an explicit exit-code check between the two commands
 ///   (<c>if ($LASTEXITCODE -eq 0) { git branch -d ... }</c>, <c>|| exit 1</c>, <c>$?</c>, ...)</description></item>
 /// </list>
@@ -108,7 +108,7 @@ public sealed class WorktreeBranchDeletionArchitectureTests : ArchitectureTest
             "checking the removal's exit code (issue #2104). On Windows the removal " +
             "frequently fails with 'Permission denied'; deleting the branch anyway " +
             "orphans the worktree directory and strands the commits.\n" +
-            "Use scripts/repo/Remove-Worktree.ps1 (bounded retry + structured 'locked' " +
+            "Use scripts/repo/worktree/Remove-Worktree.ps1 (bounded retry + structured 'locked' " +
             "outcome + branch deletion only after a fully successful removal), or write " +
             "the two-step form with an explicit exit-code check.\n" +
             "Offenders:\n  " + string.Join("\n  ", offenders));
@@ -139,7 +139,7 @@ public sealed class WorktreeBranchDeletionArchitectureTests : ArchitectureTest
 
     [Theory]
     // the hardened helper does the ordering internally
-    [InlineData("pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../wt-1 -DeleteBranch")]
+    [InlineData("pwsh -NoProfile -File scripts/repo/worktree/Remove-Worktree.ps1 -WorktreePath ../wt-1 -DeleteBranch")]
     // explicit exit-code check
     [InlineData("git worktree remove ../wt-1\nif ($LASTEXITCODE -eq 0) { git branch -d fix/1-slug }")]
     // bash short-circuit guard

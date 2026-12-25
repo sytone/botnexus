@@ -229,7 +229,7 @@ change. A refactor that reduces coverage is a regression.
 |---|---|---|
 | Architecture fitness | `tests/architecture/BotNexus.Architecture.Tests/` | Structurally enforces layering, Vogen, and scenario-suite conventions. Always runs. |
 | Scenarios | `tests/scenarios/` | Channel-agnostic acceptance tests. Read `tests/scenarios/AGENTS.md` before adding one. Always runs. |
-| Unit / integration | `tests/gateway/`, `tests/agent/`, `tests/domain/`, `tests/extensions/`, `tests/persistence/`, `tests/integration/` | Focused behaviour coverage. |
+| Unit / integration | `tests/unit/gateway/`, `tests/unit/agent/`, `tests/unit/domain/`, `tests/unit/extensions/`, `tests/unit/persistence/`, `tests/integration/` | Focused behaviour coverage. |
 | Component (bUnit) | alongside the Blazor test projects | **Mandatory** for every `.razor` component — default/empty render, render with data, user interaction, and edge cases (loading, error, empty list). |
 | Container / e2e | `tests/scenarios/container/`, `tests/e2e/` | Full-stack verification. |
 
@@ -242,38 +242,8 @@ warnings and can deadlock.
 
 ### Running tests
 
-Compile what you changed before spending a remote gate. A build starts no test
-host and no gateway process, so it cannot leak, and it catches in about a second
-the compile errors that would otherwise cost a full remote run:
-
-```powershell
-dotnet build path/to/Changed.Project.csproj
-```
-
-To preview which projects the impacted set would cover (a dry run performs no
-test execution and is safe locally):
-
-```powershell
-scripts/repo/test-impacted.ps1 -DryRun   # show which projects would run
-```
-
-Do not run `test-impacted.ps1` without `-DryRun`, and do not run `dotnet test`,
-on a host with a live gateway. The authoritative gate is the validation script,
-which executes tests remotely:
-
-```powershell
-scripts/repo/Invoke-PreCommitValidation.ps1
-```
-
-Mode is selected by `BOTNEXUS_VALIDATION_MODE` (`local` or `remote`); the
-operational default is **`remote`** (#2158), and `-LocalFallback` is a
-backward-compatible alias for opting in to local mode. Local validation spawns real
-gateway processes that outlive their parent and steal the live gateway's scheduled
-jobs, so do not run it on a host with a live gateway. Stage the exact snapshot you
-intend to commit, then
-validate, then commit — a passing run emits a content-addressed receipt keyed to
-the staged tree, and any mismatch fails closed and revalidates. See
-[validation-receipts.md](validation-receipts.md).
+Build as needed with `dotnet build`. Run tests only through `scripts/repo/test/Invoke-Tests.ps1`,
+as described in [running-tests.md](running-tests.md).
 
 Do not use `--no-verify` on a commit containing code changes.
 
@@ -298,8 +268,7 @@ Commit and PR title format is specified in
 - [`CONTRIBUTING.md`](https://github.com/sytone/botnexus/blob/main/CONTRIBUTING.md) — contributor workflow end to end
 - [README.md](README.md) — index of development documentation
 - [pr-and-commit-conventions.md](pr-and-commit-conventions.md) — required PR body and squash-commit format
-- [running-tests.md](running-tests.md) — impacted-test selection and firewall pre-authorization
-- [validation-receipts.md](validation-receipts.md) — content-addressed validation receipts
+- [running-tests.md](running-tests.md) — which tests to run and where
 - [debugging.md](debugging.md) — debugging the Gateway, extensions, and WebUI
 - [ddd-patterns.md](ddd-patterns.md) — domain modelling patterns in use
 - [../getting-started-dev.md](../getting-started-dev.md) — building and running from source

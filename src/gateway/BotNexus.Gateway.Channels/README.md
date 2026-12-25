@@ -75,7 +75,7 @@ await DispatchInboundAsync(inbound, cancellationToken);
 
 The base class automatically checks the allow-list before dispatching. Messages from senders not in the allow-list are dropped with a warning that names the configured entries.
 
-`DispatchInboundAsync` returns a `ChannelDispatchOutcome` (#3594) so the caller can tell a routed
+`DispatchInboundAsync` returns a `ChannelDispatchOutcome` so the caller can tell a routed
 message from a dropped one:
 
 | Outcome | Meaning | Durable channel should |

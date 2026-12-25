@@ -42,6 +42,10 @@ public sealed class ModelProfileTool : IAgentTool
     /// <summary>The instruction files whose variants are worth reporting without being asked.</summary>
     private static readonly string[] DefaultBaseFiles = ["AGENTS.md", "SOUL.md", "WORLD.md", "IDENTITY.md", "USER.md", "TOOLS.md"];
 
+    /// <summary>Concrete host profile supplied atomically for a prepared dynamic run.</summary>
+    public sealed record ActiveProfile(string ModelId, string ProviderId, ProviderCapabilities Capabilities);
+
+    private readonly Func<ActiveProfile?>? _activeProfile;
     private readonly string? _modelId;
     private readonly string? _providerId;
     private readonly ProviderCapabilities _capabilities;
@@ -67,8 +71,10 @@ public sealed class ModelProfileTool : IAgentTool
         ProviderCapabilities? capabilities = null,
         string? workspaceDir = null,
         ContextVariantRegistry? registry = null,
-        Func<string, IReadOnlyList<string>>? listDirectory = null)
+        Func<string, IReadOnlyList<string>>? listDirectory = null,
+        Func<ActiveProfile?>? activeProfile = null)
     {
+        _activeProfile = activeProfile;
         _modelId = modelId;
         _providerId = providerId;
         _capabilities = capabilities ?? ProviderCapabilities.Default;
@@ -136,6 +142,13 @@ public sealed class ModelProfileTool : IAgentTool
     /// <returns>The rendered report.</returns>
     internal string BuildReport(string? requestedBaseFile)
     {
+        if (_activeProfile is not null)
+        {
+            var active = _activeProfile();
+            return active is null ? "## Model identity\n- unresolved: no successful concrete preparation for the current run."
+                : new ModelProfileTool(active.ModelId, active.ProviderId, active.Capabilities,
+                    _workspaceDir, _registry, _listDirectory).BuildReport(requestedBaseFile);
+        }
         var family = ModelFamilyDetector.GetModelFamily(_modelId, _providerId);
         var sb = new StringBuilder();
 

@@ -626,7 +626,7 @@ The entry the gateway inserts is deliberately minimal. It carries only:
 | `provider`, `model` | adopted from your configuration — see below |
 | `enabled` | `true` for a newly inserted complete entry; existing values are preserved |
 | `definitionVersion` | stamped by the reconciler |
-| `extensions.botnexus-skills` | enables and auto-loads the two bundled Trailguide skills |
+| `skills` | enables and auto-loads the two bundled Trailguide skills |
 
 The shipped template declares no `toolIds`. If you want Trailguide constrained, set `toolIds`
 on it yourself — it is your entry to edit. Omission does not merge `agents.defaults` into
@@ -898,10 +898,6 @@ Each extension reads its config from `extensions`:
 ```json
 {
   "extensions": {
-    "botnexus-skills": {
-      "enabled": true,
-      "autoLoad": ["git-workflow"]
-    },
     "botnexus-mcp": {
       "toolPrefix": true,
       "servers": {

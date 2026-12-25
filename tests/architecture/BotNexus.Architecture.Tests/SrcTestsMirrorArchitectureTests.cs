@@ -11,9 +11,9 @@ namespace BotNexus.Architecture.Tests;
 ///
 /// <para><b>Rule 1 — mirror.</b> Every production project at
 /// <c>src/&lt;category&gt;/&lt;Name&gt;/&lt;Name&gt;.csproj</c> MUST have a mirrored test
-/// project at the SAME relative path under <c>tests/</c>, named with a <c>.Tests</c>
-/// suffix — i.e. <c>tests/&lt;category&gt;/&lt;Name&gt;.Tests/&lt;Name&gt;.Tests.csproj</c>
-/// (example: <c>src/gateway/BotNexus.Gateway</c> -&gt; <c>tests/gateway/BotNexus.Gateway.Tests</c>).
+/// project at the same relative path under <c>tests/unit/</c>, named with a <c>.Tests</c>
+/// suffix — i.e. <c>tests/unit/&lt;category&gt;/&lt;Name&gt;.Tests/&lt;Name&gt;.Tests.csproj</c>
+/// (example: <c>src/gateway/BotNexus.Gateway</c> -&gt; <c>tests/unit/gateway/BotNexus.Gateway.Tests</c>).
 /// A src project is allowed to lack a mirror ONLY if it appears in
 /// <see cref="TestMirrorExemptions"/> with a justification.</para>
 ///
@@ -38,20 +38,12 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
     /// </summary>
     private static readonly HashSet<string> KnownCategoryFolders = new(System.StringComparer.OrdinalIgnoreCase)
     {
+        "unit",
         "architecture",
-        "agent",
-        "domain",
-        "extensions",
-        "gateway",
-        "persistence",
         "integration",
         "e2e",
+        "browser",
         "scenarios",
-        "examples",
-        // Tests for compile-time-only tooling under tools/ (e.g. the feature-flag source
-        // generator, #2769). It has no src/ mirror by design: it ships nothing and is
-        // referenced as an Analyzer, so the mirror rule above does not reach it.
-        "tools",
     };
 
     /// <summary>
@@ -184,6 +176,22 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
     }
 
     [Fact]
+    public void IntegrationProjects_UseMatchingIntegrationTestsFolderAndProjectNames()
+    {
+        var projects = EnumerateCsproj(Path.Combine(Repository.TestsRoot, "integration"));
+        projects.ShouldNotBeEmpty("Expected runnable integration projects under tests/integration.");
+
+        var violations = projects.Where(project =>
+        {
+            var name = Path.GetFileNameWithoutExtension(project);
+            return !name.EndsWith(".Integration.Tests", StringComparison.Ordinal) ||
+                !string.Equals(name, Path.GetFileName(Path.GetDirectoryName(project)), StringComparison.Ordinal);
+        }).Select(ToRepoRelative);
+
+        violations.ShouldBeEmpty("Use matching <Name>.Integration.Tests folder and project names under tests/integration.");
+    }
+
+    [Fact]
     public void MirrorExemptions_AreNotStale_EveryEntryPointsAtAnExistingSrcProject()
     {
         // Keep the allow-list honest: an exemption for a project that no longer exists (or
@@ -237,9 +245,9 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
 
         // The mapping must transform a known src path to its known mirror path.
         MirrorTestPath("src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj")
-            .ShouldBe("tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj");
+            .ShouldBe("tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj");
         MirrorTestPath("src/agent/BotNexus.Agent.Core/BotNexus.Agent.Core.csproj")
-            .ShouldBe("tests/agent/BotNexus.Agent.Core.Tests/BotNexus.Agent.Core.Tests.csproj");
+            .ShouldBe("tests/unit/agent/BotNexus.Agent.Core.Tests/BotNexus.Agent.Core.Tests.csproj");
     }
 
     // ---- helpers ----
@@ -247,7 +255,7 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
     /// <summary>
     /// Maps a repo-relative src csproj path to its expected repo-relative mirror test
     /// csproj path: <c>src/&lt;rest&gt;/&lt;Name&gt;/&lt;Name&gt;.csproj</c> becomes
-    /// <c>tests/&lt;rest&gt;/&lt;Name&gt;.Tests/&lt;Name&gt;.Tests.csproj</c>.
+    /// <c>tests/unit/&lt;rest&gt;/&lt;Name&gt;.Tests/&lt;Name&gt;.Tests.csproj</c>.
     /// </summary>
     private static string MirrorTestPath(string relSrcCsproj)
     {
@@ -263,7 +271,7 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
         var prefix = string.Join('/', categorySegments);
         var mid = string.IsNullOrEmpty(prefix) ? testProjectDir : prefix + "/" + testProjectDir;
 
-        return "tests/" + mid + "/" + testFile;
+        return "tests/unit/" + mid + "/" + testFile;
     }
 
     private static List<string> EnumerateCsproj(string root)

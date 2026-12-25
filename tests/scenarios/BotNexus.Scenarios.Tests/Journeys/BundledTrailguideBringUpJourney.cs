@@ -26,6 +26,14 @@ namespace BotNexus.Scenarios.Tests.Journeys;
 /// silently concede the ordering.
 /// </para>
 /// </remarks>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ProcessStoreIdentityCollection
+{
+    /// <summary>Worlds that boot the config plane, which configures the process-wide SQLite store identity.</summary>
+    public const string Name = "Process store identity";
+}
+
+[Collection(ProcessStoreIdentityCollection.Name)]
 public sealed class BundledTrailguideBringUpJourney
 {
     /// <summary>

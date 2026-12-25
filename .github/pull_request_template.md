@@ -60,7 +60,7 @@ Closes #
 
 ## Documentation impact
 
-<!-- Issue #2865, rule 4. Documentation drifts because nobody is asked at the time the code
+<!-- Documentation drifts because nobody is asked at the time the code
      changes. This is that question. Tick exactly one.
 
      The docs-impact workflow enforces the same rule mechanically for changes to an extension

@@ -17,6 +17,7 @@ using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Copilot.Responses;
 using BotNexus.Agent.Providers.Copilot.Completions;
+using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
@@ -76,6 +77,9 @@ var platformConfigPath = builder.Configuration["BotNexus:ConfigPath"];
 var resolvedConfigPath = string.IsNullOrWhiteSpace(platformConfigPath)
     ? PlatformConfigLoader.GetDefaultConfigPath(new System.IO.Abstractions.FileSystem())
     : Path.GetFullPath(platformConfigPath);
+
+await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(),
+    (exception, path) => Log.Warning(exception, "Ignoring invalid extension manifest during skills upgrade: {ManifestPath}", path));
 
 // Add config.json to the IConfiguration pipeline so IOptionsMonitor<T> gets reload and extension
 // assemblies can bind their own config sections without a separate file-reading path.
@@ -444,6 +448,8 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
 
     apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
     apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
+    // #5179: Fusion Standard resolves per run to a concrete model already registered by discovery.
+    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>()));
     apiProviders.Register(new OpenAICompatProvider(httpClient));
     apiProviders.Register(new IntegrationMockProvider());
 
