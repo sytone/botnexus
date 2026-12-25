@@ -21,29 +21,9 @@ internal static class CopilotResponsesRequestBuilder
         IReadOnlyList<Tool>? tools,
         StreamOptions? options,
         Func<IReadOnlyList<Message>, LlmModel, JsonArray> convertMessages,
-        Func<IReadOnlyList<Tool>, JsonArray> convertTools,
-        bool resetItemIdentities = false)
+        Func<IReadOnlyList<Tool>, JsonArray> convertTools)
     {
         var input = convertMessages(messages, model);
-        if (resetItemIdentities)
-        {
-            for (var index = input.Count - 1; index >= 0; index--)
-            {
-                if (input[index] is not JsonObject item)
-                    continue;
-
-                // Unsigned reasoning needs server-side identity to be replayable. Encrypted
-                // reasoning is self-contained; keep it, but never reuse its connection-scoped ID.
-                if (item["type"]?.GetValue<string>() == "reasoning" &&
-                    string.IsNullOrWhiteSpace(item["encrypted_content"]?.GetValue<string>()))
-                {
-                    input.RemoveAt(index);
-                    continue;
-                }
-
-                item.Remove("id");
-            }
-        }
         var usesInstructions = BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "mai");
         var systemPrompt = systemContext;
         if (systemPrompt is not null && !usesInstructions)
@@ -117,6 +97,33 @@ internal static class CopilotResponsesRequestBuilder
         }
 
         return payload;
+    }
+
+    /// <summary>
+    /// Removes replayed connection-scoped item identities from a final request payload so Copilot
+    /// can accept saved history on a new connection. Text, encrypted reasoning and tool call/result
+    /// correlations are kept; unsigned reasoning is dropped because it is only replayable by identity.
+    /// </summary>
+    internal static void ResetItemIdentities(JsonObject payload)
+    {
+        if (payload["input"] is not JsonArray input)
+            return;
+
+        for (var index = input.Count - 1; index >= 0; index--)
+        {
+            if (input[index] is not JsonObject item)
+                continue;
+
+            if (item["type"] is JsonValue type && type.TryGetValue<string>(out var typeName) && typeName == "reasoning" &&
+                !(item["encrypted_content"] is JsonValue encrypted && encrypted.TryGetValue<string>(out var content) &&
+                  !string.IsNullOrWhiteSpace(content)))
+            {
+                input.RemoveAt(index);
+                continue;
+            }
+
+            item.Remove("id");
+        }
     }
 
     private static string? GetPromptCacheRetention(string baseUrl, CacheRetention retention)

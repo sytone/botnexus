@@ -124,13 +124,16 @@ BotNexus identifies itself to Copilot with the same client headers as the GitHub
 
 ### Conversation recovery after reconnecting
 
-If Copilot rejects a Responses request with `input item ID does not belong to this connection`,
-BotNexus retries once over SSE without the saved provider item IDs. This recovery applies only
-before the current response produces text, reasoning or tool-call output.
+If Copilot rejects a Responses request with a `bad_request` error whose message is `input item ID
+does not belong to this connection`, BotNexus retries once over SSE without the saved provider item
+IDs. Other failures, such as rate limits that mention the same text, are reported unchanged. This
+recovery applies only before the current response produces text, reasoning or tool-call output, and
+only while the run's prepared provider binding is still live.
 
 The retry preserves conversation text and completed tool calls and results, including their
 call/result links. It retains encrypted reasoning but omits reasoning items that require
-server-side identity. Your saved conversation is not modified, and completed tools are not
+server-side identity. Item IDs are removed after any payload customization hook runs, so a hook
+cannot reintroduce them. Your saved conversation is not modified, and completed tools are not
 executed again. The provider logs the recovery attempt.
 
 If the retry also fails, BotNexus reports the error rather than retrying indefinitely. If output
