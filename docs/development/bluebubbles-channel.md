@@ -41,7 +41,16 @@ query strings or fragments. Webhook secrets must be 32 to 1,024 characters.
 Use HTTPS outside a trusted private network.
 Chats are matched exactly; sender handles are matched case-insensitively.
 Both allow-lists apply to incoming messages; the chat allow-list also applies
-to outbound delivery.
+to outbound delivery. When the adapter binds its extension bag directly, each
+allow-list takes its entries only from the highest-precedence configuration
+provider that defines it. Standard binding merges list indices across providers,
+so a shorter or empty list in `config.sqlite` would otherwise keep stale
+trailing entries from a lower-precedence `config.json` projection. An explicitly
+empty authoritative list fails startup validation.
+
+Manifest-marked sensitive settings (`password`, `webhookSecret`) are not yet
+redacted by the config API, like other extension secrets; see
+[#5269](https://github.com/sytone/botnexus/issues/5269).
 
 ## Register the webhook on the Mac
 
@@ -86,7 +95,16 @@ appropriate private network or authenticated HTTPS boundary.
 The receiver requires an unambiguous single chat, a message GUID, sender handle,
 explicit `isFromMe`, and Unix-millisecond timestamp. It ignores self messages,
 reactions, system events, updates, and non-text messages. Text accompanying an
-attachment is delivered without the attachment.
+attachment is delivered without the attachment. Reactions are recognised by
+`associatedMessageType`: numeric tapback codes 2000-3999 or a non-empty string
+such as `love` or `-love`. A missing association or `0` (number or string) is a
+threaded reply and reaches the agent.
+
+BlueBubbles posts webhooks fire-and-forget with a 15-second timeout and no
+retries, so the response status never causes redelivery. Dispatch therefore does
+not use the request's cancellation token: an aborted request must not cancel the
+agent turn. The message GUID stays in flight until dispatch settles, so a
+concurrent duplicate receives 503, and is then recorded as received.
 
 | Status | Meaning |
 | --- | --- |
@@ -130,14 +148,26 @@ transport to avoid HTTP-client-factory URL logging.
 Only consolidated replies are sent. Runtime-context envelopes are removed using
 the shared channel projection helper. The response body is bounded to 65,536
 bytes, and the request timeout is 30 seconds. There is no automatic send retry
-or delivery-receipt tracking.
+or delivery-receipt tracking. A reply whose trimmed text is exactly `NO_REPLY`
+is a successful no-op, because the blocking gateway path relies on adapters to
+suppress deliberately silent turns.
 
 The adapter also implements `IConversationEventSink`, using the shared binding
 snapshot routing helper. It projects persisted assistant posts from other
-surfaces and `ask_user` checkpoints as answerable plain text. Muted/unrelated
-bindings and persisted-post origin echoes are excluded. User posts are not
-echoed. Live token/message-end events are ignored so consolidated gateway
-delivery is not duplicated.
+surfaces and execution `Error` events to bound chats, because the gateway
+publishes turn failures only as conversation events. Muted/unrelated bindings
+and persisted-post origin echoes are excluded. User posts are not echoed. Live
+token/message-end events are ignored so consolidated gateway delivery is not
+duplicated.
+
+`ask_user` checkpoints are not rendered by the adapter: on streamed turns the
+gateway already sends its text fallback prompt to adapters without structured
+stream events, and rendering it again would duplicate the question. Two gateway
+gaps limit this channel today: blocking turns (which BlueBubbles uses) do not
+deliver `ask_user` and numbered text replies are not mapped to choices
+([#5270](https://github.com/sytone/botnexus/issues/5270)), and ordinary agent
+assistant posts do not yet publish the persisted-item event that cross-surface
+projection relies on ([#5271](https://github.com/sytone/botnexus/issues/5271)).
 
 ## Verification and operational limits
 

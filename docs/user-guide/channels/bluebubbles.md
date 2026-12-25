@@ -50,7 +50,9 @@ history or shared logs.
 configuration editor can write this extension bag, use it for the same settings.
 Otherwise, ask your installation administrator for the supported setup path.
 
-Both allow-lists must contain at least one entry. Phone numbers and email handles
+Both allow-lists must contain at least one entry. Each list is read from the
+highest-precedence configuration source only, so removing an entry takes effect
+even if an older configuration file still lists it. Phone numbers and email handles
 must match the identities reported by BlueBubbles. Group members not in
 `allowedSenders` cannot trigger the agent even when their chat is approved.
 
@@ -93,9 +95,16 @@ The extension does not grant new tool permissions.
 This version supports text only, not images, attachment-only messages, reactions,
 edits, typing indicators, read receipts, or streaming. Messages sent by the Mac
 account are ignored to prevent reply loops.
-Agent questions appear as plain text with numbered choices when applicable.
-Persisted assistant posts from other bound surfaces can also reach the approved
-texting chat; private user messages from other surfaces are not echoed.
+A reply of exactly `NO_REPLY` is treated as a deliberate silent turn and is not
+texted. If an agent turn fails, the error message is texted to the approved chat.
+
+Agent questions (`ask_user`) raised during a turn that started from a text
+message are not delivered yet, so avoid agents that need interactive questions
+on this channel. This is tracked in
+[#5270](https://github.com/sytone/botnexus/issues/5270).
+
+BlueBubbles stops waiting for a webhook response after 15 seconds and never
+resends it. Long agent turns keep running after that timeout and still reply.
 
 Notifications are best-effort: there is no history catch-up after an outage or
 durable inbound queue. Recent duplicate notifications are suppressed in memory
