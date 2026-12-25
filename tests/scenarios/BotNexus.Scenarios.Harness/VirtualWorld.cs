@@ -241,23 +241,35 @@ public sealed class VirtualWorld : IAsyncDisposable
     /// Registers an agent that responds via <see cref="ScenarioFakeApiProvider"/>. The
     /// agent runs in-process and is started lazily when the first inbound hits it.
     /// </summary>
-    public Task<RegisteredAgent> GivenAgentAsync(
+    /// <param name="agentId">The agent identifier.</param>
+    /// <param name="systemContext">
+    /// Optional agent instructions. Inline descriptor instructions are retired, so these are written
+    /// to the agent's workspace <c>SOUL.md</c>, the same visible file an operator would edit.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task<RegisteredAgent> GivenAgentAsync(
         string agentId,
         string? systemContext = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        if (!string.IsNullOrWhiteSpace(systemContext))
+        {
+            var workspacePath = _host.Services.GetRequiredService<IAgentWorkspaceManager>().GetWorkspacePath(agentId);
+            Directory.CreateDirectory(workspacePath);
+            await File.WriteAllTextAsync(Path.Combine(workspacePath, "SOUL.md"), systemContext, cancellationToken);
+        }
+
         var descriptor = new AgentDescriptor
         {
             AgentId = AgentId.From(agentId),
             DisplayName = agentId,
             ModelId = ScenarioFakeApiProvider.ModelId,
             ApiProvider = ScenarioFakeApiProvider.ProviderName,
-            SystemContext = systemContext,
             IsolationStrategy = "in-process",
         };
         _agentRegistry.Register(descriptor);
-        return Task.FromResult(new RegisteredAgent(descriptor.AgentId.Value, descriptor.DisplayName));
+        return new RegisteredAgent(descriptor.AgentId.Value, descriptor.DisplayName);
     }
 
     /// <summary>
