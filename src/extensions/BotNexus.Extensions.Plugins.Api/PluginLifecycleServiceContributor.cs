@@ -1,7 +1,7 @@
 using BotNexus.Skills;
 using System.IO.Abstractions;
 using BotNexus.Extensions.Plugins.Cron;
-using BotNexus.Extensions.Plugins.Security;
+using BotNexus.Skills.Security;
 using BotNexus.Extensions.Mcp;
 using BotNexus.Extensions.Mcp.Plugins;
 using BotNexus.Extensions.Plugins.Lifecycle;
@@ -46,7 +46,8 @@ public sealed class PluginLifecycleServiceContributor : IServiceContributor
         services.TryAddSingleton<IMcpServerHost, McpServerManagerHost>();
         services.TryAddSingleton<PluginMcpServerRegistrar>(sp => new PluginMcpServerRegistrar(
             sp.GetRequiredService<IMcpServerHost>(), sp.GetRequiredService<IPluginTrustEvaluator>(),
-            sp.GetRequiredService<ILogger<PluginMcpServerRegistrar>>()));
+            sp.GetRequiredService<ILogger<PluginMcpServerRegistrar>>(),
+            installedStore: sp.GetRequiredService<PluginStateStore>()));
         services.TryAddSingleton<IPluginLifecycleParticipant, PluginMcpLifecycleParticipant>();
         services.TryAddSingleton<PluginLifecycleManager>(serviceProvider => new PluginLifecycleManager(
             serviceProvider.GetRequiredService<PluginStateStore>(),

@@ -1,6 +1,6 @@
 using BotNexus.Extensions.Mcp.Plugins;
 using BotNexus.Extensions.Plugins.Lifecycle;
-using BotNexus.Extensions.Plugins.Security;
+using BotNexus.Skills.Security;
 
 namespace BotNexus.Extensions.Plugins.Api;
 
@@ -13,6 +13,8 @@ public sealed class PluginMcpLifecycleParticipant(PluginMcpServerRegistrar regis
     /// <inheritdoc />
     public async Task ActivateAsync(PluginLifecycleContext context, CancellationToken cancellationToken)
     {
+        // Skills-only support keeps MCP content inactive by policy; that is not an activation failure.
+        if (context.Plugin.SkillsOnly) return;
         var result = await registrar.RegisterAsync(context.Plugin.Name, context.Directory,
             context.Manifest.McpServers, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Registered)
