@@ -181,6 +181,16 @@ public sealed class AgentDescriptorValidatorTests
     // ---- ValidateForConfig (Phase 5 / F-6 — config & REST guard for AgentKind.SubAgent) ----
 
     [Fact]
+    public void ValidateForConfig_WithInlineInstructions_RejectsPersistence()
+    {
+        var descriptor = CreateValidDescriptor() with { SystemContext = "legacy instructions" };
+
+        var errors = AgentDescriptorValidator.ValidateForConfig(descriptor);
+
+        errors.ShouldContain(error => error.Contains("workspace", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ValidateForConfig_WithKindNamed_DefaultKind_ReturnsNoKindError()
     {
         // Baseline: default Kind (Named) on a valid descriptor must produce no Kind-related error.

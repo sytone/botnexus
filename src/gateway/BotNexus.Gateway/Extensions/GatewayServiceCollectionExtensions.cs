@@ -695,6 +695,8 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IConfigSchemaContributor, SessionStoreSchemaContributor>();
         services.AddSingleton<IConfigSchemaContributor, RateLimitSchemaContributor>();
         services.AddHostedService<ConfigHydrationService>();
+        // Run preservation before GatewayHost can serve turns that consume legacy descriptors.
+        services.Insert(0, ServiceDescriptor.Singleton<IHostedService, LegacyInlineInstructionsMigration>());
 
         // #3509: the shadow verification harness is gone. It migrated config.json into the store and
         // diffed the round-trip to prove the copy was faithful - which mattered when the store was

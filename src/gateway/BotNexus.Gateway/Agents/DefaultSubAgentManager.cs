@@ -440,12 +440,9 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     AgentId = childAgentId,
                     DisplayName = $"{baseDescriptor.DisplayName} ({archetype.Value})",
                     Kind = AgentKind.SubAgent,
-                    // #2136: apply the archetype/customisation tool restriction and any system-prompt
-                    // override onto the parent clone. A null toolIds means "inherit the parent's tools".
+                    // #2136: apply the archetype/customisation tool restriction onto the parent
+                    // clone. A null toolIds means "inherit the parent's tools".
                     ToolIds = toolIds is { Count: > 0 } ? toolIds : baseDescriptor.ToolIds,
-                    SystemContext = string.IsNullOrWhiteSpace(plan.SystemContextOverride)
-                        ? baseDescriptor.SystemContext
-                        : plan.SystemContextOverride,
                     // #2647: the authoritative state the child dispatches against. Sourced from the single
                     // resolution above - the same values the SubAgentInfo record reports.
                     ModelId = effectiveModel ?? baseDescriptor.ModelId,
@@ -842,8 +839,7 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     Name: embody.Customizations.Name,
                     ModelOverride: embody.Customizations.ModelOverride,
                     ApiProviderOverride: embody.Customizations.ApiProviderOverride,
-                    ToolIds: resolvedToolIds,
-                    SystemContextOverride: embody.Customizations.SystemContextOverride);
+                    ToolIds: resolvedToolIds);
 
             case Mirror mirror:
                 // Mirror is strict pass-through of the target's descriptor. The archetype slot in
@@ -860,8 +856,7 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     Name: string.IsNullOrWhiteSpace(mirror.RunName) ? null : mirror.RunName,
                     ModelOverride: null,
                     ApiProviderOverride: null,
-                    ToolIds: null,
-                    SystemContextOverride: null);
+                    ToolIds: null);
 
             default:
                 throw new InvalidOperationException(
