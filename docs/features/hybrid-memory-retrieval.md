@@ -53,10 +53,10 @@ Score: 0.7412 (rank #1)
 ```
 
 The number is the ranker's fused `(0.6 x lexical + 0.4 x similarity) x decay` output - the *same*
-value that produced the ordering, not a second relevance measure computed for display. Before #2781
-the line read `Score: #1 (ranked)`, which was the loop ordinal under a `Score:` label: every result
-set ran `#1 ... #N` regardless of match quality, so the strongest and weakest possible matches
-rendered identically and a caller had no way to tell a good hit from the best row of a bad set.
+value that produced the ordering, not a second relevance measure computed for display. A rank
+ordinal alone runs `#1 ... #N` regardless of match quality, so the strongest and weakest possible
+matches would render identically and a caller could not tell a good hit from the best row of a bad
+set.
 
 The magnitude is **provider-specific and not a fixed 0-1 scale**. It is comparable *within* a result
 set, and roughly comparable across queries against the same store, but it is not a probability and
@@ -135,15 +135,15 @@ rows for that agent, bounded by a configurable row ceiling (default 5,000, newes
 the worst case stays finite. The FTS path is unaffected by this ceiling. ANN indexes
 (`sqlite-vec`, Qdrant) are explicitly out of scope for this slice.
 
-## Scan coverage and truncation (#3244)
+## Scan coverage and truncation
 
-The ceiling is cost control and stays. What changed is that **crossing it is now observable**.
-Previously a truncated scan and an exhaustive one returned indistinguishable results, so on a
-store larger than the ceiling every entry older than the N most recent was silently unreachable
-by vector search — with no error, no warning and no diagnostic. A caller could not tell
+The ceiling is cost control and stays, but **crossing it is observable**. Without that, a
+truncated scan and an exhaustive one would return indistinguishable results, so on a store larger
+than the ceiling every entry older than the N most recent would be silently unreachable by vector
+search — with no error, no warning and no diagnostic. A caller could not tell
 *"nothing older matched"* from *"nothing older was considered"*.
 
-Three things now make it visible.
+Three things make it visible.
 
 ### 1. A structured per-search report
 

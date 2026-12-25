@@ -20,7 +20,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Integration.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Sessions.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Sessions.Integration.Tests" />
   </ItemGroup>
 
 </Project>

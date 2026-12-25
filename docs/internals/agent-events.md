@@ -51,7 +51,7 @@ var agent = new Agent(new AgentOptions
     },
     InitialState = new AgentInitialState
     {
-        SystemPrompt = "You are a helpful assistant.",
+        SystemContext = "You are a helpful assistant.",
         Tools = [new MyCustomTool()]
     }
 });
@@ -436,7 +436,7 @@ The loop runner handles transient errors with automatic retry:
 - **Rate limits (HTTP 429):** Retry with exponential backoff.
 - **Service errors (502, 503, 504):** Retry with exponential backoff.
 - **Timeouts:** Retry with exponential backoff.
-- **Max retries:** 4 attempts, delays of 500ms, 1s, 2s plus bounded jitter (up to +25%, #3035), capped by `MaxRetryDelayMs`.
+- **Max retries:** 4 attempts, delays of 500ms, 1s, 2s plus bounded jitter (up to +25%), capped by `MaxRetryDelayMs`.
 
 ### Context overflow
 
@@ -500,7 +500,7 @@ public record AgentOptions(
     QueueMode FollowUpMode,                       // Queue drain mode for follow-ups
     string? SessionId,                            // Caller-provided session ID
     Action<string>? DiagnosticObserver,          // Non-fatal diagnostic callback
-    int? MaxRetryDelayMs                          // Max retry backoff delay (ms); also caps Retry-After. Defaults to 60,000 (#3035)
+    int? MaxRetryDelayMs                          // Max retry backoff delay (ms); also caps Retry-After. Defaults to 60,000
 );
 ```
 
@@ -524,7 +524,7 @@ public record AgentOptions(
 ```csharp
 AgentState state = agent.State;
 
-state.SystemPrompt       // Active system prompt
+state.SystemContext       // Active system prompt
 state.Model              // Active LlmModel
 state.ThinkingLevel      // Extended reasoning level (if set)
 state.Tools              // Currently registered tools
@@ -536,7 +536,7 @@ state.PendingToolCalls   // Set of tool call IDs currently executing
 state.ErrorMessage       // Latest runtime error
 ```
 
-You can mutate `Tools`, `Model`, `SystemPrompt`, and `ThinkingLevel` between runs. Changes take effect on the next `PromptAsync` call.
+You can mutate `Tools`, `Model`, `SystemContext`, and `ThinkingLevel` between runs. Changes take effect on the next `PromptAsync` call.
 
 ---
 

@@ -91,7 +91,7 @@ public sealed class AgentTemplateDescriptor
     public string? ApiProvider { get; set; }
 
     [JsonPropertyName("systemPrompt")]
-    public string? SystemPrompt { get; set; }
+    public string? SystemContext { get; set; }
 
     [JsonPropertyName("toolIds")]
     public List<string>? ToolIds { get; set; }

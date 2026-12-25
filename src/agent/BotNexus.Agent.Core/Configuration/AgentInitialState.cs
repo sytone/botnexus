@@ -7,7 +7,7 @@ namespace BotNexus.Agent.Core.Configuration;
 /// <summary>
 /// Defines optional initial state values used to seed a new <see cref="AgentState"/>.
 /// </summary>
-/// <param name="SystemPrompt">The initial system prompt (sent to the LLM at the start of each context).</param>
+/// <param name="SystemContext">The initial system prompt (sent to the LLM at the start of each context).</param>
 /// <param name="Model">The initial model definition (overrides AgentOptions.Model if set).</param>
 /// <param name="ThinkingLevel">The initial thinking level for extended reasoning models.</param>
 /// <param name="Tools">The initial tool list (available for model invocation and execution).</param>
@@ -17,7 +17,7 @@ namespace BotNexus.Agent.Core.Configuration;
 /// Use Messages to prefill conversation history or inject system messages.
 /// </remarks>
 public record AgentInitialState(
-    string? SystemPrompt = null,
+    string? SystemContext = null,
     LlmModel? Model = null,
     ThinkingLevel? ThinkingLevel = null,
     IReadOnlyList<IAgentTool>? Tools = null,

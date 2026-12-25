@@ -25,22 +25,26 @@ public sealed class HookDispatcherInitializer : IHostedService
 {
     private readonly IHookDispatcher _hookDispatcher;
     private readonly ToolPolicyHookHandler _toolPolicyHandler;
-    private readonly AgentsMdPromptHookHandler _agentsMdHandler;
+    private readonly AgentsMdContextHookHandler _agentsMdHandler;
+    private readonly BotNexus.Skills.SkillContextHookHandler _skillsHandler;
 
     public HookDispatcherInitializer(
         IHookDispatcher hookDispatcher,
         ToolPolicyHookHandler toolPolicyHandler,
-        AgentsMdPromptHookHandler agentsMdHandler)
+        AgentsMdContextHookHandler agentsMdHandler,
+        BotNexus.Skills.SkillContextHookHandler skillsHandler)
     {
         _hookDispatcher = hookDispatcher;
         _toolPolicyHandler = toolPolicyHandler;
         _agentsMdHandler = agentsMdHandler;
+        _skillsHandler = skillsHandler;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _hookDispatcher.Register<BeforeToolCallEvent, BeforeToolCallResult>(_toolPolicyHandler);
         _hookDispatcher.Register<BeforePromptBuildEvent, BeforePromptBuildResult>(_agentsMdHandler);
+        _hookDispatcher.Register<BeforePromptBuildEvent, BeforePromptBuildResult>(_skillsHandler);
         return Task.CompletedTask;
     }
 

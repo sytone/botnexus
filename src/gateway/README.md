@@ -524,7 +524,7 @@ XML documentation comments are included when the `BotNexus.Gateway.Api.xml` doc 
 A version-controlled copy of the spec lives at [`docs/api/openapi.json`](../../docs/api/openapi.json). To regenerate it after API changes:
 
 ```powershell
-./scripts/export-openapi.ps1
+./scripts/dev/export-openapi.ps1
 ```
 
 The script builds the Gateway, starts it on a temporary port, fetches `/swagger/v1/swagger.json`, and saves to `docs/api/openapi.json`. Use `-SkipBuild` if already built, or `-Port 15200` to change the temp port.
@@ -689,19 +689,16 @@ dotnet build src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj
 
 ### Run the Dev Server
 ```bash
-# Option 1: Full dev loop (build + test + run)
-.\scripts\dev-loop.ps1
+# Option 1: Build and run through the CLI
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source .
 
-# Option 2: Dev loop with watch mode (auto-rebuild on changes)
-.\scripts\dev-loop.ps1 -Watch
+# Option 2: Start on a custom port
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source . --port 8080
 
-# Option 3: Start gateway only (skips tests)
-.\scripts\start-gateway.ps1
+# Option 3: Watch mode (auto-rebuild on changes)
+dotnet watch --project src/gateway/BotNexus.Gateway.Api run
 
-# Option 4: Start on a custom port
-.\scripts\start-gateway.ps1 -Port 8080
-
-# Option 5: Direct dotnet
+# Option 4: Direct dotnet
 dotnet run --project src/gateway/BotNexus.Gateway.Api
 ```
 
@@ -778,9 +775,11 @@ Use the Blazor portal (`http://localhost:5005`) — it connects through the bund
 - **Health:** `http://localhost:5005/health` — Status check (no auth required)
 
 ### Run Tests
-```bash
-dotnet test tests/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
+```powershell
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
 ```
+
+See [Running tests](../../docs/development/running-tests.md) for scopes and environments.
 
 ## File Structure
 

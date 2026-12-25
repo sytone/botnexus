@@ -6,7 +6,7 @@ specification of the citizen → conversation → session model documented in `p
 
 ## Why this exists
 
-The user's directive (2026-05-22) is the charter:
+The maintainer's directive is the charter:
 
 > "I want good TDD validation and emulation of the platform using virtual test channel
 > adapters to emulate the different citizen scenarios in agent creation, conversation
@@ -143,19 +143,19 @@ behaviour" within the same PR — see `plan.md §9.5` for the per-phase TDD outl
 4. Use `ScenarioFakeApiProvider` and `VirtualChannelAdapter` (once `VirtualWorld` is
    in place, prefer the world-level DSL).
 5. Run the architecture fitness functions:
-   `dotnet test tests/architecture/BotNexus.Architecture.Tests/ --filter ScenarioSuiteArchitectureTests`.
+   `pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj -Filter 'FullyQualifiedName~ScenarioSuiteArchitectureTests'`.
 
 ## Running
 
 ```shell
 # All scenario tests
-dotnet test tests/scenarios/BotNexus.Scenarios.Tests/BotNexus.Scenarios.Tests.csproj --nologo --tl:off
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/scenarios/BotNexus.Scenarios.Tests/BotNexus.Scenarios.Tests.csproj
 
 # Just the harness conformance
-dotnet test tests/scenarios/BotNexus.Scenarios.Tests/BotNexus.Scenarios.Tests.csproj --nologo --tl:off --filter "FullyQualifiedName~Adapter"
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/scenarios/BotNexus.Scenarios.Tests/BotNexus.Scenarios.Tests.csproj -Filter 'FullyQualifiedName~Adapter'
 
 # Architecture rules for the suite
-dotnet test tests/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj --nologo --tl:off --filter "FullyQualifiedName~ScenarioSuiteArchitectureTests"
+pwsh scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Project tests/architecture/BotNexus.Architecture.Tests/BotNexus.Architecture.Tests.csproj -Filter 'FullyQualifiedName~ScenarioSuiteArchitectureTests'
 ```
 
 ## Related docs

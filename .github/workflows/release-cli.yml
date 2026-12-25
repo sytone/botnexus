@@ -27,7 +27,7 @@ jobs:
       contents: write   # required to push version bump commits and tags
       packages: write   # required to publish packages
       id-token: write   # enable GitHub OIDC token issuance for NuGet login
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -250,7 +250,7 @@ jobs:
             ReleaseUrl = 'https://github.com/${{ github.repository }}/releases/tag/${{ steps.version.outputs.tag }}'
             DocumentationUrl = 'https://sytone.github.io/botnexus/releases/${{ steps.version.outputs.tag }}/'
           }
-          ./scripts/repo/New-ReleaseHistoryManifest.ps1 @arguments
+          ./scripts/repo/release/New-ReleaseHistoryManifest.ps1 @arguments
 
       - name: Commit release artifacts
         run: |

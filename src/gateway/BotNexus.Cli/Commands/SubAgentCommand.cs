@@ -217,14 +217,7 @@ internal sealed class SubAgentCommand
         if (!File.Exists(sessionsDbPath))
             return map;
 
-        var builder = new SqliteConnectionStringBuilder
-        {
-            DataSource = sessionsDbPath,
-            Mode = SqliteOpenMode.ReadOnly
-        };
-
-        using var connection = new SqliteConnection(builder.ToString());
-        connection.Open();
+        using var connection = ReadOnlySqlite.Open(sessionsDbPath);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT child_agent_id, status FROM sub_agent_sessions";

@@ -4,6 +4,7 @@ using BotNexus.Gateway.Abstractions.Events;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Conversations;
 using BotNexus.Gateway.Abstractions.Models;
@@ -336,8 +337,8 @@ public sealed class ConversationAutoTitleService
         SessionId? sessionId,
         CancellationToken ct)
     {
-        var context = new Context(
-            SystemPrompt: null,
+        var context = new ProviderContext(
+            SystemContext: null,
             Messages: [new UserMessage(new UserMessageContent(prompt), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())]);
 
         AssistantMessage completion;

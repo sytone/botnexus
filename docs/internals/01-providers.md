@@ -37,7 +37,7 @@ public interface IApiProvider
 | `CopilotResponsesProvider` | `"github-copilot-responses"` | `HttpClient`, `ILogger<CopilotResponsesProvider>` | GitHub Copilot Responses transport (gpt-5.x on Copilot) |
 | `CopilotCompletionsProvider` | `"github-copilot-completions"` | `HttpClient`, `ILogger<CopilotCompletionsProvider>` | GitHub Copilot Chat Completions transport (gemini/grok/gpt-4.x on Copilot) |
 
-The three `Copilot*Provider` classes are first-class `IApiProvider` implementations carved out so the agent core has no cross-provider dependency on the Anthropic or OpenAI projects (issue #810). They always use Bearer auth with the Copilot OAuth access token and unconditionally apply the Copilot dynamic headers (`X-Initiator`, `Openai-Intent`, and `Copilot-Vision-Request` when images are present).
+The three `Copilot*Provider` classes are first-class `IApiProvider` implementations carved out so the agent core has no cross-provider dependency on the Anthropic or OpenAI projects. They always use Bearer auth with the Copilot OAuth access token and unconditionally apply the Copilot dynamic headers (`X-Initiator`, `Openai-Intent`, and `Copilot-Vision-Request` when images are present).
 
 > **Key takeaway:** A provider is a thin adapter between BotNexus's internal message model and a vendor's HTTP API. Implement `IApiProvider`, return an `LlmStream`, and the rest of the system handles everything else.
 
@@ -660,13 +660,13 @@ When no custom `ThinkingBudgets` are provided, `SimpleOptionsHelper` applies the
 
 ```csharp
 public record Context(
-    string? SystemPrompt,
+    string? SystemContext,
     IReadOnlyList<Message> Messages,
     IReadOnlyList<Tool>? Tools = null
 );
 ```
 
-- **`SystemPrompt`** — the system-level instruction. Can be `null` for prompt-less calls.
+- **`SystemContext`** — the system-level instruction. Can be `null` for prompt-less calls.
 - **`Messages`** — the conversation history as a list of `Message` objects.
 - **`Tools`** — optional tool definitions. When provided, the model may produce `ToolCallContent` blocks.
 
@@ -677,7 +677,7 @@ var tools = new List<Tool>
 };
 
 var context = new Context(
-    SystemPrompt: "You are a coding assistant.",
+    SystemContext: "You are a coding assistant.",
     Messages: [new UserMessage("Read main.cs for me.", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())],
     Tools: tools
 );
@@ -868,9 +868,9 @@ apiProviders.Register(new MyCustomProvider(httpClient));
 
 ---
 
-## AnthropicProvider — Implementation structure (Phase 4)
+## AnthropicProvider — Implementation structure
 
-As of Port Audit Phase 4, `AnthropicProvider` is refactored into specialized components for clarity and maintainability:
+`AnthropicProvider` is split into specialized components for clarity and maintainability:
 
 | Component | Purpose | Responsibility |
 |-----------|---------|-----------------|
@@ -884,21 +884,20 @@ All components handle:
 - **Thinking levels:** Maps `ThinkingLevel` enum to Anthropic `budget_tokens` parameter
 - **Tool use:** Parses tool call events and integrates into `ContentBlock` stream
 - **ToolChoice:** `AnthropicOptions.ToolChoice` accepts `string` shorthand (`"auto"`, `"any"`, `"none"`, or a tool name) **or** an Anthropic `tool_choice` object (`Dictionary<string, object?>`, `JsonNode`, `JsonElement`) for full parallel control (e.g., `{ "type": "auto", "disable_parallel_tool_use": true }`)
-- **StopReason mapping:** Converts Anthropic `stop_reason` to standardized `StopReason` enum (including new `Refusal` and `Sensitive` mappings)
+- **StopReason mapping:** Converts Anthropic `stop_reason` to standardized `StopReason` enum (including `Refusal` and `Sensitive` mappings)
 
-### Model identity (Phase 4)
+### Model identity
 
-Model equality changed: `ModelsAreEqual` now compares only **`Id` and `Provider`**, not `BaseUrl`. This allows multiple regions/deployments of the same model to be treated as equivalent:
+`ModelsAreEqual` compares only **`Id` and `Provider`**, not `BaseUrl`. This allows multiple regions/deployments of the same model to be treated as equivalent:
 
 ```csharp
-// Before Phase 4: distinct because of different BaseUrl
+// Same model id and provider, different BaseUrl
 var model1 = new LlmModel(Id: "claude-3.5-sonnet", Provider: "anthropic", 
     BaseUrl: "https://api.anthropic.com/v1", ...);
 var model2 = new LlmModel(Id: "claude-3.5-sonnet", Provider: "anthropic", 
     BaseUrl: "https://api-eu.anthropic.com/v1", ...);
-// model1 != model2  ❌
 
-// Phase 4: same model, different region, now equivalent
+// Same model, different region: equivalent
 // ModelsAreEqual(model1, model2) == true  ✓
 ```
 
@@ -933,18 +932,18 @@ public enum StopReason
 | `ToolUse` | Model returned tool calls | Execute the tools and send results back. | Anthropic: `"tool_use"`, OpenAI: `"tool_calls"` |
 | `Error` | Provider or API failure | Log, retry, or surface the error. | Internal error condition |
 | `Aborted` | `CancellationToken` fired | Clean up gracefully. | Cancellation signal |
-| `Refusal` | Safety filter triggered | Inform the user the request was declined. | Anthropic/OpenAI: `"refusal"` (new in Phase 4) |
+| `Refusal` | Safety filter triggered | Inform the user the request was declined. | Anthropic/OpenAI: `"refusal"` |
 | `Sensitive` | Content filtering blocked or truncated the response | Handle per your application's policy. Do **not** count it as a provider error. | Anthropic: `"content_policy"`, `"safety"`, `"sensitive"`; OpenAI Chat Completions: `finish_reason: "content_filter"`; OpenAI Responses: `incomplete_details.reason == "content_filter"` and the `content_filter` status |
 
-> **Note (Phase 4):** `Refusal` and `Sensitive` are now properly mapped by providers. Previously, refusals and content flags were treated as generic stop reasons. Now they're explicitly distinguished so applications can provide context-specific handling.
+> **Note:** Providers map refusals and content flags to `Refusal` and `Sensitive` rather than to generic stop reasons, so applications can provide context-specific handling.
 
-> **Note (#3296):** Content filtering normalizes to `Sensitive` on **both** OpenAI APIs. The Chat Completions engine used to map `finish_reason: "content_filter"` to `Error` while the Responses parser used `Sensitive` for the same upstream condition, so one provider decision produced two different normalized outcomes. `Error` is reserved for infrastructure and transport failures; a safety decision is not one, and folding it into `Error` inflated every error-rate signal derived from that value.
+> **Note:** Content filtering normalizes to `Sensitive` on **both** OpenAI APIs, so one provider decision produces one normalized outcome whether it arrives through Chat Completions or Responses. `Error` is reserved for infrastructure and transport failures; a safety decision is not one, and folding it into `Error` would inflate every error-rate signal derived from that value.
 
 > **Key takeaway:** Always check `StopReason` before assuming the response is complete. `ToolUse` is not an error — it is a control flow signal for the [agent core](02-agent-core.md).
 
 ---
 
-## ToolCallValidator (Phase 5)
+## ToolCallValidator
 
 `ToolCallValidator` validates tool call arguments against the tool's JSON Schema parameter definition before dispatch.
 
@@ -1003,7 +1002,7 @@ Errors are plain-English strings suitable for returning to the LLM:
 
 ---
 
-## ShortHash utility (Phase 5)
+## ShortHash utility
 
 `ShortHash` generates deterministic, cross-provider tool call ID hashes.
 
@@ -1050,23 +1049,16 @@ normalizeToolCallId: (callId, sourceModel, targetProviderId) =>
 
 ---
 
-## MessageTransformer — normalizer signature (Phase 5)
+## MessageTransformer — normalizer signature
 
-`MessageTransformer.TransformMessages` now passes additional context to the normalizer callback.
+`MessageTransformer.TransformMessages` passes the source model and target provider to the normalizer callback:
 
-**Before Phase 5:**
-```csharp
-Func<string, string>? normalizeToolCallId
-// (callId) -> normalizedId
-```
-
-**Phase 5:**
 ```csharp
 Func<string, LlmModel, string, string>? normalizeToolCallId
 // (callId, sourceModel, targetProviderId) -> normalizedId
 ```
 
-### New parameters
+### Parameters
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -1095,11 +1087,9 @@ normalizeToolCallId: (callId, sourceModel, targetProviderId) =>
 }
 ```
 
-### Breaking change
+If you don't provide a normalizer (pass `null`), tool call IDs pass through unchanged.
 
-If you provide a custom normalizer, update the signature. If you don't provide one (pass `null`), no changes are required — tool call IDs pass through unchanged.
-
-> **Key takeaway:** The normalizer now has context about both source and target. This enables provider-aware ID schemes and better cross-provider tool call tracking.
+> **Key takeaway:** The normalizer has context about both source and target. This enables provider-aware ID schemes and better cross-provider tool call tracking.
 
 ---
 

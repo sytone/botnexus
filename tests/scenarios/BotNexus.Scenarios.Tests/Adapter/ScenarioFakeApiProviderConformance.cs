@@ -14,7 +14,7 @@ namespace BotNexus.Scenarios.Tests.Adapter;
 public sealed class ScenarioFakeApiProviderConformance
 {
     private static readonly LlmModel Model = ScenarioFakeApiProvider.CreateModel();
-    private static readonly Context EmptyContext = new(SystemPrompt: null, Messages: []);
+    private static readonly Context EmptyContext = new(SystemContext: null, Messages: []);
 
     [Fact]
     public async Task Constant_Response_IsReturnedForEveryTurn()
@@ -83,7 +83,7 @@ public sealed class ScenarioFakeApiProviderConformance
     }
 
     [Fact]
-    public async Task Factory_ReceivesGatewayAssembledContext_SoScenariosCanAssertOnSystemPromptAndHistory()
+    public async Task Factory_ReceivesGatewayAssembledContext_SoScenariosCanAssertOnSystemContextAndHistory()
     {
         Context? captured = null;
         var provider = new ScenarioFakeApiProvider((_, ctx) =>
@@ -92,11 +92,11 @@ public sealed class ScenarioFakeApiProviderConformance
             return "ack";
         });
 
-        var context = new Context(SystemPrompt: "you are agent-a", Messages: []);
+        var context = new Context(SystemContext: "you are agent-a", Messages: []);
         _ = await provider.StreamSimple(Model, context).GetResultAsync();
 
         captured.ShouldNotBeNull();
-        captured.SystemPrompt.ShouldBe("you are agent-a");
+        captured.SystemContext.ShouldBe("you are agent-a");
     }
 
     private static string TextOf(AssistantMessage message)

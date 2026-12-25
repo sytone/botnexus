@@ -136,6 +136,9 @@ namespace BotNexus.Agent.Core.Configuration;
 /// and cancellation propagate; an unclassified result resets repeated non-progress tracking.
 /// </param>
 /// <param name="MaxToolResults">Executed-result budget per run, default 128. Values outside 1–1000000 are rejected. Checked after entire batches.</param>
+/// <param name="ProviderRequestContextProvider">Optional request-only dynamic context renderer; null uses the core live capacity section. Normal failures and cancellation propagate; finalizer failures preserve its parked outcome.</param>
+/// <param name="ToolCapacityObserver">Optional informational start/75%/90%/exhaustion sink, isolated per subscriber through the diagnostic dispatcher. No control authority.</param>
+/// <param name="PromptContextProvider">Optional atomic prompt/schema refresh at interaction and completed-tool boundaries. Failures and cancellation propagate; history is preserved.</param>
 /// <remarks>
 /// AgentLoopConfig is built from AgentOptions at the start of each run.
 /// It is immutable and passed through the loop to ensure consistent configuration.
@@ -174,8 +177,14 @@ public record AgentLoopConfig(
     IProviderRecoveryCoordinator? RecoveryCoordinator = null,
     TimeSpan? RecoveryAdmissionTimeout = null,
     ToolProgressPolicy? ToolProgressPolicy = null,
-    int MaxToolResults = 128)
+    int MaxToolResults = 128,
+    ProviderRequestContextProvider? ProviderRequestContextProvider = null,
+    ToolCapacityObserver? ToolCapacityObserver = null,
+    Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? PromptContextProvider = null)
 {
+    /// <summary>Optional authoritative pre-generation preparation. Null leaves static providers unchanged.</summary>
+    public ProviderExecutionPreparer? ProviderExecutionPreparer { get; init; }
+
     /// <summary>Largest supported executed-result budget; zero never means unlimited.</summary>
     public const int MaximumToolResults = 1_000_000;
 
@@ -187,6 +196,10 @@ public record AgentLoopConfig(
 
     /// <summary>Admitted identity supplied by Agent; direct loop calls mint one when absent.</summary>
     public AgentRunId? AgentRunId { get; init; }
+
+    internal ProviderExecutionRunState? ProviderExecutionRunState { get; init; }
+    // Agent-owned live snapshot synchronization, not a public persistence/event seam.
+    internal Action<AgentContext>? PreparedContextApplied { get; init; }
 
     // Run-owner snapshot for exceptional terminal paths; no control authority or payload.
     internal Action<IReadOnlyList<GuardObservation>>? GuardEvidenceObserver { get; init; }
@@ -224,4 +237,8 @@ public record AgentLoopConfig(
 
     /// <summary>The non-negative automatic continuation bound.</summary>
     public int EffectiveMaxCompletionContinuations => Math.Max(0, MaxCompletionContinuations);
+    /// <summary>Optional trusted staged compaction. Null retains the legacy callback and its history guard.
+    /// When supplied, replaces the legacy compaction callback; failures/cancellation propagate without committing the transition.</summary>
+    public TrustedContextCompactionService? TrustedContextCompactionService { get; init; }
+    internal Action<int>? TrustedHistoryApplied { get; init; }
 }

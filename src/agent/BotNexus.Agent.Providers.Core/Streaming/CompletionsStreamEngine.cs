@@ -136,7 +136,7 @@ public static class CompletionsStreamEngine
 
         var messages = MessageTransformer.TransformMessages(context.Messages, model);
 
-        var payload = profile.BuildPayload(model, context.SystemPrompt, messages, context.Tools, options, compat);
+        var payload = profile.BuildPayload(model, context.SystemContext, messages, context.Tools, options, compat);
 
         if (options?.OnPayload is not null)
         {

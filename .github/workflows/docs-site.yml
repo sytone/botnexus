@@ -13,7 +13,7 @@ concurrency:
 jobs:
   docs-site:
     name: docs-site
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       # Default pull_request checkout is the candidate merge, not the isolated PR head.
@@ -28,7 +28,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: ./scripts/repo/Get-DocsSiteImpact.ps1
+        run: ./scripts/repo/docs/Get-DocsSiteImpact.ps1
 
       - uses: actions/setup-node@v4
         if: steps.impact.outputs.relevant == 'true'

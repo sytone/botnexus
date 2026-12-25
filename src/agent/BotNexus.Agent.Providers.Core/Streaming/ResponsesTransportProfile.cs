@@ -12,7 +12,7 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// </summary>
 public delegate System.Text.Json.Nodes.JsonObject ResponsesPayloadBuilder(
     LlmModel model,
-    string? systemPrompt,
+    string? systemContext,
     IReadOnlyList<Message> messages,
     IReadOnlyList<Tool>? tools,
     StreamOptions? options);

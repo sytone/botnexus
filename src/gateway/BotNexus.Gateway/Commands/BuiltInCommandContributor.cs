@@ -327,6 +327,9 @@ internal sealed partial class BuiltInCommandContributor(
         sb.AppendLine("Context Window Usage");
         if (policy is not null)
         {
+            sb.AppendLine($"Compaction policy source: {policy.PolicySource}");
+            sb.AppendLine($"Configured policy window: {Fmt(policy.ConfiguredContextWindowTokens)} tokens");
+            sb.AppendLine($"Preserved tail limit: {Fmt(policy.PreservedTailTokens)} tokens; post-cut target: {Fmt(policy.PostCompactionTargetTokens)} local estimated tokens (mandatory context may exceed the target)");
             sb.AppendLine(contextWindowTokens is { } scopedWindow
                 ? $"Scoped working window: {Fmt(scopedWindow)} tokens"
                 : "Scoped working window: unavailable");
@@ -334,6 +337,7 @@ internal sealed partial class BuiltInCommandContributor(
                 sb.AppendLine($"Compaction policy fallback window: {Fmt(policy.ContextWindowTokens)} tokens (not known model capacity)");
             var ceilingSource = policy.CompactionTokenCeilingSource switch
             {
+                "configured" => "configured",
                 "conversation" => "conversation",
                 "agent" => "agent",
                 "world" => "world",
@@ -366,7 +370,7 @@ internal sealed partial class BuiltInCommandContributor(
         sb.AppendLine();
         sb.AppendLine($"{"Section",-28} {"~Tokens",9}  {"Chars",9}  {(contextWindowTokens is > 0 ? "%" : "n/a"),6}");
         sb.AppendLine(separator);
-        sb.AppendLine($"{"System instructions",-28} {Fmt(diag.SystemPromptTokens),9}  {Fmt(diag.SystemPromptChars),9}  {Pct(diag.SystemPromptTokens, contextWindowTokens),6}");
+        sb.AppendLine($"{"System instructions",-28} {Fmt(diag.SystemContextTokens),9}  {Fmt(diag.SystemContextChars),9}  {Pct(diag.SystemContextTokens, contextWindowTokens),6}");
         sb.AppendLine($"{"Tool definitions",-28} {Fmt(diag.ToolDefinitionTokens),9}  {Fmt(diag.ToolDefinitionChars),9}  {Pct(diag.ToolDefinitionTokens, contextWindowTokens),6}");
         sb.AppendLine($"{"User/Assistant messages",-28} {Fmt(diag.UserAssistantTokens),9}  {Fmt(diag.UserAssistantChars),9}  {Pct(diag.UserAssistantTokens, contextWindowTokens),6}");
         sb.AppendLine($"{"Tool results",-28} {Fmt(diag.ToolResultTokens),9}  {Fmt(diag.ToolResultChars),9}  {Pct(diag.ToolResultTokens, contextWindowTokens),6}");

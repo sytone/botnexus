@@ -31,13 +31,13 @@ write `StartupProfileData-NonInteractive`. This disables an optional startup
 optimization; it does not change script semantics, lint exit codes, or ordinary JIT
 compilation.
 
-Issue [#3968](https://github.com/Sytone/botnexus/issues/3968) records six child
-startup aborts with exit 134 and a truncated assembly identity. Public reports
+The isolation hardens against child startup aborts with exit 134 and a truncated
+assembly identity. Public reports
 [PowerShell #26528](https://github.com/PowerShell/PowerShell/issues/26528) and
 [dotnet/runtime #121977](https://github.com/dotnet/runtime/issues/121977) are
-supporting investigation leads, **not proof of the failed container's root cause**.
-Its cache bytes were not captured. This change is partial hardening, not a claim
-that corruption was deterministically reproduced or Windows startup isolation solved.
+supporting investigation leads, **not proof of the root cause**. This is partial
+hardening, not a claim that cache corruption was deterministically reproduced or
+Windows startup isolation solved.
 
 ## Regression contract
 
@@ -71,12 +71,8 @@ introduced.
 
 ## Validation and remaining work
 
-Compile the architecture test project locally, but execute child-process and .NET
-tests only through the remote repository gate on a live-gateway workstation:
-
-```powershell
-scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>
-```
+Compile the architecture test project locally and run its tests through `scripts/repo/test/Invoke-Tests.ps1`,
+choosing the environment from [Running tests](running-tests.md).
 
 Read `result.json` test counters and named TRX results, not merely the wrapper exit
 code. The original failed container's cache bytes were never captured, so historical
@@ -84,7 +80,7 @@ root cause remains a bounded unknown; the launch contract no longer shares or us
 startup-profile state on either platform. No runner deployment or live gateway
 rebuild is part of this test-only change.
 
-## Actual lint-launch pipe and deadline safety (#3982)
+## Actual lint-launch pipe and deadline safety
 
 The fifteen lint regressions use `RunLintAtAsync` through the existing synchronous
 adapter. The helper starts asynchronous stdout and stderr drains together, then

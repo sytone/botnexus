@@ -42,7 +42,7 @@ public sealed class OpenAIResponsesProvider(
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: false,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
         => ResponsesStreamEngine.StreamAsync(BuildProfile(logger, secretRedactor), httpClient, logger, model, context, options);

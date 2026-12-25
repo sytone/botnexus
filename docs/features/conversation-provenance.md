@@ -41,7 +41,7 @@ public enum ConversationKind
     HumanAgent    = 0,   // a human talking to one or more named agents - back-compat default
     AgentAgent    = 1,   // two named agents in a peer exchange (IAgentExchangeService.ConverseAsync)
     AgentSubAgent = 2,   // a named agent supervising a spawned sub-agent
-    Ralph         = 3,   // a self-retriggering autonomous work loop (issue #2818)
+    Ralph         = 3,   // a self-retriggering autonomous work loop
 }
 ```
 
@@ -129,7 +129,7 @@ public enum ConversationVisibility
 }
 ```
 
-Visibility (issue #2340) is a genuinely separate axis: a runtime bookkeeping thread and a
+Visibility is a genuinely separate axis: a runtime bookkeeping thread and a
 user's own DM can share identical `Kind`, `Source`, `Initiator` and `Status` values and
 still differ on whether the sidebar should render them.
 
@@ -178,15 +178,15 @@ silently if someone reintroduces a mutable origin flag.
 
 `ConversationState.Source` and `.Kind` are `init`-only on the client and seeded straight
 from the server payload; `SelectionSource` is a read-only projection of the store's
-single view-selection value (see [epic #2245's single-writer `SelectView` seam]). No
+single view-selection value (written only through the single-writer `SelectView` seam). No
 inbound SignalR event can move any of them.
 
-This matters because the alternative already bit us. Before this model, read-only gating
-ORed in a mutable `IsVirtualSession` flag that inbound events could write. That is the
-same defect class as #2248, where a mutable agent flag let an inbound event make an agent
-vanish from the dropdown and revert the user's selection. With immutable inputs, a
-concurrent cron or sub-agent event **cannot** hide a user's composer, and cannot make a
-cron conversation writable.
+This matters because a mutable input lets an inbound event change what the user sees. If
+read-only gating ORed in a mutable flag that inbound events could write, a concurrent event
+could hide a user's composer or revert their selection - the same defect class as a mutable
+agent flag making an agent vanish from the dropdown, which is why `AgentState.IsObserverAgent`
+is immutable too. With immutable inputs, a concurrent cron or sub-agent event **cannot** hide
+a user's composer, and cannot make a cron conversation writable.
 
 ### Never infer from an id string
 
@@ -215,13 +215,11 @@ One thing that looks similar but is **not** origin inference, and remains legiti
   naming convention the cron subsystem owns for its own sessions, not an unrelated
   surface re-deriving a conversation's origin.
 
-> **Superseded:** the portal formerly hid runtime bookkeeping threads by probing the
-> conversation id for an `internal:` prefix. That was tolerated as a namespace reservation
-> rather than origin inference, but it was still behaviour keyed on the *text* of an opaque
-> identifier — a hidden coupling between id-minting code and rendering code, failing
-> silently in both directions. Issue #2340 replaced it with the typed
-> `ConversationVisibility` field, removing the last allowlisted exception from the
-> origin-inference fence.
+> **Do not key visibility on id text:** probing the conversation id for a prefix such as
+> `internal:` is behaviour keyed on the *text* of an opaque identifier — a hidden coupling
+> between id-minting code and rendering code, failing silently in both directions. Use the
+> typed `ConversationVisibility` field; the origin-inference fence allows no id-prefix
+> exception.
 
 ## The single enum declaration
 
@@ -270,15 +268,3 @@ fails the build on any of:
 Rule 2 carries an explicit anti-vacuity test asserting the detector both matches every
 probe shape that was deleted and does *not* match benign id handling — a fence that
 matches nothing is not a fence.
-
-## History
-
-- Issue #2340 added `ConversationVisibility` as a fifth axis, replacing the client-side
-  `internal:` conversation-id prefix probe with a typed, server-stamped field.
-- Epic #2300 introduced `ConversationSource`, stamped it at every origin path, exposed it
-  on the DTOs and SignalR payloads, projected it client-side, deleted the inference, and
-  fenced the result.
-- Epic #2245 established the single-writer `SelectView` seam and route-owned selection
-  that `SelectionSource` depends on.
-- Issue #2248 made `AgentState.IsObserverAgent` immutable — the agent-shaped version of
-  the same defect class.

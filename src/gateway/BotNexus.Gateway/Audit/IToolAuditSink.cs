@@ -86,6 +86,9 @@ public interface IToolAuditSink
     /// <param name="response">The blocking-run response.</param>
     /// <returns>The tool timeline in execution order; empty when no tools ran.</returns>
     IReadOnlyList<ToolInvocationRecord> CaptureBlockingRun(AgentResponse response);
+
+    /// <summary>Sanitises incomplete non-thinking prose with the sink's configured result policy.</summary>
+    string? SanitizePartialText(string? text);
 }
 
 /// <summary>
@@ -174,8 +177,9 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
             ToolName = toolName,
             ToolCallId = toolCallId,
             ToolIsError = isError,
-            // #2906 AC1/AC2: the result row is self-describing. The caller re-supplies the same
-            // arguments the start row carried, so no consumer needs a self-join on tool_call_id.
+            // Carry execution arguments to the persistence boundary (also used by result-only
+            // blocking runs). SQLite stores them on the invocation, never on result history.
+            // Arguments are execution input, not a second post-execution projection.
             ToolArgs = NormalizeArguments(serializedArguments),
             Kind = MessageKind.ToolResult,
             PersistenceKey = toolName is "spawn_subagent" or "manage_subagent" && !string.IsNullOrWhiteSpace(toolCallId)
@@ -227,6 +231,15 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
         }
 
         return rows;
+    }
+
+    /// <inheritdoc/>
+    public string? SanitizePartialText(string? text)
+    {
+        var sanitized = _policy.Create(0, "partial", "agent_converse", null, text, false, false, null, null).ResultContent;
+        // Receipt metadata is always bounded, even when tool-result retention is unlimited.
+        return sanitized is null ? null : StreamingSessionHelper.TruncateToolResult(
+            sanitized, ToolInvocationRecordPolicy.DefaultMaxBytes);
     }
 
     /// <inheritdoc/>
