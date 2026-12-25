@@ -141,6 +141,78 @@ public sealed class BlueBubblesChannelAdapterTests
     }
 
     [Theory]
+    [InlineData("love")]
+    [InlineData("-love")]
+    public async Task Webhook_StringValuedTapback_DoesNotStartAgent(string association)
+    {
+        using var adapter = Create();
+        var dispatcher = new RecordingDispatcher();
+        await adapter.StartAsync(dispatcher);
+        var payload = Event(node =>
+        {
+            var data = node["data"].ShouldBeOfType<JsonObject>();
+            data["associatedMessageGuid"] = "p:0/earlier-message";
+            data["associatedMessageType"] = association;
+            data["text"] = "Loved \u201cHello\u201d";
+        });
+        (await adapter.HandleWebhookAsync(payload, CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Ignored);
+        dispatcher.Messages.ShouldBeEmpty();
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task Webhook_StringZeroAssociation_IsThreadedReply()
+    {
+        using var adapter = Create();
+        var dispatcher = new RecordingDispatcher();
+        await adapter.StartAsync(dispatcher);
+        var payload = Event(node =>
+        {
+            var data = node["data"].ShouldBeOfType<JsonObject>();
+            data["associatedMessageGuid"] = "earlier-message";
+            data["associatedMessageType"] = "0";
+            data["threadOriginatorGuid"] = "earlier-message";
+        });
+        (await adapter.HandleWebhookAsync(payload, CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Accepted);
+        dispatcher.Messages.ShouldHaveSingleItem();
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task Webhook_RequestAbort_DoesNotCancelTurnOrForgetMessage()
+    {
+        using var adapter = Create();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new RecordingDispatcher
+        {
+            BeforeDispatch = async () =>
+            {
+                entered.SetResult();
+                await release.Task;
+            }
+        };
+        await adapter.StartAsync(dispatcher);
+        using var request = new CancellationTokenSource();
+        var first = adapter.HandleWebhookAsync(Event(), request.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await request.CancelAsync();
+        try
+        {
+            (await adapter.HandleWebhookAsync(Event(), CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Unavailable);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+        (await first).ShouldBe(BlueBubblesWebhookResult.Accepted);
+        dispatcher.Messages.ShouldHaveSingleItem();
+        dispatcher.LastToken.IsCancellationRequested.ShouldBeFalse();
+        (await adapter.HandleWebhookAsync(Event(), CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Ignored);
+        await adapter.StopAsync();
+    }
+
+    [Theory]
     [InlineData("sender")]
     [InlineData("chat")]
     public async Task Webhook_BlockedIdentity_IsForbidden(string kind)
@@ -357,8 +429,10 @@ public sealed class BlueBubblesChannelAdapterTests
     }
 
     [Fact]
-    public async Task ConversationEvent_Checkpoint_RendersAnswerableTextPrompt()
+    public async Task ConversationEvent_Checkpoint_IsLeftToGatewayTextFallback()
     {
+        // GatewayHost already sends a text ask_user prompt to every non-stream-event binding;
+        // projecting the checkpoint here as well would ask the same question twice.
         var handler = new RecordingHandler();
         using var adapter = Create(handler: handler);
         await adapter.StartAsync(new RecordingDispatcher());
@@ -384,10 +458,48 @@ public sealed class BlueBubblesChannelAdapterTests
                 UserInputRequest = request
             }
         });
-        var text = handler.Body.ShouldNotBeNull().GetProperty("message").GetString().ShouldNotBeNull();
-        text.ShouldContain("Which option?");
-        text.ShouldContain("1. Yes");
-        text.ShouldContain("2. No");
+        handler.Uri.ShouldBeNull();
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task ConversationEvent_ExecutionError_ProjectsToBoundChat()
+    {
+        var handler = new RecordingHandler();
+        using var adapter = Create(handler: handler);
+        await adapter.StartAsync(new RecordingDispatcher());
+        await adapter.OnConversationEventAsync(new ConversationAgentEvent
+        {
+            AgentId = AgentId.From("assistant"),
+            ConversationId = ConversationId.From("conversation-1"),
+            SessionId = SessionId.From("session-1"),
+            Origin = new ConversationEventOrigin(EventBinding().BindingId, null, null),
+            Bindings = [EventBinding()],
+            StreamEvent = new AgentStreamEvent
+            {
+                Type = AgentStreamEventType.Error,
+                ErrorMessage = "Error: provider unavailable"
+            }
+        });
+        handler.Body.ShouldNotBeNull().GetProperty("message").GetString().ShouldBe("Error: provider unavailable");
+        await adapter.StopAsync();
+    }
+
+    [Theory]
+    [InlineData("NO_REPLY")]
+    [InlineData("  NO_REPLY\n")]
+    public async Task Send_NoReplySentinel_IsSilent(string content)
+    {
+        var handler = new RecordingHandler();
+        using var adapter = Create(handler: handler);
+        await adapter.StartAsync(new RecordingDispatcher());
+        await adapter.SendAsync(new OutboundMessage
+        {
+            ChannelType = ChannelKey.From("bluebubbles"),
+            ChannelAddress = ChannelAddress.From(Chat),
+            Content = content
+        });
+        handler.Uri.ShouldBeNull();
         await adapter.StopAsync();
     }
 
@@ -444,13 +556,71 @@ public sealed class BlueBubblesChannelAdapterTests
         await adapter.StopAsync();
     }
 
+    [Fact]
+    public async Task DynamicExtension_ShorterAuthoritativeAllowList_DoesNotInheritStaleEntries()
+    {
+        const string RemovedSender = "+15555550199";
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["gateway:extensions:botnexus-bluebubbles:allowedChatGuids:0"] = Chat,
+                ["gateway:extensions:botnexus-bluebubbles:allowedChatGuids:1"] = "iMessage;-;removed",
+                ["gateway:extensions:botnexus-bluebubbles:allowedSenders:0"] = Sender,
+                ["gateway:extensions:botnexus-bluebubbles:allowedSenders:1"] = RemovedSender
+            })
+            .AddInMemoryCollection(CentralSettings())
+            .Build();
+        using var adapter = Create(new BlueBubblesChannelOptions(), configuration: configuration);
+        var dispatcher = new RecordingDispatcher();
+        await adapter.StartAsync(dispatcher);
+        var fromRemoved = Event(node => node["data"].ShouldBeOfType<JsonObject>()["handle"] = new JsonObject { ["address"] = RemovedSender });
+        (await adapter.HandleWebhookAsync(fromRemoved, CancellationToken.None)).ShouldBe(BlueBubblesWebhookResult.Forbidden);
+        await Should.ThrowAsync<InvalidOperationException>(() => adapter.SendAsync(new OutboundMessage
+        {
+            ChannelType = ChannelKey.From("bluebubbles"),
+            ChannelAddress = ChannelAddress.From("iMessage;-;removed"),
+            Content = "Hello"
+        }));
+        dispatcher.Messages.ShouldBeEmpty();
+        await adapter.StopAsync();
+    }
+
+    [Fact]
+    public async Task DynamicExtension_EmptyAuthoritativeAllowList_FailsClosed()
+    {
+        var authoritative = CentralSettings();
+        authoritative.Remove("gateway:extensions:botnexus-bluebubbles:allowedSenders:0");
+        authoritative["gateway:extensions:botnexus-bluebubbles:allowedSenders"] = null;
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["gateway:extensions:botnexus-bluebubbles:allowedSenders:0"] = Sender
+            })
+            .AddInMemoryCollection(authoritative)
+            .Build();
+        using var adapter = Create(new BlueBubblesChannelOptions(), configuration: configuration);
+        await Should.ThrowAsync<OptionsValidationException>(() => adapter.StartAsync(new RecordingDispatcher()));
+    }
+
+    private static Dictionary<string, string?> CentralSettings() => new()
+    {
+        ["gateway:extensions:botnexus-bluebubbles:serverUrl"] = "https://mac.example.test",
+        ["gateway:extensions:botnexus-bluebubbles:password"] = "test-only",
+        ["gateway:extensions:botnexus-bluebubbles:webhookSecret"] = Secret,
+        ["gateway:extensions:botnexus-bluebubbles:agentId"] = "assistant",
+        ["gateway:extensions:botnexus-bluebubbles:allowedChatGuids:0"] = Chat,
+        ["gateway:extensions:botnexus-bluebubbles:allowedSenders:0"] = Sender
+    };
+
     private sealed class RecordingDispatcher : IChannelDispatcher
     {
         public List<InboundMessage> Messages { get; } = [];
         public bool FailNext { get; set; }
         public Func<Task>? BeforeDispatch { get; init; }
+        public CancellationToken LastToken { get; private set; }
         public async Task DispatchAsync(InboundMessage message, CancellationToken cancellationToken = default)
         {
+            LastToken = cancellationToken;
             if (BeforeDispatch is { } before)
                 await before();
             if (FailNext)

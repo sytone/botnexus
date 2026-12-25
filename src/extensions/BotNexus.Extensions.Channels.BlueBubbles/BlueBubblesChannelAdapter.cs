@@ -20,6 +20,8 @@ namespace BotNexus.Extensions.Channels.BlueBubbles;
 public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversationEventSink, IDisposable
 {
     private const int RecentMessageLimit = 2048;
+    private const string ConfigSection = "gateway:extensions:botnexus-bluebubbles";
+    private const string NoReplySentinel = "NO_REPLY";
     private readonly LateBoundChannelOptions<BlueBubblesChannelOptions> _options;
     private readonly HttpClient _client;
     private readonly object _dedupLock = new();
@@ -43,7 +45,12 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
             if (!string.IsNullOrWhiteSpace(options.Value.ServerUrl) || configuration is null)
                 return options.Value;
             var bound = new BlueBubblesChannelOptions();
-            configuration.GetSection("gateway:extensions:botnexus-bluebubbles").Bind(bound);
+            configuration.GetSection(ConfigSection).Bind(bound);
+            if (configuration is IConfigurationRoot root)
+            {
+                bound.AllowedChatGuids = AuthoritativeList(root, ConfigSection + ":allowedChatGuids");
+                bound.AllowedSenders = AuthoritativeList(root, ConfigSection + ":allowedSenders");
+            }
             return bound;
         }, configuration);
         _client = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false })
@@ -98,8 +105,7 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
             || !data.TryGetProperty("isFromMe", out var self) || self.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             return InvalidEvent();
         if (self.GetBoolean()
-            || (data.TryGetProperty("associatedMessageType", out var association) && association.ValueKind == JsonValueKind.Number
-                && association.TryGetInt32(out var associationType) && associationType is >= 2000 and < 4000)
+            || IsReaction(data)
             || (data.TryGetProperty("itemType", out var item) && item.ValueKind == JsonValueKind.Number
                 && item.TryGetInt32(out var itemType) && itemType != 0))
             return BlueBubblesWebhookResult.Ignored;
@@ -141,6 +147,9 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
         }
         try
         {
+            // The turn must not inherit the webhook request's cancellation: BlueBubbles aborts the
+            // request after 15 seconds and never redelivers, so a long turn must keep running and its
+            // GUID must stay in flight until the turn settles.
             await DispatchInboundOrThrowAsync(new InboundMessage
             {
                 ChannelType = ChannelType,
@@ -153,7 +162,7 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
                 ChannelRequestId = guid,
                 RoutingHints = InboundMessageRoutingHints.LiftFromStrings(options.AgentId, null, null),
                 Metadata = new Dictionary<string, object?> { ["blueBubblesMessageGuid"] = guid }
-            }, cancellationToken);
+            }, CancellationToken.None);
             lock (_dedupLock)
             {
                 _received.Add(guid);
@@ -180,6 +189,9 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
             || !options.AllowedChatGuids.Contains(message.ChannelAddress.Value, StringComparer.Ordinal))
             throw new InvalidOperationException("BlueBubbles outbound destination is not an allowed chat.");
         var text = ProjectOutboundText(message.Content);
+        // The blocking gateway path relies on adapters to suppress a deliberately silent turn.
+        if (string.Equals(text?.Trim(), NoReplySentinel, StringComparison.Ordinal))
+            return;
         if (string.IsNullOrWhiteSpace(text))
         {
             Logger.LogWarning("BlueBubbles did not send an empty projected reply");
@@ -221,8 +233,10 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
     }
 
     /// <summary>
-    /// Projects persisted assistant posts and answerable checkpoints to this channel's bindings.
-    /// Live token events are ignored: consolidated turn replies arrive through <see cref="SendAsync"/>.
+    /// Projects persisted assistant posts and execution errors to this channel's bindings. Live
+    /// token events are ignored because consolidated turn replies arrive through
+    /// <see cref="SendAsync"/>, and <c>ask_user</c> checkpoints are ignored because the gateway
+    /// already sends its text fallback prompt to adapters without structured stream events.
     /// </summary>
     public async Task OnConversationEventAsync(ConversationEvent conversationEvent, CancellationToken cancellationToken = default)
     {
@@ -234,9 +248,9 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
             ConversationSessionItemPersistedEvent persisted when persisted.Item.Role == MessageRole.Assistant => persisted.Item.Content,
             ConversationAgentEvent
             {
-                StreamEvent.Type: AgentStreamEventType.UserInputRequired,
-                StreamEvent.UserInputRequest: { } request
-            } => AskUserPromptTextRenderer.Render(request.ToPrompt()),
+                StreamEvent.Type: AgentStreamEventType.Error,
+                StreamEvent.ErrorMessage: { } error
+            } => error,
             _ => null
         };
         if (string.IsNullOrWhiteSpace(text))
@@ -271,6 +285,41 @@ public sealed class BlueBubblesChannelAdapter : ChannelAdapterBase, IConversatio
             return false;
         text = field.GetString() ?? string.Empty;
         return true;
+    }
+
+    // BlueBubbles reports tapbacks either as numeric codes (2000-3999) or as strings such as "love"
+    // and "-love". Threaded replies carry no association or the code 0, in either form.
+    private static bool IsReaction(JsonElement data)
+    {
+        if (!data.TryGetProperty("associatedMessageType", out var association))
+            return false;
+        return association.ValueKind switch
+        {
+            JsonValueKind.Number => association.TryGetInt32(out var code) && code is >= 2000 and < 4000,
+            JsonValueKind.String => association.GetString()?.Trim() is { Length: > 0 } name && name != "0",
+            _ => false
+        };
+    }
+
+    // .NET configuration merges list children across providers by index, so a shorter or explicitly
+    // empty list in the authoritative store would otherwise keep stale trailing entries from a
+    // lower-precedence projection. Allow-lists take only the highest-precedence provider's entries.
+    private static List<string> AuthoritativeList(IConfigurationRoot root, string path)
+    {
+        foreach (var provider in root.Providers.Reverse())
+        {
+            var children = provider.GetChildKeys([], path)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(ConfigurationKeyComparer.Instance)
+                .ToList();
+            if (children.Count == 0 && !provider.TryGet(path, out _))
+                continue;
+            return children
+                .Select(child => provider.TryGet(path + ConfigurationPath.KeyDelimiter + child, out var value) ? value : null)
+                .OfType<string>()
+                .ToList();
+        }
+        return [];
     }
 
     /// <summary>Releases the adapter-owned HTTP transport when the host disposes the extension.</summary>
