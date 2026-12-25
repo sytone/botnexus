@@ -299,16 +299,14 @@ public sealed class ConversationAutoTitleEventTests
 
     private sealed class StoreFixture : IDisposable
     {
-        private readonly string _directory = Path.Combine(Path.GetTempPath(), $"bn-title-{Guid.NewGuid():N}");
+        private readonly InMemorySqliteDatabase _db = new();
         private readonly string? _connectionString;
         public IConversationStore Store { get; }
         public StoreFixture(bool sqlite)
         {
             if (sqlite)
             {
-                Directory.CreateDirectory(_directory);
-                _connectionString = new SqliteConnectionStringBuilder
-                { DataSource = Path.Combine(_directory, "conversations.db"), Pooling = false }.ToString();
+                _connectionString = _db.ConnectionString;
                 Store = Sqlite();
             }
             else Store = new InMemoryConversationStore();
@@ -316,6 +314,6 @@ public sealed class ConversationAutoTitleEventTests
         private SqliteConversationStore Sqlite() => new(_connectionString ?? throw new InvalidOperationException(),
             NullLogger<SqliteConversationStore>.Instance);
         public Task<Conversation?> ReadAsync(ConversationId id) => (_connectionString is null ? Store : Sqlite()).GetAsync(id);
-        public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+        public void Dispose() => _db.Dispose();
     }
 }

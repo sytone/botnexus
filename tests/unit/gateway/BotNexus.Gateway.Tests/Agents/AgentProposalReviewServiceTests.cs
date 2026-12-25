@@ -18,8 +18,8 @@ namespace BotNexus.Gateway.Tests.Agents;
 
 public sealed class AgentProposalReviewServiceTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), "botnexus-proposal-review-tests", Guid.NewGuid().ToString("N"));
-    private string DatabasePath => Path.Combine(_directory, "agent-proposals.sqlite");
+    private readonly InMemorySqliteDatabase _db = new();
+    private string DatabasePath => _db.DataSource;
 
     [Fact]
     public async Task Rejection_LeavesConfigurationAndRegistryUnchanged()
@@ -210,10 +210,5 @@ public sealed class AgentProposalReviewServiceTests : IDisposable
             []);
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolFor(DatabasePath);
-        if (Directory.Exists(_directory))
-            Directory.Delete(_directory, recursive: true);
-    }
+    public void Dispose() => _db.Dispose();
 }

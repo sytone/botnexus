@@ -25,6 +25,8 @@ The guard's sensitive list lives in
 | `.github/CODEOWNERS` | Who must review sensitive paths |
 | `.github/scripts/security-sensitive-guard.mjs` | The guard's own logic |
 | `.github/scripts/comment-moderation.mjs` | Gates who may leave durable text on an issue or PR |
+| `.github/scripts/codeql-languages.mjs` | Decides whether, and for which languages, the CodeQL scan runs |
+| `.github/scripts/codeql-languages.test.mjs` | Test gate that runs before that decision |
 
 (`.github/workflows/security-sensitive-guard.yml` and
 `.github/workflows/comment-moderation.yml` are listed explicitly in the script's

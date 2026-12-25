@@ -2,15 +2,11 @@ namespace BotNexus.Persistence.Sqlite.Tests;
 
 public sealed class SqliteManagedTaskResultOutboxTests : IDisposable
 {
-    private readonly string _directory = Directory.CreateTempSubdirectory("botnexus-result-outbox-").FullName;
-    private string DbPath => Path.Combine(_directory, "ledger.db");
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolsUnder(_directory);
-        try { Directory.Delete(_directory, recursive: true); }
-        catch (IOException) { }
-    }
+    private string DbPath => _db.DataSource;
+
+    public void Dispose() => _db.Dispose();
 
     [Fact]
     public async Task Acceptance_and_completion_intent_commit_atomically_and_replay_after_restart()

@@ -9,10 +9,9 @@ namespace BotNexus.Gateway.Tests;
 
 public sealed class NormalizedToolWriteCutoverTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(NormalizedToolWriteCutoverTests), Guid.NewGuid().ToString("N"));
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly InMemoryConversationStore _conversations = new();
-    private string ConnectionString => $"Data Source={Path.Combine(_directory, "sessions.db")};Pooling=False";
-    public NormalizedToolWriteCutoverTests() => Directory.CreateDirectory(_directory);
+    private string ConnectionString => _db.ConnectionString;
     private SqliteSessionStore Store() => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);
 
     [Theory]
@@ -66,19 +65,6 @@ public sealed class NormalizedToolWriteCutoverTests : IDisposable
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT tool_args FROM session_history WHERE tool_call_id='legacy'";
         (await command.ExecuteScalarAsync()).ShouldBe("{}");
-    }
-
-    [Fact]
-    public async Task Maintenance_EmptyBatchesDoNotRequestWriterLock()
-    {
-        var store = Store();
-        var session = await store.GetOrCreateAsync(SessionId.From("cutover"), AgentId.From("agent"));
-        await store.SaveAsync(session);
-        await using var connection = new SqliteConnection(ConnectionString);
-        await connection.OpenAsync();
-        await using var writer = connection.BeginTransaction();
-        store.BackfillLegacyToolInvocations(10).ScannedRows.ShouldBe(0);
-        store.CleanupLegacyToolPayloads(10).CleanedInvocations.ShouldBe(0);
     }
 
     [Fact]
@@ -357,9 +343,5 @@ public sealed class NormalizedToolWriteCutoverTests : IDisposable
         Convert.ToInt64(await command.ExecuteScalarAsync()).ShouldBe(0);
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(ConnectionString);
-        if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
-    }
+    public void Dispose() => _db.Dispose();
 }

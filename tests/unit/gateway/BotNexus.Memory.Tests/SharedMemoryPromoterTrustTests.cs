@@ -120,8 +120,8 @@ public sealed class SharedMemoryPromoterTrustTests
     [Fact]
     public async Task PromoteAsync_PersistsTheCompleteNormalizedContributorSet_AcrossStoreReopen()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "shared.db");
+        using var db = new InMemorySqliteDatabase();
+        var dbPath = db.DataSource;
         var item = Item(MemoryProvenance.User, MemoryProvenance.Tool, MemoryProvenance.Agent, MemoryProvenance.User);
 
         await using (var store = new SqliteMemoryStore(dbPath))
@@ -152,9 +152,6 @@ public sealed class SharedMemoryPromoterTrustTests
                     MemoryProvenance.Agent,
                 ]);
         }
-
-        SqlitePoolCleanup.ClearPoolFor(dbPath);
-        Directory.Delete(tempDirectory, recursive: true);
     }
 
     [Fact]

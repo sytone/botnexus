@@ -4,18 +4,15 @@ Inventory of shared logic, deliberate-difference register, and alignment plan fo
 surfaces — the desktop `BlazorClient` and the `BlazorClient.Mobile` PWA — measured against the
 shared `BlazorClient.Core` library.
 
-Produced for issue [#2452](https://github.com/Sytone/botnexus/issues/2452).
-
 ::: info Measurement provenance
 The original counts and line references in this document were measured against `main` at commit
 `4ce9ad37` by scanning 1,441 `src` `.cs`/`.razor` files (128 of them in the three portal projects),
-excluding `bin`, `obj` and `node_modules`. The originating issue's evidence dated from 2026-07 and
-several of its numbers had moved; where a claim no longer held it is marked
+excluding `bin`, `obj` and `node_modules`. Several numbers from the originating issue's earlier
+evidence had moved; where a claim no longer held it is marked
 **superseded** below rather than repeated.
 
-**Targeted reconciliation — 2026-09-06:** §2.2 and F-2 were verified against current source at
-`6daab17a80850ebae3ba87bbd02ee16cad4dd452` for
-[#3995](https://github.com/Sytone/botnexus/issues/3995). The todo-status projection is implemented;
+**Targeted reconciliation:** §2.2 and F-2 were verified against source at
+`6daab17a80850ebae3ba87bbd02ee16cad4dd452`. The todo-status projection is implemented;
 its historical absence is resolved. This is not a new inventory measurement or a declaration of
 complete portal parity. All other measurements and unresolved sibling findings retain their
 original baseline and are not revalidated by this correction.
@@ -29,7 +26,7 @@ original baseline and are not revalidated by this correction.
 `ConversationOrigin` in `.Core` is the canonical worked example. Its remarks state the reasoning
 directly: a client-side re-declaration of a server contract "is a duplicated contract that can
 silently drift — adding a value server-side fails no client build, it just degrades to the
-tolerant-parse fallback and renders wrong." That is issue #2305's finding, and it generalises to
+tolerant-parse fallback and renders wrong." That finding generalises to
 every wire value the portal compares against a literal.
 
 Two properties are required together, and they are complementary rather than alternatives:
@@ -51,7 +48,7 @@ Two properties are required together, and they are complementary rather than alt
 | Largest file | `Components/ChatPanel.razor` — 1,513 lines | `Services/AgentInteractionService.cs` — 1,347 lines | `Pages/Chat.razor` — 1,126 lines |
 | Unit test files | 135 | (shared) | 29 |
 
-**Superseded numbers.** Issue #2452 recorded desktop at "~40 component/page files" and mobile at 13,
+**Superseded numbers.** The originating issue recorded desktop at "~40 component/page files" and mobile at 13,
 with `ChatPanel.razor` at 1,306 lines and mobile `Chat.razor` at 977. The component/page counts still
 hold approximately, but both large files have grown materially: `ChatPanel.razor` by 207 lines and
 mobile `Chat.razor` by 149. The monolith is accreting, not stable.
@@ -116,8 +113,6 @@ documents: a client older than its server that mapped an unknown status to `Arch
 empty the user's conversation list, which reads to the user as data loss. An unexpectedly visible row
 is cosmetic.
 
-→ [#3454](https://github.com/Sytone/botnexus/issues/3454)
-
 ### 2.2 Todo item status — **resolved: shared projection implemented**
 
 **Historical finding at `4ce9ad37`.** Desktop-only, in `Components/TodoPanel.razor`, the literals `"done"`, `"in_progress"`, `"cancelled"`
@@ -136,7 +131,7 @@ The original scan of all 1,441 `src` files found **zero** occurrences of `TodoSt
 case-sensitive comparisons relied on `TodoTool.cs:374` normalising case before storing.
 **That absence claim is historical, not current.**
 
-**Resolved against source at `6daab17a80850ebae3ba87bbd02ee16cad4dd452` (2026-09-06).** The proposed
+**Resolved against source at `6daab17a80850ebae3ba87bbd02ee16cad4dd452`.** The proposed
 `.Core` home now exists:
 
 | Existing implementation / caller | Verified responsibility |
@@ -148,8 +143,6 @@ case-sensitive comparisons relied on `TodoTool.cs:374` normalising case before s
 
 This resolves F-2's missing client-side projection and caller adoption. It does not establish a
 single server/client declaration, mobile todo rendering, or completion of the sibling parity work.
-
-→ [#3455](https://github.com/Sytone/botnexus/issues/3455)
 
 ### 2.3 Message role — **drift, extract**
 
@@ -192,9 +185,9 @@ additionally compares `msg.Role == "Assistant"` ordinally at lines 361, 372, 382
 
 ## 3. Deliberate-difference register
 
-Classified per the categories in #2452. **Display**, **platform** and **interaction** entries are
-decisions — they are recorded so no future slice re-litigates them. **Drift** entries are defects
-with a filed issue.
+Classified into four categories. **Display**, **platform** and **interaction** entries are
+decisions — they are recorded so no future slice re-litigates them. **Drift** entries are defects;
+the register links an issue only while that issue is open.
 
 ### 3.1 Display constraint
 
@@ -210,11 +203,11 @@ with a filed issue.
 
 | # | Difference | Evidence | Reason |
 |---|---|---|---|
-| P-1 | Mobile uses the OS `<optgroup>` picker, not a custom bottom sheet | Mobile `Chat.razor:53` calls `PortalConversationGrouping.ForPicker`; the desktop equivalent renders a custom list at `MainLayout.razor:1101-1180` | Decided in **#2360** and explicitly good. The native picker gives correct touch scrolling, accessibility and OS-consistent behaviour for free. The *grouping rule* is shared; only the rendering differs. This is the template for a correct difference. |
+| P-1 | Mobile uses the OS `<optgroup>` picker, not a custom bottom sheet | Mobile `Chat.razor:53` calls `PortalConversationGrouping.ForPicker`; the desktop equivalent renders a custom list at `MainLayout.razor:1101-1180` | A deliberate decision, and explicitly good. The native picker gives correct touch scrolling, accessibility and OS-consistent behaviour for free. The *grouping rule* is shared; only the rendering differs. This is the template for a correct difference. |
 | P-2 | Separate reconnect implementations | `.Core/Services/DesktopReconnectLoop.cs` + `DesktopReconnectBackoff.cs` vs `Mobile/Services/MobileReconnectLoop.cs` (264 lines), `MobileReconnectBackoff.cs`, `MobileReconnectRetryPolicy.cs`, `MobileHubTuningOptions.cs` | Mobile connections are backgrounded by the OS, suspended on screen lock and resumed on a different network. A desktop SignalR circuit is not. Different failure model, so a genuinely different policy — not duplication. |
 | P-3 | Mobile has a PWA lifecycle desktop lacks | `MobilePwaConfigurationTests.cs`, `MobilePwaLifecycleTests.cs` | Install prompts, service worker and manifest are inherently mobile-only. |
 | P-4 | Mobile has a `GlobalErrorBoundary` + `ReconnectOverlay` shell | `Mobile/Components/GlobalErrorBoundary.razor`, `ReconnectOverlay.razor` | A phone user cannot open dev tools. A full-screen recoverable error state is the only viable diagnostic. Desktop has its own boundary; the two are not the same control. |
-| P-5 | No `IConversationMruService` on mobile | 2 desktop hits (`Home.razor`, `Program.cs`), 0 mobile | The MRU exists (#3064) to let an agent-only route resolve a conversation and redirect, a problem created by desktop's multi-panel ambient identity resolution. Mobile has one route family and always carries explicit identity, so the problem does not arise. |
+| P-5 | No `IConversationMruService` on mobile | 2 desktop hits (`Home.razor`, `Program.cs`), 0 mobile | The MRU exists to let an agent-only route resolve a conversation and redirect, a problem created by desktop's multi-panel ambient identity resolution. Mobile has one route family and always carries explicit identity, so the problem does not arise. |
 
 ### 3.3 Interaction model
 
@@ -232,15 +225,15 @@ with a filed issue.
 F-2 is resolved by the source verification in §2.2. The other rows remain unresolved in this audit;
 their historical evidence is preserved, not newly verified or cleared by the F-2 correction.
 
-| # | Drift | Evidence | Issue |
+| # | Drift | Evidence | Open issue |
 |---|---|---|---|
-| F-1 | Conversation status compared against a literal on both surfaces | 4 sites, §2.1 | [#3454](https://github.com/Sytone/botnexus/issues/3454) |
-| F-2 | **Resolved:** shared todo status projection implemented and consumed | `TodoItemStatusProjection` owns enum/Parse/Wire/Glyph/Label; `TodoPanel.razor` uses them, §2.2 (verified 2026-09-06) | [#3455](https://github.com/Sytone/botnexus/issues/3455) |
+| F-1 | Conversation status compared against a literal on both surfaces | 4 sites, §2.1 | — |
+| F-2 | **Resolved:** shared todo status projection implemented and consumed | `TodoItemStatusProjection` owns enum/Parse/Wire/Glyph/Label; `TodoPanel.razor` uses them, §2.2 (verified at `6daab17a`) | — |
 | F-3 | Four duplicate message-role mappers, one self-declared mirror | §2.3 | [#3456](https://github.com/Sytone/botnexus/issues/3456) |
 | F-4 | Timestamp format implemented 3–4 times, byte-identical across surfaces | `ChatPanel.razor:1003-1004` ≡ mobile `Chat.razor:1029-1030`; partial copy `MainLayout.razor:1311`; variant `CronJobs.razor:461` | [#3457](https://github.com/Sytone/botnexus/issues/3457) |
-| F-5 | Mobile ignores `ConversationRenderProjection`'s `IsReadOnly` / `ShowComposer` / `Badge` / `Group` | Mobile uses only `IsUnattended` (`Chat.razor:940`); its composer gates on `_isSending` alone (lines 221, 223). Desktop uses `IsReadOnly` at 19 sites in `ChatPanel.razor`. A read-only conversation renders a live composer on mobile. | [#3458](https://github.com/Sytone/botnexus/issues/3458) |
-| F-6 | **Resolved:** config-form orchestration has one `.Core` owner; mobile consumes archive confirmation and density preferences | `PlatformConfigFormModel` owns load/revision/dirty-path/atomic-patch behavior and the non-persisted-section set; `MobileLayout` emits normalized density; `Chat` honours `ArchiveConfirmEnabled`. Deliberately ignored members are recorded in I-4 through I-6. | [#3459](https://github.com/Sytone/botnexus/issues/3459) |
-| F-7 | Mobile `Chat.razor` is an undecomposed 1,126-line monolith, growing | +149 lines since the #2452 measurement; 3 mobile components total vs 25 desktop | [#3460](https://github.com/Sytone/botnexus/issues/3460) |
+| F-5 | Mobile ignores `ConversationRenderProjection`'s `IsReadOnly` / `ShowComposer` / `Badge` / `Group` | Mobile uses only `IsUnattended` (`Chat.razor:940`); its composer gates on `_isSending` alone (lines 221, 223). Desktop uses `IsReadOnly` at 19 sites in `ChatPanel.razor`. A read-only conversation renders a live composer on mobile. | — |
+| F-6 | **Resolved:** config-form orchestration has one `.Core` owner; mobile consumes archive confirmation and density preferences | `PlatformConfigFormModel` owns load/revision/dirty-path/atomic-patch behavior and the non-persisted-section set; `MobileLayout` emits normalized density; `Chat` honours `ArchiveConfirmEnabled`. Deliberately ignored members are recorded in I-4 through I-6. | — |
+| F-7 | Mobile `Chat.razor` is an undecomposed 1,126-line monolith, growing | +149 lines since the originating issue's measurement; 3 mobile components total vs 25 desktop | [#3460](https://github.com/Sytone/botnexus/issues/3460) |
 
 At the original measurement, F-5 was the only entry with a **user-visible correctness** consequence: mobile offers a send
 affordance on a conversation the server will reject.
@@ -251,14 +244,14 @@ The original sequence placed shared-core extraction before surface consumption, 
 change last where it could not conflict with everything else. Slice 3 is now source-verified as
 implemented; the remaining slices retain their original plan and unresolved status in this audit.
 
-| Order | Issue | Slice | Why here |
+| Order | Open issue | Slice | Why here |
 |---|---|---|---|
 | 1 | [#3457](https://github.com/Sytone/botnexus/issues/3457) | Timestamp formatting → `.Core` | Smallest, self-contained, touches both surfaces. Establishes the pattern and the deterministic-`now` seam cheaply. |
-| 2 | [#3454](https://github.com/Sytone/botnexus/issues/3454) | Conversation status parsing → `.Core` | The headline finding. No new type to design — the enum already exists in `Domain.Wire`. |
-| 3 | [#3455](https://github.com/Sytone/botnexus/issues/3455) | **Implemented:** todo status projection → `.Core` | Source and desktop caller verified 2026-09-06 in §2.2. Historically independent of 1–2; no new extraction is proposed. |
+| 2 | — | Conversation status parsing → `.Core` | The headline finding. No new type to design — the enum already exists in `Domain.Wire`. |
+| 3 | — | **Implemented:** todo status projection → `.Core` | Source and desktop caller verified in §2.2. Historically independent of 1–2; no new extraction is proposed. |
 | 4 | [#3456](https://github.com/Sytone/botnexus/issues/3456) | Message-role mappers → one owner | Larger blast radius: 4 `.Core` files plus both surfaces. Wants 1–2 merged first so the extraction pattern is settled. |
-| 5 | [#3458](https://github.com/Sytone/botnexus/issues/3458) | Mobile consumes the render projection | The first *consumption* slice. Depends on nothing above strictly, but edits mobile `Chat.razor` heavily, so it must precede the decomposition. |
-| 6 | [#3459](https://github.com/Sytone/botnexus/issues/3459) | Config orchestration + preferences → `.Core` | Independent file set (`Settings.razor.cs` / `Configuration.razor.cs`), so it may run in parallel with 5. |
+| 5 | — | Mobile consumes the render projection | The first *consumption* slice. Depends on nothing above strictly, but edits mobile `Chat.razor` heavily, so it must precede the decomposition. |
+| 6 | — | Config orchestration + preferences → `.Core` | Independent file set (`Settings.razor.cs` / `Configuration.razor.cs`), so it may run in parallel with 5. |
 | 7 | [#3460](https://github.com/Sytone/botnexus/issues/3460) | Decompose mobile `Chat.razor` | **Last, unconditionally.** Every slice above edits this file; doing the split first guarantees conflicts for all of them. |
 
 Slices 1–4 are pure `.Core` extractions with no behaviour change beyond documented case-sensitivity
@@ -295,7 +288,7 @@ Not all of these should collapse. The distinction is whether the test asserts a 
   test over the role cross-product covers it once; both surface suites keep only their DOM
   assertions. (#3456)
 - **Conversation status filtering** would gain its parse table in `.Core` rather than acquiring a
-  filter assertion in each of the two suites. (#3454)
+  filter assertion in each of the two suites.
 - **`MobileListOrderingTests.cs`** already demonstrates the *correct* shape and is worth copying:
   its own doc comment splits it into "pure `PortalListOrdering` contract tests" plus a mobile DOM
   ordering test. The contract half belongs in the `.Core` suite; the DOM half is legitimately
@@ -326,8 +319,8 @@ The general rule this yields, and the one future portal work should apply:
 - A new deliberate difference is added to §3 in the same PR that creates it, with its category and
   reason. A difference introduced without a register entry is drift by default.
 - Retain historical drift rows and mark them resolved only with verified implementation and caller
-  evidence; an open PR alone is not implementation evidence. Record the verification date and commit.
+  evidence; an open PR alone is not implementation evidence. Record the verification commit.
 - A targeted status reconciliation preserves the original counts and explicitly identifies which
   findings were rechecked. A new inventory measurement re-takes the counts in §1. They are
-  provenance, not decoration — the growth of mobile `Chat.razor` between the #2452 measurement and
-  this one is precisely the signal that made F-7 worth filing.
+  provenance, not decoration — the growth of mobile `Chat.razor` between the originating issue's
+  measurement and this one is precisely the signal that made F-7 worth filing.

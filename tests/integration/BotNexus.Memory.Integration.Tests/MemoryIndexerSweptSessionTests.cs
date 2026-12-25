@@ -1,0 +1,65 @@
+using System.Collections.Concurrent;
+using BotNexus.Domain.Primitives;
+using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Abstractions.Sessions;
+using BotNexus.Gateway.Contracts.Memory;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+
+
+using static BotNexus.Memory.Tests.MemoryIndexerTestDoubles;
+
+namespace BotNexus.Memory.Integration.Tests;
+
+/// <summary>
+/// #3542 over a real SQLite file: the indexer must skip a session whose agent directory was
+/// swept after its store was cached, rather than letting SQLite fail to open the deleted file.
+/// </summary>
+public sealed class MemoryIndexerSweptSessionTests
+{
+    [Fact]
+    public async Task OnSessionClosed_WhenWorkspaceReapedAfterStoreWasCached_SkipsBeforeSqlite()
+    {
+        // #3542 end-to-end over a REAL SQLite store: create and initialize the store (so it is
+        // cached and _initialized, and will therefore not recreate its own directory), then sweep
+        // the agent directory the way #2237 does. Before the fix this reached SQLite and threw
+        // SQLITE_CANTOPEN (SQLite Error 14) into the indexer's catch.
+        var root = Path.Combine(Path.GetTempPath(), "botnexus-3542-" + Guid.NewGuid().ToString("N"));
+        var agentDirectory = Path.Combine(root, "agents", "agent-reaped");
+        Directory.CreateDirectory(Path.Combine(agentDirectory, "data"));
+
+        await using var factory = new MemoryStoreFactory(
+            agentId => Path.Combine(root, "agents", agentId, "data", "memory.sqlite"));
+
+        var store = factory.Create(AgentId.From("agent-reaped"));
+        await store.InitializeAsync();
+
+        SqlitePoolCleanup.ClearPoolFor(Path.Combine(agentDirectory, "data", "memory.sqlite"));
+        Directory.Delete(agentDirectory, recursive: true);
+
+        var lifecycle = new TestSessionLifecycleEvents();
+        var logger = new RecordingLogger();
+        var indexer = new MemoryIndexer(new ThrowingMemoryFactory(), factory, lifecycle, logger);
+        await indexer.StartAsync(CancellationToken.None);
+
+        try
+        {
+            var session = CreateSession("reaped-1", "agent-reaped");
+            await lifecycle.RaiseAsync(new SessionLifecycleEvent(
+                "reaped-1", "agent-reaped", SessionLifecycleEventType.Closed, session));
+
+            var record = await logger.WaitForAsync(LogLevel.Debug);
+
+            record.Message.ShouldContain("reaped-1");
+            logger.Records.ShouldNotContain(entry => entry.Level == LogLevel.Error);
+            logger.Records.ShouldNotContain(entry => entry.Exception is SqliteException);
+        }
+        finally
+        {
+            await indexer.StopAsync(CancellationToken.None);
+            SqlitePoolCleanup.ClearPoolsUnder(root);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+}

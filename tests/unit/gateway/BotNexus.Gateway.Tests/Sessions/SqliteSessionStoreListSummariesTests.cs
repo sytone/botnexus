@@ -17,13 +17,14 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// </summary>
 public sealed class SqliteSessionStoreListSummariesTests : IDisposable
 {
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly string _dbPath;
     private readonly string _connectionString;
     private readonly InMemoryConversationStore _conversations = new();
 
     public SqliteSessionStoreListSummariesTests()
     {
-        _dbPath = Path.Combine(Path.GetTempPath(), $"botnexus-tests-{Guid.NewGuid():N}.db");
+        _dbPath = _db.DataSource;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _dbPath,
@@ -31,19 +32,7 @@ public sealed class SqliteSessionStoreListSummariesTests : IDisposable
         }.ToString();
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(_connectionString);
-        try
-        {
-            if (File.Exists(_dbPath))
-                File.Delete(_dbPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup; SQLite file locks can linger briefly on Windows.
-        }
-    }
+    public void Dispose() => _db.Dispose();
 
     private SqliteSessionStore CreateStore()
         => new(_connectionString, NullLogger<SqliteSessionStore>.Instance, _conversations);

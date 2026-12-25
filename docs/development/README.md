@@ -57,18 +57,19 @@ These are deeper explanations, also grouped under **Architecture → Runtime and
 - **[code-standards.md](code-standards.md)** - XML comment standard, naming, dependency boundaries, and testing conventions
 - **[pr-and-commit-conventions.md](pr-and-commit-conventions.md)** — Required PR body and squash-commit format, and the reviewer inspection order for agent-authored changes
 - **[test-taxonomy.md](test-taxonomy.md)** — Choose a test category, preserve source mirrors, and distinguish real seam coverage from virtual scenarios and E2E stubs
-- **[running-tests.md](running-tests.md)** — Impacted-test selection and Windows testhost firewall pre-authorization
+- **[running-tests.md](running-tests.md)** — The single guide to test scopes, environments, and the `Invoke-Tests.ps1` entry point
 - **[required-gate-flakes.md](required-gate-flakes.md)** — Evidence threshold, P0 triage, recurrence attribution, and closure requirements for flaky required-gate tests
 - **[persistence-seam-testing.md](persistence-seam-testing.md)** — Write classification and deterministic lost-update seam tests for aggregate stores
-- **[stale-base-merges.md](stale-base-merges.md)** — #3173 base-freshness gate: why a green PR on a stale base can still redden `main`, and how inherited red is told apart from introduced red
-- **[git-worktree-config-hardening.md](git-worktree-config-hardening.md)** — #1602 core.bare guard, hooks, and worktree config hygiene
+- **[stale-base-merges.md](stale-base-merges.md)** — Base-freshness gate: why a green PR on a stale base can still redden `main`, and how inherited red is told apart from introduced red
+- **[git-worktree-config-hardening.md](git-worktree-config-hardening.md)** — `core.bare` guard, hooks, and worktree config hygiene
 - **[release-history-manifest.md](release-history-manifest.md)** — Canonical release-history producer, schema, consumer, and missing-artifact contract
+- **[ci-runners.md](ci-runners.md)** — #5256 switch CI between GitHub-hosted and self-hosted runners with the `RUNS_ON` variable
 
 ### Security
 
 - **[security-sensitive-file-guard.md](security-sensitive-file-guard.md)** — Guard rails around edits to security-sensitive files
-- **[comment-moderation.md](comment-moderation.md)** — #3224 who may comment on an issue or PR, and the two-part control that enforces it
-- **[downloaded-payload-verification.md](downloaded-payload-verification.md)** — #2372 verify-before-execute rule for any downloaded install/update payload
+- **[comment-moderation.md](comment-moderation.md)** — Who may comment on an issue or PR, and the two-part control that enforces it
+- **[downloaded-payload-verification.md](downloaded-payload-verification.md)** — Verify-before-execute rule for any downloaded install/update payload
 
 ---
 

@@ -16,11 +16,10 @@ public sealed class BudgetNoticePersistenceTests
     [InlineData(true)]
     public async Task BudgetStop_PersistsOneHostNoticeWithOrWithoutSummaryAndSurvivesColdHistory(bool summary)
     {
-        var root = Path.Combine(Path.GetTempPath(), "budget-notice-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        var db = new InMemorySqliteDatabase();
         try
         {
-            var connection = $"Data Source={Path.Combine(root, "sessions.db")};Pooling=False";
+            var connection = db.ConnectionString;
             var conversations = new InMemoryConversationStore();
             var store = new SqliteSessionStore(connection, NullLogger<SqliteSessionStore>.Instance, conversationStore: conversations);
             var session = await store.GetOrCreateAsync(SessionId.From("budget-session"), AgentId.From("agent-budget"));
@@ -61,7 +60,7 @@ public sealed class BudgetNoticePersistenceTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            db.Dispose();
         }
     }
 

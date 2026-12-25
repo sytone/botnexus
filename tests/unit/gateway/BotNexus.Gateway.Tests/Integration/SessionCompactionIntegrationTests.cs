@@ -582,26 +582,14 @@ public sealed class SessionCompactionIntegrationTests : IDisposable
 
     private sealed class SqliteStoreFixture : IDisposable
     {
-        public SqliteStoreFixture()
-        {
-            DirectoryPath = Path.Combine(AppContext.BaseDirectory, "SessionCompactionSqliteTests", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(DirectoryPath);
-            DatabasePath = Path.Combine(DirectoryPath, "sessions.db");
-            ConnectionString = $"Data Source={DatabasePath};Pooling=False";
-        }
+        private readonly InMemorySqliteDatabase _db = new();
 
-        public string DirectoryPath { get; }
-        public string DatabasePath { get; }
-        public string ConnectionString { get; }
+        public string ConnectionString => _db.ConnectionString;
         public InMemoryConversationStore Conversations { get; } = new();
 
         public SqliteSessionStore CreateStore()
             => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, Conversations);
 
-        public void Dispose()
-        {
-            if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
-        }
+        public void Dispose() => _db.Dispose();
     }
 }

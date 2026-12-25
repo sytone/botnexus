@@ -36,13 +36,9 @@ breakpoints anywhere in the solution and they bind normally.
 
 ### Attach to a running Gateway
 
-If you started the Gateway with `.\scripts\dev-loop.ps1` or
-`.\scripts\start-gateway.ps1`, attach your debugger to the `BotNexus.Gateway`
+If you started the Gateway with `botnexus serve` (or
+`dotnet run --project src/gateway/BotNexus.Cli -- serve --source .`), attach your debugger to the `BotNexus.Gateway`
 process. In VS Code: **Run → Attach to .NET Process** and pick the Gateway PID.
-
-> **Tip:** Run without the test/build phases when you only need to debug:
-> `.\scripts\start-gateway.ps1 -SkipBuild` starts faster once you have a good
-> build.
 
 ### Logs
 

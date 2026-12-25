@@ -398,6 +398,7 @@ public sealed class LoopCommandTests
         internal static readonly ConversationId ConversationKey = ConversationId.From("human-conversation");
         private static readonly SessionId SessionKey = SessionId.From("current-session");
         private readonly string directory = Path.Combine(Path.GetTempPath(), "loop-command-tests", Guid.NewGuid().ToString("N"));
+        private readonly InMemorySqliteDatabase db = new();
         private readonly ServiceProvider services;
         private readonly CommandRegistry registry;
         internal readonly Mock<IAgentSupervisor> Supervisor = new();
@@ -413,7 +414,7 @@ public sealed class LoopCommandTests
         {
             Inspector = Supervisor.As<IAgentHandleInspector>();
             Inspector.Setup(value => value.GetHandle(Agent, SessionKey)).Returns(new Mock<IAgentHandle>().Object);
-            Store = new SqliteCronStore(Path.Combine(directory, "cron.sqlite"));
+            Store = new SqliteCronStore(db.DataSource);
             var sessions = Sessions;
             sessions.Setup(store => store.GetAsync(SessionKey, It.IsAny<CancellationToken>())).ReturnsAsync(() => Session);
             sessions.Setup(store => store.ListAsync(It.IsAny<AgentId?>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
@@ -518,7 +519,7 @@ public sealed class LoopCommandTests
         public async ValueTask DisposeAsync()
         {
             await services.DisposeAsync();
-            SqlitePoolCleanup.ClearPoolFor(Path.Combine(directory, "cron.sqlite"));
+            db.Dispose();
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
     }

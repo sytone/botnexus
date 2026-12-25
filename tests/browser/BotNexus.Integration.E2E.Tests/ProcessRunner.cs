@@ -6,7 +6,7 @@ namespace BotNexus.Integration.E2E.Tests;
 
 /// <summary>
 /// Cross-platform helper for invoking subprocesses with output capture and timeouts.
-/// Mirrors the helper in BotNexus.Cli.Integration.Tests so this project can stay
+/// Mirrors the helper in BotNexus.Cli.Package.Integration.Tests so this project can stay
 /// self-contained without a ProjectReference.
 /// </summary>
 public static class ProcessRunner

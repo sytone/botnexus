@@ -11,15 +11,10 @@ namespace BotNexus.Gateway.Tests.Sessions;
 
 public sealed class SqliteSessionMaintenanceProjectionTests : IDisposable
 {
-    private readonly string _directory =
-        Directory.CreateTempSubdirectory("botnexus-session-maintenance-").FullName;
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly InMemoryConversationStore _conversations = new();
 
-    private string ConnectionString => new SqliteConnectionStringBuilder
-    {
-        DataSource = Path.Combine(_directory, "sessions.db"),
-        Pooling = false
-    }.ToString();
+    private string ConnectionString => _db.ConnectionString;
 
     private SqliteSessionStore CreateStore(IConversationStore? conversations = null) =>
         new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, conversations ?? _conversations);
@@ -186,7 +181,6 @@ public sealed class SqliteSessionMaintenanceProjectionTests : IDisposable
     [Fact]
     public async Task ExpireIfMatchesAsync_OnLegacySchema_AddsAndSerializesExpiresAtColumn()
     {
-        Directory.CreateDirectory(_directory);
         await using (var connection = new SqliteConnection(ConnectionString))
         {
             await connection.OpenAsync();
@@ -207,10 +201,5 @@ public sealed class SqliteSessionMaintenanceProjectionTests : IDisposable
         reloaded.ExpiresAt.ShouldBe(expiry);
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolsUnder(_directory);
-        if (Directory.Exists(_directory))
-            Directory.Delete(_directory, recursive: true);
-    }
+    public void Dispose() => _db.Dispose();
 }

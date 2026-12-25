@@ -4,25 +4,17 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Persistence.Seam.Tests.Webhooks;
 
-/// <summary>Real on-disk SQLite stores for webhook seam tests.</summary>
+/// <summary>Real SQLite stores (in memory) for webhook seam tests.</summary>
 internal sealed class WebhookSeamStoreFixture : IDisposable
 {
-    public WebhookSeamStoreFixture()
-    {
-        RegistrationDatabasePath = Path.Combine(
-            Path.GetTempPath(), $"botnexus-webhook-registration-seam-{Guid.NewGuid():N}.db");
-        RunDatabasePath = Path.Combine(
-            Path.GetTempPath(), $"botnexus-webhook-run-seam-{Guid.NewGuid():N}.db");
-    }
-
-    public string RegistrationDatabasePath { get; }
-    public string RunDatabasePath { get; }
+    private readonly InMemorySqliteDatabase _registrationDb = new();
+    private readonly InMemorySqliteDatabase _runDb = new();
 
     public SqliteWebhookRegistrationStore CreateRegistrationStore()
-        => new(RegistrationDatabasePath, logger: NullLogger<SqliteWebhookRegistrationStore>.Instance);
+        => new(_registrationDb.DataSource, logger: NullLogger<SqliteWebhookRegistrationStore>.Instance);
 
     public SqliteWebhookRunStore CreateRunStore()
-        => new(RunDatabasePath, logger: NullLogger<SqliteWebhookRunStore>.Instance);
+        => new(_runDb.DataSource);
 
     public async Task<WebhookRegistration> SeedRegistrationAsync()
     {
@@ -42,23 +34,7 @@ internal sealed class WebhookSeamStoreFixture : IDisposable
 
     public void Dispose()
     {
-        DeleteDatabase(RegistrationDatabasePath);
-        DeleteDatabase(RunDatabasePath);
-    }
-
-    private static void DeleteDatabase(string databasePath)
-    {
-        SqlitePoolCleanup.ClearPoolFor(databasePath);
-        if (!File.Exists(databasePath))
-            return;
-
-        try
-        {
-            File.Delete(databasePath);
-        }
-        catch (IOException)
-        {
-            // Cleanup is best effort on Windows; a lingering handle must not mask a seam result.
-        }
+        _registrationDb.Dispose();
+        _runDb.Dispose();
     }
 }

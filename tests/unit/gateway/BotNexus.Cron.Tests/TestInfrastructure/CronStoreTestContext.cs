@@ -5,24 +5,23 @@ namespace BotNexus.Cron.Tests.TestInfrastructure;
 
 internal sealed class CronStoreTestContext : IAsyncDisposable
 {
-    private CronStoreTestContext(string tempDirectory, string dbPath, SqliteCronStore store)
+    private readonly InMemorySqliteDatabase _db;
+
+    private CronStoreTestContext(InMemorySqliteDatabase db, SqliteCronStore store)
     {
-        TempDirectory = tempDirectory;
-        DbPath = dbPath;
+        _db = db;
         Store = store;
     }
 
-    public string TempDirectory { get; }
-    public string DbPath { get; }
+    public string DbPath => _db.DataSource;
     public SqliteCronStore Store { get; }
 
     public static async Task<CronStoreTestContext> CreateAsync()
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-cron-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem());
+        var db = new InMemorySqliteDatabase();
+        var store = new SqliteCronStore(db.DataSource, new FileSystem());
         await store.InitializeAsync();
-        return new CronStoreTestContext(tempDirectory, dbPath, store);
+        return new CronStoreTestContext(db, store);
     }
 
     /// <summary>
@@ -32,11 +31,10 @@ internal sealed class CronStoreTestContext : IAsyncDisposable
     /// </summary>
     public static async Task<CronStoreTestContext> CreateAsync(int retentionDays)
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-cron-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "cron.db");
-        var store = new SqliteCronStore(dbPath, new FileSystem(), logger: null, retentionDaysAccessor: () => retentionDays);
+        var db = new InMemorySqliteDatabase();
+        var store = new SqliteCronStore(db.DataSource, new FileSystem(), logger: null, retentionDaysAccessor: () => retentionDays);
         await store.InitializeAsync();
-        return new CronStoreTestContext(tempDirectory, dbPath, store);
+        return new CronStoreTestContext(db, store);
     }
 
     public static CronJob CreateJob(
@@ -60,27 +58,9 @@ internal sealed class CronStoreTestContext : IAsyncDisposable
         };
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        // NOT ClearAllPools(): that is process-global and kills sibling tests' live handles (#3324).
-        SqlitePoolCleanup.ClearPoolFor(DbPath);
-        if (!Directory.Exists(TempDirectory))
-            return;
-
-        await TestAwait.EventuallyAsync(
-            () =>
-            {
-                try
-                {
-                    Directory.Delete(TempDirectory, recursive: true);
-                    return true;
-                }
-                catch (IOException)
-                {
-                    return false;
-                }
-            },
-            $"temporary cron store directory '{TempDirectory}' to be deletable",
-            timeout: TimeSpan.FromSeconds(2));
+        _db.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

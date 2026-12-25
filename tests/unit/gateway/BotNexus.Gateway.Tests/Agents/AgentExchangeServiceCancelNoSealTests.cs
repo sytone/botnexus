@@ -773,10 +773,8 @@ public sealed class AgentExchangeServiceCancelNoSealTests
     {
         var initiator = AgentId.From("test-agent");
         var target = AgentId.From("agent-c");
-        var directory = Path.Combine(Path.GetTempPath(), "exchange-5035-sqlite", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        using var cleanup = new DirectoryCleanup(directory);
-        var connectionString = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+        using var db = new InMemorySqliteDatabase();
+        var connectionString = db.ConnectionString;
         var conversations = new InMemoryConversationStore();
         var sessions = new SqliteSessionStore(connectionString, NullLogger<SqliteSessionStore>.Instance, conversations);
         using var caller = new CancellationTokenSource();

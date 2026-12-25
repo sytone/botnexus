@@ -5,9 +5,9 @@ model end-to-end. Used by `CopilotRequestSnapshotTests` to lock in the wire
 contract on the **request** side, complementing the response-side fixtures
 under `../Wire/`.
 
-The dedicated `CopilotProvider` introduced in Phase 1 of the carve-out (#810)
-must produce identical envelopes from identical inputs; a snapshot diff is the
-canonical signal that the carve-out has changed the contract.
+The dedicated `CopilotProvider` must produce identical envelopes from identical
+inputs; a snapshot diff is the canonical signal that the Copilot provider has
+changed the contract.
 
 ## Layout
 

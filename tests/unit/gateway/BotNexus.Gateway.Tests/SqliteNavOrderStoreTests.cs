@@ -10,16 +10,9 @@ namespace BotNexus.Gateway.Tests;
 /// </summary>
 public sealed class SqliteNavOrderStoreTests : IAsyncDisposable
 {
-    private readonly string _tempDir;
-    private readonly string _dbPath;
+    private readonly InMemorySqliteDatabase _db = new();
 
-    public SqliteNavOrderStoreTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "botnexus-navorder-tests", Guid.NewGuid().ToString("N"));
-        _dbPath = Path.Combine(_tempDir, "nav-order.db");
-    }
-
-    private SqliteNavOrderStore NewStore() => new(_dbPath, new FileSystem());
+    private SqliteNavOrderStore NewStore() => new(_db.DataSource, new FileSystem());
 
     [Fact]
     public async Task ListAsync_WithNoOverrides_ReturnsAllBuiltinDefaults()
@@ -131,17 +124,9 @@ public sealed class SqliteNavOrderStoreTests : IAsyncDisposable
         Assert.Equal(NavOrderDefaults.Defaults.Count, items.Count);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await Task.CompletedTask;
-        try
-        {
-            if (Directory.Exists(_tempDir))
-                Directory.Delete(_tempDir, recursive: true);
-        }
-        catch
-        {
-            // Best-effort cleanup; a locked SQLite file on Windows must not fail the test run.
-        }
+        _db.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

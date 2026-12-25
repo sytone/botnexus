@@ -7,24 +7,23 @@ namespace BotNexus.Memory.Tests.TestInfrastructure;
 
 internal sealed class MemoryStoreTestContext : IAsyncDisposable
 {
-    internal MemoryStoreTestContext(string tempDirectory, string dbPath, SqliteMemoryStore store)
+    private readonly InMemorySqliteDatabase _db;
+
+    private MemoryStoreTestContext(InMemorySqliteDatabase db, SqliteMemoryStore store)
     {
-        TempDirectory = tempDirectory;
-        DbPath = dbPath;
+        _db = db;
         Store = store;
     }
 
-    public string TempDirectory { get; }
-    public string DbPath { get; }
+    public string DbPath => _db.DataSource;
     public SqliteMemoryStore Store { get; }
 
-    public static async Task<MemoryStoreTestContext> CreateAsync()
+    public static async Task<MemoryStoreTestContext> CreateAsync(Func<string, SqliteMemoryStore>? createStore = null)
     {
-        var tempDirectory = Path.Combine(Path.GetTempPath(), "botnexus-memory-tests", Guid.NewGuid().ToString("N"));
-        var dbPath = Path.Combine(tempDirectory, "memory.db");
-        var store = new SqliteMemoryStore(dbPath, new FileSystem());
+        var db = new InMemorySqliteDatabase();
+        var store = createStore?.Invoke(db.DataSource) ?? new SqliteMemoryStore(db.DataSource, new FileSystem());
         await store.InitializeAsync();
-        return new MemoryStoreTestContext(tempDirectory, dbPath, store);
+        return new MemoryStoreTestContext(db, store);
     }
 
     public static MemoryEntry CreateEntry(
@@ -58,27 +57,6 @@ internal sealed class MemoryStoreTestContext : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Store.DisposeAsync();
-
-        // Deliberately NOT SqliteConnection.ClearAllPools(): see SqlitePoolCleanup for why a
-        // process-global clear makes unrelated parallel tests fail with ObjectDisposedException.
-        SqlitePoolCleanup.ClearPoolFor(DbPath);
-        if (Directory.Exists(TempDirectory))
-        {
-            await TestAwait.EventuallyAsync(
-                () =>
-                {
-                    try
-                    {
-                        Directory.Delete(TempDirectory, recursive: true);
-                        return true;
-                    }
-                    catch (IOException)
-                    {
-                        return false;
-                    }
-                },
-                $"temporary memory store directory '{TempDirectory}' to be deletable",
-                timeout: TimeSpan.FromSeconds(2));
-        }
+        _db.Dispose();
     }
 }

@@ -481,13 +481,12 @@ public sealed class InProcessAgentHandleInterruptedRunEvidenceTests
     [Fact]
     public async Task ExchangeConsumer_RealWriteAheadAndHandle_PersistEachResultOnceAcrossReload()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "interrupted-consumer-4101", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        var db = new InMemorySqliteDatabase();
         Fixture? fixture = null;
         try
         {
             var conversations = new BotNexus.Gateway.Conversations.InMemoryConversationStore();
-            var connection = $"Data Source={Path.Combine(directory, "sessions.db")};Pooling=False";
+            var connection = db.ConnectionString;
             var store = new BotNexus.Gateway.Sessions.SqliteSessionStore(connection,
                 NullLogger<BotNexus.Gateway.Sessions.SqliteSessionStore>.Instance, conversations);
             var initiator = AgentId.From("initiator-4101");
@@ -539,7 +538,7 @@ public sealed class InProcessAgentHandleInterruptedRunEvidenceTests
         finally
         {
             if (fixture is not null) await fixture.DisposeAsync();
-            Directory.Delete(directory, recursive: true);
+            db.Dispose();
         }
     }
 

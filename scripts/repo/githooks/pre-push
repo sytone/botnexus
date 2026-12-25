@@ -6,7 +6,7 @@ set -e
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null || echo .)
 
 if command -v pwsh >/dev/null 2>&1; then
-  pwsh -NoProfile -File "$repo_root/scripts/repo/guard-bare.ps1" -Quiet || {
+  pwsh -NoProfile -File "$repo_root/scripts/repo/worktree/guard-bare.ps1" -Quiet || {
     echo "❌ core.bare guard could not repair the repo. Aborting push (#1602)."; exit 1; }
 fi
 bare=$(git config --local --get core.bare 2>/dev/null || echo false)

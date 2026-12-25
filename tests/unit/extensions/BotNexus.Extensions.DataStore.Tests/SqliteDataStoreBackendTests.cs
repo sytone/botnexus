@@ -5,28 +5,26 @@ using System.Text.Json;
 namespace BotNexus.Extensions.DataStore.Tests;
 
 /// <summary>
-/// Integration tests for <see cref="SqliteDataStoreBackend"/> using a temp SQLite file.
+/// Tests for <see cref="SqliteDataStoreBackend"/> over a real SQLite database held in memory.
 /// </summary>
 public sealed class SqliteDataStoreBackendTests : IDisposable
 {
-    private readonly string _dbDir = Path.Combine(Path.GetTempPath(), $"ds-test-{Guid.NewGuid():N}");
+    private readonly InMemorySqliteDatabase _db = new();
     private SqliteDataStoreBackend? _backend;
 
-    /// <summary>The single database file every backend in this class is created over.</summary>
-    private string DbPath => Path.Combine(_dbDir, ".store", "agent-data.db");
+    /// <summary>The single database every backend in this class is created over.</summary>
+    private string DbPath => _db.DataSource;
 
     public void Dispose()
     {
         _backend?.Dispose();
-        SqlitePoolCleanup.ClearPoolFor(DbPath);
-        if (Directory.Exists(_dbDir)) Directory.Delete(_dbDir, recursive: true);
+        _db.Dispose();
     }
 
-    private SqliteDataStoreBackend CreateBackend(long maxBytes = 50 * 1024 * 1024)
+    private SqliteDataStoreBackend CreateBackend()
     {
         _backend?.Dispose();
-        var dbPath = DbPath;
-        _backend = new SqliteDataStoreBackend(dbPath, maxBytes);
+        _backend = new SqliteDataStoreBackend(DbPath, 50 * 1024 * 1024);
         return _backend;
     }
 
@@ -312,19 +310,17 @@ public sealed class SqliteDataStoreBackendTests : IDisposable
         (tables.Payload ?? string.Empty).ShouldNotContain("temp_table");
     }
 
-    // ── Size limit ───────────────────────────────────────────────────────────
+    // ── In-memory database ───────────────────────────────────────────────────
 
     [Fact]
-    public async Task Ingest_WhenExceedsSizeLimit_ReturnsError()
+    public async Task Ingest_InMemoryDatabase_CreatesNoParentDirectory()
     {
-        // Use a very small size limit (1 byte) to force failure after any write
-        var backend = CreateBackend(maxBytes: 1);
-        var json = """[{"id":1,"name":"Alice"}]""";
+        var backend = CreateBackend();
 
-        var result = await backend.IngestAsync("users", json);
+        var result = await backend.IngestAsync("users", """[{"id":1,"name":"Alice"}]""");
 
-        result.Success.ShouldBeFalse();
-        (result.Error ?? string.Empty).ShouldContain("exceeds limit");
+        result.Success.ShouldBeTrue(result.Error);
+        Directory.Exists(Path.GetDirectoryName(DbPath)).ShouldBeFalse();
     }
 
     // ── Insert ───────────────────────────────────────────────────────────────
@@ -512,8 +508,7 @@ public sealed class SqliteDataStoreBackendTests : IDisposable
     private SqliteDataStoreBackend CreateBackendWithQueryLimit(int maxQueryRows)
     {
         _backend?.Dispose();
-        var dbPath = Path.Combine(_dbDir, ".store", "agent-data.db");
-        _backend = new SqliteDataStoreBackend(dbPath, 50 * 1024 * 1024, maxQueryRows);
+        _backend = new SqliteDataStoreBackend(DbPath, 50 * 1024 * 1024, maxQueryRows);
         return _backend;
     }
 

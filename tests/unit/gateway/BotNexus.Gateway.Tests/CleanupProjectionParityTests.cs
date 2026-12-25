@@ -14,16 +14,15 @@ namespace BotNexus.Gateway.Tests;
 /// <summary>Backend consumer parity for historical duplicate cleanup, not browser or process-crash coverage.</summary>
 public sealed class CleanupProjectionParityTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), nameof(CleanupProjectionParityTests), Guid.NewGuid().ToString("N"));
+    private readonly InMemorySqliteDatabase _db = new();
     private readonly InMemoryConversationStore _conversations = new();
     private static readonly SessionId Session = SessionId.From("cleanup-parity");
     private static readonly ConversationId Conversation = ConversationId.From("c_cleanup_parity");
     private static readonly DateTimeOffset Started = new(2026, 2, 1, 12, 0, 0, TimeSpan.Zero);
     private const string Arguments = "{\"path\":\"資料/α.txt\",\"label\":\"café 🔬\"}";
     private const string Result = "résult ✓ 日本語\nsecond line <value> & café";
-    private string ConnectionString => $"Data Source={Path.Combine(_directory, "sessions.db")};Pooling=False";
+    private string ConnectionString => _db.ConnectionString;
 
-    public CleanupProjectionParityTests() => Directory.CreateDirectory(_directory);
 
     [Fact]
     public async Task CleanupLegacyToolPayloads_FreshHistoryAndPaginatedRestPreserveVisibleEvidence()
@@ -258,9 +257,5 @@ public sealed class CleanupProjectionParityTests : IDisposable
         return connection;
     }
 
-    public void Dispose()
-    {
-        SqlitePoolCleanup.ClearPoolForConnectionString(ConnectionString);
-        Directory.Delete(_directory, recursive: true);
-    }
+    public void Dispose() => _db.Dispose();
 }
