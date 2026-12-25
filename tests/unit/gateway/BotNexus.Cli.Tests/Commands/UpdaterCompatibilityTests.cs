@@ -157,15 +157,8 @@ public sealed class UpdaterCompatibilityTests
         var command = new Probe(manager, ReleaseTargetKind.Latest, false)
         { ReleaseRequest = ReleaseTargetRequest.Latest, ContractJson = UpdaterContractTests.Contract("0.51.0") };
         var source = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "source with 'quote' $dollar;[x]"));
-        using var output = new StringWriter();
-        var previous = Console.Out;
-        try
-        {
-            Console.SetOut(output);
-            (await command.ExecuteAsync(source, "unused", 5005, false, CancellationToken.None)).ShouldBe(4);
-        }
-        finally { Console.SetOut(previous); }
-        var text = output.ToString();
+        var text = await CaptureAsync(async () =>
+            (await command.ExecuteAsync(source, "unused", 5005, false, CancellationToken.None)).ShouldBe(4));
         text.ShouldContain("Running CLI: 0.50.2+running-sha");
         text.ShouldContain("Selected target: 0.50.2+" + new string('a', 40));
         text.ShouldContain("requires updater >= 0.51.0");
@@ -190,18 +183,40 @@ public sealed class UpdaterCompatibilityTests
             ReleaseRequest = ReleaseTargetRequest.Latest,
             ContractJson = UpdaterContractTests.Contract(required: "\u001b[2J\u001b[Hspoofed\rbehavior")
         };
+        var text = await CaptureAsync(async () =>
+            (await command.ExecuteAsync("unused", "unused", 5005, false, CancellationToken.None)).ShouldBe(4));
+        text.ShouldNotContain("\u001b");
+        text.ShouldNotContain("spoofed\rbehavior");
+        text.ShouldContain("unsupported updater lifecycle behavior");
+        command.Mutations.ShouldBeEmpty();
+    }
+
+    // Spectre lazily binds the static AnsiConsole to whatever Console.Out is current on first use.
+    // Redirect both explicitly so a disposed capture writer can never leak into later tests.
+    private static async Task<string> CaptureAsync(Func<Task> action)
+    {
         using var output = new StringWriter();
-        var previous = Console.Out;
+        var previousOut = Console.Out;
+        var previousConsole = AnsiConsole.Console;
         try
         {
             Console.SetOut(output);
-            (await command.ExecuteAsync("unused", "unused", 5005, false, CancellationToken.None)).ShouldBe(4);
+            AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
+            {
+                Ansi = AnsiSupport.No,
+                ColorSystem = ColorSystemSupport.NoColors,
+                Out = new AnsiConsoleOutput(output),
+                Interactive = InteractionSupport.No,
+            });
+            await action();
         }
-        finally { Console.SetOut(previous); }
-        output.ToString().ShouldNotContain("\u001b");
-        output.ToString().ShouldNotContain("spoofed\rbehavior");
-        output.ToString().ShouldContain("unsupported updater lifecycle behavior");
-        command.Mutations.ShouldBeEmpty();
+        finally
+        {
+            AnsiConsole.Console = previousConsole;
+            Console.SetOut(previousOut);
+        }
+
+        return output.ToString();
     }
 
     [Fact]

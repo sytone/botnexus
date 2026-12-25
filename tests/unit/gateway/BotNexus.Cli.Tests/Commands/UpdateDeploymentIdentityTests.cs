@@ -20,7 +20,7 @@ public sealed class UpdateDeploymentIdentityTests : IDisposable
         File.WriteAllText(Binary, "old gateway output");
     }
 
-    private sealed class Pipeline(IGatewayProcessManager manager) : UpdateCommand(manager)
+    private sealed class Pipeline(IGatewayProcessManager manager) : CompatibleUpdateFixture(manager)
     {
         internal string SourceCommit { get; set; } = NewCommit;
         internal int BuildResult { get; set; }
@@ -33,12 +33,13 @@ public sealed class UpdateDeploymentIdentityTests : IDisposable
         internal TaskCompletionSource BuildEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         protected override string GetCommitSha(string repoRoot) => SourceCommit;
-        protected override Task<int> RunGitPullStepAsync(string repoRoot, bool verbose, CancellationToken cancellationToken)
+        // MoveSource makes the installed source differ from the selected target, so the
+        // lifecycle checks out the target and the source advances to NewCommit.
+        protected override Task CheckoutReleaseTargetAsync(string repoRoot, ResolvedReleaseTarget target, CancellationToken cancellationToken)
         {
-            LastPullWasNoOp = !MoveSource;
             SourceCommit = NewCommit;
             MoveSource = false;
-            return Task.FromResult(0);
+            return Task.CompletedTask;
         }
         protected override Task<bool> WaitForPortFreeAsync(int port, CancellationToken cancellationToken) => Task.FromResult(true);
         protected override async Task<int> RunBuildAndDeployAsync(string repoRoot, string home, bool verbose, CancellationToken cancellationToken)
@@ -63,7 +64,7 @@ public sealed class UpdateDeploymentIdentityTests : IDisposable
             return Task.FromResult(RestartResult);
         }
         protected override Task<ReleaseUpdateStatus> ResolveReleaseStatusAsync(string repoRoot, ReleaseTargetRequest request, CancellationToken cancellationToken)
-            => Task.FromResult(new ReleaseUpdateStatus(new ReleaseIdentity(null, SourceCommit),
+            => Task.FromResult(new ReleaseUpdateStatus(new ReleaseIdentity(null, MoveSource ? OldCommit : SourceCommit),
                 ReleaseTargetResolver.Resolve(ReleaseTargetRequest.Latest, [], new DevelopmentTipReference("origin/main", NewCommit))));
     }
 
