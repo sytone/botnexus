@@ -169,16 +169,18 @@ public sealed class GatewaySession
     public int MessageCount => Session.MessageCount;
 
     /// <summary>
-    /// The last system prompt rendered for this session at dispatch time.
+    /// The last system context rendered for this session at dispatch time.
     /// In-memory only — cleared on gateway restart. Set by the isolation
     /// strategy on handle creation so the debug inspector can retrieve it.
     /// </summary>
-    public string? LastRenderedSystemPrompt { get; set; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("lastRenderedSystemPrompt")]
+    public string? LastRenderedSystemContext { get; set; }
 
     /// <summary>
-    /// The timestamp at which <see cref="LastRenderedSystemPrompt"/> was last captured.
+    /// The timestamp at which <see cref="LastRenderedSystemContext"/> was last captured.
     /// </summary>
-    public DateTimeOffset? LastRenderedSystemPromptAt { get; set; }
+    [BotNexus.Domain.Serialization.ContextFieldAlias("lastRenderedSystemPromptAt")]
+    public DateTimeOffset? LastRenderedSystemContextAt { get; set; }
 
     /// <summary>Session-level metadata for extensibility.</summary>
     public Dictionary<string, object?> Metadata
@@ -221,6 +223,24 @@ public sealed class GatewaySession
     /// Call on clean turn completion to prevent sentinels from persisting after a successful run.
     /// </summary>
     public void RemoveCrashSentinels() => Runtime.RemoveCrashSentinels();
+
+    /// <summary>
+    /// Creates an isolated candidate for a fenced aggregate write. History entries, metadata
+    /// dictionary, replay state and persistence bookkeeping are copied without changing the live session.
+    /// Publish the candidate through the store only after the write fence accepts it.
+    /// </summary>
+    public GatewaySession CreateDetachedCopy()
+    {
+        var runtime = Runtime.CreateDetachedCopy();
+        return new GatewaySession(runtime.Session, _redactor)
+        {
+            AgentId = AgentId,
+            CallerId = CallerId,
+            LastRenderedSystemContext = LastRenderedSystemContext,
+            LastRenderedSystemContextAt = LastRenderedSystemContextAt,
+            _runtime = runtime
+        };
+    }
 
     /// <summary>Thread-safe append to conversation history. Content is redacted before storage when a redactor is configured.</summary>
     public void AddEntry(SessionEntry entry) => Runtime.AddEntry(Redact(entry));
@@ -316,6 +336,8 @@ public sealed class GatewaySession
 /// </summary>
 public sealed record SessionEntry
 {
+    /// <summary>Authoritative agent execution identity; null means legacy or unmeasured.</summary>
+    public BotNexus.Domain.Primitives.AgentRunId? AgentRunId { get; init; }
     /// <summary>
     /// SQLite row identity used only by aggregate persistence reconciliation. It is deliberately
     /// excluded from every wire/JSON representation; negative values are transient identities
@@ -399,6 +421,8 @@ public sealed record SessionEntry
 
     /// <summary>True if the tool call resulted in an error.</summary>
     public bool ToolIsError { get; init; }
+    /// <summary>True for a synthetic interruption row, not an observed execution result.</summary>
+    public bool ToolIsIncomplete { get; init; }
 
     /// <summary>True if this entry is a compaction summary (not a real conversation message).</summary>
     public bool IsCompactionSummary { get; init; }
@@ -408,7 +432,7 @@ public sealed record SessionEntry
     /// unclean restart and is being auto-replayed (#3046). Like <see cref="IsCompactionSummary"/>, this
     /// marks a <see cref="MessageRole.System"/> entry that MUST survive into the LLM view on cold resume
     /// even though raw system entries are otherwise dropped there (the agent's system prompt is rebuilt
-    /// separately by <c>SystemPromptBuilder</c>).
+    /// separately by <c>SystemContextBuilder</c>).
     /// </summary>
     /// <remarks>
     /// This exists as its own flag rather than reusing an existing role because the two honest choices

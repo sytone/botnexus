@@ -29,11 +29,9 @@ Set the provider on your agent in `config.json`:
 
 ### Accounts, provider instances and the `copilot` alias
 
-Current BotNexus supports one canonical GitHub Copilot account per gateway. The canonical provider instance and auth entry are both named `github-copilot`. `copilot` is an alias that resolves to that same model-registry provider; it is not a second provider instance, credential or subscription.
+The canonical default instance is `github-copilot`. `copilot` is an alias for that default, not a second subscription. Existing named-provider seams support configured Copilot instances for model discovery/routing and the Portal Usage selection. The Usage view isolates account and header observations by the selected instance and credential generation; unknown or unsupported identity is unavailable, never an implicit default-account fallback.
 
-BotNexus does not support two independently authenticated Copilot accounts in one gateway today. Adding `providers.copilot`, adding another name such as `providers.copilot-work`, or pointing a custom entry at `auth:<name>` does not reproduce the complete built-in contract: canonical login and diagnostics, model discovery, all three Copilot API contracts, endpoint refresh, health and quota state remain tied to `github-copilot`.
-
-First-class named built-in instances are planned in [#4191](https://github.com/sytone/botnexus/issues/4191). Until that runtime work is delivered and tested, use separate BotNexus homes and gateway processes when agents must use separate Copilot subscriptions. Do not manually craft `auth.json` entries as a workaround. There is no automatic account fallback or rotation.
+Canonical CLI login and diagnostics still use `github-copilot`; named-instance Usage support does not promise the complete provisioning/feature matrix tracked by [#4192](https://github.com/sytone/botnexus/issues/4192). Enterprise authority interoperability is separate work. Do not manually craft auth entries or assume that changing an instance name establishes another account. There is no automatic account fallback or subscription rotation.
 
 ### Authentication
 
@@ -89,7 +87,7 @@ Run `botnexus provider copilot models` to inspect the catalog returned for your 
 
 ### Dynamic Model Discovery
 
-At gateway startup, BotNexus queries Copilot's catalog and overlays discovered models and capabilities onto the built-in registry. Discovery can add IDs or replace metadata for an existing ID. It is best-effort: failures leave the built-in entries available as a fallback. The CLI discovery command also lets you inspect the account catalog.
+At gateway startup, BotNexus queries Copilot's `/meta` catalog and overlays discovered conversation models and capabilities onto the built-in registry. Auxiliary cards for decisions, image generation, embeddings, and legacy text completion are not conversation models. They are not registered and do not prevent discovery of the conversation models in the same response. Discovery can add IDs or replace metadata for an existing ID. It is best-effort: failures leave the built-in entries available as a fallback. The CLI discovery command also lets you inspect the account catalog.
 
 ### API and transport selection
 
@@ -102,6 +100,31 @@ The selected model registration determines the API; model family alone is not su
 For Responses models, discovery also records the endpoints advertised for each model. When a model advertises `ws:/responses`, BotNexus uses the WebSocket transport automatically; otherwise it keeps the Server-Sent Events (SSE) path. If the WebSocket fails before producing any semantic output, the provider safely retries over SSE. After output begins, it does not replay the request, avoiding duplicated text or tool calls.
 
 Transport selection is capability-driven and has no user-facing configuration setting.
+
+### Fusion Standard (automatic model selection)
+
+When your account's Copilot **Standard** auto tier is enabled, discovery also registers a synthetic model, `copilot-fusion-standard`. Select it like any other model:
+
+```json
+{ "agents": { "my-agent": { "provider": "github-copilot", "model": "copilot-fusion-standard" } } }
+```
+
+At the start of each run, BotNexus asks Copilot's router (`POST /auto`, the `balance` tier) to choose a concrete model for the latest user message. It then runs the turn on that model through its normal Messages, Responses or Completions path, attaching the routing session token Copilot returned.
+
+- **Registered models only.** The router's choice must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
+- **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
+- **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
+- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`). Enterprise (GHE) hosts are not supported yet ([#4789](https://github.com/sytone/botnexus/issues/4789)).
+
+`botnexus provider copilot models` lists only concrete models; Fusion Standard appears in the gateway's model registry.
+
+### Client identity
+
+BotNexus identifies itself to Copilot with the same client headers as the GitHub Copilot app: `Copilot-Integration-Id: copilot-developer-app`, `Editor-Version: github/autopilot/<version>`, the app's `copilot/<version>` user agent, and `Copilot-Harness-Id`/`Copilot-Harness-Version`. The identity is fixed in `CopilotClientPolicy` and cannot be configured.
+
+### Messages stream completion
+
+A Messages response completes only when the stream includes `message_stop`. If the connection ends before that event, BotNexus reports `Copilot streaming error: stream ended before message_stop.` instead of successful completion, even if a stop reason has already arrived. Text already received and the response ID are retained; an unfinished text block does not receive a synthetic end event.
 
 ### Context Window
 
@@ -123,3 +146,15 @@ Copilot supports prompt caching for compatible models. The `<!-- BOTNEXUS_CACHE_
 - Built-in limits are fallback metadata; inspect the effective registration after discovery rather than assuming every Claude model has the same context window
 - OAuth refresh requires a retained GitHub credential and access to the HTTP token-exchange endpoint, not an installed/authenticated `gh` CLI
 - Copilot CLI diagnostics require the BotNexus `auth.json` entry; gateway ambient fallback is not a diagnostic login substitute
+
+## Read quota and activity
+
+**CLI:** `botnexus provider copilot quota` reads quota for the canonical stored account. It does not select a named Portal instance or report gateway-wide scheduled activity.
+
+**Portal:** Open **Usage**, then choose the configured Copilot instance in **Copilot account quota**. Account API quota and response-header observations appear separately, with their units and observation times. **Refresh account** requests a throttled refresh; ordinary panel reads do not contact GitHub. Closing the panel stops its polling and cancels panel-owned requests.
+
+Fractional quota values are preserved. Unknown, partial, stale and unlimited states are explicit. The latest header may disagree with the account API; do not add those observations together. Header percentage and count fields are distinct. Neither quota nor local tokens is converted into a bill.
+
+**Observed local activity** is a bounded process-local view of requests, failures and rate-limit-counter-derived burn, not authoritative model-token usage. **Gateway-wide scheduled activity** separately shows retained scheduled-run measurements for the last 24 hours or a calendar UTC day. Its displayed UTC bounds, truncation and per-field coverage explain what is known. Totals include all matching jobs, not only the top-job list. Historical runs lack provider identity, and delegated activity can overlap. Cache-token splits and all-conversation burn are unsupported.
+
+Account-wide quota and gateway-wide activity require admin access. Missing credentials or an unsupported account scope produce unavailable observations, not zero consumption. Header observations are process-local and remain unavailable after restart until another attributed response arrives. This view does not add a polling cron or modify model execution. Developers can read the [Usage API contract](../api/provider-usage.md).

@@ -91,7 +91,7 @@ public sealed class PluginMcpRegistrationFenceArchitectureTests : ArchitectureTe
             "PluginTrustMode");
 
         var skillMembers = EnumMembers(
-            Path.Combine(Repository.Root, "src", "extensions", "BotNexus.Extensions.Skills", "Security", "SkillTrustVerifier.cs"),
+            Path.Combine(Repository.Root, "src", "gateway", "BotNexus.Skills", "Security", "SkillTrustVerifier.cs"),
             "SkillTrustMode");
 
         skillMembers.ShouldNotBeEmpty("the fence is vacuous if the skills enum could not be parsed");

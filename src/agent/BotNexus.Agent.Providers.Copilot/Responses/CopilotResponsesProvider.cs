@@ -22,6 +22,7 @@ namespace BotNexus.Agent.Providers.Copilot.Responses;
 public sealed class CopilotResponsesProvider : IApiProvider
 {
     private readonly HttpClient _httpClient;
+    private readonly ICopilotHeaderSink? _headerSink;
     private readonly ILogger<CopilotResponsesProvider> _logger;
     private readonly Func<ICopilotResponsesWebSocketTransport> _webSocketFactory;
 
@@ -36,8 +37,9 @@ public sealed class CopilotResponsesProvider : IApiProvider
     public CopilotResponsesProvider(
         HttpClient httpClient,
         ILogger<CopilotResponsesProvider> logger,
-        ISecretRedactor? secretRedactor = null)
-        : this(httpClient, logger, static () => new CopilotResponsesWebSocketTransport(), secretRedactor)
+        ISecretRedactor? secretRedactor = null,
+        ICopilotHeaderSink? headerSink = null)
+        : this(httpClient, logger, static () => new CopilotResponsesWebSocketTransport(), secretRedactor, headerSink)
     {
     }
 
@@ -45,8 +47,9 @@ public sealed class CopilotResponsesProvider : IApiProvider
         HttpClient httpClient,
         ILogger<CopilotResponsesProvider> logger,
         ICopilotResponsesWebSocketTransport webSocket,
-        ISecretRedactor? secretRedactor = null)
-        : this(httpClient, logger, () => webSocket, secretRedactor)
+        ISecretRedactor? secretRedactor = null,
+        ICopilotHeaderSink? headerSink = null)
+        : this(httpClient, logger, () => webSocket, secretRedactor, headerSink)
     {
     }
 
@@ -54,12 +57,13 @@ public sealed class CopilotResponsesProvider : IApiProvider
         HttpClient httpClient,
         ILogger<CopilotResponsesProvider> logger,
         Func<ICopilotResponsesWebSocketTransport> webSocketFactory,
-        ISecretRedactor? secretRedactor)
+        ISecretRedactor? secretRedactor, ICopilotHeaderSink? headerSink)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _webSocketFactory = webSocketFactory;
         _secretRedactor = secretRedactor;
+        _headerSink = headerSink;
     }
 
     /// <inheritdoc />
@@ -73,35 +77,46 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: true,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     /// <inheritdoc />
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
+        var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
             : CopilotResponsesTransportPreference.Auto;
         var selected = CopilotResponsesTransportPolicy.Select(model, preference);
         if (selected == CopilotResponsesWireTransport.Sse)
-            return StreamSse(model, context, options);
+            return StreamSse(model, context, options, capture);
 
         var output = new LlmStream();
         // Do not pass the request token to Task.Run: an already-cancelled token would prevent the
         // producer from starting and leave consumers waiting forever for a terminal event.
-        _ = Task.Run(() => StreamWebSocketWithSafeFallbackAsync(output, model, context, options));
+        _ = Task.Run(() => StreamWebSocketWithSafeFallbackAsync(output, model, context, options, capture));
         return output;
     }
 
     /// <inheritdoc />
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, _logger);
         var apiKey = credential.Value;
         var reasoning = ModelRegistry.SupportsExtraHigh(model) ? options?.Reasoning : SimpleOptionsHelper.ClampReasoning(options?.Reasoning);
         var responsesOptions = new CopilotResponsesOptions
         {
             ApiKey = apiKey,
+            ContextWindow = options?.ContextWindow,
+            Reasoning = options?.Reasoning,
+            ThinkingBudgets = options?.ThinkingBudgets,
+            AccountIdentity = options?.AccountIdentity,
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
+            ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens,
             CancellationToken = options?.CancellationToken ?? CancellationToken.None,
             Transport = options?.Transport ?? Transport.Sse,
@@ -113,7 +128,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             Metadata = options?.Metadata
         };
         if (reasoning is not null && model.Reasoning)
-            responsesOptions.ReasoningEffort = MapThinkingLevel(model, reasoning.Value);
+            responsesOptions.ReasoningEffort = CopilotThinkingPolicy.SelectEffort(model, MapThinkingLevel(model, reasoning.Value));
         return Stream(model, context, responsesOptions);
     }
 
@@ -121,15 +136,15 @@ public sealed class CopilotResponsesProvider : IApiProvider
         LlmStream output,
         LlmModel model,
         Context context,
-        StreamOptions? options)
+        StreamOptions? options, CopilotHeaderCapture capture)
     {
         using var activity = ProviderDiagnostics.Source.StartActivity("provider.copilot-responses.stream", ActivityKind.Client);
         var descriptor = CopilotResolvedModelDescriptors.Get(model);
-        activity?.SetTag("botnexus.provider.transport.advertised", string.Join(',', descriptor.AdvertisedEndpoints));
+        activity?.SetTag("botnexus.provider.transport.advertised", string.Join(',', descriptor.AdvertisedEndpoints ?? []));
         activity?.SetTag("botnexus.provider.transport.selected", "websocket");
         _logger.LogDebug(
             "Copilot Responses transport selected {Transport} for {Model}; advertised endpoints: {AdvertisedEndpoints}",
-            "websocket", model.Id, string.Join(", ", descriptor.AdvertisedEndpoints));
+            "websocket", model.Id, string.Join(", ", descriptor.AdvertisedEndpoints ?? []));
 
         var semanticOutput = false;
         AssistantMessage? partial = null;
@@ -143,7 +158,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
 
             var messages = MessageTransformer.TransformMessages(context.Messages, model);
             var payload = CopilotResponsesRequestBuilder.Build(
-                model, context.SystemPrompt, messages, context.Tools, options,
+                model, context.SystemContext, messages, context.Tools, options,
                 ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools);
             if (options?.OnPayload is not null && await options.OnPayload(payload, model).ConfigureAwait(false) is JsonObject modified)
                 payload = modified;
@@ -155,7 +170,15 @@ public sealed class CopilotResponsesProvider : IApiProvider
             {
                 Scheme = model.BaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "wss" : "ws"
             }.Uri;
-            await socket.ConnectAsync(uri, headers, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await socket.ConnectAsync(uri, headers, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                capture.Observe(() => socket.ResponseHeaders);
+            }
+            payload.EnforceToolFree(options?.ToolChoiceMode);
             await socket.SendAsync(payload.ToJsonString(), options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
 
             var normalized = new LlmStream();
@@ -258,7 +281,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             _logger.LogWarning(
                 "Copilot Responses WebSocket failed before semantic output for {Model}; falling back to SSE. Failure: {Failure}",
                 model.Id, fallbackDiagnostic);
-            await ForwardAsync(StreamSse(model, context, options), output, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+            await ForwardAsync(StreamSse(model, context, options, capture), output, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -355,20 +378,22 @@ public sealed class CopilotResponsesProvider : IApiProvider
             foreach (var (key, value) in model.Headers) headers[key] = value;
         var hasImages = CopilotHeaders.HasVisionInput(messages);
         var headerOptions = CopilotInteractionId.WithResolvedInteractionId((options as CopilotResponsesOptions)?.HeaderOptions);
-        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions)) headers[key] = value;
+        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions))) headers[key] = value;
         if (options?.Headers is not null)
             foreach (var (key, value) in options.Headers) headers[key] = value;
+        foreach (var (key, value) in CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion, headerOptions)) headers[key] = value;
+        Fusion.CopilotFusionSession.Apply(headers, options);
         return headers;
     }
 
-    private LlmStream StreamSse(LlmModel model, Context context, StreamOptions? options)
-        => ResponsesStreamEngine.StreamAsync(BuildProfile(_logger, _secretRedactor), _httpClient, _logger, model, context, options);
+    private LlmStream StreamSse(LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
+        => ResponsesStreamEngine.StreamAsync(BuildProfile(_logger, _secretRedactor, capture), _httpClient, _logger, model, context, options);
 
-    private static ResponsesTransportProfile BuildProfile(ILogger logger, ISecretRedactor? secretRedactor) => new(
+    private static ResponsesTransportProfile BuildProfile(ILogger logger, ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
         Api: "github-copilot-responses",
         ActivityName: "provider.copilot-responses.stream",
-        BuildPayload: static (model, systemPrompt, messages, tools, options) =>
-            CopilotResponsesRequestBuilder.Build(model, systemPrompt, messages, tools, options,
+        BuildPayload: static (model, systemContext, messages, tools, options) =>
+            CopilotResponsesRequestBuilder.Build(model, systemContext, messages, tools, options,
                 ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools),
         Parse: (stream, reader, model, options, api, emitError, ct) =>
             ResponsesStreamParser.ParseAsync(stream, reader, model, options, api, logger, emitError,
@@ -379,12 +404,14 @@ public sealed class CopilotResponsesProvider : IApiProvider
         {
             var hasImages = CopilotHeaders.HasVisionInput(messages);
             var headerOptions = CopilotInteractionId.WithResolvedInteractionId((options as CopilotResponsesOptions)?.HeaderOptions);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions))
+            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
+            CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
+            Fusion.CopilotFusionSession.Apply(request, options);
         },
         ThrowForError: static (response, errorBody, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, errorBody, "Copilot Responses", redactor),
-        OnResponseHeaders: static response => CopilotResponseHeaders.EmitToActivity(response, Activity.Current),
+        OnResponseHeaders: response => { capture.Observe(response); CopilotResponseHeaders.EmitToActivity(response, Activity.Current); },
         SecretRedactor: secretRedactor);
 
     internal static string MapThinkingLevel(LlmModel model, ThinkingLevel level)

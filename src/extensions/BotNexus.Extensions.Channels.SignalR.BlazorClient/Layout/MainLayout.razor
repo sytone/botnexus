@@ -5,7 +5,6 @@
 @inject IAgentInteractionService Interaction
 @inject IPortalLoadService PortalLoad
 @inject GatewayInfoService GatewayInfo
-@inject ExtensionFeatureService ExtensionFeatures
 @inject GatewayHubConnection Hub
 @inject IUpdateStatusService UpdateStatus
 @inject IJSRuntime JS
@@ -714,18 +713,15 @@
 
     private RenderFragment RenderSkillsNav() => __builder =>
     {
-        @if (ExtensionFeatures.SkillsEnabled)
-        {
-            @NavAnchor(NavOrderKeys.Skills, @<text><Icon Name="skills" /><span class="sidebar-nav-label">Skills</span></text>)
+        @NavAnchor(NavOrderKeys.Skills, @<text><Icon Name="skills" /><span class="sidebar-nav-label">Skills</span></text>)
 
-            @* Skills sub-nav -- shown when on the skills page *@
-            @if (IsOnPage("skills"))
-            {
-                <div class="sidebar-subnav">
-                    @SubNavAnchor("skills/explorer", @<text><Icon Name="workspace" /><span class="sidebar-nav-label">Explorer</span></text>)
-                    @SubNavAnchor("skills/security", @<text><Icon Name="warning" /><span class="sidebar-nav-label">Security review</span></text>)
-                </div>
-            }
+        @* Skills sub-nav -- shown when on the skills page *@
+        @if (IsOnPage("skills"))
+        {
+            <div class="sidebar-subnav">
+                @SubNavAnchor("skills/explorer", @<text><Icon Name="workspace" /><span class="sidebar-nav-label">Explorer</span></text>)
+                @SubNavAnchor("skills/security", @<text><Icon Name="warning" /><span class="sidebar-nav-label">Security review</span></text>)
+            </div>
         }
     };
 
@@ -784,7 +780,6 @@
         // "Reconnecting" during a gateway restart instead of a terminal "Disconnected".
         PortalLoad.OnConnectionStateChanged += HandleStateChanged;
         UpdateStatus.StatusChanged += HandleStateChanged;
-        ExtensionFeatures.OnChanged += HandleStateChanged;
         Hub.OnAgentsChanged += HandleSidebarAgentsChanged;
         Prefs.OnChanged += HandleStateChanged;
         // #2325: the assign menu now resolves sections from the lifted ConversationSectionsState
@@ -939,7 +934,6 @@
     {
         _gatewayInfoLoaded = true;
         await GatewayInfo.LoadAsync();
-        await ExtensionFeatures.LoadAsync();
     }
 
     private void HandleStateChanged() => InvokeAsync(() =>
@@ -1386,7 +1380,6 @@
         PortalLoad.OnReadyChanged -= HandleReadyChanged;
         PortalLoad.OnConnectionStateChanged -= HandleStateChanged;
         UpdateStatus.StatusChanged -= HandleStateChanged;
-        ExtensionFeatures.OnChanged -= HandleStateChanged;
         Hub.OnAgentsChanged -= HandleSidebarAgentsChanged;
         Prefs.OnChanged -= HandleStateChanged;
         SectionsState.Changed -= HandleStateChanged;

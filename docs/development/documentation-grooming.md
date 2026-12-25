@@ -10,7 +10,7 @@ incrementally; a grooming pass does not certify the whole documentation set.
 
 ## Why this exists
 
-On 2026-08-07 one writer read the docset cold and found twelve defects. None required running code
+A single cold read of the docset once found twelve defects. None required running code
 or special access. Several were two statements contradicting each other **on the same page**. One
 sent every new user to `http://localhost:18790` on `getting-started-release.md` — the
 highest-traffic page in the docset — while `GatewayBindAddress.LoopbackListenUrl` declares
@@ -18,14 +18,14 @@ highest-traffic page in the docset — while `GatewayBindAddress.LoopbackListenU
 
 Every one of them survived grooming, because grooming was entirely a human read. A human read
 reliably catches tone, structure and readability, and reliably glides straight past a wrong port
-number in the third code fence of a long page. Issue #2865 added the mechanical half.
+number in the third code fence of a long page. The automated checks below are the mechanical half.
 
 ## What is automated
 
-`scripts/repo/docs-lint.ps1`. One command, runnable locally and in CI:
+`scripts/repo/docs/docs-lint.ps1`. One command, runnable locally and in CI:
 
 ```powershell
-pwsh -NoProfile -File scripts/repo/docs-lint.ps1
+pwsh -NoProfile -File scripts/repo/docs/docs-lint.ps1
 ```
 
 Exit code `0` is clean, `1` is findings, `2` is a usage error (including the lint's own
@@ -40,7 +40,7 @@ silently disarm the gate, so it is gated too.
 | --- | --- | --- |
 | `literal-drift` | A port or config key instructed inside a fenced code block in `docs/**` must appear somewhere in `src/**`. A literal that lives only in docs is stale by definition. | `localhost:18790` on `getting-started-release.md`; the `BotNexus.Cron.Jobs` config key the binder never read. |
 | `intra-page-contradiction` | For a registry of high-value facts, one page states at most one distinct value. **Hard failure, not a warning** — a reader cannot tell which half is true, so both halves are worthless. | `cron-and-scheduling.md` giving `tickIntervalSeconds` as 60 in a table and 10 in a diagram. |
-| `legacy-marker` | A "legacy" / "deprecated" / "non-functional" / "do not copy" disclosure inside a how-to section must appear **above** the code sample, not below it. | Historical: the `LlmProviderBase` sample in `extension-development.md`, disclosed as non-functional only after the fence (removed in #2862). |
+| `legacy-marker` | A "legacy" / "deprecated" / "non-functional" / "do not copy" disclosure inside a how-to section must appear **above** the code sample, not below it. | Historical: the `LlmProviderBase` sample in `extension-development.md`, disclosed as non-functional only after the fence. |
 | docs-vs-source trigger | A PR touching an extension manifest, a provider interface or a controller route must change a `docs/` page or state `no-docs-impact` in the body. | Extension layout drift; `IApiProvider` vs `LlmProviderBase`; `/api/exchanges/budget`. |
 
 The first three rules check page content. The fourth is implemented by the `docs-impact` job in
@@ -65,13 +65,58 @@ copy of the original docs-only trigger proves the regression detector rejects th
 These checks protect the workflow mechanics; they do not decide whether the resulting documentation
 is accurate or understandable. That still requires the review described below.
 
+### Documentation-site PR check
+
+The `docs-site` job in `.github/workflows/docs-site.yml` runs on every pull request, without
+path filters. It checks the candidate merge checkout using read-only repository access and does
+not configure, upload, or deploy GitHub Pages. The separate `deploy-docs.yml` workflow still
+publishes the site after relevant changes merge to `main`.
+
+The classifier, `scripts/repo/docs/Get-DocsSiteImpact.ps1`, compares the PR head with its merge base.
+It includes additions, deletions, and both sides of a rename. Changes only on the base branch do
+not count as PR changes. Relevant inputs are `docs/**` (including VitePress configuration and
+assets), `package.json`, `package-lock.json`, the site and deployment workflows, and the classifier
+and its tests. Missing commit inputs, missing Git objects, or failed merge-base or diff operations
+fail the check; they do not become a successful skip.
+
+For relevant changes, the job uses Node.js 20 and runs the same commands as deployment:
+
+```powershell
+npm ci
+npm run docs:build
+```
+
+For unrelated or empty changes, the job records an explicit successful no-operation result
+(noop). The stable check name is `docs-site`, so unrelated PRs still receive a completed check.
+Repository administrators must decide whether to make it required after reviewing live CI
+results. Adding this workflow does not change branch protection or grant merge authority.
+
+Keep the three checks distinct:
+
+| Check | What it proves | What it does not prove |
+| --- | --- | --- |
+| `docs-site` | Relevant site inputs install and build; VitePress rejects dead relative links. | Documentation is accurate, understandable, or sufficient for a source change. |
+| `docs-impact` | A sensitive source change includes documentation or an explicit `no-docs-impact` justification. | The site builds or the justification is correct. |
+| Documentation lint | The configured literal-drift, contradiction, and legacy-marker rules pass. | All factual claims are correct or a reader can complete the task. |
+
+`DocsSiteWorkflowArchitectureTests` runs the standalone contract and disposable Git fixtures in
+the core suite. For a focused classifier/workflow check that starts no gateway, run:
+
+```powershell
+./scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local -Project tests/architecture/BotNexus.Architecture.Tests/DocsSiteFocusedTests.ps1
+```
+
+The fixtures cover relevant and unrelated changes, deletion, rename, base drift, empty diffs,
+and fail-closed input and Git errors. This focused check is not a substitute for the repository's
+required validation of code changes.
+
 ### Tuning the rules
 
-- **Fact registry** — `scripts/repo/docs-lint-facts.json`. Each entry carries an `id`, the `defect`
+- **Fact registry** — `scripts/repo/docs/docs-lint-facts.json`. Each entry carries an `id`, the `defect`
   it prevents, and a regex with a named `value` group. Add a fact when a page states a
   documented default, a port, an enum value list or a config path that a future edit could
   contradict.
-- **Allow-list** — `scripts/repo/docs-lint-allow.json`. For literals that are legitimately absent
+- **Allow-list** — `scripts/repo/docs/docs-lint-allow.json`. For literals that are legitimately absent
   from `src/`: Jaeger's `16686`, Ollama's `11434`, an OTLP collector's `4317`. **Every entry must
   carry a written justification.** An unexplained suppression is how a gate gets hollowed out one
   entry at a time.
@@ -104,9 +149,10 @@ Use the existing PR Validation section and identify the reviewed revision, revie
 and remaining gaps. Follow the standard's [review and authority boundaries](documentation-standards.md#review-is-not-merge-authority)
 for higher-risk instructions, protected pages, and decisions that require a human.
 
-Link checking is separate: `npm run docs:build` (VitePress) already fails on a dead link, and that
-is the gate `deploy-docs.yml` runs. Neither a build pass nor source inspection proves an end-to-end
-installation works.
+Link checking is separate: `npm run docs:build` (VitePress) fails on a dead relative link. The
+`docs-site` PR check runs it before merge for relevant inputs; `deploy-docs.yml` runs it again
+before publishing. Neither a build pass nor source inspection proves an end-to-end installation
+works.
 
 ## The release walk
 
@@ -119,6 +165,5 @@ up to a working install".
 
 ## Related
 
-- Issue #2865 — the gate itself
 - [Documentation standards](documentation-standards.md) — shared writing and review guidance
 - [PR and commit conventions](pr-and-commit-conventions.md) — the documentation check before opening a PR

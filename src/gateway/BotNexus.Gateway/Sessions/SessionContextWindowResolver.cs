@@ -1,19 +1,22 @@
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Resolution;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Conversations;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
+using BotNexus.Gateway.Isolation;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Sessions;
 
 /// <summary>
 /// Default <see cref="ISessionContextWindowResolver"/> (#2896): reads the conversation override from
 /// <see cref="IConversationStore"/>, the agent's configured window from <see cref="IAgentRegistry"/>,
-/// and the registered model's own window from the model registry, then applies
-/// <see cref="ScopedCompactionWindow.Resolve"/>.
+/// and the registered model's own window from the model registry, then uses the same
+/// <see cref="ContextWindowResolver.ResolveBudget"/> derivation as active-handle diagnostics.
 /// </summary>
 /// <remarks>
 /// Every collaborator is optional and every read is best-effort. Compaction is a background health
@@ -27,21 +30,32 @@ public sealed class SessionContextWindowResolver : ISessionContextWindowResolver
     private readonly IConversationStore? _conversations;
     private readonly LlmClient? _llmClient;
     private readonly ILogger<SessionContextWindowResolver> _logger;
+    private readonly IOptionsMonitor<CompactionOptions>? _options;
 
     public SessionContextWindowResolver(
         ILogger<SessionContextWindowResolver> logger,
         IAgentRegistry? registry = null,
         IConversationStore? conversations = null,
-        LlmClient? llmClient = null)
+        LlmClient? llmClient = null,
+        IOptionsMonitor<CompactionOptions>? options = null)
     {
         _logger = logger;
         _registry = registry;
         _conversations = conversations;
         _llmClient = llmClient;
+        _options = options;
     }
 
     /// <inheritdoc />
-    public async Task<int?> ResolveAsync(AgentId agentId, ConversationId conversationId, CancellationToken cancellationToken = default)
+    public Task<int?> ResolveAsync(AgentId agentId, ConversationId conversationId, CancellationToken cancellationToken = default)
+        => ResolveWindowAsync(agentId, conversationId, useCompactionPolicy: true, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<int?> ResolveWorkingWindowAsync(AgentId agentId, ConversationId conversationId, CancellationToken cancellationToken = default)
+        => ResolveWindowAsync(agentId, conversationId, useCompactionPolicy: false, cancellationToken);
+
+    private async Task<int?> ResolveWindowAsync(
+        AgentId agentId, ConversationId conversationId, bool useCompactionPolicy, CancellationToken cancellationToken)
     {
         var descriptor = TryGetDescriptor(agentId);
         var conversation = await TryGetConversationAsync(conversationId, cancellationToken).ConfigureAwait(false);
@@ -58,12 +72,12 @@ public sealed class SessionContextWindowResolver : ISessionContextWindowResolver
                 Model: string.IsNullOrWhiteSpace(conversation?.ModelOverride) ? null : conversation!.ModelOverride,
                 ContextWindow: conversation?.ContextWindowOverride));
 
-        int? modelWindow = null;
+        LlmModel? model = null;
         if (descriptor is not null && _llmClient is not null && !string.IsNullOrWhiteSpace(effective.Model))
         {
             try
             {
-                modelWindow = _llmClient.Models.GetModel(descriptor.ApiProvider, effective.Model!)?.ContextWindow;
+                model = _llmClient.Models.GetModel(descriptor.ApiProvider, effective.Model!);
             }
             catch (Exception ex)
             {
@@ -74,19 +88,26 @@ public sealed class SessionContextWindowResolver : ISessionContextWindowResolver
 
         // effective.ContextWindow already carries conversation-over-agent precedence; the model's own
         // window is the least specific layer and applies only when neither is set.
-        var resolved = ScopedCompactionWindow.Resolve(
-            conversationOverride: effective.ContextWindow,
-            agentWindow: null,
-            modelWindow: modelWindow);
+        var budget = ContextWindowResolver.ResolveBudget(
+            effective.ContextWindow,
+            conversation?.ContextWindowOverride.HasValue == true ? "conversation"
+                : descriptor?.ContextWindow.HasValue == true ? "agent" : null,
+            model.ToContextDeclarations());
+        var source = _options?.CurrentValue.PolicySource ?? CompactionPolicySource.Configured;
+        var resolved = !useCompactionPolicy || source == CompactionPolicySource.Conversation
+            ? budget.EffectiveWorkingBudgetTokens
+            : budget.ModelContextWindowTokens;
+        if (budget.ModelContextWindowTokens is { } capacity && resolved is { } working)
+            resolved = Math.Min(working, capacity);
 
         _logger.LogDebug(
-            "Scoped compaction window for agent {AgentId} / conversation {ConversationId}: " +
+            "Scoped window for agent {AgentId} / conversation {ConversationId}: " +
             "conversationOverride {ConversationOverride}, agentWindow {AgentWindow}, modelWindow {ModelWindow} => {Resolved}.",
             agentId.Value,
             conversationId.Value,
             conversation?.ContextWindowOverride,
             descriptor?.ContextWindow,
-            modelWindow,
+            budget.ModelContextWindowTokens,
             resolved);
 
         return resolved;
@@ -121,7 +142,7 @@ public sealed class SessionContextWindowResolver : ISessionContextWindowResolver
         {
             return await _conversations.GetAsync(conversationId, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Could not read the context-window override for conversation {ConversationId}.", conversationId.Value);
             return null;

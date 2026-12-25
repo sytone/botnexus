@@ -16,7 +16,7 @@ matching file. Its namespace is `BotNexus.Agent.Core.ExtensionPoints.<Family>`.
 | --- | --- |
 | `Messages/` | `ProviderMessageTransformer`, `AgentContextTransformer`, `AgentMessageProvider`, `DefaultProviderMessageTransformer` |
 | `ProviderExecution/` | `ProviderExecutionOptionsProvider`, `CredentialInvalidationService` |
-| `ToolExecution/` | `ToolExecutionPolicy`, `ToolAuditGate`, `ToolExecutionDecisionObserver`, `ToolExecutionContext`, `ToolExecutionDecision` |
+| `ToolExecution/` | `ToolExecutionPolicy`, `ToolAuditGate`, `ToolExecutionDecisionObserver`, `ToolExecutionContext`, `ToolExecutionDecision`, `IContextAwareAgentTool` |
 | `ToolResults/` | `ToolResultTransformer`, `ToolResultTransformContext`, `ToolResultTransformResult`, `ToolProgressPolicy`, `ToolProgressContext`, `ToolProgressDecision`, `DefaultToolProgressPolicy` |
 | `RunCompletion/` | `RunCompletionPolicy`, `RunCompletionDecision`, `RunCompletionResult`, `RunCompletionStatus`, `RunStopReason` |
 
@@ -236,7 +236,7 @@ unless they qualify the behavior of a listed seam.
 | `ToolExecutionPolicy` | Policy | Tool execution decision after argument validation and audit |
 | `ToolAuditGate` | Mixed service and policy | Durable audit work that can block execution; these responsibilities are not yet separated |
 | `ToolResultTransformer` | Transformer | Optional replacement of tool-result content, details, or error status |
-| `ToolProgressPolicy` | Policy | Post-execution classification of one retained tool result as progress, non-progress, or unclassified; the loop owns sequence state and control flow |
+| `ToolProgressPolicy` | Policy | Post-execution classification of one retained tool result as `Progress`, `NoProgress`, or `Neutral`; null is also neutral. The loop owns bounded sequence state and control flow |
 | `RunCompletionPolicy` | Policy | Run completion decision; receives only a cancellation token |
 | `ProviderMessageTransformer` | Transformer | Agent messages to provider messages |
 | `AgentContextTransformer` | Transformer | Context-message transformation before provider invocation |
@@ -332,3 +332,164 @@ dependency represents a named domain responsibility. A named interface normally
 communicates and tests that responsibility more clearly. A named delegate remains
 appropriate for a small stateless adapter when it still follows the category's
 naming and contract rules.
+
+## Durable agent-run measurement (backend only)
+
+This section is for contributors integrating run evidence into a gateway backend.
+An **agent run** is one admitted top-level execution, not a provider turn, tool-call
+ID, cron job ID, or satellite placement ID. Public admissions mint fresh IDs;
+internal steering, compaction, and completion continuation retain the admission ID.
+Core uses its own `AgentRunId`; the gateway explicitly converts it to the Domain ID.
+
+Tools that persist an atomic result before returning can opt into
+`IContextAwareAgentTool`. The executor supplies `ToolExecutionContext.AgentRunId`
+from the admitted loop configuration, never from model-supplied arguments. The
+spawn and manage sub-agent tools pass that identity to their result-consumption
+receipt, so the receipt and later transcript projection share one run-qualified
+invocation. Deduplication compares both call identity and run identity; a provider
+reusing a call ID in another run does not suppress its result. Legacy direct tool
+entrypoints retain null identity rather than inventing a run.
+
+`InProcessAgentHandle` owns an awaited lifecycle subscription. It records `Running`
+on `AgentStartEvent` before tool execution, counts actual `ToolExecutionEndEvent`
+results, and records the terminal timestamp and disposition before the prompt
+returns. Parallel result counting is atomic. `IsIncomplete` is internal result data:
+it does not bypass `ToolProgressPolicy` or the 128-result safety fuse. Measurement
+excludes incomplete results, and a failed, cancelled, or incomplete run has a null
+measured count rather than a synthetic zero. A completed zero-tool run measures zero.
+
+The optional `IAgentRunEvidenceStore` capability is separate from `ISessionStore`.
+Production in-process isolation passes the selected session store only when it
+implements that capability. Currently **only `SqliteSessionStore` supports durable
+measurement**. File and in-memory stores retain additive transcript correlation and
+incomplete flags, but do not supply run statistics or infer evidence.
+
+### Record and query from trusted backend code
+
+Establish session ownership through the existing backend access checks before
+calling this capability. A `SessionId` selects scope; it is not authorization.
+There is no new HTTP endpoint, agent tool, or UI export in this implementation.
+
+```csharp
+if (sessionStore is IAgentRunEvidenceStore evidenceStore)
+{
+    // authorizedSessionId has already passed the caller's existing ownership check.
+    var page = await evidenceStore.QueryAgentRunsAsync(
+        authorizedSessionId, limit: 100, afterSequence: 0, cancellationToken);
+    // Pass page.NextCursor on the next request; page.HasMore describes this read.
+}
+```
+
+The additive SQLite `agent_runs` ledger has a unique session/run key and an indexed
+ascending sequence cursor. Record calls do not create sessions. Deleted, sealed, or
+expired sessions reject writes by ignoring them. The initial start time and first
+terminal acknowledgement are immutable; retries and late starts cannot overwrite
+terminal evidence. Session deletion physically removes ledger rows through a trigger.
+Terminal persistence uses `CancellationToken.None`, so run cancellation does not
+cancel its evidence write. Persistence failures are logged; the existing core listener
+exception policy is unchanged. Missing or running evidence remains unknown, never
+reported as a measured success.
+
+Queries require a limit of 1 through 1000 and a non-negative exclusive cursor. The
+limit includes every selected row, including unknown/running rows. One extra row
+sets `HasMore` but is neither returned nor counted in statistics. Empty pages retain
+the supplied cursor. Query results are a read snapshot, not a watch or a promise that
+an earlier running row will appear again after its terminal update; refresh from
+cursor zero when current outcomes are needed.
+
+Percentiles are **selected-page nearest-rank** values: sort measured counts and
+select `ceil(percentile * sampleSize) - 1`. Completed runs and Parked runs with an
+observed terminal guard are eligible. Failed, Cancelled, Running, Unknown, missing
+counts, and unobserved Parked runs contribute to `UnknownRuns`. An empty measured
+sample has null P50/P95/P99. Semantic terminal stops and absolute-fuse terminal stops
+are separate counters; warning and recovered observations are not terminal stops.
+These numbers are samples, not lifetime/session totals.
+
+Legacy coverage samples at most 1000 normalized invocations with null run identity,
+plus one lookahead for `LegacySampleTruncated`. Every sampled legacy invocation is
+unknown even if its old tool result succeeded. The query reads invocation IDs only,
+not arguments/content; it performs no full-history count or transcript scan. Schema
+creation performs no run backfill or identity inference.
+
+Evidence DTOs contain only identity, times, disposition, count, and bounded guard
+evidence. Guard categories use the finite product allowlist (`edit-non-progress`,
+`unchanged-housekeeping`, `unchanged-status`, `unchanged-read`,
+`absolute-tool-result-limit`, `classified-non-progress`); custom classifier text
+becomes `classified-non-progress`. At most sixteen episodes and sixteen opaque GUID
+references per episode are retained. Raw scope/evidence identities, paths, guidance,
+tool arguments/content, and hidden reasoning are not part of this boundary.
+Display and control-policy details keep their existing behavior and protections.
+
+## Live tool execution capacity
+
+For core integrators, `ProviderRequestContextProvider` supplies one dynamic,
+request-only capacity section after `AgentContextTransformer` and
+`ProviderMessageTransformer`. `AgentOptions` forwards the callback and
+`ToolCapacityObserver` to `AgentLoopConfig`. A null callback, or null/whitespace
+output, selects `DefaultProviderRequestContextProvider`. A custom callback owns
+one section and must render truthful capacity; compose suppliers explicitly,
+not as a multicast delegate.
+
+`ToolCapacitySnapshot` is an immutable scalar view of `ToolNonProgressGuard`'s
+existing run counter. `Used` includes every executed result under existing
+counting semantics, including errors and the whole batch at exhaustion.
+`Remaining` is `max(0, Limit - Used)`. It is not a count of model turns, a
+per-result byte allowance, a context-token estimate, or a wall-clock deadline.
+The hard guard still enforces `MaxToolResults`; advisory text cannot extend it.
+
+`ToolCapacityObserver` receives start, 75%, 90%, and exhaustion once per run,
+in that order. Percentage crossings use integer ceiling semantics: the first
+eligible result count is `ceil(Limit * percentage / 100)`. Tiny limits may
+collapse milestones. A batch that crosses several milestones emits all of
+them with the actual full-batch count, including overshoot, not an interpolated
+count. Steering and progress resets do not clear usage or milestone state.
+
+Every normal attempt, retry, post-compaction request, and tool-free finalizer
+renders current accounting. Retries without tool execution spend no capacity.
+Finalization reports `Finalizing` with zero remaining and retains the existing
+parked outcome. Each run owns its guard and `AgentRunId`; parent and child runs
+must not share a counter through a host subscriber.
+
+The loop copies the outgoing provider message list and appends exactly one
+section. It does not change the stable system prompt, add capacity messages to
+stored history or tool results, or pass them into compaction and transformers.
+The host section is current request context, not durable memory. This does not
+remove capacity claims written independently by the model in earlier prose.
+
+Callbacks have distinct authority:
+
+- Observers run synchronously in registration order through the shared diagnostic
+  dispatcher. Each subscriber exception, including subscriber cancellation, is
+  isolated. Observers must return promptly; no timeout can interrupt synchronous
+  subscriber code.
+- The request-context provider receives immutable run facts and the request's
+  cancellation token, not a mutable transcript. Normal exceptions and operation
+  cancellation propagate before provider invocation. The finalizer applies its
+  existing bounded deadline and preserves its already-decided parked outcome on
+  renderer failure. Renderers must observe cancellation and perform bounded work.
+- Neither callback counts results, resets guards, replays tools, nor approves
+  completion. Custom renderers should discourage redundant counter narration and
+  unsupported completion claims, and must not suggest skipping required checks
+  or restarting automatically to evade the limit.
+
+### Request context is not conversational input
+
+Provider `Message.IsRequestOnlyContext` marks host context at the outgoing request
+boundary. The capacity section remains a provider `UserMessage` so existing wire
+converters retain its visible text. The marker is local metadata, excluded from
+JSON provider fields, and does not change the message's wire role. Message copies
+and compatibility transforms must preserve it.
+
+Consumers that infer conversational origin or select the last user input ignore
+marked messages. Copilot dynamic headers therefore retain user attribution for
+initial input and agent attribution for result-only continuations and retries.
+IntegrationMock catalog selection uses the original conversational script key,
+not host advisory text. Neither consumer recognizes capacity prose or a prefix.
+
+`RunSingleProviderTurnAsync` and `Agent.PromptWithoutToolsAsync` also invoke the
+request-context provider and emit the start observation. They keep tools disabled
+and bypass steering, compaction, retries and completion continuations as before.
+A fresh no-tool run reports zero used, its full configured remaining allowance,
+and `Executing`, not exhausted capacity. Renderer failures and cancellation follow
+the existing one-turn failure/cancellation contract; no provider call starts after
+a failed render.

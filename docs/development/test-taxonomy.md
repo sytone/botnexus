@@ -1,0 +1,75 @@
+# Choose the right test category
+
+Use this guide when adding or reviewing BotNexus tests. Choose the smallest test that proves the behavior, and name the boundary it actually exercises. A **seam** is a boundary between components, such as a caller and its database store. A mock at that boundary cannot prove the real components work together.
+
+This page describes the test layout and contributor routing.
+
+## Choose by the evidence you need
+
+| What you need to prove | Where to put it | What the test must exercise |
+| --- | --- | --- |
+| One production project's behavior, including isolated unit or component tests | Its exact mirror under `tests/unit/agent`, `tests/unit/domain`, `tests/unit/extensions`, or `tests/unit/gateway` | The production code under test. Test doubles can isolate dependencies; they do not establish integration coverage for those dependencies. |
+| A dependency, project-layout, or other structural invariant | `tests/architecture/BotNexus.Architecture.Tests` | The actual assemblies, references, or repository files relevant to the rule. |
+| Multiple components work across a real seam | `tests/integration` | The real boundary named by the assertion: for example, a writer and real filesystem. Do not mock the boundary and call the result integration evidence. Unrelated dependencies may still be controlled. |
+| A caller/store interaction, durability, or concurrent write invariant | Existing suites in `tests/unit/persistence` | The real store and database behavior, with explicit deterministic ordering where operations interleave. This is an existing specialized home for integration seams, not a demand to move these tests into `integration`. |
+| A user flow through an actual browser or concrete channel transport | `tests/e2e` | The real browser/channel path being claimed. A fake provider can make replies deterministic, but a virtual channel cannot prove a concrete transport. A placeholder or skipped stub is not passing coverage. |
+| A portal journey against a provisioned test gateway and Playwright browser | `tests/browser` | The portal's behavior in the browser-emulated suite with an isolated gateway and mock providers. |
+| A channel-independent citizen, conversation, or session acceptance flow | `tests/scenarios` | The typed harness domain-specific language (DSL), `VirtualChannelAdapter`, and scripted provider responses. Do not reference concrete channel extensions or reach through the DSL into dependency injection (DI). |
+
+These categories describe evidence, not test-name keywords. Existing integration projects with `E2E` in their names do not all prove browser or channel end-to-end behavior. Provider conformance already has a home at `tests/unit/agent/BotNexus.Providers.Conformance.Tests`; `tests/unit/examples` covers examples, and `tests/unit/tools` covers tooling outside `src/`. Do not create a new root-level or `conformance` category to accommodate them.
+
+### Examples and limits
+
+- **Real disk integration:** [ConfigWriteDurabilityDiskTests](https://github.com/sytone/botnexus/blob/main/tests/integration/BotNexus.ConfigDiskE2E.Integration.Tests/ConfigWriteDurabilityDiskTests.cs) checks physical backups, temporary-file cleanup, and replacement contents. These assertions require the real filesystem, not a mocked writer. This is evidence about the existing disk-writing compatibility path, not a recommendation to introduce a new configuration authority.
+- **Real persistence seam:** [SessionLostUpdateSeamTests](https://github.com/sytone/botnexus/blob/main/tests/unit/persistence/BotNexus.Persistence.Seam.Tests/Sessions/SessionLostUpdateSeamTests.cs) uses the real SQLite store and engine, on a shared in-memory database, to characterize fenced and unfenced writes. A mock store would replace the very guarantee under test. See [Persistence seam testing](persistence-seam-testing.md) for write classification and deterministic interleavings.
+- **Deterministic scenario:** [VirtualWorld](https://github.com/sytone/botnexus/blob/main/tests/scenarios/BotNexus.Scenarios.Harness/VirtualWorld.cs) boots a production-shaped in-process gateway graph in an isolated home, with a virtual channel and scripted provider. It proves platform flows without proving Telegram, Service Bus, or browser transport behavior. [ScenarioSuiteArchitectureTests](https://github.com/sytone/botnexus/blob/main/tests/architecture/BotNexus.Architecture.Tests/ScenarioSuiteArchitectureTests.cs) enforces channel independence, DSL use, and a public harness surface that does not expose DI primitives. Use explicit readiness/completion signals and controlled time rather than sleeps.
+- **Stub is not E2E evidence:** [ServiceBusLoopbackStubTests](https://github.com/sytone/botnexus/blob/main/tests/e2e/BotNexus.E2E.ServiceBus.Tests/ServiceBusLoopbackStubTests.cs) explicitly skips because its transport loopback is not implemented. A project folder or green aggregate cannot turn that placeholder into exercised coverage. Browser-emulated E2E also remains quarantined from ordinary validation under [#3601](https://github.com/sytone/botnexus/issues/3601).
+
+### SQLite: in memory unless the file is the point
+
+A unit test that needs a real SQLite database uses `InMemorySqliteDatabase` from `tests/BotNexus.Testing` (link the file; do not copy it). Each instance is a uniquely named, shared in-memory database (`file:/<name>?vfs=memdb`): every connection and fresh store instance opening its `DataSource` or `ConnectionString` sees the same data, locking behaves as it does on disk, and the database lives until the helper is disposed. Pass `DataSource` to stores that append their own options and `ConnectionString` to anything that takes a full connection string.
+
+An in-memory database has no file, so production code skips file-only behavior for it (`SqliteDataSource.IsInMemory`): schema version and `store_meta` stamping, the store identity guard, write-ahead logging, directory creation and size or backup checks. A test whose assertion depends on any of these, or on reopening from disk, a home-resolved path, file permissions or a file lock, needs a physical file. Put it in `tests/integration/<Project>.Integration.Tests`, linking any shared helper from the unit project rather than duplicating it.
+
+## Preserve the exact source mirror
+
+For a production project, preserve every relative category/intermediate folder and add `.Tests` to the project directory and project name:
+
+```text
+src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj
+  -> tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
+```
+
+[SrcTestsMirrorArchitectureTests](https://github.com/sytone/botnexus/blob/main/tests/architecture/BotNexus.Architecture.Tests/SrcTestsMirrorArchitectureTests.cs) is the current enforcement source:
+
+- Every recursively discovered `src/**/*.csproj`, outside `bin` and `obj`, needs its exact mirror unless listed in `TestMirrorExemptions` with a justification.
+- There are eight explicit source-project exemptions. Being an abstraction, adapter, or composition project does not automatically exempt a new project. Add the mirror or make an explicit justified exemption change; stale exemptions fail the fence.
+- Projects under `tests/` must use a known first-level category: `unit`, `architecture`, `integration`, `e2e`, `browser`, or `scenarios`.
+- `RootLevelTestExemptions` is empty and closed. Cross-cutting projects must not be added directly under `tests/`.
+
+The `.Tests` suffix rule above applies to **source mirrors**. Under `tests/integration/`, the folder and project file use `<Name>.Integration.Tests`, for example `BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj`. `tests/scenarios/BotNexus.Scenarios.Harness` is a reusable class library, not a runnable test project. The layout fence does not prove that every test in a category exercises the boundary described here.
+
+## Build discovery and safe validation
+
+Run commands from your isolated task worktree. See [Developer setup](../getting-started-dev.md) for prerequisites and [Running tests](running-tests.md) to select a scope and environment.
+
+[Root dirs.proj](https://github.com/sytone/botnexus/blob/main/dirs.proj) composes the production and test traversals plus tooling. [src/dirs.proj](https://github.com/sytone/botnexus/blob/main/src/dirs.proj) and [tests/dirs.proj](https://github.com/sytone/botnexus/blob/main/tests/dirs.proj) discover `.csproj` files recursively and explicitly exclude `bin` and `obj`. A newly placed project is discovered from disk; do not maintain a separate `.slnx` list for this traversal. Discovery also includes support libraries and does not by itself mean every discovered project contains runnable tests.
+
+Run tests only through `scripts/repo/test/Invoke-Tests.ps1`; [Running tests](running-tests.md) owns scope and environment choice. Compilation can run at any time:
+
+```powershell
+# Compile only the production traversal
+dotnet build src/dirs.proj
+
+# Compile a specific test project without running its tests
+dotnet build tests/unit/gateway/BotNexus.Gateway.Tests/BotNexus.Gateway.Tests.csproj
+```
+
+Required validation is the PR's GitHub Actions run. For documentation-only changes, the normal required gate is:
+
+```powershell
+npm ci # first time only
+npm run docs:build
+```
+
+That checks documentation rendering and links, not runtime behavior. A run that could not start is never evidence of a test pass.

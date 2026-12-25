@@ -21,15 +21,10 @@ internal static class AnthropicRequestBuilder
         Func<string, bool> isAdaptiveThinkingModel)
     {
         var messages = AnthropicMessageConverter.ConvertMessages(context.Messages, model, isOAuthToken);
-        AnthropicMessageConverter.ApplyMultiBreakpointCacheControl(
-            messages,
-            options?.CacheRetention ?? CacheRetention.Short,
-            model.BaseUrl);
-
         var body = new JsonObject
         {
             ["model"] = model.Id,
-            ["messages"] = ToNode(messages),
+            ["messages"] = null,
             ["max_tokens"] = options?.MaxTokens ?? (model.MaxTokens / 3),
             ["stream"] = true
         };
@@ -45,26 +40,28 @@ internal static class AnthropicRequestBuilder
                 new()
                 {
                     ["type"] = "text",
-                    ["text"] = "You are Claude Code, Anthropic's official CLI for Claude.",
-                    ["cache_control"] = cacheControl
+                    ["text"] = "You are Claude Code, Anthropic's official CLI for Claude."
                 }
             };
 
-            if (!string.IsNullOrWhiteSpace(context.SystemPrompt))
+            if (cacheControl is not null)
+                systemBlocks[0]["cache_control"] = cacheControl;
+
+            if (!string.IsNullOrWhiteSpace(context.SystemContext))
             {
-                AppendSystemPromptBlocks(systemBlocks, context.SystemPrompt, cacheControl);
+                AppendSystemContextBlocks(systemBlocks, context.SystemContext, cacheControl);
             }
 
             body["system"] = ToNode(systemBlocks);
         }
-        else if (context.SystemPrompt is { } systemPrompt)
+        else if (context.SystemContext is { } systemContext)
         {
             var cacheControl = AnthropicMessageConverter.BuildCacheControl(
                 options?.CacheRetention ?? CacheRetention.Short,
                 model.BaseUrl);
 
             var systemBlocks = new List<Dictionary<string, object?>>();
-            AppendSystemPromptBlocks(systemBlocks, systemPrompt, cacheControl);
+            AppendSystemContextBlocks(systemBlocks, systemContext, cacheControl);
             body["system"] = ToNode(systemBlocks);
         }
 
@@ -139,9 +136,28 @@ internal static class AnthropicRequestBuilder
         if (options?.Temperature.HasValue == true && anthropicOpts?.ThinkingEnabled != true)
             body["temperature"] = options.Temperature.Value;
 
+        // Shared request-budget intent from bradbor23's PR #4132. Preserve the
+        // existing system markers and unmarked tools; only messages spend the remainder.
+        var systemBreakpoints = body["system"] is JsonArray system
+            ? system.Count(block => block?["cache_control"] is not null)
+            : 0;
+        AnthropicMessageConverter.ApplyMultiBreakpointCacheControl(
+            messages,
+            options?.CacheRetention ?? CacheRetention.Short,
+            model.BaseUrl,
+            maxBreakpoints: Math.Min(3, MaxCacheBreakpoints - systemBreakpoints));
+        body["messages"] = ToNode(messages);
+
+        if (options?.ToolChoiceMode == BotNexus.Agent.Providers.Core.ToolChoice.None)
+        {
+            body.Remove("tools");
+            body["tool_choice"] = new JsonObject { ["type"] = "none" };
+        }
+
         return body;
     }
 
+    private const int MaxCacheBreakpoints = 4;
     private const string CacheBoundaryMarker = "\n<!-- BOTNEXUS_CACHE_BOUNDARY -->\n";
 
     /// <summary>
@@ -150,12 +166,12 @@ internal static class AnthropicRequestBuilder
     /// When the marker is absent, the entire prompt is treated as stable.
     /// Empty segments are omitted.
     /// </summary>
-    private static void AppendSystemPromptBlocks(
+    private static void AppendSystemContextBlocks(
         List<Dictionary<string, object?>> blocks,
-        string systemPrompt,
+        string systemContext,
         Dictionary<string, object?>? cacheControl)
     {
-        var sanitized = systemPrompt.SanitizeSurrogates();
+        var sanitized = systemContext.SanitizeSurrogates();
         var markerIndex = sanitized.IndexOf(CacheBoundaryMarker, StringComparison.Ordinal);
 
         if (markerIndex < 0)

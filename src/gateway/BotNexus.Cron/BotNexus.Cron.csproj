@@ -13,9 +13,11 @@
     <Compile Include="CronRun.cs" />
     <Compile Include="CronRunCost.cs" />
     <Compile Include="CronJobCostRollup.cs" />
+    <Compile Include="CronRunActivity.cs" />
     <Compile Include="CronRunStatus.cs" />
     <Compile Include="ICronAction.cs" />
     <Compile Include="ICronStore.cs" />
+    <Compile Include="IPlannedShutdownState.cs" />
     <Compile Include="SqliteCronStore.cs" />
     <Compile Include="CronOptions.cs" />
     <Compile Include="HeartbeatCronProvisioner.cs" />
@@ -48,6 +50,7 @@
     <Compile Include="CronFailureAlert.cs" />
     <Compile Include="CronAlertTarget.cs" />
     <Compile Include="CronModelPreflight.cs" />
+    <Compile Include="CronModelRouting.cs" />
     <Compile Include="CronAgentPreflight.cs" />
     <Compile Include="CronConversationDefault.cs" />
     <Compile Include="CronSelfPacingBound.cs" />

@@ -123,14 +123,15 @@ botnexus config set gateway.world.id local-gateway
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `listenUrl` | string | `http://localhost:5005` | HTTP listen URL for REST API and WebUI. Loopback by default (#2798) — see [Remote and mesh access](#remote-and-mesh-access) before widening it. |
+| `listenUrl` | string | `http://localhost:5005` | HTTP listen URL for REST API and WebUI. Loopback by default — see [Remote and mesh access](#remote-and-mesh-access) before widening it. |
 | `defaultAgentId` | string | `null` | Agent to route to when none specified |
 | `agentsDirectory` | string | `~/.botnexus/agents` | Directory containing agent descriptor JSON files |
 | `defaultTimezone` | string | `null` | Server-wide default IANA timezone ID (e.g. `America/Los_Angeles`) used when an agent has no `soul.timezone` of its own. Blank or invalid falls back to UTC |
 | `sessionStore.type` | string | _(inferred)_ | Session store backend: `InMemory`, `File`, or `Sqlite`. When unset it resolves to `File` if `sessionsDirectory` is set, otherwise `Sqlite`. `InMemory` loses all data on restart. |
 | `sessionStore.filePath` | string | `null` | Directory for the `File` store. Required when `type` is `File`; a relative path resolves against the writable data directory. |
 | `sessionStore.connectionString` | string | `null` | SQLite connection string (when type=Sqlite). Defaults to `sessions.sqlite` in the writable data directory. |
-| `compaction.preservedTurns` | int | `3` | Most recent user turns preserved verbatim, never summarised |
+| `compaction.preservedTurns` | int | `3` | Preferred recent user turns retained verbatim within the token budget; zero explicitly summarises completed work |
+| `compaction.preservedTailTokens` | int | `12000` | Positive estimated token budget for retained verbatim context, excluding the summary and system/tool overhead |
 | `compaction.tokenThresholdRatio` | double | `0.6` | Fraction of the context window at which the token-count trigger fires |
 | `compaction.contextWindowTokens` | int | `128000` | Fallback context window (tokens) when no scoped window resolves |
 | `auxiliary.titling.enabled` | bool | `true` | Enable conversation auto-titling after the first exchange; false keeps the default title until renamed |
@@ -204,7 +205,7 @@ botnexus config set gateway.world.id local-gateway
 ### Remote and mesh access
 
 `botnexus init` writes a **loopback** listen URL (`http://localhost:5005`). A fresh install is therefore
-reachable only from the machine it runs on. This is deliberate (issue #2798): binding every interface is
+reachable only from the machine it runs on. This is deliberate: binding every interface is
 an operator decision, not an out-of-box state.
 
 To expose the gateway to a NetBird/Tailscale overlay, a reverse proxy, or a LAN, opt in explicitly:
@@ -219,8 +220,8 @@ botnexus config set gateway.listenUrl http://0.0.0.0:5005
 
 **What a wildcard bind exposes.** `listenUrl` serves the portal UI, the SignalR hub, the agent REST API
 **and the gateway admin endpoints** on the same address. Binding `0.0.0.0` (or `*`, `+`, `::`) publishes
-all of them to every network this host can reach. The admin endpoints do not yet enforce an authorization
-scope check (issue #506), so treat a wildcard bind as an administrative exposure and put an authenticated
+all of them to every network this host can reach. Treat a wildcard bind
+ as an administrative exposure and put an authenticated
 reverse proxy or a private overlay network in front of it.
 
 `botnexus doctor config` reports a wildcard bind as an advisory finding, naming the exposed surface. It is
@@ -258,6 +259,14 @@ botnexus config set agents.assistant.toolPolicy.alwaysApprove '[]'
 botnexus config set agents.assistant.toolPolicy.neverApprove '[]'
 botnexus config set agents.assistant.toolPolicy.denied '[]'
 ```
+
+### Enable or disable new work
+
+The `enabled` setting defaults to `true`. Set it to `false` to prevent new work without deleting the agent. Already-admitted work is not cancelled.
+
+In the web interface, open **Agents**, edit the agent, change **Enabled**, and select **Save Changes**. Disabled agents remain in this management list so you can edit or re-enable them; runtime pickers exclude them.
+
+A successful save confirms that the configuration was saved, not that the provider is signed in or an agent instance is running. Explicitly enabling through the editor checks that the provider/model pair is registered. Provider authentication and cold-start runtime validation still happen when work starts.
 
 ### Sub-agent Workspace Root
 
@@ -390,7 +399,7 @@ BotNexus loads standard instruction files from `~/.botnexus/agents/<agentId>/` i
 5. `IDENTITY.md` — Agent role and expertise
 6. `USER.md` — User preferences and context
 
-Put per-agent instructions in these standard files. Use `~/.botnexus/WORLD.md` for installation-wide instructions, inline `systemPrompt` text for short configuration-owned instructions, conversation instructions for one conversation, and model-specific instruction-file variants when instructions depend on the selected model.
+Put per-agent instructions in these standard files. Use `~/.botnexus/WORLD.md` for installation-wide instructions, inline `systemContext` text for short configuration-owned instructions, conversation instructions for one conversation, and model-specific instruction-file variants when instructions depend on the selected model.
 
 ---
 
@@ -581,7 +590,7 @@ the conversation layer.
 
 The agent's hidden runtime-context block reports the effective settings that reached the run, so the
 value the agent is told is the same one the resolver produced rather than an independently-derived
-guess (issue #2796). When a context-window size is in force, the runtime line carries a
+guess. When a context-window size is in force, the runtime line carries a
 `context_window=<tokens>` field:
 
 ```text
@@ -777,12 +786,36 @@ The gateway warns after prolonged inactivity and verifies the runtime scheduler 
    ```
 
 **Compaction Settings:**
-- `preservedTurns`: Most recent user turns preserved verbatim, never summarised
+No compaction-specific setup is required. The defaults compact automatically, protect your
+current request and bound the retained tool-heavy context; tune these only when needed.
+
+- `policySource`: `Configured` by default; explicitly choose `Conversation` for scoped inheritance or `Model` for model-based policy
+- `compactionTokenCeiling`: Explicit configured trigger in tokens; the actual model's safety limit still applies
+- `preservedTurns`: Preferred recent user turns to keep verbatim within the token budget
+- `preservedTailTokens`: Positive estimated token budget for retained verbatim context (default: 12000)
 - `tokenThresholdRatio`: Fraction of the context window at which compaction triggers
-- `contextWindowTokens`: Fallback context window size in tokens
+- `contextWindowTokens`: Configured working-context policy window; also the fallback when model capacity is unknown
 
 See [Configuration reference](../configuration.md#session-compaction) for the full set, including the
 additive per-entry byte trigger `largestEntryBytesThreshold`.
+
+The latest user request and unfinished tool groups are retained during automatic compaction.
+If these alone exceed the budget, compaction reports `MandatoryContextExceedsBudget` without
+changing history. The budget limits retained working context, not stored transcript size or
+the entire next model request.
+The cut targets roughly half the effective trigger, including estimated summary space, rather
+than retaining the entire allowance after every cut. Mandatory context can make that target
+irreducible. Changes apply on the next policy check without restarting. Use `/context` to see
+the selected source, effective trigger, retained-tail limit and target.
+After repeated failures, retries still wait for the existing circuit-breaker cooldown
+(600 seconds by default); changing settings does not clear that cooldown.
+Lowering the policy can also shorten an oversized existing summary. Automatic token-pressure
+compaction is rejected as `NoContextReduction` if it would not reduce context, preserving history.
+No summarization call is made when the required retained context and prefix already prevent
+any reduction. If provider usage is much higher than the history estimate, review the system
+prompt and tool definitions as well.
+An abandoned tool call from an earlier turn is recovered as an unknown outcome, not kept
+pending forever and not presented as a successful result.
 
 ### Session Cleanup
 

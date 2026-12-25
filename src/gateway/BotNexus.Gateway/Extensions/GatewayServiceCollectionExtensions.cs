@@ -92,7 +92,8 @@ public static class GatewayServiceCollectionExtensions
         services.AddOptions<DelayToolOptions>();
         services.AddOptions<AgentSummaryOptions>();
         services.AddOptions<FileWatcherToolOptions>();
-        services.AddOptions<CompactionOptions>();
+        services.AddOptions<CompactionOptions>()
+            .ValidateDataAnnotations();
         services.AddOptions<SqliteWalCheckpointOptions>();
         services.AddOptions<LivenessWatchdogOptions>();
         services.AddOptions<SessionConsistencyOptions>();
@@ -128,25 +129,7 @@ public static class GatewayServiceCollectionExtensions
             services.Configure<TranscriptExportOptions>(config.GetSection("gateway:" + TranscriptExportOptions.SectionName));
             services.Configure<MemoryEmbeddingsConfig>(config.GetSection("gateway:memoryEmbeddings"));
 
-            var compactionSection = config.GetSection("gateway:compaction");
-            if (compactionSection.Exists())
-            {
-                var configuredCompaction = new CompactionOptions
-                {
-                    PreservedTurns = ParseInt(compactionSection["preservedTurns"], new CompactionOptions().PreservedTurns),
-                    MaxSummaryChars = ParseInt(compactionSection["maxSummaryChars"], new CompactionOptions().MaxSummaryChars),
-                    TokenThresholdRatio = ParseDouble(compactionSection["tokenThresholdRatio"], new CompactionOptions().TokenThresholdRatio),
-                    ContextWindowTokens = ParseInt(compactionSection["contextWindowTokens"], new CompactionOptions().ContextWindowTokens),
-                    LargestEntryBytesThreshold = ParseInt(compactionSection["largestEntryBytesThreshold"], new CompactionOptions().LargestEntryBytesThreshold),
-                    SummarizationModel = ParseString(compactionSection["summarizationModel"], new CompactionOptions().SummarizationModel),
-                    SummarizationProvider = ParseString(compactionSection["summarizationProvider"], new CompactionOptions().SummarizationProvider),
-                    CircuitBreakerCooldownSeconds = ParseInt(compactionSection["circuitBreakerCooldownSeconds"], new CompactionOptions().CircuitBreakerCooldownSeconds),
-                    CronLlmIdleTimeoutMs = ParseInt(compactionSection["cronLlmIdleTimeoutMs"], new CompactionOptions().CronLlmIdleTimeoutMs)
-                };
-                services.AddSingleton<IOptions<CompactionOptions>>(_ => Options.Create(configuredCompaction));
-                services.Replace(ServiceDescriptor.Singleton<IOptionsMonitor<CompactionOptions>>(
-                    _ => new StaticOptionsMonitor<CompactionOptions>(configuredCompaction)));
-            }
+            services.Configure<CompactionOptions>(config.GetSection("gateway:compaction"));
         }
 
         services.TryAddSingleton<SearchAggregator>();
@@ -204,6 +187,7 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, AgentSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, ConversationSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, SessionSearchContributor>());
+         services.AddSingleton(BotNexus.Gateway.Context.ContextSectionRegistry.Shared);
          services.AddSingleton<IContextBuilder, WorkspaceContextBuilder>();
          services.AddSingleton<IAgentRegistry, DefaultAgentRegistry>();
          // #3569: the backstop workspace sweep must consult a lifecycle authority before deleting.
@@ -219,7 +203,8 @@ public static class GatewayServiceCollectionExtensions
         // through this single implementation, so the audit guarantee no longer depends on which
         // transport the caller picked.
         services.TryAddSingleton<BotNexus.Gateway.Audit.IToolAuditSink>(
-            _ => BotNexus.Gateway.Audit.DefaultToolAuditSink.Instance);
+            sp => new BotNexus.Gateway.Audit.DefaultToolAuditSink(
+                new ToolInvocationRecordPolicy(redactor: sp.GetRequiredService<ISecretRedactor>())));
         services.AddSingleton<AgentExchangeBudgetTracker>();
         // #3494: per-agent inbound admission control. MUST be a singleton - a per-scope queue would
         // gate nothing, since two concurrent exchanges targeting one agent would each see their own
@@ -332,6 +317,8 @@ public static class GatewayServiceCollectionExtensions
         // #2896: scope the auto-compaction budget to the agent's / conversation's own context window
         // instead of the process-global CompactionOptions.ContextWindowTokens.
         services.TryAddSingleton<ISessionContextWindowResolver, SessionContextWindowResolver>();
+        services.TryAddSingleton<ISessionCompactionCeilingResolver, SessionCompactionCeilingResolver>();
+        services.TryAddSingleton<ISessionCompactionDiagnostics, SessionCompactionDiagnostics>();
         // #3535: turns a context-exhausted empty completion from a silent blank turn into an
         // explicit MessageRole.Notification, discriminated against the SAME scope-resolved window.
         services.TryAddSingleton<IContextExhaustionNotifier, ContextExhaustionNotifier>();
@@ -349,6 +336,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IConversationResetService, DefaultConversationResetService>();
         services.AddSingleton<IMediaPipeline, MediaPipeline>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ICommandContributor, BuiltInCommandContributor>());
+        BotNexus.Skills.SkillsServiceCollectionExtensions.AddBotNexusSkills(services);
         services.TryAddSingleton<CommandRegistry>();
         services.AddSingleton<IActivityBroadcaster, InMemoryActivityBroadcaster>();
         // Feature flags (#1931 rollout safety): AddFeatureManagement binds onto the same
@@ -378,7 +366,7 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetRequiredService<DefaultToolPolicyProvider>(),
                 sp.GetRequiredService<ILogger<ToolPolicyHookHandler>>(),
                 sp.GetService<ISecurityEventSink>()));
-        services.AddSingleton<AgentsMdPromptHookHandler>();
+        services.AddSingleton<AgentsMdContextHookHandler>();
         // #2727: operator-supplied redaction patterns are compiled here, at startup. Compile()
         // throws on a malformed/all-matching pattern, which surfaces as a startup failure naming the
         // offending entry rather than an exception on the transcript-writing path later. The
@@ -538,6 +526,11 @@ public static class GatewayServiceCollectionExtensions
         // Liveness watchdog: monitors gateway activity and logs warnings on stalls
         services.AddSingleton<IActivityTracker, ActivityTracker>();
         services.AddSingleton<IThreadPoolProbe, ThreadPoolProbe>();
+        // #4689: real dispatch evidence (due-but-unfired cron jobs), not another liveness proxy.
+        services.AddSingleton<IDispatchFreshnessProbe>(sp => new CronDispatchFreshnessProbe(
+            sp,
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetService<ILogger<CronDispatchFreshnessProbe>>()));
         services.AddHostedService<LivenessWatchdogService>();
 
         // Satellite registry and stale detection
@@ -584,8 +577,8 @@ public static class GatewayServiceCollectionExtensions
         // from reloadOnChange on the file provider and the store's reload token.
         services.AddOptions<PlatformConfig>().Bind(configuration);
         services.TryAddSingleton(configuration);
-        services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(sp =>
-            new PlatformConfigPostConfigure(sp.GetRequiredService<IConfiguration>(), resolvedConfigPath));
+        services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(
+            new PlatformConfigPostConfigure(configuration, resolvedConfigPath));
         // Explicit factory: the validator has a second, internal constructor used only by
         // tests, so resolve the logger deliberately rather than relying on constructor
         // selection. Without the logger the #3037 unknown-property warning would be silent.
@@ -635,12 +628,10 @@ public static class GatewayServiceCollectionExtensions
         {
             services.PostConfigure<GatewayOptions>(options => options.DefaultAgentId = defaultAgentId);
         }
-        if (config.Gateway?.Compaction is { } compaction)
-        {
-            services.AddSingleton<IOptions<CompactionOptions>>(_ => Options.Create(compaction));
-            services.Replace(ServiceDescriptor.Singleton<IOptionsMonitor<CompactionOptions>>(
-                _ => new StaticOptionsMonitor<CompactionOptions>(compaction)));
-        }
+        // The canonical provider owns both updates and removals. Do not layer a stale
+        // registration snapshot underneath it or freeze these options in a static monitor.
+        services.RemoveAll<IConfigureOptions<CompactionOptions>>();
+        services.Configure<CompactionOptions>(configuration.GetSection("gateway:compaction"));
 
         ConfigureSessionStore(services, config, configDirectory);
         ConfigureConversationStore(services, config, configDirectory);
@@ -833,9 +824,9 @@ public static class GatewayServiceCollectionExtensions
     {
         try
         {
-            var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
-            if (!string.IsNullOrWhiteSpace(dataSource))
+            if (!SqliteDataSource.IsInMemory(connectionString))
             {
+                var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
                 serviceProvider.GetRequiredService<ISqliteDatabaseRegistry>().Register(dataSource);
             }
         }
@@ -847,14 +838,6 @@ public static class GatewayServiceCollectionExtensions
 
     private static int ParseInt(string? value, int defaultValue)
         => int.TryParse(value, out var parsed) ? parsed : defaultValue;
-
-    private static double ParseDouble(string? value, double defaultValue)
-        => double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var parsed)
-            ? parsed
-            : defaultValue;
-
-    private static string? ParseString(string? value, string? defaultValue)
-        => string.IsNullOrWhiteSpace(value) ? defaultValue : value;
 
     private sealed class StaticOptionsMonitor<TOptions>(TOptions currentValue) : IOptionsMonitor<TOptions>
     {

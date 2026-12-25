@@ -86,6 +86,9 @@ public interface IToolAuditSink
     /// <param name="response">The blocking-run response.</param>
     /// <returns>The tool timeline in execution order; empty when no tools ran.</returns>
     IReadOnlyList<ToolInvocationRecord> CaptureBlockingRun(AgentResponse response);
+
+    /// <summary>Sanitises incomplete non-thinking prose with the sink's configured result policy.</summary>
+    string? SanitizePartialText(string? text);
 }
 
 /// <summary>
@@ -106,8 +109,18 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
     /// Returns the stable persistence identity shared by write-ahead and streamed projections of
     /// one provider tool invocation. The session store owns the atomic duplicate suppression.
     /// </summary>
-    public static string? GetToolStartPersistenceKey(string? toolCallId)
-        => string.IsNullOrWhiteSpace(toolCallId) ? null : $"{ToolStartPersistenceKeyPrefix}{toolCallId}";
+    public static string? GetToolStartPersistenceKey(string? toolCallId, BotNexus.Domain.Primitives.AgentRunId? agentRunId = null)
+        => string.IsNullOrWhiteSpace(toolCallId) ? null : agentRunId is { } run
+            ? $"{ToolStartPersistenceKeyPrefix}agent-run:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{run.Value.Length}:{run.Value}:{toolCallId}"))).ToLowerInvariant()
+            : $"{ToolStartPersistenceKeyPrefix}{toolCallId}";
+
+    /// <summary>
+    /// Stable run-scoped result identity shared by terminal write-ahead and blocking projection.
+    /// Without run identity, retain legacy behavior rather than merging reused provider call IDs.
+    /// </summary>
+    public static string? GetInterruptedToolPersistenceKey(string? toolCallId, BotNexus.Domain.Primitives.AgentRunId? agentRunId)
+        => agentRunId is null ? null : GetToolStartPersistenceKey(toolCallId, agentRunId)?.Replace(
+            ToolStartPersistenceKeyPrefix, "tool-result:", StringComparison.Ordinal);
 
     /// <summary>
     /// The canonical serialization of "this tool was invoked with no arguments" (#2906). Persisting
@@ -164,10 +177,13 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
             ToolName = toolName,
             ToolCallId = toolCallId,
             ToolIsError = isError,
-            // #2906 AC1/AC2: the result row is self-describing. The caller re-supplies the same
-            // arguments the start row carried, so no consumer needs a self-join on tool_call_id.
+            // Carry execution arguments to the persistence boundary (also used by result-only
+            // blocking runs). SQLite stores them on the invocation, never on result history.
+            // Arguments are execution input, not a second post-execution projection.
             ToolArgs = NormalizeArguments(serializedArguments),
-            Kind = MessageKind.ToolResult
+            Kind = MessageKind.ToolResult,
+            PersistenceKey = toolName is "spawn_subagent" or "manage_subagent" && !string.IsNullOrWhiteSpace(toolCallId)
+                ? "tool-result:" + toolCallId : null
         };
     }
 
@@ -176,6 +192,7 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
         => new()
         {
             Role = MessageRole.Tool,
+            ToolIsIncomplete = true,
             Content = $"Tool '{toolName}' did not complete \u2014 result synthesized for transcript consistency.",
             ToolName = toolName,
             ToolCallId = toolCallId,
@@ -199,23 +216,38 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
         foreach (var record in invocations)
         {
             rows.Add(record.IsIncomplete
-                ? ProjectIncomplete(record.ToolCallId, record.ToolName, record.Arguments)
+                ? ProjectIncomplete(record.ToolCallId, record.ToolName, record.Arguments) with
+                {
+                    AgentRunId = record.AgentRunId,
+                    PersistenceKey = GetInterruptedToolPersistenceKey(record.ToolCallId, record.AgentRunId)
+                }
                 : ProjectResult(
                     record.ToolCallId,
                     record.ToolName,
                     record.ResultContent,
                     record.IsError,
                     maxPersistedBytes: 0,
-                    record.Arguments));
+                    record.Arguments) with { AgentRunId = record.AgentRunId });
         }
 
         return rows;
     }
 
     /// <inheritdoc/>
+    public string? SanitizePartialText(string? text)
+    {
+        var sanitized = _policy.Create(0, "partial", "agent_converse", null, text, false, false, null, null).ResultContent;
+        // Receipt metadata is always bounded, even when tool-result retention is unlimited.
+        return sanitized is null ? null : StreamingSessionHelper.TruncateToolResult(
+            sanitized, ToolInvocationRecordPolicy.DefaultMaxBytes);
+    }
+
+    /// <inheritdoc/>
     public IReadOnlyList<ToolInvocationRecord> CaptureBlockingRun(AgentResponse response)
     {
         var records = new List<ToolInvocationRecord>(response.ToolCalls.Count);
+        var safeFallback = response.ToolCalls.All(call => call.AgentRunId is null || call.AgentRunId == response.AgentRunId)
+            ? response.AgentRunId : null;
         for (var index = 0; index < response.ToolCalls.Count; index++)
         {
             var call = response.ToolCalls[index];
@@ -228,7 +260,7 @@ public sealed class DefaultToolAuditSink : IToolAuditSink
                 isError: call.IsError,
                 isIncomplete: call.IsIncomplete,
                 startedAt: null,
-                completedAt: null));
+                completedAt: null) with { AgentRunId = call.AgentRunId ?? safeFallback });
         }
 
         return records;

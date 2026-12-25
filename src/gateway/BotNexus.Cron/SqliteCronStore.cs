@@ -12,9 +12,150 @@ public sealed class SqliteCronStore(
     string dbPath,
     IFileSystem? fileSystem = null,
     ILogger<SqliteCronStore>? logger = null,
-    Func<int>? retentionDaysAccessor = null) : ICronStore
+    Func<int>? retentionDaysAccessor = null,
+    TimeProvider? timeProvider = null) : ICronStore
 {
     private readonly string _dbPath = dbPath;
+    private readonly TimeProvider _activityTimeProvider = timeProvider ?? TimeProvider.System;
+
+    /// <inheritdoc />
+    public async Task<CronRunActivity> GetRunActivityAsync(CronRunActivityQuery? query = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        query ??= new CronRunActivityQuery();
+        var now = _activityTimeProvider.GetUtcNow().ToUniversalTime();
+        var requestedEnd = (query.EndExclusive ?? now).ToUniversalTime();
+        var requestedStart = query.StartInclusive?.ToUniversalTime() ?? SubtractActivityDays(requestedEnd, 1);
+        // At the minimum representable instant, a default 24-hour window saturates to empty.
+        if (requestedStart > requestedEnd || (requestedStart == requestedEnd &&
+            (query.StartInclusive.HasValue || query.EndExclusive.HasValue)))
+            throw new ArgumentException("The activity start must precede its exclusive end.", nameof(query));
+
+        var horizon = SubtractActivityDays(now, Math.Max(1, _retentionDaysAccessor()));
+        var start = requestedStart < horizon ? horizon : requestedStart;
+        if (start > now) start = now;
+        var end = requestedEnd > now ? now : requestedEnd;
+        if (end < start) end = start;
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        // Deferred BEGIN does not reserve the writer lock. The first SELECT establishes the
+        // snapshot and both aggregate reads share it, even if finalization/purge commits between.
+        using var transaction = connection.BeginTransaction(deferred: true);
+        try
+        {
+            await using var totalsCommand = CreateActivityCommand(connection, transaction, query, start, end, top: false);
+            CronRunActivityTotals totals;
+            await using (var reader = await totalsCommand.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                    throw new InvalidOperationException("Activity aggregate did not return its totals row.");
+                totals = ReadActivityTotals(reader, 0);
+            }
+            await using var topCommand = CreateActivityCommand(connection, transaction, query, start, end, top: true);
+            var jobs = new List<CronRunActivityJob>();
+            await using (var reader = await topCommand.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    jobs.Add(new CronRunActivityJob
+                    {
+                        JobId = JobId.From(reader.GetString(0)), Totals = ReadActivityTotals(reader, 1)
+                    });
+            }
+            // Exactly two SELECTs after initialization, independent of matching runs/job count.
+            // Only one totals row and at most 50 grouped rows are materialized; no run payloads.
+            ct.ThrowIfCancellationRequested();
+            transaction.Commit();
+            return new CronRunActivity
+            {
+                RequestedStartInclusiveUtc = requestedStart, RequestedEndExclusiveUtc = requestedEnd,
+                EffectiveStartInclusiveUtc = start, EffectiveEndExclusiveUtc = end,
+                WindowTruncatedByRetention = requestedStart < horizon,
+                WindowTruncatedByNow = requestedEnd > now,
+                Totals = totals, TopJobs = jobs
+            };
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 &&
+            ex.Message.Contains("integer overflow", StringComparison.OrdinalIgnoreCase))
+        {
+            // Deliberately omit the provider exception: no SQL, paths or stored identifiers escape.
+            throw new InvalidOperationException(ActivityMeasurementOutOfRange);
+        }
+    }
+
+    private static DateTimeOffset SubtractActivityDays(DateTimeOffset value, int days)
+    {
+        // Compare whole days before multiplication: int.MaxValue days exceeds Int64 ticks.
+        if (days > value.Ticks / TimeSpan.TicksPerDay) return DateTimeOffset.MinValue;
+        return value.AddTicks(-(long)days * TimeSpan.TicksPerDay);
+    }
+
+    private const string ActivityMeasurementOutOfRange = "Activity measurement is out of range.";
+
+    private const string ActivityTokenSum =
+        "SUM(CASE WHEN prompt_tokens IS NOT NULL OR completion_tokens IS NOT NULL " +
+        "THEN COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0) END)";
+
+    internal static string BuildActivitySql(bool scoped, bool top)
+        => $"""
+            SELECT {(top ? "job_id, " : "")}
+                   COUNT(*), COUNT(DISTINCT job_id),
+                   COUNT(CASE WHEN prompt_tokens IS NOT NULL OR completion_tokens IS NOT NULL THEN 1 END),
+                   COUNT(CASE WHEN status = 'running' THEN 1 END),
+                   COUNT(CASE WHEN completed_at IS NULL THEN 1 END),
+                   SUM(prompt_tokens), SUM(completion_tokens), {ActivityTokenSum},
+                   SUM(turn_count), SUM(tool_call_count), SUM(duration_ms),
+                   COUNT(prompt_tokens), COUNT(completion_tokens), COUNT(turn_count),
+                   COUNT(tool_call_count), COUNT(duration_ms),
+                   typeof(SUM(prompt_tokens)), typeof(SUM(completion_tokens)), typeof({ActivityTokenSum}),
+                   typeof(SUM(turn_count)), typeof(SUM(tool_call_count)), typeof(SUM(duration_ms)),
+                   MAX(CASE WHEN typeof(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)) <> 'integer'
+                            THEN 1 ELSE 0 END)
+            FROM cron_runs
+            WHERE started_at >= $start AND started_at < $end
+            {(scoped ? "AND job_id = $job" : "")}
+            {(top ? $"GROUP BY job_id ORDER BY {ActivityTokenSum} DESC, job_id COLLATE BINARY ASC LIMIT $limit" : "")}
+            """;
+
+    private static SqliteCommand CreateActivityCommand(SqliteConnection connection, SqliteTransaction transaction,
+        CronRunActivityQuery query, DateTimeOffset start, DateTimeOffset end, bool top)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = BuildActivitySql(query.JobId.HasValue, top);
+        command.Parameters.AddWithValue("$start", start.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$end", end.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        if (query.JobId is { } jobId) command.Parameters.AddWithValue("$job", jobId.Value);
+        if (top) command.Parameters.AddWithValue("$limit", Math.Clamp(query.TopJobLimit, 1, 50));
+        return command;
+    }
+
+    private static CronRunActivityTotals ReadActivityTotals(SqliteDataReader reader, int offset)
+    {
+        // Exact Int64 totals only. SQLite promotes overflowing per-row addition to REAL,
+        // and GetInt64 can coerce that lossy value. Reject it before reading any measurement.
+        // NULL still means unmeasured; overflow is never converted to NULL, zero or saturation.
+        for (var ordinal = 16; ordinal < 22; ordinal++)
+        {
+            var storageType = reader.GetString(offset + ordinal);
+            if (storageType != "integer" && storageType != "null")
+                throw new InvalidOperationException(ActivityMeasurementOutOfRange);
+        }
+        if (!reader.IsDBNull(offset + 22) && reader.GetInt64(offset + 22) != 0)
+            throw new InvalidOperationException(ActivityMeasurementOutOfRange);
+        long? NullableSum(int ordinal) => reader.IsDBNull(offset + ordinal) ? null : reader.GetInt64(offset + ordinal);
+        return new CronRunActivityTotals
+        {
+            RunCount = reader.GetInt64(offset), JobCount = reader.GetInt64(offset + 1),
+            MeasuredRunCount = reader.GetInt64(offset + 2), RunningRunCount = reader.GetInt64(offset + 3),
+            UnfinalizedRunCount = reader.GetInt64(offset + 4),
+            TotalPromptTokens = NullableSum(5), TotalCompletionTokens = NullableSum(6), TotalTokens = NullableSum(7),
+            TotalTurns = NullableSum(8), TotalToolCalls = NullableSum(9), TotalDurationMs = NullableSum(10),
+            PromptTokenRunCount = reader.GetInt64(offset + 11), CompletionTokenRunCount = reader.GetInt64(offset + 12),
+            TurnRunCount = reader.GetInt64(offset + 13), ToolCallRunCount = reader.GetInt64(offset + 14),
+            DurationRunCount = reader.GetInt64(offset + 15)
+        };
+    }
 
     // #2641 AC6: the cost rollup window can never exceed the retention horizon, because the
     // retention service has already deleted everything older. Read through an accessor rather than
@@ -52,7 +193,8 @@ public sealed class SqliteCronStore(
         "tool_call_count INTEGER NULL",
         "duration_ms INTEGER NULL",
         "prompt_tokens INTEGER NULL",
-        "completion_tokens INTEGER NULL"
+        "completion_tokens INTEGER NULL",
+        "effective_model_json TEXT NULL"
     ];
 
     /// <summary>
@@ -61,7 +203,7 @@ public sealed class SqliteCronStore(
     /// </summary>
     private const string RunColumns =
         "id, job_id, started_at, completed_at, status, error, session_id, " +
-        "turn_count, tool_call_count, duration_ms, prompt_tokens, completion_tokens";
+        "turn_count, tool_call_count, duration_ms, prompt_tokens, completion_tokens, effective_model_json";
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
@@ -74,7 +216,8 @@ public sealed class SqliteCronStore(
             if (_initialized)
                 return;
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+            if (!SqliteDataSource.IsInMemory(_connectionString))
+                _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
             await using var connection = CreateConnection();
             await connection.OpenAsync(ct).ConfigureAwait(false);
 
@@ -139,6 +282,11 @@ public sealed class SqliteCronStore(
                 CREATE INDEX IF NOT EXISTS idx_cron_runs_job_id_started_at
                 ON cron_runs(job_id, started_at DESC);
 
+                -- #4626: synthetic 10k-row EXPLAIN shows global interval aggregates scan
+                -- without a time-leading index; this additive index bounds both SQL reads.
+                CREATE INDEX IF NOT EXISTS idx_cron_runs_started_at
+                ON cron_runs(started_at);
+
                 -- #2838: the cross-job recent-run query filters on status and orders by
                 -- started_at across many job ids, so the (job_id, started_at) index alone cannot
                 -- serve the failed-only view without scanning each job's history. This covering
@@ -169,6 +317,11 @@ public sealed class SqliteCronStore(
                 ALTER TABLE cron_jobs ADD COLUMN system INTEGER NOT NULL DEFAULT 0;
                 """;
             await SqliteAdditiveMigration.ExecuteAsync(migrateSystem, ct).ConfigureAwait(false);
+
+            // An absent probe preserves existing jobs exactly: never backfill executable text.
+            await using var migratePrecondition = connection.CreateCommand();
+            migratePrecondition.CommandText = "ALTER TABLE cron_jobs ADD COLUMN precondition_command TEXT NULL;";
+            await SqliteAdditiveMigration.ExecuteAsync(migratePrecondition, ct).ConfigureAwait(false);
 
             // Migrate existing databases: add model column if missing.
             await using var migrateModel = connection.CreateCommand();
@@ -297,7 +450,7 @@ public sealed class SqliteCronStore(
                 await SqliteAdditiveMigration.ExecuteAsync(migrateCost, ct).ConfigureAwait(false);
             }
 
-            SqliteSchemaMigrator.Apply(connection, CurrentSchemaVersion, Migrations);
+            connection.Apply( CurrentSchemaVersion, Migrations);
 
             _initialized = true;
         }
@@ -338,12 +491,12 @@ public sealed class SqliteCronStore(
                 INSERT INTO cron_jobs (
                     id, name, schedule, action_type, agent_id, message, template_name, template_parameters_json, model, webhook_url, shell_command,
                     enabled, system, time_zone, created_by, created_at, last_run_at, next_run_at, last_run_status, last_run_error, metadata_json, conversation_id, delete_after_run, schedule_activated_at,
-                    failure_alerts_enabled, failure_alert_conversation_id, delete_job_after_run, expires_at, execution_class, backoff_until
+                    failure_alerts_enabled, failure_alert_conversation_id, delete_job_after_run, expires_at, execution_class, backoff_until, precondition_command
                 )
                 VALUES (
                     $id, $name, $schedule, $actionType, $agentId, $message, @templateName, @templateParametersJson, $model, $webhookUrl, $shellCommand,
                     $enabled, $system, $timeZone, $createdBy, $createdAt, $lastRunAt, $nextRunAt, $lastRunStatus, $lastRunError, $metadataJson, $conversationId, $deleteAfterRun, $scheduleActivatedAt,
-                    $failureAlertsEnabled, $failureAlertConversationId, $deleteJobAfterRun, $expiresAt, $executionClass, $backoffUntil
+                    $failureAlertsEnabled, $failureAlertConversationId, $deleteJobAfterRun, $expiresAt, $executionClass, $backoffUntil, $preconditionCommand
                 )
                 """;
             BindJob(command, created);
@@ -372,7 +525,7 @@ public sealed class SqliteCronStore(
         command.CommandText = """
             SELECT id, name, schedule, action_type, agent_id, message, template_name, template_parameters_json, model, webhook_url, shell_command,
                    enabled, system, time_zone, created_by, created_at, last_run_at, next_run_at, last_run_status, last_run_error, metadata_json, conversation_id, delete_after_run, schedule_activated_at,
-                   failure_alerts_enabled, failure_alert_conversation_id, delete_job_after_run, expires_at, execution_class, backoff_until
+                   failure_alerts_enabled, failure_alert_conversation_id, delete_job_after_run, expires_at, execution_class, backoff_until, precondition_command
             FROM cron_jobs
             WHERE id = $id
             """;
@@ -394,7 +547,7 @@ public sealed class SqliteCronStore(
         command.CommandText = """
             SELECT id, name, schedule, action_type, agent_id, message, template_name, template_parameters_json, model, webhook_url, shell_command,
                    enabled, system, time_zone, created_by, created_at, last_run_at, next_run_at, last_run_status, last_run_error, metadata_json, conversation_id, delete_after_run, schedule_activated_at,
-                   failure_alerts_enabled, failure_alert_conversation_id, delete_job_after_run, expires_at, execution_class, backoff_until
+                   failure_alerts_enabled, failure_alert_conversation_id, delete_job_after_run, expires_at, execution_class, backoff_until, precondition_command
             FROM cron_jobs
             WHERE $agentId IS NULL OR agent_id = $agentId
             ORDER BY created_at DESC
@@ -457,6 +610,7 @@ public sealed class SqliteCronStore(
                     model = $model,
                     webhook_url = $webhookUrl,
                     shell_command = $shellCommand,
+                    precondition_command = $preconditionCommand,
                     enabled = $enabled,
                     system = $system,
                     time_zone = $timeZone,
@@ -821,6 +975,24 @@ public sealed class SqliteCronStore(
         }
     }
 
+    /// <inheritdoc />
+    public async Task RecordRunModelAsync(RunId runId, CronModelSelection selection, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var connection = CreateConnection();
+            await connection.OpenAsync(ct).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE cron_runs SET effective_model_json = COALESCE(effective_model_json, $model) WHERE id = $id";
+            command.Parameters.AddWithValue("$model", JsonSerializer.Serialize(selection, JsonOptions));
+            command.Parameters.AddWithValue("$id", runId.Value);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        finally { _writeLock.Release(); }
+    }
+
     public async Task RecordRunSessionAsync(
         RunId runId,
         SessionId sessionId,
@@ -999,6 +1171,23 @@ public sealed class SqliteCronStore(
             .ThenBy(r => r.JobId.Value, StringComparer.Ordinal)];
     }
 
+    /// <inheritdoc />
+    public async Task<CronRun?> GetRunAsync(RunId runId, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT {RunColumns}
+            FROM cron_runs
+            WHERE id = $runId
+            """;
+        command.Parameters.AddWithValue("$runId", runId.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRun(reader) : null;
+    }
+
     public async Task<IReadOnlyList<CronRun>> GetRunHistoryAsync(JobId jobId, int limit = 20, CancellationToken ct = default)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
@@ -1109,6 +1298,7 @@ public sealed class SqliteCronStore(
         command.Parameters.AddWithValue("$model", (object?)job.Model ?? DBNull.Value);
         command.Parameters.AddWithValue("$webhookUrl", (object?)job.WebhookUrl ?? DBNull.Value);
         command.Parameters.AddWithValue("$shellCommand", (object?)job.ShellCommand ?? DBNull.Value);
+        command.Parameters.AddWithValue("$preconditionCommand", (object?)job.PreconditionCommand ?? DBNull.Value);
         command.Parameters.AddWithValue("$enabled", job.Enabled ? 1 : 0);
         command.Parameters.AddWithValue("$system", job.System ? 1 : 0);
         command.Parameters.AddWithValue("$timeZone", (object?)job.TimeZone ?? DBNull.Value);
@@ -1137,6 +1327,7 @@ public sealed class SqliteCronStore(
         command.Parameters.AddWithValue("$model", (object?)job.Model ?? DBNull.Value);
         command.Parameters.AddWithValue("$webhookUrl", (object?)job.WebhookUrl ?? DBNull.Value);
         command.Parameters.AddWithValue("$shellCommand", (object?)job.ShellCommand ?? DBNull.Value);
+        command.Parameters.AddWithValue("$preconditionCommand", (object?)job.PreconditionCommand ?? DBNull.Value);
         command.Parameters.AddWithValue("$enabled", job.Enabled ? 1 : 0);
         command.Parameters.AddWithValue("$system", job.System ? 1 : 0);
         command.Parameters.AddWithValue("$timeZone", (object?)job.TimeZone ?? DBNull.Value);
@@ -1217,7 +1408,8 @@ public sealed class SqliteCronStore(
             // #3350: NULL means "not paced" - no job-authored floor, so the job wakes purely on its
             // expression cache, exactly as it did before the column existed. Coercing this to a
             // concrete instant would invent a deferral no job ever requested.
-            BackoffUntil = reader.IsDBNull(29) ? null : ParseDate(reader.GetString(29))
+            BackoffUntil = reader.IsDBNull(29) ? null : ParseDate(reader.GetString(29)),
+            PreconditionCommand = reader.IsDBNull(30) ? null : reader.GetString(30)
         };
     }
 
@@ -1232,6 +1424,7 @@ public sealed class SqliteCronStore(
             Status = reader.GetString(4),
             Error = reader.IsDBNull(5) ? null : reader.GetString(5),
             SessionId = reader.IsDBNull(6) ? null : SessionId.From(reader.GetString(6)),
+            EffectiveModel = reader.IsDBNull(12) ? null : JsonSerializer.Deserialize<CronModelSelection>(reader.GetString(12), JsonOptions),
 
             // #2641: every cost column reads NULL as "not measured". No `?? 0` anywhere on this
             // path - a coerced zero here would be indistinguishable from a genuinely free run and
@@ -1346,10 +1539,11 @@ public sealed class SqliteCronStore(
             DELETE FROM cron_runs
             WHERE completed_at IS NOT NULL
               AND completed_at < $cutoff
-              AND status IN ($statusOk, $statusError, $statusTimedOut, $statusNoToolCalls, $statusIncomplete, $statusParked, $statusDeliveryFailed, $statusAborted)
+              AND status IN ($statusOk, $statusNoWork, $statusError, $statusTimedOut, $statusNoToolCalls, $statusIncomplete, $statusParked, $statusDeliveryFailed, $statusAborted)
             """;
         command.Parameters.AddWithValue("$cutoff", cutoff.ToString("O"));
         command.Parameters.AddWithValue("$statusOk", CronRunStatus.Ok);
+        command.Parameters.AddWithValue("$statusNoWork", CronRunStatus.NoWork);
         command.Parameters.AddWithValue("$statusError", CronRunStatus.Error);
         command.Parameters.AddWithValue("$statusTimedOut", CronRunStatus.TimedOut);
         // #2985: no_tool_calls is a TERMINAL status. Omitting it here would make those rows

@@ -33,7 +33,8 @@ namespace BotNexus.Agent.Providers.Copilot.Completions;
 public sealed class CopilotCompletionsProvider(
     HttpClient httpClient,
     ILogger<CopilotCompletionsProvider> logger,
-    ISecretRedactor? secretRedactor = null) : IApiProvider
+    ISecretRedactor? secretRedactor = null,
+    ICopilotHeaderSink? headerSink = null) : IApiProvider
 {
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
 
@@ -48,20 +49,32 @@ public sealed class CopilotCompletionsProvider(
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: true,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
-        => CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor), _httpClient, logger, model, context, options);
+    {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
+        return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options)), _httpClient, logger, model, context, options);
+    }
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, logger);
         var apiKey = credential.Value;
 
         var completionsOptions = new CopilotCompletionsOptions
         {
             ApiKey = apiKey,
+            ContextWindow = options?.ContextWindow,
+            Reasoning = options?.Reasoning,
+            ThinkingBudgets = options?.ThinkingBudgets,
+            AccountIdentity = options?.AccountIdentity,
+            PreparedInvocation = options?.PreparedInvocation,
+            PreparedRequest = options?.PreparedRequest,
             Temperature = options?.Temperature,
+            ToolChoiceMode = options?.ToolChoiceMode,
             MaxTokens = options?.MaxTokens,
             CancellationToken = options?.CancellationToken ?? CancellationToken.None,
             Transport = options?.Transport ?? Transport.Sse,
@@ -79,12 +92,12 @@ public sealed class CopilotCompletionsProvider(
         return Stream(model, context, completionsOptions);
     }
 
-    private static CompletionsTransportProfile BuildProfile(ISecretRedactor? secretRedactor) => new(
+    private static CompletionsTransportProfile BuildProfile(ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
         Api: "github-copilot-completions",
         ActivityName: "provider.copilot-completions.stream",
-        BuildPayload: static (model, systemPrompt, messages, tools, opts, compat) =>
+        BuildPayload: static (model, systemContext, messages, tools, opts, compat) =>
             CopilotCompletionsRequestBuilder.Build(
-                model, systemPrompt, messages, tools, opts, compat,
+                model, systemContext, messages, tools, opts, compat,
                 CompletionsMessageConverter.Convert, CompletionsStreamEngine.ConvertTools),
         DecorateHeaders: static (request, _, messages, opts) =>
         {
@@ -94,12 +107,14 @@ public sealed class CopilotCompletionsProvider(
             var hasImages = CopilotHeaders.HasVisionInput(messages);
             var headerOptions = CopilotInteractionId.WithResolvedInteractionId(
                 (opts as CopilotCompletionsOptions)?.HeaderOptions);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, headerOptions))
+            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
                 request.Headers.TryAddWithoutValidation(key, value);
+            CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
+            Fusion.CopilotFusionSession.Apply(request, opts);
         },
         ThrowForError: static (response, providerError, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "Copilot Completions", redactor),
-        OnResponseHeaders: static response => CopilotResponseHeaders.EmitToActivity(response, Activity.Current),
+        OnResponseHeaders: response => { capture.Observe(response); CopilotResponseHeaders.EmitToActivity(response, Activity.Current); },
         InspectChunk: static root => CopilotUsageActivity.TryParseAndEmit(root, Activity.Current),
         // No text-delta normalization hook: #3442 established from mitm captures (0 raw CR bytes
         // across 3,025 provider deltas) that Copilot never frames deltas with CRLF. The corruption

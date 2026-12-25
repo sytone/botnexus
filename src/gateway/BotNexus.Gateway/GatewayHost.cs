@@ -17,6 +17,7 @@ using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Diagnostics;
 using BotNexus.Gateway.Dispatching;
 using BotNexus.Gateway.Evaluations;
+using BotNexus.Gateway.Isolation;
 using AgentId = BotNexus.Domain.Primitives.AgentId;
 using ChannelKey = BotNexus.Domain.Primitives.ChannelKey;
 using ConversationId = BotNexus.Domain.Primitives.ConversationId;
@@ -56,6 +57,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
     private readonly ISessionCompactor _compactor;
     private readonly IOptionsMonitor<CompactionOptions> _compactionOptions;
     private readonly ISessionContextWindowResolver? _contextWindowResolver;
+    private readonly ISessionCompactionCeilingResolver? _compactionCeilingResolver;
     private readonly Sessions.IContextExhaustionNotifier _contextExhaustionNotifier;
     private readonly ILogger<GatewayHost> _logger;
     private readonly IAgentRegistry? _registry;
@@ -118,12 +120,14 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         Audit.IToolAuditSink? toolAudit = null,
         Sessions.IContextExhaustionNotifier? contextExhaustionNotifier = null,
         IConversationEventPublisher? conversationEventPublisher = null,
-        PostRunEvaluationDispatcher? postRunEvaluationDispatcher = null)
+        PostRunEvaluationDispatcher? postRunEvaluationDispatcher = null,
+        ISessionCompactionCeilingResolver? compactionCeilingResolver = null)
     {
         _toolAudit = toolAudit ?? Audit.DefaultToolAuditSink.Instance;
         _conversationEventPublisher = conversationEventPublisher;
         _postRunEvaluationDispatcher = postRunEvaluationDispatcher;
         _contextWindowResolver = contextWindowResolver;
+        _compactionCeilingResolver = compactionCeilingResolver;
         // #3535: a run that ends on an empty assistant completion because the context window is
         // exhausted must say so instead of presenting as a blank turn. Built from the collaborators
         // already in hand when DI did not supply one, so a directly-constructed host behaves the
@@ -178,7 +182,8 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                 llmClient,
                 _logger,
                 conversationChangeNotifier,
-                _authManager);
+                _authManager,
+                conversationEventPublisher);
         }
         // The coordinator is the single source of truth for compaction (PR #602
         // followup). Tests that construct GatewayHost directly may not provide
@@ -450,7 +455,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             // (and CreateAsync'd the row in the conversation store). Adding before save would
             // race the orphan-stamp and silently no-op when the dispatcher hasn't resolved a
             // conversation up front.
-            if (ShouldInitializeSystemPrompt(session))
+            if (ShouldInitializeSystemContext(session))
             {
                 // Force fresh handle creation so isolation strategy rebuilds system prompt from workspace files.
                 var stopTask = _supervisor.StopAsync(typedAgentId, typedSessionId, cancellationToken);
@@ -764,7 +769,10 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                                         await channel.SendStreamDeltaAsync(streamTarget, enriched.ContentDelta, ct);
                                 }
                             },
-                        MaxPersistedToolResultBytes: maxPersistedToolResultBytes),
+                        MaxPersistedToolResultBytes: maxPersistedToolResultBytes)
+                        {
+                            TurnPersistenceBoundary = (handle as InProcessAgentHandle)?.TurnPersistenceBoundary
+                        },
                         _sessionLifecycleEvents,
                         finalSaveFence: runFence,
                         cancellationToken: cancellationToken);
@@ -818,6 +826,15 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                         // otherwise a non-streamed turn leaves the compactor with no provider
                         // measurement and the unit normalisation degrades to a no-op.
                         ProviderTokenUsageRecorder.Record(session, response.Usage);
+                    }
+                    catch (AgentPromptInterruptedException interrupted)
+                    {
+                        foreach (var entry in _toolAudit.ProjectBlockingRun(_toolAudit.CaptureBlockingRun(interrupted.PartialResponse)))
+                            session.AddEntry(entry);
+                        ProviderTokenUsageRecorder.Record(session, interrupted.PartialResponse.Usage);
+                        await _sessions.SaveAsync(session, CancellationToken.None).ConfigureAwait(false);
+                        throw new OperationCanceledException("Blocking agent turn was interrupted.", interrupted,
+                            cancellationToken.IsCancellationRequested ? cancellationToken : interrupted.CancellationToken);
                     }
                     finally
                     {
@@ -886,7 +903,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                     // NO_REPLY responses are intentional silences — do not persist them
                     // in the session store. Channel adapters already suppress delivery (#1237).
                     if (!IsNoReply(response.Content))
-                        session.AddEntry(new SessionEntry { Role = MessageRole.Assistant, Content = response.Content, Kind = StampKind(responseKind) });
+                        session.AddEntry(new SessionEntry { AgentRunId = response.AgentRunId, Role = MessageRole.Assistant, Content = response.Content, Kind = StampKind(responseKind) });
                 }
 
                 // Remove crash sentinel on clean turn completion (#363).
@@ -1035,21 +1052,59 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
 
                 try
                 {
-                    if (ResolveChannelAdapter(message.ChannelType) is { } errorChannel)
+                    var errorEvent = new AgentStreamEvent
                     {
-                        await errorChannel.SendAsync(new OutboundMessage
+                        Type = AgentStreamEventType.Error,
+                        AgentId = typedAgentId,
+                        SessionId = typedSessionId,
+                        ConversationId = session.ConversationId,
+                        ErrorMessage = $"Error: {ex.Message}"
+                    };
+                    if (_conversationEventPublisher is not null && session.ConversationId.IsInitialized())
+                    {
+                        var conversation = _conversationStore is null
+                            ? null
+                            : await _conversationStore.GetAsync(session.ConversationId, CancellationToken.None).ConfigureAwait(false);
+                        var sender = message.Sender.Kind == CitizenKind.User
+                            ? message.Sender.AsUser
+                            : (UserId?)null;
+                        _ = await _conversationEventPublisher.PublishAsync(new ConversationAgentEvent
                         {
-                            ChannelType = message.ChannelType,
-                            ChannelAddress = message.ChannelAddress,
-                            Content = $"Error: {ex.Message}",
-                            SessionId = sessionId,
-                            ChannelRequestId = message.ChannelRequestId
-                        }, CancellationToken.None);
+                            AgentId = typedAgentId,
+                            SessionId = typedSessionId,
+                            ConversationId = session.ConversationId,
+                            Origin = new ConversationEventOrigin(message.BindingId, sender, message.ChannelRequestId),
+                            Bindings = ConversationBindingSnapshot.FromMany(conversation?.ChannelBindings),
+                            OccurredAt = errorEvent.Timestamp,
+                            StreamEvent = errorEvent
+                        }, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else if (ResolveChannelAdapter(message.ChannelType) is { } errorChannel)
+                    {
+                        if (errorChannel is IStreamEventChannelAdapter streamErrorChannel && session.ConversationId.IsInitialized())
+                        {
+                            await streamErrorChannel.SendStreamEventAsync(
+                                new ChannelStreamTarget(session.ConversationId, typedSessionId,
+                                    message.ChannelAddress, message.BindingId, message.ChannelRequestId),
+                                errorEvent, CancellationToken.None).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await errorChannel.SendAsync(new OutboundMessage
+                            {
+                                ChannelType = message.ChannelType,
+                                ChannelAddress = message.ChannelAddress,
+                                Content = errorEvent.ErrorMessage,
+                                SessionId = sessionId,
+                                ConversationId = session.ConversationId.IsInitialized() ? session.ConversationId.Value : null,
+                                ChannelRequestId = message.ChannelRequestId
+                            }, CancellationToken.None).ConfigureAwait(false);
+                        }
                     }
                 }
                 catch (Exception sendEx)
                 {
-                    _logger.LogDebug(sendEx, "Failed to send error response for agent '{AgentId}' session '{SessionId}'", agentId, sessionId);
+                    _logger.LogWarning(sendEx, "Failed to send error response for agent '{AgentId}' session '{SessionId}'", agentId, sessionId);
                 }
 
                 await _activity.PublishAsync(new GatewayActivity
@@ -1214,11 +1269,10 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         DispatchResult? Dispatch);
 
     /// <summary>
-    /// #2896: resolves the compaction options for one turn, with ContextWindowTokens narrowed to
-    /// the scoped context window for this agent/conversation (conversation override, then agent
-    /// descriptor, then resolved model window). When no resolver is registered, or no layer supplies
-    /// a window, the configured global options are returned unchanged so behaviour is byte-identical
-    /// to the pre-#2896 path.
+    /// Resolves the context window (#2896) and current trigger ceiling (#4888) for one pre-turn
+    /// check. Capacity resolution remains independent of ceiling policy. An absent resolver retains
+    /// the supplied options for direct construction; production DI registers the fresh scoped resolver.
+    /// Policy read/validation failures propagate before provider execution rather than relaxing policy.
     /// </summary>
     private async Task<CompactionOptions> ResolveScopedCompactionOptionsAsync(
         AgentId agentId,
@@ -1226,27 +1280,33 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         CancellationToken cancellationToken)
     {
         var options = _compactionOptions.CurrentValue;
-        if (_contextWindowResolver is null)
+        if (_contextWindowResolver is not null)
         {
-            return options;
+            var scoped = await _contextWindowResolver
+                .ResolveAsync(agentId, conversationId, cancellationToken)
+                .ConfigureAwait(false);
+            options = ScopedCompactionWindow.Apply(options, scoped);
         }
 
-        var scoped = await _contextWindowResolver
-            .ResolveAsync(agentId, conversationId, cancellationToken)
-            .ConfigureAwait(false);
-        return ScopedCompactionWindow.Apply(options, scoped);
+        // Policy read failures propagate to the existing dispatch error path, BEFORE any provider
+        // call. They must not be swallowed as best-effort summarization failures or relax policy.
+        if (_compactionCeilingResolver is not null)
+        {
+            var ceiling = await _compactionCeilingResolver
+                .ResolveAsync(agentId, conversationId, cancellationToken).ConfigureAwait(false);
+            options = options with { CompactionTokenCeiling = ceiling.Tokens };
+        }
+        _ = CompactionThreshold.Resolve(options);
+        return options;
     }
 
     /// <summary>
     /// Runs the pre-execution "prepare turn" steps for a single agent dispatch, extracted from
     /// <see cref="ProcessAsync"/> (#1503 increment 2, follow-up to #1381). In strict order:
-    /// (1) auto-compaction when <see cref="ISessionCompactor.ShouldCompact"/> is true (best-effort:
-    /// a compaction failure is logged and swallowed so the turn still proceeds, #363/#602),
-    /// (2) abandoned-turn detection (#790) -- if the previous turn stalled mid-tool, stop the stale
-    /// handle so the supervisor rebuilds clean context and append a user-visible notification, and
+    /// (1) interrupted-tool recovery after stopping the stale handle, before old unfinished calls can
+    /// pin the compaction tail, (2) best-effort auto-compaction using the recovered durable context, and
     /// (3) the write-ahead crash sentinel (#363) persisted before the LLM call. Every step mutates
-    /// and persists <paramref name="session"/> exactly as the inlined block did; no value produced
-    /// here is consumed by the caller, so the extraction is behaviour-preserving.
+    /// and persists <paramref name="session"/> before the provider runs.
     /// </summary>
     private async Task PrepareTurnAsync(
         GatewaySession session,
@@ -1256,10 +1316,10 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         string sessionId,
         CancellationToken cancellationToken)
     {
-        // #2896: narrow the compaction budget to this agent/conversation's own context window
-        // before asking ShouldCompact. The compactor's arithmetic is unchanged - only the base
-        // window it multiplies TokenThresholdRatio against becomes scope-aware, so an agent with
-        // no scoped window behaves exactly as before.
+        await RecoverAbandonedTurnAsync(session, typedAgentId, typedSessionId, cancellationToken).ConfigureAwait(false);
+
+        // Resolve a fresh scoped window and trigger ceiling before asking ShouldCompact. The same
+        // immutable options snapshot goes to the coordinator; the ceiling never changes capacity.
         var turnCompactionOptions = await ResolveScopedCompactionOptionsAsync(
             session.AgentId,
             session.ConversationId,
@@ -1270,7 +1330,9 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             _logger.LogInformation("Auto-compacting session {SessionId}", sessionId);
             try
             {
-                var outcome = await _compactionCoordinator.CompactAsync(session.AgentId, session, cancellationToken).ConfigureAwait(false);
+                var outcome = await _compactionCoordinator.CompactAsync(
+                    session.AgentId, session, cancellationToken,
+                    resolvedOptions: turnCompactionOptions).ConfigureAwait(false);
                 if (outcome.Applied)
                 {
                     _ = await _compactionCoordinator.TryPublishNotificationAsync(
@@ -1286,32 +1348,6 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             }
         }
 
-        // Abandoned turn detection (#790): before starting the new turn, check if
-        // the previous turn stalled mid-tool-execution. If so, destroy the existing
-        // agent handle (forces fresh context on recreate) and notify the user.
-        var abandonedTurnResult = SessionContextProjector.DetectAbandonedTurn(session.History);
-        if (abandonedTurnResult.HasAbandonedTurn)
-        {
-            _logger.LogWarning(
-                "Abandoned turn detected for session '{SessionId}': {Count} dangling tool call(s). " +
-                "Destroying stale agent handle to prevent context replay.",
-                sessionId, abandonedTurnResult.AbandonedEntryCount);
-
-            // Kill the existing handle so the supervisor creates a fresh one with
-            // clean context from ProjectForResume (which drops tool entries).
-            var stopTask = _supervisor.StopAsync(typedAgentId, typedSessionId, cancellationToken);
-            if (stopTask is not null)
-                await stopTask;
-
-            // Add a notification entry so the user knows the prior turn was incomplete.
-            session.AddEntry(new SessionEntry
-            {
-                Role = MessageRole.Notification,
-                Content = $"[Previous turn did not complete — {abandonedTurnResult.AbandonedEntryCount} tool call(s) were abandoned. Starting fresh.]"
-            });
-            await _sessions.SaveAsync(session, cancellationToken);
-        }
-
         // Write-ahead Layer 2: crash sentinel written before the LLM call.
         // If the gateway restarts mid-turn, this sentinel survives in the session store,
         // showing an interrupted-turn marker to the user rather than a silent gap (#363).
@@ -1323,6 +1359,28 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         };
         session.AddEntry(crashSentinel);
         await _sessions.SaveAsync(session, cancellationToken);
+    }
+
+    private async Task RecoverAbandonedTurnAsync(
+        GatewaySession session, AgentId agentId, SessionId sessionId, CancellationToken cancellationToken)
+    {
+        if (!SessionContextProjector.DetectAbandonedTurn(session.GetHistorySnapshot()).HasAbandonedTurn)
+            return;
+
+        await _supervisor.StopAsync(agentId, sessionId, cancellationToken).ConfigureAwait(false);
+        // Stopping may flush a genuine completion. Re-read before declaring any outcome unknown.
+        var snapshot = session.SnapshotHistoryForCompaction();
+        var (recovered, recoveredCount) = SessionContextProjector.RecoverAbandonedToolCalls(snapshot.Entries);
+        if (recoveredCount == 0)
+            return;
+        if (session.TryReplaceHistoryFromSnapshot(recovered, snapshot.DestructiveVersion, snapshot.Count)
+            == HistoryReplaceOutcome.Aborted)
+            throw new InvalidOperationException("Session history changed during interrupted-tool recovery. Retry the request.");
+        await _sessions.SaveAsync(session, cancellationToken).ConfigureAwait(false);
+        _logger.LogWarning(
+            "Recovered {Count} interrupted or unpaired tool evidence row(s) for session {SessionId} before compaction; " +
+            "original audit payloads are historical and no tool calls were replayed.",
+            recoveredCount, sessionId);
     }
 
     private async Task SendSessionStatusRejectedAsync(
@@ -1567,7 +1625,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
     /// #536), so a non-empty <c>History</c> is a reliable signal that prompt
     /// initialisation has already happened.
     /// </summary>
-    private static bool ShouldInitializeSystemPrompt(GatewaySession session)
+    private static bool ShouldInitializeSystemContext(GatewaySession session)
         => session.History.Count == 0;
 
     private static bool IsHeartbeatAck(string? response)

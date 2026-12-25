@@ -4,11 +4,10 @@ Reference for the BotNexus Gateway **REST API**. The gateway exposes an
 HTTP/JSON surface (the same host that serves the WebUI) for managing agents,
 conversations, cron jobs, webhooks, satellites, and portal tools.
 
-> **Scope of this reference.** This is the first slice of the API documentation
-> effort ([#219](https://github.com/Sytone/botnexus/issues/219)). It documents a
+> **Scope of this reference.** This reference documents a
 > small, code-verified subset of controllers, plus a full
-> [SignalR hub reference](signalr.md). The .NET public API reference is tracked as
-> a follow-up slice (see [Deferred](#deferred) below). Every route, verb, and status
+> [SignalR hub reference](signalr.md). The .NET public API reference is not yet
+> written (see [Deferred](#deferred) below). Every route, verb, and status
 > code on the linked pages was read directly from the controller source under
 > `src/gateway/BotNexus.Gateway.Api/Controllers/`.
 
@@ -168,9 +167,12 @@ Apply the no-key Origin qualification and endpoint-specific rules above.
 
 ## Deferred
 
-The following are explicitly **out of scope** for this slice and tracked as
-follow-up work under [#219](https://github.com/Sytone/botnexus/issues/219):
+The following are **not covered** by this reference:
 
 - **.NET public API reference** — generated from XML doc comments (e.g. DocFX).
 - **Remaining REST controllers** - channels, models, providers, memory, reports,
   diagnostics, stats, and the rest of the `Controllers/` set.
+
+## Provider usage
+
+The [provider Usage and Copilot quota reference](provider-usage.md) documents the additive admin-only companion read, bounded account refresh, separate header observations and gateway-wide scheduled activity. Existing observed-request Usage callers remain supported.

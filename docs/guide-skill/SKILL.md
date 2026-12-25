@@ -1,7 +1,7 @@
 ---
 name: botnexus-guide
 description: "How BotNexus itself works: agents, conversations vs sessions, channels, skills, tools, cron, extensions and configuration. Use this to answer any question about operating, configuring or navigating BotNexus, including where a setting lives, why a message went where it did, and what a portal screen is for."
-compatibility: "Reference files are copies of docs/user-guide; refresh them with scripts/install-guide-skill.sh after upgrading."
+compatibility: "Reference files are copies of docs/user-guide; refresh them with scripts/dev/install-guide-skill.sh after upgrading."
 metadata:
   source: docs/user-guide
 ---

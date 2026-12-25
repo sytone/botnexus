@@ -25,8 +25,7 @@ internal static class ReadPayloadAudit
         if (windowEnd <= windowStart)
             throw new ArgumentOutOfRangeException(nameof(windowEnd), "Audit window end must be later than its start.");
 
-        using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
-        connection.Open();
+        using var connection = ReadOnlySqlite.Open(databasePath);
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT session_id, content, tool_args, tool_is_error

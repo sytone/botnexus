@@ -81,23 +81,23 @@
             }
             else if (_activeTab == "system-prompt")
             {
-                @if (string.IsNullOrWhiteSpace(_snapshot.SystemPrompt))
+                @if (string.IsNullOrWhiteSpace(_snapshot.SystemContext))
                 {
                     <div class="session-debug-empty" data-testid="session-debug-system-prompt-empty">System prompt not yet captured.</div>
                 }
                 else
                 {
-                    @if (_snapshot.SystemPromptCapturedAt.HasValue)
+                    @if (_snapshot.SystemContextCapturedAt.HasValue)
                     {
                         <div class="session-debug-meta" data-testid="system-prompt-captured-at">
-                            Captured: @_snapshot.SystemPromptCapturedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+                            Captured: @_snapshot.SystemContextCapturedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
                             <button class="session-debug-copy-btn"
                                     title="Copy to clipboard"
                                     data-testid="system-prompt-copy"
-                                    @onclick="CopySystemPromptAsync"><Icon Name="copy" Size="14" Class="bn-icon-inherit" /></button>
+                                    @onclick="CopySystemContextAsync"><Icon Name="copy" Size="14" Class="bn-icon-inherit" /></button>
                         </div>
                     }
-                    <pre class="session-debug-system-prompt" data-testid="session-debug-system-prompt-content">@_snapshot.SystemPrompt</pre>
+                    <pre class="session-debug-system-prompt" data-testid="session-debug-system-prompt-content">@_snapshot.SystemContext</pre>
                 }
             }
             else if (_activeTab == "history")
@@ -336,10 +336,10 @@
         }
     }
 
-    private async Task CopySystemPromptAsync()
+    private async Task CopySystemContextAsync()
     {
-        if (_snapshot?.SystemPrompt is null) return;
-        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", _snapshot.SystemPrompt); }
+        if (_snapshot?.SystemContext is null) return;
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", _snapshot.SystemContext); }
         catch { /* clipboard may be unavailable in some environments */ }
     }
 

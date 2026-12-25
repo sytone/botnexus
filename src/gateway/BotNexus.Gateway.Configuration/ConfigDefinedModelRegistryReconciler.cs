@@ -20,6 +20,8 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
     private volatile IReadOnlyDictionary<string, string> _activationFailures =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private IDisposable? _subscription;
+    private readonly object _reconcileLock = new();
+    private long _reconcileGeneration;
 
     public ConfigDefinedModelRegistryReconciler(
         IOptionsMonitor<PlatformConfig> config,
@@ -48,8 +50,8 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
     public Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Apply(_config.CurrentValue);
-        _subscription ??= _config.OnChange((updated, _) => Apply(updated));
+        _subscription ??= _config.OnChange((_, _) => ReconcileCurrent());
+        ReconcileCurrent();
         return Task.CompletedTask;
     }
 
@@ -72,6 +74,21 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
     /// </summary>
     public string? GetActivationFailure(string providerName) =>
         _activationFailures.TryGetValue(providerName, out var failure) ? failure : null;
+
+    private void ReconcileCurrent()
+    {
+        lock (_reconcileLock)
+        {
+            // Notifications can arrive late or overlap startup. Read the current snapshot under
+            // the same lock rather than allowing an older callback to restore an old catalogue.
+            var generation = ++_reconcileGeneration;
+            var current = _config.CurrentValue;
+            // A synchronous notification during the read can re-enter this lock and already
+            // apply a newer snapshot. Do not overwrite that nested reconciliation on return.
+            if (generation == _reconcileGeneration)
+                Apply(current);
+        }
+    }
 
     private void Apply(PlatformConfig config)
     {
@@ -141,6 +158,7 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
                     providerConfig.ResolveChatSupportsExtraHighThinking(),
                     providerConfig.ResolveChatSupportsExtendedContextWindow(),
                     providerConfig.ResolveChatInput());
+                var capacity = ConfiguredModelCapacityResolver.Resolve(providerName, providerConfig, modelId);
                 registrations.Add(new ModelRegistration(
                     providerName,
                     new LlmModel(
@@ -152,10 +170,12 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
                         caps.Reasoning,
                         caps.Input,
                         new ModelCost(0, 0, 0, 0),
-                        providerConfig.ResolveChatContextWindow() ?? 128_000,
-                        32_000,
+                        capacity.ContextWindow,
+                        capacity.MaxTokens,
                         caps.SupportsExtraHighThinking,
-                        caps.SupportsExtendedContextWindow)));
+                        caps.SupportsExtendedContextWindow,
+                        ContextWindowSource: capacity.ContextWindowSource,
+                        MaxTokensSource: capacity.MaxTokensSource)));
             }
         }
 
@@ -167,9 +187,4 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
         string.IsNullOrWhiteSpace(providerConfig.Type) &&
         string.IsNullOrWhiteSpace(providerConfig.BaseUrl);
 
-    private sealed class ConfigDefinedProviderActivationException(string providerName, string message)
-        : InvalidOperationException(message)
-    {
-        public string ProviderName { get; } = providerName;
-    }
 }

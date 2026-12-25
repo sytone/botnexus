@@ -31,7 +31,7 @@ namespace BotNexus.Gateway.Sessions;
 /// The global initialisation lock (<c>_initLock</c>) is only held during the one-time
 /// schema creation; all subsequent operations use per-session granularity.
 /// </summary>
-public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostReader, IBoundedSessionAppendStore
+public sealed partial class SqliteSessionStore : SessionStoreBase, IConversationCostReader, IBoundedSessionAppendStore, IAgentRunEvidenceStore
 {
     private static readonly ActivitySource ActivitySource = new("BotNexus.Gateway");
 
@@ -105,6 +105,11 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
     // carries its full history) capped by LRU so a long-running gateway does not
     // retain every session ever touched. Cold reads fall through to SQLite.
     private readonly BoundedLruCache<SessionId, GatewaySession> _cache;
+    // Generation capture, compare/publication and invalidation share one short synchronous
+    // gate. Never hold it across SQL, awaits or session locks. A global scalar is bounded;
+    // unrelated invalidations may reject a cache fill but cannot publish stale history.
+    private readonly object _cachePublicationGate = new();
+    private long _cacheGeneration;
     private bool _initialized;
 
     /// <summary>
@@ -134,8 +139,13 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
     internal Func<SessionHistoryPersistenceSnapshot, CancellationToken, Task>? BeforeHistoryWriteAsync { get; set; }
     internal Func<SessionHistoryPersistenceSnapshot, CancellationToken, Task>? BeforeHistoryCommitAsync { get; set; }
     internal Func<IReadOnlyList<SessionEntry>, CancellationToken, Task>? AfterAppendHistoryCommittedAsync { get; set; }
+    // Receipt transaction boundaries for deterministic cancellation/fault tests; production leaves null.
+    internal Func<CancellationToken, Task>? BeforeSubAgentReceiptCommitAsync { get; set; }
+    internal Func<Task>? AfterSubAgentReceiptCommitAsync { get; set; }
     internal Func<CancellationToken, Task>? BeforeLegacyAgentIdMigrationTransactionAsync { get; set; }
     internal Func<CancellationToken, Task>? BeforeLegacyAgentIdColumnDropAsync { get; set; }
+    // Deterministic cache-load/publication interleaving seam; production leaves it null.
+    internal Func<SessionId, CancellationToken, Task>? BeforeSessionCachePublicationAsync { get; set; }
     internal int LastHistoryRowsMutated { get; private set; }
     internal bool LastHistoryWriteReconciled { get; private set; }
 
@@ -181,6 +191,39 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         _agentIdCache = new BoundedLruCache<ConversationId, AgentId>(cacheCapacity);
     }
 
+    private long CaptureCacheGeneration()
+    {
+        lock (_cachePublicationGate)
+            return _cacheGeneration;
+    }
+
+    private void InvalidateCachedSession(SessionId sessionId)
+    {
+        lock (_cachePublicationGate)
+        {
+            _cacheGeneration++;
+            _cache.Remove(sessionId);
+        }
+    }
+
+    private async Task PublishCachedSessionAsync(SessionId sessionId, GatewaySession session,
+        long generation, CancellationToken cancellationToken)
+    {
+        if (BeforeSessionCachePublicationAsync is { } beforePublication)
+            await beforePublication(sessionId, cancellationToken).ConfigureAwait(false);
+        lock (_cachePublicationGate)
+        {
+            if (generation == _cacheGeneration)
+                _cache.Set(sessionId, session);
+        }
+    }
+
+    /// <summary>Commits a complete legacy tool migration and invalidates affected session caches.</summary>
+    public LegacyToolMigrationReport MigrateLegacyToolData() =>
+        LegacyToolInvocationBackfill.RunAllConnectionString(
+            _connectionString,
+            sessionId => InvalidateCachedSession(SessionId.From(sessionId)));
+
     /// <summary>Commits one bounded legacy tool-invocation normalization batch.</summary>
     public LegacyToolInvocationBackfillReport BackfillLegacyToolInvocations(int batchSize) =>
         LegacyToolInvocationBackfill.RunConnectionString(_connectionString, batchSize, commit: true);
@@ -188,10 +231,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
     /// <summary>Commits one bounded cleanup batch after legacy rows have been normalized.</summary>
     public LegacyToolPayloadCleanupReport CleanupLegacyToolPayloads(int batchSize, long afterInvocationId = 0)
     {
-        var report = LegacyToolPayloadCleanup.RunConnectionString(_connectionString, batchSize, afterInvocationId);
-        if (report.CleanedInvocations > 0)
-            _cache.Clear();
-        return report;
+        return LegacyToolPayloadCleanup.RunConnectionString(
+            _connectionString, batchSize, afterInvocationId,
+            sessionId => InvalidateCachedSession(SessionId.From(sessionId)));
     }
 
     /// <inheritdoc />
@@ -203,6 +245,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
         await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         using var sessionLock = await AcquireSessionLockAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        var cacheGeneration = CaptureCacheGeneration();
         if (_cache.TryGet(sessionId, out var cached))
         {
             metric?.Complete();
@@ -211,10 +254,48 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
         var loaded = await LoadSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
         if (loaded is not null)
-            _cache.Set(sessionId, loaded);
+            await PublishCachedSessionAsync(sessionId, loaded, cacheGeneration, cancellationToken).ConfigureAwait(false);
 
         metric?.Complete();
         return loaded;
+    }
+
+    /// <inheritdoc />
+    public override async Task<IReadOnlyList<SessionId>> ListIdsByPrefixAsync(
+        AgentId agentId, string sessionIdPrefix, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sessionIdPrefix);
+        cancellationToken.ThrowIfCancellationRequested();
+        await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+
+        var ownership = await _conversationStore.ListOwnershipAsync(agentId, cancellationToken).ConfigureAwait(false);
+        var ownedConversationIds = ownership
+            .Where(item => item.AgentId == agentId)
+            .Select(item => item.ConversationId.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (ownedConversationIds.Length == 0)
+            return [];
+
+        return await RetryOnTransientAsync(async () =>
+        {
+            await using var connection = CreateConnection();
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT id FROM sessions
+                WHERE substr(id, 1, length($prefix)) = $prefix COLLATE BINARY
+                  AND conversation_id IN (SELECT value FROM json_each($ownedConversationIds))
+                """;
+            command.Parameters.AddWithValue("$prefix", sessionIdPrefix);
+            command.Parameters.AddWithValue("$ownedConversationIds", JsonSerializer.Serialize(ownedConversationIds));
+
+            var ids = new List<SessionId>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                ids.Add(SessionId.From(reader.GetString(0)));
+            return (IReadOnlyList<SessionId>)ids;
+        }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -267,7 +348,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         foreach (var changedId in changedIds)
-            _cache.Remove(changedId);
+            InvalidateCachedSession(changedId);
 
         return changedIds.Count;
     }
@@ -281,18 +362,19 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
         await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         using var sessionLock = await AcquireSessionLockAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        var cacheGeneration = CaptureCacheGeneration();
         if (_cache.TryGet(sessionId, out var cached))
             return cached;
 
         var loaded = await LoadSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
         if (loaded is not null)
         {
-            _cache.Set(sessionId, loaded);
+            await PublishCachedSessionAsync(sessionId, loaded, cacheGeneration, cancellationToken).ConfigureAwait(false);
             return loaded;
         }
 
         var session = CreateSession(sessionId, agentId, null, _redactor);
-        _cache.Set(sessionId, session);
+        await PublishCachedSessionAsync(sessionId, session, cacheGeneration, cancellationToken).ConfigureAwait(false);
         return session;
     }
 
@@ -340,7 +422,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             // rows that this aggregate did not observe and deliberately did not own or delete.
             // Eviction preserves O(delta) writes while making the next read materialize the
             // authoritative union of durable rows (#3983).
-            _cache.Remove(session.SessionId);
+            InvalidateCachedSession(session.SessionId);
         }
         finally { sessionLock.Dispose(); }
     }
@@ -357,10 +439,28 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
     /// delete/reset mutated. When the fence fails the cache entry for the (now rebound) session is
     /// evicted so a subsequent read does not serve the stale, resurrected view.
     /// </remarks>
-    public override async Task<SessionSaveOutcome> SaveAsync(
+    public override Task<SessionSaveOutcome> SaveAsync(
         GatewaySession session,
         SessionWriteFence fence,
         CancellationToken cancellationToken = default)
+        => SaveFencedAsync(session, fence, null, cancellationToken);
+
+    /// <inheritdoc />
+    public override Task<SessionSaveOutcome> SaveCompactionAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange> metadataChanges,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metadataChanges);
+        return SaveFencedAsync(session, fence, metadataChanges, cancellationToken);
+    }
+
+    private async Task<SessionSaveOutcome> SaveFencedAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange>? metadataChanges,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         using var activity = ActivitySource.StartActivity("session.save.fenced", ActivityKind.Internal);
@@ -391,14 +491,19 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 if (!SessionFenceEvaluator.Passes(fence, snapshot))
                 {
                     activity?.SetTag("botnexus.session.fence.rebound", true);
-                    return false;
+                    return SessionSaveOutcome.Rebound;
+                }
+                if (fence.ExpectedContentFingerprint is { } expected)
+                {
+                    var current = await LoadSessionAsync(connection, session.SessionId, cancellationToken, transaction).ConfigureAwait(false);
+                    if (current is null || SessionWriteFence.ContentFingerprint(current) != expected)
+                        return SessionSaveOutcome.Conflict;
                 }
 
                 var history = session.CaptureHistoryForPersistence();
                 if (BeforeHistoryWriteAsync is { } beforeHistoryWrite)
                     await beforeHistoryWrite(history, cancellationToken).ConfigureAwait(false);
 
-                await UpsertSessionAsync(connection, session, cancellationToken, transaction).ConfigureAwait(false);
                 var persistence = await PersistHistoryAsync(
                     connection,
                     session.SessionId,
@@ -406,22 +511,33 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                     cancellationToken,
                     transaction,
                     BeforeHistoryCommitAsync).ConfigureAwait(false);
+                Dictionary<string, object?>? stagedMetadata = null;
+                if (metadataChanges is not null)
+                {
+                    stagedMetadata = new Dictionary<string, object?>(session.Metadata);
+                    SessionCompactionExtensions.ApplyCompactionMetadata(stagedMetadata, metadataChanges);
+                }
+                await UpsertSessionAsync(connection, session, cancellationToken, transaction, stagedMetadata).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                if (metadataChanges is not null)
+                    SessionCompactionExtensions.ApplyCompactionMetadata(session.Metadata, metadataChanges);
                 session.AcknowledgeHistoryPersistence(history, persistence.InsertedRowIds);
                 RecordHistoryMutation(activity, history, persistence);
-                return true;
+                return SessionSaveOutcome.Persisted;
             }, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            if (persisted)
+            if (persisted == SessionSaveOutcome.Persisted)
             {
                 // A successful fenced save can still originate from an aggregate retained across
                 // an independent narrow append. Evict after either outcome so the next read sees
                 // every durable row rather than the caller's potentially stale snapshot (#3983).
-                _cache.Remove(session.SessionId);
+                InvalidateCachedSession(session.SessionId);
                 return SessionSaveOutcome.Persisted;
             }
 
-            _cache.Remove(session.SessionId);
+            InvalidateCachedSession(session.SessionId);
+            if (persisted == SessionSaveOutcome.Conflict)
+                return SessionSaveOutcome.Conflict;
             _logger.LogInformation(
                 "Fenced session save for {SessionId} skipped as rebound: the on-disk row was deleted, sealed, " +
                 "or rebound to another conversation while the run was in flight (#1518).",
@@ -436,7 +552,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
     /// for issue #1518. Returns a synthetic <see cref="GatewaySession"/> carrying only those two
     /// values (never touches history or the conversation store) so
     /// <see cref="SessionFenceEvaluator.Passes"/> can evaluate it, or <c>null</c> when the row no
-    /// longer exists. Deliberately avoids <see cref="LoadSessionAsync(SqliteConnection, SessionId, CancellationToken)"/>,
+    /// longer exists. Deliberately avoids <see cref="LoadSessionAsync(SqliteConnection, SessionId, CancellationToken, SqliteTransaction?)"/>,
     /// which hydrates AgentId from the conversation store and would throw if a competing reset had
     /// already removed the conversation - the fence must observe "row gone" as a clean skip, not an
     /// exception.
@@ -502,7 +618,11 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         // an ambiguous commit and defeat the unique(session_id, persistence_key) idempotency guard.
         var redacted = RedactForAppend(entries);
         foreach (var entry in redacted)
+        {
+            if (entry.AgentRunId is { } runId && entry.IsToolStartRow() && entry.ToolCallId is { } providerId)
+                entry.PersistenceKey = "tool-start:" + NormalizedToolKey(providerId, runId.Value);
             entry.PersistenceKey ??= Guid.NewGuid().ToString("N");
+        }
 
         return await RetryOnTransientAsync(async () =>
         {
@@ -526,7 +646,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
             // The cached aggregate no longer reflects the row; drop it so the next read re-materialises
             // the merged transcript rather than serving a pre-append snapshot.
-            _cache.Remove(sessionId);
+            InvalidateCachedSession(sessionId);
             return new SessionAppendMutationResult(SessionMutationOutcome.Applied, redacted.Count);
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
@@ -554,7 +674,11 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
             var redacted = RedactForAppend(entries);
             foreach (var entry in redacted)
-                entry.PersistenceKey ??= Guid.NewGuid().ToString("N");
+        {
+            if (entry.AgentRunId is { } runId && entry.IsToolStartRow() && entry.ToolCallId is { } providerId)
+                entry.PersistenceKey = "tool-start:" + NormalizedToolKey(providerId, runId.Value);
+            entry.PersistenceKey ??= Guid.NewGuid().ToString("N");
+        }
 
             var remaining = deadline - Stopwatch.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
@@ -591,7 +715,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             // Commit synchronously after the final deadline check. SQLite's native busy_timeout
             // bounds lock waiting, and Commit returning is the definitive durability boundary.
             transaction.Commit();
-            _cache.Remove(sessionId);
+            InvalidateCachedSession(sessionId);
             return new SessionAppendMutationResult(SessionMutationOutcome.Applied, redacted.Count);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
@@ -683,7 +807,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             writeCommand.Parameters.AddWithValue("$sessionId", sessionId.Value);
             await writeCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-            _cache.Remove(sessionId);
+            InvalidateCachedSession(sessionId);
             return new SessionMetadataMutationResult(SessionMutationOutcome.Applied, metadata);
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
@@ -734,7 +858,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             command.Parameters.AddWithValue("$expectedStatus", current.Value.ToString());
             var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-            _cache.Remove(sessionId);
+            InvalidateCachedSession(sessionId);
 
             // Zero rows means the persisted status string moved between the probe and the UPDATE
             // (or is a legacy alias such as 'closed' that ParseStatus normalises). Re-read and
@@ -753,7 +877,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
     /// <summary>
     /// Reads just the <c>status</c> column for a session, or <c>null</c> when the row does not exist.
-    /// The narrow mutations (#2132) use this instead of <see cref="LoadSessionAsync(SqliteConnection, SessionId, CancellationToken)"/>
+    /// The narrow mutations (#2132) use this instead of <see cref="LoadSessionAsync(SqliteConnection, SessionId, CancellationToken, SqliteTransaction?)"/>
     /// so a conflict probe never materialises the transcript or reaches into the conversation store.
     /// </summary>
     private static async Task<SessionStatus?> ReadStatusAsync(
@@ -816,6 +940,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 FROM session_history h
                 INNER JOIN sessions s ON s.id = h.session_id
                 WHERE h.is_crash_sentinel = 1
+                  AND lower(trim(coalesce(s.status, 'active'))) NOT IN ('sealed', 'expired', 'closed', '2', '3')
                   AND ($cursor IS NULL OR h.session_id > $cursor)
                 ORDER BY h.session_id
                 LIMIT $limit
@@ -896,11 +1021,12 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                    COUNT(h.id) AS message_count,
                    length(CAST(COALESCE(c.metadata, '') AS BLOB))
                      + COALESCE(SUM(CASE WHEN h.id IS NULL THEN 0 ELSE 64
-                       + length(CAST(COALESCE(h.content, '') AS BLOB))
+                       + length(CAST(COALESCE(h.content, CASE WHEN (h.message_kind='tool-result' OR h.tool_content_from_invocation=1) THEN i.result_content END, '') AS BLOB))
                        + length(CAST(COALESCE(h.tool_name, '') AS BLOB))
                        + length(CAST(COALESCE(h.tool_call_id, '') AS BLOB)) END), 0) AS bytes
             FROM candidates c
             LEFT JOIN session_history h ON h.session_id = c.id
+            LEFT JOIN tool_invocations i ON i.id = h.tool_invocation_id AND i.session_id = h.session_id
             GROUP BY c.id, c.conversation_id, c.status, c.updated_at, c.metadata
             ORDER BY c.id
             """
@@ -936,7 +1062,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             AddCleanupFenceParameters(command, fence);
             return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
-        _cache.Remove(fence.SessionId);
+        InvalidateCachedSession(fence.SessionId);
         return affected > 0 ? SessionMutationOutcome.Applied : SessionMutationOutcome.Conflict;
     }
 
@@ -970,7 +1096,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return deleted;
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
-        _cache.Remove(fence.SessionId);
+        InvalidateCachedSession(fence.SessionId);
         return affected > 0 ? SessionMutationOutcome.Applied : SessionMutationOutcome.Conflict;
     }
 
@@ -990,7 +1116,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
         await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         using var sessionLock = await AcquireSessionLockAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        _cache.Remove(sessionId);
+        InvalidateCachedSession(sessionId);
 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -1030,14 +1156,15 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         await DrainActiveRunForArchiveAsync(sessionId, cancellationToken).ConfigureAwait(false);
 
         using var sessionLock = await AcquireSessionLockAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        _cache.Remove(sessionId);
+        InvalidateCachedSession(sessionId);
+        var cacheGeneration = CaptureCacheGeneration();
 
         var session = await LoadSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
         if (session is not null)
         {
             session.Status = SessionStatus.Sealed;
             session.UpdatedAt = DateTimeOffset.UtcNow;
-            _cache.Set(sessionId, session);
+            await PublishCachedSessionAsync(sessionId, session, cacheGeneration, cancellationToken).ConfigureAwait(false);
             await RetryOnTransientAsync(async () =>
             {
                 await using var connection = CreateConnection();
@@ -1074,6 +1201,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 ids.Add(SessionId.From(reader.GetString(0)));
         }
 
+        var cacheGeneration = CaptureCacheGeneration();
         var sessions = new List<GatewaySession>(ids.Count);
         foreach (var sessionId in ids)
         {
@@ -1100,7 +1228,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
             if (session is not null)
             {
-                _cache.Set(sessionId, session);
+                await PublishCachedSessionAsync(sessionId, session, cacheGeneration, cancellationToken).ConfigureAwait(false);
                 sessions.Add(session);
             }
         }
@@ -1269,7 +1397,18 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             // the conversation store is a separate database and must not be queried while a reader
             // holds this one.
             List<string>? conversationIds = null;
-            if (query.AgentId is { Length: > 0 } agentFilter)
+            Dictionary<string, string>? canonicalOwners = null;
+            if (query.MetadataOnly)
+            {
+                var ownership = await _conversationStore.ListOwnershipAsync(
+                    query.AgentId is { Length: > 0 } ownerFilter ? AgentId.From(ownerFilter) : null,
+                    cancellationToken).ConfigureAwait(false);
+                canonicalOwners = ownership.ToDictionary(c => c.ConversationId.Value, c => c.AgentId.Value, StringComparer.Ordinal);
+                conversationIds = canonicalOwners.Keys.Where(id => query.ConversationIdFilter is null
+                    || string.Equals(id, query.ConversationIdFilter, StringComparison.Ordinal)).ToList();
+                if (conversationIds.Count == 0) return SessionSummaryPage.Empty;
+            }
+            else if (query.AgentId is { Length: > 0 } agentFilter)
             {
                 var owned = await _conversationStore
                     .ListAsync(AgentId.From(agentFilter), cancellationToken)
@@ -1286,6 +1425,16 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             else if (query.ConversationIdFilter is { Length: > 0 } onlyConversation)
             {
                 conversationIds = [onlyConversation];
+            }
+
+            if (query.ConversationIds is not null)
+            {
+                var eligible = query.ConversationIds.Select(id => id.Value).ToHashSet(StringComparer.Ordinal);
+                conversationIds = conversationIds is null
+                    ? eligible.ToList()
+                    : conversationIds.Where(eligible.Contains).ToList();
+                if (conversationIds.Count == 0)
+                    return SessionSummaryPage.Empty;
             }
 
             var clauses = new List<string>();
@@ -1363,7 +1512,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             var summaries = new List<SessionSummary>(rows.Count);
             foreach (var row in rows)
             {
-                var agentId = await ResolveAgentForConversationAsync(row.ConversationId, cancellationToken).ConfigureAwait(false);
+                var agentId = canonicalOwners is not null
+                    ? canonicalOwners.GetValueOrDefault(row.ConversationId ?? "")
+                    : await ResolveAgentForConversationAsync(row.ConversationId, cancellationToken).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(agentId))
                     continue;
 
@@ -1468,6 +1619,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             """;
         command.Parameters.AddWithValue("$conversationId", conversationId.Value);
 
+        var cacheGeneration = CaptureCacheGeneration();
         var sessions = new List<GatewaySession>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -1477,7 +1629,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 ?? await LoadSessionAsync(connection, sessionId, cancellationToken).ConfigureAwait(false);
             if (session is not null)
             {
-                _cache.Set(sessionId, session);
+                await PublishCachedSessionAsync(sessionId, session, cacheGeneration, cancellationToken).ConfigureAwait(false);
                 if (agentId is null || session.AgentId == agentId)
                     sessions.Add(session);
             }
@@ -1569,7 +1721,20 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 subAgentDetailMigration.CommandText = "ALTER TABLE sub_agent_sessions ADD COLUMN detail_json TEXT";
                 await SqliteAdditiveMigration.ExecuteAsync(subAgentDetailMigration, cancellationToken).ConfigureAwait(false);
             }
+            await using (var receiptMigration = connection.CreateCommand())
+            {
+                receiptMigration.CommandText = "ALTER TABLE sub_agent_sessions ADD COLUMN consumed_tool_call_id TEXT";
+                await SqliteAdditiveMigration.ExecuteAsync(receiptMigration, cancellationToken).ConfigureAwait(false);
+            }
+            await using (var spawnCallMigration = connection.CreateCommand())
+            {
+                spawnCallMigration.CommandText = "ALTER TABLE sub_agent_sessions ADD COLUMN spawning_tool_call_id TEXT";
+                await SqliteAdditiveMigration.ExecuteAsync(spawnCallMigration, cancellationToken).ConfigureAwait(false);
+                spawnCallMigration.CommandText = "CREATE INDEX IF NOT EXISTS idx_subagent_spawn_call ON sub_agent_sessions(parent_session_id, spawning_tool_call_id)";
+                await spawnCallMigration.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
             await EnsureToolInvocationSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+            await EnsureAgentRunSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
 
             // P9-I (#674): the legacy idx_sessions_conversation_agent index referenced
             // the (now-dropped) agent_id column. Migration below drops the old shape
@@ -1615,7 +1780,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 await DropLegacyAgentIdColumnAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
-            SqliteSchemaMigrator.Apply(connection, CurrentSchemaVersion, Migrations);
+            connection.Apply( CurrentSchemaVersion, Migrations);
 
             _initialized = true;
         }
@@ -1806,6 +1971,10 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                      // gain the column on first open; existing rows read back as false.
                      ("is_replay_banner", "INTEGER NOT NULL DEFAULT 0"),
                      ("tool_args", "TEXT"),
+                     // Distinguishes result arguments stored on the invocation from historical NULL projections.
+                     ("tool_args_from_invocation", "INTEGER NOT NULL DEFAULT 0"),
+                     // Explicit provenance preserves NULL-kind and historically absent content.
+                     ("tool_content_from_invocation", "INTEGER NOT NULL DEFAULT 0"),
                      ("tool_is_error", "INTEGER NOT NULL DEFAULT 0"),
                      ("is_crash_sentinel", "INTEGER NOT NULL DEFAULT 0"),
                      ("is_history", "INTEGER NOT NULL DEFAULT 0"),
@@ -1827,7 +1996,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                      // #3907: makes append retries idempotent even when a prior commit succeeded but
                      // the caller observed a transient I/O error before receiving RETURNING id.
                      ("persistence_key", "TEXT"),
-                     ("tool_invocation_id", "INTEGER")
+                     ("tool_invocation_id", "INTEGER"),
+                     ("agent_run_id", "TEXT"),
+                     ("tool_is_incomplete", "INTEGER NOT NULL DEFAULT 0")
                  })
         {
             await using var cmd = connection.CreateCommand();
@@ -1886,6 +2057,10 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             CREATE INDEX IF NOT EXISTS idx_tool_invocations_session_started ON tool_invocations(session_id, started_at, id);
             CREATE INDEX IF NOT EXISTS idx_tool_invocations_retention_completed ON tool_invocations(retention_state, completed_at) WHERE completed_at IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_session_history_tool_invocation_id ON session_history(tool_invocation_id) WHERE tool_invocation_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_session_history_unlinked_tool_sibling ON session_history(session_id, tool_call_id, agent_run_id)
+                WHERE tool_invocation_id IS NULL
+                  AND (message_kind IN ('tool-start', 'tool-result')
+                       OR (message_kind IS NULL AND role = 'tool'));
             CREATE INDEX IF NOT EXISTS idx_session_history_unlinked_tool_rows ON session_history(id)
                 WHERE tool_invocation_id IS NULL
                   AND tool_call_id IS NOT NULL
@@ -1911,6 +2086,15 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             BEGIN SELECT RAISE(ABORT, 'linked tool invocation cannot be deleted'); END;
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var column in new[] { "agent_run_id", "provider_tool_call_id" })
+        {
+            await using var migration = connection.CreateCommand();
+            migration.CommandText = $"ALTER TABLE tool_invocations ADD COLUMN {column} TEXT";
+            await SqliteAdditiveMigration.ExecuteAsync(migration, cancellationToken).ConfigureAwait(false);
+        }
+        await using var runIndex = connection.CreateCommand();
+        runIndex.CommandText = "CREATE INDEX IF NOT EXISTS idx_tool_invocations_session_run ON tool_invocations(session_id, agent_run_id, id)";
+        await runIndex.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -2041,7 +2225,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             if (!resolution.TryGetValue(convIdValue, out var exists))
             {
                 var conversation = await conversationStore
-                    .GetAsync(ConversationId.From(convIdValue), cancellationToken)
+                    .GetOwnershipAsync(ConversationId.From(convIdValue), cancellationToken)
                     .ConfigureAwait(false);
                 exists = conversation is not null;
                 resolution[convIdValue] = exists;
@@ -2077,7 +2261,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             await deleteSession.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
             // Evict any cached copy so a later read cannot resurrect the healed row.
-            _cache.Remove(SessionId.From(sessionId));
+            InvalidateCachedSession(SessionId.From(sessionId));
         }
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -2266,9 +2450,11 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         return await LoadSessionAsync(connection, sessionId, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<GatewaySession?> LoadSessionAsync(SqliteConnection connection, SessionId sessionId, CancellationToken cancellationToken)
+    private async Task<GatewaySession?> LoadSessionAsync(SqliteConnection connection, SessionId sessionId, CancellationToken cancellationToken,
+        SqliteTransaction? transaction = null)
     {
         await using var sessionCommand = connection.CreateCommand();
+        sessionCommand.Transaction = transaction;
         // P9-I (#674): agent_id column removed from SELECT — AgentId is hydrated via
         // HydrateAgentIdAsync below from Conversation.AgentId. The column itself is
         // dropped from the schema by DropLegacyAgentIdColumnAsync at startup.
@@ -2300,13 +2486,16 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         await reader.DisposeAsync().ConfigureAwait(false);
 
         await using var historyCommand = connection.CreateCommand();
+        historyCommand.Transaction = transaction;
         historyCommand.CommandText = """
             SELECT h.id, h.persistence_key, h.role,
-                   COALESCE(h.content, CASE WHEN h.message_kind='tool-result' THEN i.result_content END) AS content,
+                   COALESCE(h.content, CASE WHEN (h.message_kind='tool-result' OR h.tool_content_from_invocation=1) THEN i.result_content END) AS content,
                    h.timestamp, h.tool_name, h.tool_call_id, h.is_compaction_summary,
-                   CASE WHEN h.tool_args IS NOT NULL THEN h.tool_args WHEN h.message_kind='tool-start' THEN i.arguments_json END AS tool_args,
+                   CASE WHEN h.tool_args IS NOT NULL THEN h.tool_args
+                        WHEN h.message_kind='tool-start' OR h.tool_args_from_invocation=1
+                        THEN i.arguments_json END AS tool_args,
                    h.tool_is_error, h.is_crash_sentinel, h.is_history, h.trigger_type, h.thinking_content,
-                   h.message_kind, h.sender_id, h.is_replay_banner
+                   h.message_kind, h.sender_id, h.is_replay_banner, h.agent_run_id, h.tool_is_incomplete
             FROM session_history h
             LEFT JOIN tool_invocations i ON i.id=h.tool_invocation_id AND i.session_id=h.session_id
             WHERE h.session_id = $sessionId
@@ -2359,7 +2548,8 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         SqliteConnection connection,
         GatewaySession session,
         CancellationToken cancellationToken,
-        SqliteTransaction? transaction = null)
+        SqliteTransaction? transaction = null,
+        IReadOnlyDictionary<string, object?>? metadataOverride = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -2389,7 +2579,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         // new rows. The column is retained for one phase as a rollback source.
         command.Parameters.AddWithValue("$participantsJson", "[]");
         command.Parameters.AddWithValue("$status", session.Status.ToString());
-        command.Parameters.AddWithValue("$metadata", JsonSerializer.Serialize(session.Metadata, JsonOptions));
+        command.Parameters.AddWithValue("$metadata", JsonSerializer.Serialize(metadataOverride ?? session.Metadata, JsonOptions));
         command.Parameters.AddWithValue("$createdAt", session.CreatedAt.ToString("O"));
         command.Parameters.AddWithValue("$updatedAt", session.UpdatedAt.ToString("O"));
         command.Parameters.AddWithValue("$expiresAt", (object?)session.ExpiresAt?.ToString("O") ?? DBNull.Value);
@@ -2435,17 +2625,28 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
 
         var entries = snapshot.Entries;
         var currentPersistedIds = new HashSet<long>();
+        var narrowPayloadRowIds = new HashSet<long>();
         var persistedIdsByKey = new Dictionary<string, long>(StringComparer.Ordinal);
         await using (var selectCommand = connection.CreateCommand())
         {
             selectCommand.Transaction = transaction;
-            selectCommand.CommandText = "SELECT id, persistence_key FROM session_history WHERE session_id = $sessionId";
+            selectCommand.CommandText = """
+                SELECT id, persistence_key,
+                       tool_invocation_id IS NOT NULL AND
+                       ((message_kind='tool-start' AND tool_args IS NULL)
+                         OR (message_kind='tool-result' AND content IS NULL)
+                         OR (tool_args_from_invocation=1 AND tool_args IS NULL)
+                         OR (tool_content_from_invocation=1 AND content IS NULL))
+                FROM session_history WHERE session_id = $sessionId
+                """;
             selectCommand.Parameters.AddWithValue("$sessionId", sessionId.Value);
             await using var reader = await selectCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 var id = reader.GetInt64(0);
                 currentPersistedIds.Add(id);
+                if (!reader.IsDBNull(2) && reader.GetInt64(2) != 0)
+                    narrowPayloadRowIds.Add(id);
                 if (!reader.IsDBNull(1))
                     persistedIdsByKey.Add(reader.GetString(1), id);
             }
@@ -2511,7 +2712,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         // Replacement can change a persisted row's tool identity or material result fields.
         // Rebuild every live link from the resulting transcript while retaining unlinked invocation
         // rows for the independent retention policy.
-        await ReconcileNormalizedToolInvocationsAsync(connection, transaction, sessionId, cancellationToken).ConfigureAwait(false);
+        await ReconcileNormalizedToolInvocationsAsync(connection, transaction, sessionId, narrowPayloadRowIds, cancellationToken).ConfigureAwait(false);
 
         var acknowledgedRowIds = new Dictionary<long, long>(writeResult.AcknowledgedRowIds);
         foreach (var recoveredRowId in recoveredRowIds)
@@ -2528,6 +2729,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         SqliteConnection connection,
         SqliteTransaction transaction,
         SessionId sessionId,
+        HashSet<long> narrowPayloadRowIds,
         CancellationToken cancellationToken)
     {
         var rows = new List<NormalizedToolHistoryRow>();
@@ -2536,9 +2738,11 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             select.Transaction = transaction;
             select.CommandText = """
                 SELECT h.id, h.message_kind, h.role, h.tool_call_id, h.tool_name,
-                       CASE WHEN h.tool_args IS NOT NULL THEN h.tool_args WHEN h.message_kind='tool-start' THEN i.arguments_json END,
-                       COALESCE(h.content, CASE WHEN h.message_kind='tool-result' THEN i.result_content END),
-                       h.timestamp, h.tool_is_error
+                       CASE WHEN h.tool_args IS NOT NULL THEN h.tool_args
+                            WHEN h.tool_args_from_invocation=1 THEN i.arguments_json
+                            WHEN h.message_kind='tool-start' THEN i.arguments_json END,
+                       COALESCE(h.content, CASE WHEN (h.message_kind='tool-result' OR h.tool_content_from_invocation=1) THEN i.result_content END),
+                       h.timestamp, h.tool_is_error, h.agent_run_id, h.tool_is_incomplete
                 FROM session_history h
                 LEFT JOIN tool_invocations i ON i.id=h.tool_invocation_id AND i.session_id=h.session_id
                 WHERE h.session_id = $sessionId
@@ -2562,10 +2766,15 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                     reader.IsDBNull(6) ? null : reader.GetString(6),
                     reader.IsDBNull(7) ? null : reader.GetString(7),
                     !reader.IsDBNull(8) && reader.GetInt64(8) != 0,
-                    isStart));
+                    isStart,
+                    reader.IsDBNull(9) ? null : reader.GetString(9),
+                    reader.GetInt64(10) != 0));
             }
         }
 
+        // Freeze the old projections before rebuilding a shared invocation. Earlier results
+        // may differ from the latest result, and must not follow its payload when it changes.
+        narrowPayloadRowIds.UnionWith(await MaterializeToolPayloadsAsync(connection, transaction, sessionId, cancellationToken).ConfigureAwait(false));
         await using (var unlink = connection.CreateCommand())
         {
             unlink.Transaction = transaction;
@@ -2574,7 +2783,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             await unlink.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        foreach (var group in rows.GroupBy(static row => row.ToolCallId, StringComparer.Ordinal))
+        foreach (var group in rows.GroupBy(static row => NormalizedToolKey(row.ToolCallId, row.AgentRunId), StringComparer.Ordinal))
         {
             var groupedRows = group.ToArray();
             var start = groupedRows.FirstOrDefault(static row => row.IsStart);
@@ -2586,7 +2795,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             var resultSha256 = resultContent is null
                 ? null
                 : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(resultContent))).ToLowerInvariant();
-            var status = start is null ? "unknown" : result is null ? "incomplete" : result.IsError ? "error" : "success";
+            var status = result?.IsIncomplete == true || start is null ? "unknown" : result is null ? "incomplete" : result.IsError ? "error" : "success";
 
             await using (var upsert = connection.CreateCommand())
             {
@@ -2594,10 +2803,10 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 upsert.CommandText = """
                     INSERT INTO tool_invocations
                         (session_id, tool_call_id, tool_name, arguments_json, started_at, completed_at, status,
-                         is_error, result_content, result_bytes, result_sha256)
+                         is_error, result_content, result_bytes, result_sha256, agent_run_id, provider_tool_call_id)
                     VALUES
                         ($sessionId, $toolCallId, $toolName, $argumentsJson, $startedAt, $completedAt, $status,
-                         $isError, $resultContent, $resultBytes, $resultSha256)
+                         $isError, $resultContent, $resultBytes, $resultSha256, $agentRunId, $providerToolCallId)
                     ON CONFLICT(session_id, tool_call_id) DO UPDATE SET
                         tool_name = excluded.tool_name,
                         arguments_json = excluded.arguments_json,
@@ -2611,10 +2820,12 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                     """;
                 upsert.Parameters.AddWithValue("$sessionId", sessionId.Value);
                 upsert.Parameters.AddWithValue("$toolCallId", group.Key);
+                upsert.Parameters.AddWithValue("$agentRunId", (object?)groupedRows[0].AgentRunId ?? DBNull.Value);
+                upsert.Parameters.AddWithValue("$providerToolCallId", groupedRows[0].AgentRunId is null ? DBNull.Value : groupedRows[0].ToolCallId);
                 upsert.Parameters.AddWithValue("$toolName", (object?)toolName ?? DBNull.Value);
                 upsert.Parameters.AddWithValue("$argumentsJson", (object?)arguments ?? DBNull.Value);
                 upsert.Parameters.AddWithValue("$startedAt", (object?)start?.Timestamp ?? DBNull.Value);
-                upsert.Parameters.AddWithValue("$completedAt", (object?)result?.Timestamp ?? DBNull.Value);
+                upsert.Parameters.AddWithValue("$completedAt", result?.IsIncomplete == true ? DBNull.Value : (object?)result?.Timestamp ?? DBNull.Value);
                 upsert.Parameters.AddWithValue("$status", status);
                 upsert.Parameters.AddWithValue("$isError", result?.IsError == true ? 1 : 0);
                 upsert.Parameters.AddWithValue("$resultContent", (object?)resultContent ?? DBNull.Value);
@@ -2637,6 +2848,7 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             if (linkedCount != groupedRows.Length)
                 throw new InvalidOperationException("The reconciled tool history rows could not be linked to their invocation.");
         }
+        await NarrowToolPayloadsAsync(connection, transaction, sessionId, narrowPayloadRowIds, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record NormalizedToolHistoryRow(
@@ -2647,7 +2859,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         string? Content,
         string? Timestamp,
         bool IsError,
-        bool IsStart);
+        bool IsStart,
+        string? AgentRunId,
+        bool IsIncomplete);
 
     private static async Task<int> UpdateHistoryRowAsync(
         SqliteConnection connection,
@@ -2675,16 +2889,24 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                 message_kind = $messageKind,
                 sender_id = $senderId,
                 is_replay_banner = $isReplayBanner,
-                persistence_key = $persistenceKey
+                persistence_key = $persistenceKey,
+                agent_run_id = $agentRunId,
+                tool_is_incomplete = $toolIsIncomplete,
+                tool_invocation_id = NULL,
+                tool_args_from_invocation = 0,
+                tool_content_from_invocation = 0
             WHERE id = $id AND session_id = $sessionId
               AND (
                   role IS NOT $role OR
-                  content IS NOT $content OR
+                  COALESCE(content, CASE WHEN message_kind='tool-result' OR tool_content_from_invocation=1 THEN
+                      (SELECT result_content FROM tool_invocations WHERE id=tool_invocation_id AND session_id=$sessionId) END) IS NOT $content OR
                   timestamp IS NOT $timestamp OR
                   tool_name IS NOT $toolName OR
                   tool_call_id IS NOT $toolCallId OR
                   is_compaction_summary IS NOT $isCompactionSummary OR
-                  tool_args IS NOT $toolArgs OR
+                  CASE WHEN tool_args IS NOT NULL THEN tool_args
+                       WHEN tool_args_from_invocation=1 OR message_kind='tool-start' THEN
+                      (SELECT arguments_json FROM tool_invocations WHERE id=tool_invocation_id AND session_id=$sessionId) END IS NOT $toolArgs OR
                   tool_is_error IS NOT $toolIsError OR
                   is_crash_sentinel IS NOT $isCrashSentinel OR
                   is_history IS NOT $isHistory OR
@@ -2693,9 +2915,13 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
                   message_kind IS NOT $messageKind OR
                   sender_id IS NOT $senderId OR
                   is_replay_banner IS NOT $isReplayBanner OR
-                  persistence_key IS NOT $persistenceKey
+                  persistence_key IS NOT $persistenceKey OR
+                  agent_run_id IS NOT $agentRunId OR
+                  tool_is_incomplete IS NOT $toolIsIncomplete
               )
             """;
+        command.Parameters.AddWithValue("$agentRunId", (object?)entry.AgentRunId?.Value ?? DBNull.Value);
+        command.Parameters.AddWithValue("$toolIsIncomplete", entry.ToolIsIncomplete ? 1 : 0);
         command.Parameters.AddWithValue("$id", entry.PersistenceId!.Value);
         command.Parameters.AddWithValue("$sessionId", sessionId.Value);
         command.Parameters.AddWithValue("$role", entry.Role.Value);
@@ -2799,8 +3025,8 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         await using var insertCommand = connection.CreateCommand();
         insertCommand.Transaction = transaction;
         insertCommand.CommandText = """
-            INSERT INTO session_history (session_id, role, content, timestamp, tool_name, tool_call_id, is_compaction_summary, tool_args, tool_is_error, is_crash_sentinel, is_history, trigger_type, thinking_content, message_kind, sender_id, is_replay_banner, persistence_key)
-            VALUES ($sessionId, $role, $content, $timestamp, $toolName, $toolCallId, $isCompactionSummary, $toolArgs, $toolIsError, $isCrashSentinel, $isHistory, $triggerType, $thinkingContent, $messageKind, $senderId, $isReplayBanner, $persistenceKey)
+            INSERT INTO session_history (session_id, role, content, timestamp, tool_name, tool_call_id, is_compaction_summary, tool_args, tool_is_error, is_crash_sentinel, is_history, trigger_type, thinking_content, message_kind, sender_id, is_replay_banner, persistence_key, agent_run_id, tool_is_incomplete, tool_args_from_invocation)
+            VALUES ($sessionId, $role, $content, $timestamp, $toolName, $toolCallId, $isCompactionSummary, $toolArgs, $toolIsError, $isCrashSentinel, $isHistory, $triggerType, $thinkingContent, $messageKind, $senderId, $isReplayBanner, $persistenceKey, $agentRunId, $toolIsIncomplete, $toolArgsFromInvocation)
             ON CONFLICT(session_id, persistence_key) WHERE persistence_key IS NOT NULL DO NOTHING
             RETURNING id
             """;
@@ -2826,6 +3052,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         // #3046: gateway-authored restart-replay banner marker; 0 for every ordinary entry.
         var pIsReplayBanner = insertCommand.Parameters.AddWithValue("$isReplayBanner", 0);
         var pPersistenceKey = insertCommand.Parameters.AddWithValue("$persistenceKey", DBNull.Value);
+        var pAgentRunId = insertCommand.Parameters.AddWithValue("$agentRunId", DBNull.Value);
+        var pIncomplete = insertCommand.Parameters.AddWithValue("$toolIsIncomplete", 0);
+        var pArgsFromInvocation = insertCommand.Parameters.AddWithValue("$toolArgsFromInvocation", 0);
 
         await using var existingIdCommand = connection.CreateCommand();
         existingIdCommand.Transaction = transaction;
@@ -2837,14 +3066,20 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         var insertedRowCount = 0;
         foreach (var entry in entries)
         {
+            if (entry.AgentRunId is { } runId && entry.IsToolStartRow() && entry.ToolCallId is { } providerId)
+                entry.PersistenceKey = "tool-start:" + NormalizedToolKey(providerId, runId.Value);
+            else if (entry.Kind == MessageKind.ToolResult && (entry.ToolName is "spawn_subagent" or "manage_subagent") && entry.ToolCallId is { } callId)
+                entry.PersistenceKey = "tool-result:" + NormalizedToolKey(callId, entry.AgentRunId?.Value);
             entry.PersistenceKey ??= Guid.NewGuid().ToString("N");
             pRole.Value = entry.Role.Value;
-            pContent.Value = entry.Content;
+            pContent.Value = entry.Kind == MessageKind.ToolResult && entry.ToolCallId is not null
+                ? DBNull.Value : entry.Content;
             pTimestamp.Value = entry.Timestamp.ToString("O");
             pToolName.Value = (object?)entry.ToolName ?? DBNull.Value;
             pToolCallId.Value = (object?)entry.ToolCallId ?? DBNull.Value;
             pIsCompactionSummary.Value = entry.IsCompactionSummary ? 1 : 0;
-            pToolArgs.Value = (object?)entry.ToolArgs ?? DBNull.Value;
+            pToolArgs.Value = (entry.Kind == MessageKind.ToolStart || entry.Kind == MessageKind.ToolResult) && entry.ToolCallId is not null
+                ? DBNull.Value : (object?)entry.ToolArgs ?? DBNull.Value;
             pToolIsError.Value = entry.ToolIsError ? 1 : 0;
             pIsCrashSentinel.Value = entry.IsCrashSentinel ? 1 : 0;
             pIsHistory.Value = entry.IsHistory ? 1 : 0;
@@ -2857,6 +3092,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             pSenderId.Value = (object?)entry.SenderId ?? DBNull.Value;
             pIsReplayBanner.Value = entry.IsReplayBanner ? 1 : 0;
             pPersistenceKey.Value = entry.PersistenceKey;
+            pAgentRunId.Value = (object?)entry.AgentRunId?.Value ?? DBNull.Value;
+            pIncomplete.Value = entry.ToolIsIncomplete ? 1 : 0;
+            pArgsFromInvocation.Value = entry.Kind == MessageKind.ToolResult && entry.ToolCallId is not null && entry.ToolArgs is not null ? 1 : 0;
             var insertedId = await insertCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             long durableId;
             if (insertedId is long newId)
@@ -2874,18 +3112,24 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             if (entry.PersistenceId is { } priorId)
                 acknowledgedRowIds.Add(priorId, durableId);
 
-            await NormalizeToolInvocationAsync(connection, transaction, sessionId, durableId, cancellationToken).ConfigureAwait(false);
+            await NormalizeToolInvocationAsync(connection, transaction, sessionId, durableId, cancellationToken,
+                insertedId is long ? entry : null).ConfigureAwait(false);
         }
 
         return new HistoryWriteResult(acknowledgedRowIds, insertedRowCount);
     }
+
+    private static string NormalizedToolKey(string toolCallId, string? agentRunId)
+        => agentRunId is null ? toolCallId : "agent-run:" + Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes($"{agentRunId.Length}:{agentRunId}:{toolCallId}"))).ToLowerInvariant();
 
     private static async Task NormalizeToolInvocationAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         SessionId sessionId,
         long historyRowId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SessionEntry? insertedEntry = null)
     {
         string? kind;
         string? role;
@@ -2896,12 +3140,18 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         string? timestamp;
         bool isError;
         long? linkedInvocationId;
+        string? agentRunId;
+        bool incomplete;
         await using (var select = connection.CreateCommand())
         {
             select.Transaction = transaction;
             select.CommandText = """
-                SELECT message_kind, role, tool_call_id, tool_name, tool_args, content, timestamp, tool_is_error, tool_invocation_id
-                FROM session_history WHERE id = $historyRowId AND session_id = $sessionId
+                SELECT h.message_kind, h.role, h.tool_call_id, h.tool_name,
+                       COALESCE(h.tool_args, CASE WHEN h.tool_args_from_invocation=1 THEN i.arguments_json END),
+                       h.content, h.timestamp, h.tool_is_error, h.tool_invocation_id, h.agent_run_id, h.tool_is_incomplete
+                FROM session_history h
+                LEFT JOIN tool_invocations i ON i.id=h.tool_invocation_id AND i.session_id=h.session_id
+                WHERE h.id = $historyRowId AND h.session_id = $sessionId
                 """;
             select.Parameters.AddWithValue("$historyRowId", historyRowId);
             select.Parameters.AddWithValue("$sessionId", sessionId.Value);
@@ -2917,27 +3167,43 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             timestamp = reader.IsDBNull(6) ? null : reader.GetString(6);
             isError = !reader.IsDBNull(7) && reader.GetInt64(7) != 0;
             linkedInvocationId = reader.IsDBNull(8) ? null : reader.GetInt64(8);
+            agentRunId = reader.IsDBNull(9) ? null : reader.GetString(9);
+            incomplete = reader.GetInt64(10) != 0;
+        }
+        // Fresh typed rows were inserted as markers, not payload-bearing history rows.
+        // On a persistence-key retry, use only the durable evidence, never the retried input.
+        if (insertedEntry is not null)
+        {
+            toolArgs = insertedEntry.ToolArgs;
+            content = insertedEntry.Content;
         }
         var isToolStart = kind == "tool-start" || (kind is null && role == MessageRole.Tool.Value && toolArgs is not null);
         var isToolResult = kind == "tool-result" || (kind is null && role == MessageRole.Tool.Value && toolArgs is null);
         if (linkedInvocationId is not null || toolCallId is null || (!isToolStart && !isToolResult))
             return;
 
+        var normalizedKey = NormalizedToolKey(toolCallId, agentRunId);
+        // Before replacing shared evidence, preserve any older marker's distinct projection.
+        var narrowPayloadRowIds = await MaterializeToolPayloadsAsync(connection, transaction, sessionId, cancellationToken, normalizedKey).ConfigureAwait(false);
+        if (insertedEntry?.Kind == MessageKind.ToolStart || insertedEntry?.Kind == MessageKind.ToolResult)
+            narrowPayloadRowIds.Add(historyRowId);
         if (isToolStart)
         {
             await using var start = connection.CreateCommand();
             start.Transaction = transaction;
             start.CommandText = """
-                INSERT INTO tool_invocations (session_id, tool_call_id, tool_name, arguments_json, started_at, status)
-                VALUES ($sessionId, $toolCallId, $toolName, $argumentsJson, $startedAt, 'incomplete')
+                INSERT INTO tool_invocations (session_id, tool_call_id, tool_name, arguments_json, started_at, status, agent_run_id, provider_tool_call_id)
+                VALUES ($sessionId, $toolCallId, $toolName, $argumentsJson, $startedAt, 'incomplete', $agentRunId, $providerToolCallId)
                 ON CONFLICT(session_id, tool_call_id) DO UPDATE SET
                     tool_name = CASE WHEN tool_invocations.started_at IS NULL THEN COALESCE(excluded.tool_name, tool_invocations.tool_name) ELSE tool_invocations.tool_name END,
                     arguments_json = CASE WHEN tool_invocations.started_at IS NULL THEN COALESCE(excluded.arguments_json, tool_invocations.arguments_json) ELSE tool_invocations.arguments_json END,
                     started_at = COALESCE(tool_invocations.started_at, excluded.started_at),
-                    status = CASE WHEN tool_invocations.completed_at IS NULL THEN 'incomplete' WHEN tool_invocations.is_error = 1 THEN 'error' ELSE 'success' END
+                    status = CASE WHEN tool_invocations.completed_at IS NULL THEN tool_invocations.status WHEN tool_invocations.is_error = 1 THEN 'error' ELSE 'success' END
                 """;
             start.Parameters.AddWithValue("$sessionId", sessionId.Value);
-            start.Parameters.AddWithValue("$toolCallId", toolCallId);
+            start.Parameters.AddWithValue("$toolCallId", normalizedKey);
+            start.Parameters.AddWithValue("$agentRunId", (object?)agentRunId ?? DBNull.Value);
+            start.Parameters.AddWithValue("$providerToolCallId", agentRunId is null ? DBNull.Value : toolCallId);
             start.Parameters.AddWithValue("$toolName", (object?)toolName ?? DBNull.Value);
             start.Parameters.AddWithValue("$argumentsJson", (object?)toolArgs ?? DBNull.Value);
             start.Parameters.AddWithValue("$startedAt", (object?)timestamp ?? DBNull.Value);
@@ -2951,23 +3217,26 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
             result.Transaction = transaction;
             result.CommandText = """
                 INSERT INTO tool_invocations
-                    (session_id, tool_call_id, tool_name, arguments_json, completed_at, status, is_error, result_content, result_bytes, result_sha256)
-                VALUES ($sessionId, $toolCallId, $toolName, $argumentsJson, $completedAt, 'unknown', $isError, $resultContent, $resultBytes, $resultSha256)
+                    (session_id, tool_call_id, tool_name, arguments_json, completed_at, status, is_error, result_content, result_bytes, result_sha256, agent_run_id, provider_tool_call_id)
+                VALUES ($sessionId, $toolCallId, $toolName, $argumentsJson, $completedAt, 'unknown', $isError, $resultContent, $resultBytes, $resultSha256, $agentRunId, $providerToolCallId)
                 ON CONFLICT(session_id, tool_call_id) DO UPDATE SET
                     tool_name = COALESCE(tool_invocations.tool_name, excluded.tool_name),
                     arguments_json = COALESCE(tool_invocations.arguments_json, excluded.arguments_json),
                     completed_at = excluded.completed_at,
-                    status = CASE WHEN tool_invocations.started_at IS NULL THEN 'unknown' WHEN excluded.is_error = 1 THEN 'error' ELSE 'success' END,
+                    status = CASE WHEN $incomplete = 1 OR tool_invocations.started_at IS NULL THEN 'unknown' WHEN excluded.is_error = 1 THEN 'error' ELSE 'success' END,
                     is_error = excluded.is_error,
                     result_content = excluded.result_content,
                     result_bytes = excluded.result_bytes,
                     result_sha256 = excluded.result_sha256
                 """;
             result.Parameters.AddWithValue("$sessionId", sessionId.Value);
-            result.Parameters.AddWithValue("$toolCallId", toolCallId);
+            result.Parameters.AddWithValue("$toolCallId", normalizedKey);
+            result.Parameters.AddWithValue("$agentRunId", (object?)agentRunId ?? DBNull.Value);
+            result.Parameters.AddWithValue("$providerToolCallId", agentRunId is null ? DBNull.Value : toolCallId);
+            result.Parameters.AddWithValue("$incomplete", incomplete ? 1 : 0);
             result.Parameters.AddWithValue("$toolName", (object?)toolName ?? DBNull.Value);
             result.Parameters.AddWithValue("$argumentsJson", (object?)toolArgs ?? DBNull.Value);
-            result.Parameters.AddWithValue("$completedAt", (object?)timestamp ?? DBNull.Value);
+            result.Parameters.AddWithValue("$completedAt", incomplete ? DBNull.Value : (object?)timestamp ?? DBNull.Value);
             result.Parameters.AddWithValue("$isError", isError ? 1 : 0);
             result.Parameters.AddWithValue("$resultContent", (object?)content ?? DBNull.Value);
             result.Parameters.AddWithValue("$resultBytes", resultBytes);
@@ -2979,14 +3248,95 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         link.Transaction = transaction;
         link.CommandText = """
             UPDATE session_history SET tool_invocation_id = (
-                SELECT id FROM tool_invocations WHERE session_id = $sessionId AND tool_call_id = $toolCallId)
+                SELECT id FROM tool_invocations WHERE session_id = $sessionId AND tool_call_id = $toolCallId),
+                tool_args = CASE WHEN message_kind='tool-start' AND $freshTypedStart=1 THEN
+                    CASE WHEN $arguments IS (SELECT arguments_json FROM tool_invocations WHERE session_id=$sessionId AND tool_call_id=$toolCallId)
+                         THEN NULL ELSE $arguments END
+                    WHEN message_kind='tool-result' THEN NULL ELSE tool_args END,
+                tool_args_from_invocation = CASE WHEN message_kind='tool-result' AND $arguments IS NOT NULL
+                    THEN 1 ELSE 0 END
             WHERE id = $historyRowId AND session_id = $sessionId
             """;
+        link.Parameters.AddWithValue("$freshTypedStart", insertedEntry?.Kind == MessageKind.ToolStart ? 1 : 0);
+        link.Parameters.AddWithValue("$arguments", (object?)toolArgs ?? DBNull.Value);
         link.Parameters.AddWithValue("$sessionId", sessionId.Value);
-        link.Parameters.AddWithValue("$toolCallId", toolCallId);
+        link.Parameters.AddWithValue("$toolCallId", normalizedKey);
         link.Parameters.AddWithValue("$historyRowId", historyRowId);
         if (await link.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
             throw new InvalidOperationException("The durable tool history row could not be linked to its invocation.");
+        await NarrowToolPayloadsAsync(connection, transaction, sessionId, narrowPayloadRowIds, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Equality permits re-narrowing only for rows that were already normalized markers,
+    // or fresh typed inserts. It is not authority to clean historical payloads: that belongs
+    // exclusively to LegacyToolPayloadCleanup's stricter gates. Capture provenance inside
+    // the existing transaction/scan, without another session-wide pass.
+    private static async Task<HashSet<long>> MaterializeToolPayloadsAsync(
+        SqliteConnection connection, SqliteTransaction transaction, SessionId sessionId,
+        CancellationToken cancellationToken, string? normalizedKey = null)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Keep per-field provenance while materialized; re-narrowing consumes it only
+        // after the shared invocation has changed. Raw values win in all interim reads.
+        // Live writes seek one invocation before visiting its linked history. A nullable-key
+        // OR predicate instead makes SQLite walk the entire session under the writer lock.
+        var invocationFilter = normalizedKey is null ? "" : """
+            AND h.tool_invocation_id=(SELECT id FROM tool_invocations WHERE session_id=$sessionId AND tool_call_id=$key)
+            """;
+        command.CommandText = $"""
+            UPDATE session_history AS h SET
+                tool_args = CASE WHEN h.message_kind='tool-start' OR h.tool_args_from_invocation=1
+                    THEN COALESCE(h.tool_args, i.arguments_json) ELSE h.tool_args END,
+                content = CASE WHEN h.message_kind='tool-result' OR h.tool_content_from_invocation=1 THEN COALESCE(h.content, i.result_content) ELSE h.content END
+            FROM tool_invocations i
+            WHERE h.session_id=$sessionId AND h.tool_invocation_id=i.id AND i.session_id=h.session_id
+              {invocationFilter}
+              AND ((h.message_kind='tool-start' AND h.tool_args IS NULL AND i.arguments_json IS NOT NULL)
+                OR (h.tool_args_from_invocation=1 AND h.tool_args IS NULL AND i.arguments_json IS NOT NULL)
+                OR ((h.message_kind='tool-result' OR h.tool_content_from_invocation=1) AND h.content IS NULL AND i.result_content IS NOT NULL))
+            RETURNING id
+            """;
+        command.Parameters.AddWithValue("$sessionId", sessionId.Value);
+        if (normalizedKey is not null)
+            command.Parameters.AddWithValue("$key", normalizedKey);
+        var materializedRowIds = new HashSet<long>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            materializedRowIds.Add(reader.GetInt64(0));
+        return materializedRowIds;
+    }
+
+    private static async Task NarrowToolPayloadsAsync(
+        SqliteConnection connection, SqliteTransaction transaction, SessionId sessionId,
+        IReadOnlyCollection<long> narrowPayloadRowIds, CancellationToken cancellationToken)
+    {
+        if (narrowPayloadRowIds.Count == 0)
+            return;
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // A materialized legacy field keeps its provenance flag until this statement. Raw
+        // values take precedence while materialized. Each flag grants permission only for
+        // its own field; row-level eligibility must never authorize clearing the other field.
+        command.CommandText = $"""
+            UPDATE session_history AS h SET
+                tool_args = CASE WHEN h.message_kind='tool-result' OR
+                    ((h.message_kind='tool-start' OR h.tool_args_from_invocation=1) AND h.tool_args IS i.arguments_json)
+                    THEN NULL ELSE h.tool_args END,
+                tool_args_from_invocation = CASE WHEN h.message_kind='tool-result' AND h.tool_args IS NOT NULL THEN 1
+                    WHEN h.message_kind IS NULL THEN CASE WHEN h.tool_args_from_invocation=1 AND h.tool_args IS i.arguments_json THEN 1 ELSE 0 END
+                    ELSE h.tool_args_from_invocation END,
+                tool_content_from_invocation = CASE WHEN h.message_kind IS NULL THEN
+                    CASE WHEN h.tool_content_from_invocation=1 AND h.content IS i.result_content THEN 1 ELSE 0 END
+                    ELSE h.tool_content_from_invocation END,
+                content = CASE WHEN (h.message_kind='tool-result' OR h.tool_content_from_invocation=1)
+                    AND h.content IS i.result_content THEN NULL ELSE h.content END
+            FROM tool_invocations i
+            WHERE h.session_id=$sessionId AND h.tool_invocation_id=i.id AND i.session_id=h.session_id
+              AND h.id IN ({string.Join(',', narrowPayloadRowIds)})
+            """;
+        command.Parameters.AddWithValue("$sessionId", sessionId.Value);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private SqliteConnection CreateConnection()
@@ -3070,9 +3420,9 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT OR IGNORE INTO sub_agent_sessions
-                (id, parent_session_id, parent_agent_id, child_agent_id, archetype, started_at, ended_at, status, detail_json)
+                (id, parent_session_id, parent_agent_id, child_agent_id, archetype, started_at, ended_at, status, detail_json, spawning_tool_call_id)
             VALUES
-                (@id, @parentSessionId, @parentAgentId, @childAgentId, @archetype, @startedAt, NULL, @status, @detail)
+                (@id, @parentSessionId, @parentAgentId, @childAgentId, @archetype, @startedAt, NULL, @status, @detail, @spawnCall)
             """;
         BindSubAgent(cmd, info);
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -3085,28 +3435,180 @@ public sealed class SqliteSessionStore : SessionStoreBase, IConversationCostRead
         await using var conn = CreateConnection();
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
+        // An immediate transaction makes identity validation and the replacement one boundary.
+        await using var transaction = conn.BeginTransaction(deferred: false);
+        cmd.Transaction = transaction;
+        cmd.CommandText = "SELECT id,parent_session_id,parent_agent_id,child_agent_id,archetype,started_at,ended_at,status,detail_json FROM sub_agent_sessions WHERE id=@id";
+        cmd.Parameters.AddWithValue("@id", info.SubAgentId);
+        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return;
+            SubAgentAdmissionIdentity.EnsureUnchanged(reader.MapSubAgentSession(), info);
+        }
+        cmd.Parameters.Clear();
         cmd.CommandText = "UPDATE sub_agent_sessions SET ended_at=@endedAt, status=@status, detail_json=@detail WHERE id=@id";
         cmd.Parameters.AddWithValue("@id", info.SubAgentId);
         cmd.Parameters.AddWithValue("@endedAt", info.CompletedAt.HasValue ? info.CompletedAt.Value.ToString("O") : DBNull.Value);
         cmd.Parameters.AddWithValue("@status", info.Status.ToString());
-        cmd.Parameters.AddWithValue("@detail", JsonSerializer.Serialize(SubAgentRunDetail.FromLive(info), JsonOptions));
+        cmd.Parameters.AddWithValue("@detail", (_redactor?.Redact(JsonSerializer.Serialize(SubAgentRetainedRun.Create(info), JsonOptions)) ?? JsonSerializer.Serialize(SubAgentRetainedRun.Create(info), JsonOptions)));
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static void BindSubAgent(SqliteCommand cmd, SubAgentInfo info)
+    /// <inheritdoc />
+    public override async Task<SubAgentRunDetail?> FindSubAgentSpawnAsync(SessionId parentSessionId, string toolCallId, CancellationToken cancellationToken = default)
+    {
+        await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,parent_session_id,parent_agent_id,child_agent_id,archetype,started_at,ended_at,status,detail_json FROM sub_agent_sessions WHERE parent_session_id=$parent AND spawning_tool_call_id=$call LIMIT 1";
+        command.Parameters.AddWithValue("$parent", parentSessionId.Value);
+        command.Parameters.AddWithValue("$call", toolCallId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? reader.MapSubAgentSession() : null;
+    }
+
+    /// <inheritdoc />
+    public override async Task<string?> GetSubAgentResultSummaryAsync(string subAgentId, CancellationToken cancellationToken = default)
+    {
+        await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT detail_json FROM sub_agent_sessions WHERE id=$id";
+        command.Parameters.AddWithValue("$id", subAgentId);
+        var json = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        return json is null ? null : JsonSerializer.Deserialize<SubAgentRetainedRun>(json, JsonOptions)?.FullResultSummary;
+    }
+
+    /// <inheritdoc />
+    public override async Task<SubAgentRunDetail?> GetSubAgentSessionAsync(string subAgentId, CancellationToken cancellationToken = default)
+    {
+        await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,parent_session_id,parent_agent_id,child_agent_id,archetype,started_at,ended_at,status,detail_json FROM sub_agent_sessions WHERE id=$id";
+        command.Parameters.AddWithValue("$id", subAgentId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? reader.MapSubAgentSession() : null;
+    }
+
+    /// <inheritdoc />
+    public override async Task<string?> ConsumeSubAgentResultAsync(string subAgentId, SessionId parentSessionId,
+        ConversationId? parentConversationId, SessionEntry result, CancellationToken cancellationToken = default)
+    {
+        await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        using var sessionLock = await AcquireSessionLockAsync(parentSessionId, cancellationToken).ConfigureAwait(false);
+        ArgumentException.ThrowIfNullOrWhiteSpace(result.ToolCallId);
+        if (result.Kind != MessageKind.ToolResult) throw new ArgumentException("A receipt requires an original ToolResult row.");
+        var entries = RedactForAppend([result]);
+        var receiptKey = NormalizedToolKey(result.ToolCallId, result.AgentRunId?.Value);
+        return await RetryOnTransientAsync(async () =>
+        {
+            await using var connection = CreateConnection();
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT status, conversation_id FROM sessions WHERE id=$parent";
+            command.Parameters.AddWithValue("$parent", parentSessionId.Value);
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                    || SessionMutationPolicy.IsTerminal(Enum.Parse<SessionStatus>(reader.GetString(0), true))
+                    || (parentConversationId.HasValue && (reader.IsDBNull(1) || reader.GetString(1) != parentConversationId.Value.Value)))
+                    throw new InvalidOperationException("Parent session is missing, sealed or rebound; result was not consumed.");
+            }
+            command.CommandText = "SELECT consumed_tool_call_id FROM sub_agent_sessions WHERE id=$id AND parent_session_id=$parent";
+            command.Parameters.AddWithValue("$id", subAgentId);
+            var receipt = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            if (receipt is null) throw new UnauthorizedAccessException("Sub-agent does not belong to this parent.");
+            if (receipt is string consumed)
+            {
+                if (consumed != receiptKey) return null;
+                command.CommandText = "SELECT result_content FROM tool_invocations WHERE session_id=$parent AND tool_call_id=$call";
+                command.Parameters.AddWithValue("$call", consumed);
+                return (string?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("Receipt has no durable tool result.");
+            }
+            // Legacy history keys are not call identities. Check the indexed invocation and its
+            // original result rows before normalization can overwrite an earlier result payload.
+            command.Parameters.AddWithValue("$call", receiptKey);
+            command.Parameters.AddWithValue("$providerCall", result.ToolCallId);
+            command.Parameters.AddWithValue("$agentRunId", (object?)result.AgentRunId?.Value ?? DBNull.Value);
+            command.CommandText = """
+                SELECT EXISTS (
+                    SELECT 1 FROM session_history
+                    WHERE tool_invocation_id IS NULL AND tool_call_id IS NOT NULL
+                      AND (message_kind IN ('tool-start', 'tool-result') OR (message_kind IS NULL AND role='tool'))
+                      AND session_id=$parent AND tool_call_id=$providerCall AND agent_run_id IS $agentRunId
+                      AND (message_kind='tool-result' OR (message_kind IS NULL AND role='tool' AND tool_args IS NULL)))
+                """;
+            if ((long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L) != 0)
+                throw new InvalidOperationException("The original tool result is not normalized; no consumption receipt was committed.");
+            command.CommandText = """
+                SELECT i.result_content, i.is_error, i.completed_at, h.id,
+                       COALESCE(h.content, i.result_content), h.tool_is_error
+                FROM tool_invocations i
+                LEFT JOIN session_history h ON h.tool_invocation_id=i.id AND h.session_id=i.session_id
+                    AND (h.message_kind='tool-result'
+                         OR (h.message_kind IS NULL AND h.role='tool' AND
+                             COALESCE(h.tool_args, CASE WHEN h.tool_args_from_invocation=1 THEN i.arguments_json END) IS NULL))
+                WHERE i.session_id=$parent AND i.tool_call_id=$call
+                LIMIT 2
+                """;
+            var hasOriginalResult = false;
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    hasOriginalResult = !reader.IsDBNull(0) || reader.GetInt64(1) != 0
+                        || !reader.IsDBNull(2) || !reader.IsDBNull(3);
+                    if (hasOriginalResult && (reader.IsDBNull(0) || reader.GetString(0) != entries[0].Content
+                        || reader.GetInt64(1) != 0 || reader.IsDBNull(3)
+                        || reader.IsDBNull(4) || reader.GetString(4) != entries[0].Content
+                        || (!reader.IsDBNull(5) && reader.GetInt64(5) != 0)
+                        || await reader.ReadAsync(cancellationToken).ConfigureAwait(false)))
+                        throw new InvalidOperationException("The original tool result differs or is ambiguous; no consumption receipt was committed.");
+                }
+            }
+            if (!hasOriginalResult)
+                await WriteHistoryRowsAsync(connection, transaction, parentSessionId, entries, cancellationToken).ConfigureAwait(false);
+            command.CommandText = "SELECT result_content FROM tool_invocations WHERE session_id=$parent AND tool_call_id=$call";
+            var retainedPayload = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+            if (retainedPayload != entries[0].Content)
+                throw new InvalidOperationException("The original tool result differs; no consumption receipt was committed.");
+            command.CommandText = "UPDATE sub_agent_sessions SET consumed_tool_call_id=$call WHERE id=$id";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await TouchUpdatedAtAsync(connection, transaction, parentSessionId, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            if (BeforeSubAgentReceiptCommitAsync is { } beforeCommit)
+                await beforeCommit(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            InvalidateCachedSession(parentSessionId);
+            if (AfterSubAgentReceiptCommitAsync is { } afterCommit)
+                await afterCommit().ConfigureAwait(false);
+            return entries[0].Content;
+        }, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    private void BindSubAgent(SqliteCommand cmd, SubAgentInfo info)
     {
         cmd.Parameters.AddWithValue("@id", info.SubAgentId);
         cmd.Parameters.AddWithValue("@parentSessionId", info.ParentSessionId.Value);
         cmd.Parameters.AddWithValue("@parentAgentId", (object?)info.ParentAgentId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@childAgentId", (object?)info.ChildAgentId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@archetype", info.Archetype.ToString());
+        cmd.Parameters.AddWithValue("@spawnCall", (object?)info.SpawningToolCallId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@startedAt", info.StartedAt.ToString("O"));
         cmd.Parameters.AddWithValue("@status", info.Status.ToString());
-        cmd.Parameters.AddWithValue("@detail", JsonSerializer.Serialize(SubAgentRunDetail.FromLive(info), JsonOptions));
+        cmd.Parameters.AddWithValue("@detail", (_redactor?.Redact(JsonSerializer.Serialize(SubAgentRetainedRun.Create(info), JsonOptions)) ?? JsonSerializer.Serialize(SubAgentRetainedRun.Create(info), JsonOptions)));
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<SubAgentRunDetail>> ListSubAgentSessionsAsync(SessionId sessionId, CancellationToken cancellationToken = default)
+    public override async Task<IReadOnlyList<SubAgentRunDetail>> ListSubAgentSessionsAsync(SessionId sessionId, CancellationToken cancellationToken = default)
     {
         await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         await using var connection = CreateConnection();

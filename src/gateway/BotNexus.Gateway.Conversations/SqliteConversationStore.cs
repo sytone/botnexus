@@ -21,6 +21,38 @@ namespace BotNexus.Gateway.Conversations;
 /// </summary>
 public sealed class SqliteConversationStore : IConversationStore
 {
+    /// <inheritdoc />
+    public async Task<ConversationOwnership?> GetOwnershipAsync(ConversationId conversationId, CancellationToken ct = default)
+    {
+        await EnsureCreatedAsync(ct).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT agent_id FROM conversations WHERE id=$id";
+        command.Parameters.AddWithValue("$id", conversationId.Value);
+        var owner = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        return owner is null ? null : new(conversationId, AgentId.From(owner));
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ConversationOwnership>> ListOwnershipAsync(AgentId? agentId = null, CancellationToken ct = default)
+    {
+        await EnsureCreatedAsync(ct).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, agent_id FROM conversations" + (agentId is null ? "" : " WHERE agent_id=$agent");
+        if (agentId is { } owner) command.Parameters.AddWithValue("$agent", owner.Value);
+        var result = new List<ConversationOwnership>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            result.Add(new(ConversationId.From(reader.GetString(0)), AgentId.From(reader.GetString(1))));
+        }
+        return result;
+    }
+
     private static readonly ActivitySource ActivitySource = new("BotNexus.Gateway");
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -353,6 +385,8 @@ public sealed class SqliteConversationStore : IConversationStore
 
     public async Task<Conversation> CreateAsync(Conversation conversation, CancellationToken ct = default)
     {
+        if (conversation.CompactionTokenCeiling is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(conversation), "CompactionTokenCeiling must be positive or null.");
         using var activity = ActivitySource.StartActivity("conversation.create", ActivityKind.Internal);
         activity?.SetTag("botnexus.conversation.id", conversation.ConversationId.Value);
         activity?.SetTag("botnexus.agent.id", conversation.AgentId.Value);
@@ -381,6 +415,8 @@ public sealed class SqliteConversationStore : IConversationStore
     /// <inheritdoc />
     public async Task SaveAsync(Conversation conversation, CancellationToken ct = default)
     {
+        if (conversation.CompactionTokenCeiling is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(conversation), "CompactionTokenCeiling must be positive or null.");
         ValidateLifecycleState(conversation);
         using var activity = ActivitySource.StartActivity("conversation.save", ActivityKind.Internal);
         activity?.SetTag("botnexus.conversation.id", conversation.ConversationId.Value);
@@ -789,18 +825,11 @@ public sealed class SqliteConversationStore : IConversationStore
         activity?.SetTag("botnexus.binding.id", bindingId.Value);
 
         await EnsureCreatedAsync(ct).ConfigureAwait(false);
-        // Acquire both conversation locks in a deterministic (ordinal) order so a concurrent
-        // inverse move cannot deadlock via lock-ordering inversion.
-        var idA = fromConversationId.Value;
-        var idB = toConversationId.Value;
-        var (first, second) = string.CompareOrdinal(idA, idB) <= 0 ? (idA, idB) : (idB, idA);
-        var firstLock = await AcquireConversationLockAsync(first, ct).ConfigureAwait(false);
-        IDisposable? secondLock = null;
-        try
+        // Distinct IDs can share a stripe. Acquire physical stripes once, in a global
+        // stripe order rather than ID order, avoiding self-deadlock and inversion.
+        using var conversationLocks = await _conversationLocks.AcquirePairAsync(
+            fromConversationId.Value, toConversationId.Value, ct).ConfigureAwait(false);
         {
-            if (!string.Equals(first, second, StringComparison.Ordinal))
-                secondLock = await AcquireConversationLockAsync(second, ct).ConfigureAwait(false);
-
             var now = DateTimeOffset.UtcNow;
             await using var connection = CreateConnection();
             await connection.OpenAsync(ct).ConfigureAwait(false);
@@ -829,11 +858,6 @@ public sealed class SqliteConversationStore : IConversationStore
             _cache.Remove(fromConversationId.Value);
             _cache.Remove(toConversationId.Value);
             return true;
-        }
-        finally
-        {
-            secondLock?.Dispose();
-            firstLock.Dispose();
         }
     }
 
@@ -898,6 +922,8 @@ public sealed class SqliteConversationStore : IConversationStore
     public async Task<Conversation?> PatchOverrideAsync(ConversationId conversationId, ConversationOverridePatch patch, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(patch);
+        if (patch.CompactionTokenCeiling.IsSet && patch.CompactionTokenCeiling.Value is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(patch), "CompactionTokenCeiling must be positive or null.");
         using var activity = ActivitySource.StartActivity("conversation.patch_override", ActivityKind.Internal);
         activity?.SetTag("botnexus.conversation.id", conversationId.Value);
 
@@ -930,6 +956,11 @@ public sealed class SqliteConversationStore : IConversationStore
             }
             // #2523: the tool overlay rides the SAME narrow patch as the model overrides so a
             // restriction cannot be clobbered by a concurrent whole-record save.
+            if (patch.CompactionTokenCeiling.IsSet)
+            {
+                sets.Add("compaction_token_ceiling = $ceiling");
+                command.Parameters.AddWithValue("$ceiling", (object?)patch.CompactionTokenCeiling.Value ?? DBNull.Value);
+            }
             if (patch.ToolOverrideJson.IsSet)
             {
                 sets.Add("tool_override_json = $toolOverride");
@@ -1050,7 +1081,24 @@ public sealed class SqliteConversationStore : IConversationStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ConversationSummary>> GetSummariesAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<ConversationSummary>> GetSummariesAsync(CancellationToken ct = default)
+        => GetSummariesCoreAsync(null, false, ct);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ConversationSummary>> GetSummariesAsync(
+        DateTimeOffset? activitySince, CancellationToken ct = default)
+        => GetSummariesCoreAsync(activitySince, true, ct);
+
+    // SQLite date functions lose sub-millisecond precision. The connection-local function
+    // compares UTC ticks, including legacy offset timestamps, without changing stored data.
+    private const string EffectiveActivitySql = """
+        max(activity_ticks(c.created_at), activity_ticks(c.updated_at),
+            coalesce((SELECT max(max(coalesce(activity_ticks(ab.last_inbound_at), activity_ticks(c.updated_at)),
+                                         coalesce(activity_ticks(ab.last_outbound_at), activity_ticks(c.updated_at))))
+                      FROM conversation_bindings ab WHERE ab.conversation_id = c.id), activity_ticks(c.updated_at)))
+        """;
+    private async Task<IReadOnlyList<ConversationSummary>> GetSummariesCoreAsync(
+        DateTimeOffset? activitySince, bool effectiveActivity, CancellationToken ct)
     {
         using var activity = ActivitySource.StartActivity("conversation.get_summaries", ActivityKind.Internal);
         using var metric = _storeMetrics?.Start("conversation", "get_summaries");
@@ -1060,7 +1108,7 @@ public sealed class SqliteConversationStore : IConversationStore
         await connection.OpenAsync(ct).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT
                 c.id,
                 c.agent_id,
@@ -1070,7 +1118,7 @@ public sealed class SqliteConversationStore : IConversationStore
                 c.status,
                 c.active_session_id,
                 c.created_at,
-                c.updated_at,
+                c.updated_at{(effectiveActivity ? $", {EffectiveActivitySql} AS effective_activity_ticks" : string.Empty)},
                 COUNT(b.binding_id) AS binding_count,
                 c.instructions,
                 c.kind,
@@ -1088,13 +1136,17 @@ public sealed class SqliteConversationStore : IConversationStore
                 c.pinned_at
             FROM conversations c
             LEFT JOIN conversation_bindings b ON b.conversation_id = c.id
-            WHERE c.status = 'Active' AND c.parent_conversation_id IS NULL
+            WHERE c.status = 'Active' AND c.parent_conversation_id IS NULL{(activitySince is null ? string.Empty : $" AND {EffectiveActivitySql} >= $activitySince")}
             GROUP BY c.id, c.agent_id, c.title, c.purpose, c.is_default, c.status, c.active_session_id, c.created_at, c.updated_at, c.instructions, c.kind, c.source, c.source_id, c.visibility, c.is_pinned, c.pinned_at
-            ORDER BY c.is_pinned DESC, c.pinned_at DESC, c.updated_at DESC
+            ORDER BY c.is_pinned DESC, c.pinned_at DESC, {(effectiveActivity ? "effective_activity_ticks" : "c.updated_at")} DESC
             """;
 
         var summaries = new List<ConversationSummary>();
-        var rosters = await LoadActiveParticipantRostersAsync(connection, ct).ConfigureAwait(false);
+        connection.CreateFunction<string?, long?>("activity_ticks", value => value is null ? null
+            : DateTimeOffset.Parse(value, System.Globalization.CultureInfo.InvariantCulture).UtcTicks, isDeterministic: true);
+        if (activitySince is not null)
+            command.Parameters.AddWithValue("$activitySince", activitySince.Value.UtcTicks);
+        var rosters = await LoadActiveParticipantRostersAsync(connection, ct, activitySince).ConfigureAwait(false);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -1102,8 +1154,11 @@ public sealed class SqliteConversationStore : IConversationStore
             // #1627: the summary row ordinals live in SqliteDataReaderExtensions.MapSummary - the
             // single source of truth shared with the full-conversation mapper. The roster is
             // resolved once via the batch query above (#1427) to avoid an N+1 participant lookup.
-            summaries.Add(reader.MapSummary(
-                rosters.TryGetValue(conversationId, out var roster) ? roster : []));
+            var summary = reader.MapSummary(
+                rosters.TryGetValue(conversationId, out var roster) ? roster : []);
+            summaries.Add(effectiveActivity
+                ? summary with { UpdatedAt = new DateTimeOffset(reader.GetInt64(reader.GetOrdinal("effective_activity_ticks")), TimeSpan.Zero) }
+                : summary);
         }
 
         metric?.Complete(summaries.Count);
@@ -1190,7 +1245,7 @@ public sealed class SqliteConversationStore : IConversationStore
     /// </summary>
     private static async Task<Dictionary<string, IReadOnlyList<ParticipantSummary>>> LoadActiveParticipantRostersAsync(
         SqliteConnection connection,
-        CancellationToken ct)
+        CancellationToken ct, DateTimeOffset? activitySince = null)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -1201,6 +1256,12 @@ public sealed class SqliteConversationStore : IConversationStore
             ORDER BY p.citizen_kind ASC, p.citizen_id ASC
             """;
 
+        if (activitySince is not null)
+        {
+            command.CommandText = command.CommandText.Replace("WHERE c.status = 'Active'",
+                $"WHERE c.status = 'Active' AND c.parent_conversation_id IS NULL AND {EffectiveActivitySql} >= $activitySince", StringComparison.Ordinal);
+            command.Parameters.AddWithValue("$activitySince", activitySince.Value.UtcTicks);
+        }
         var rosters = new Dictionary<string, List<ParticipantSummary>>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -1261,6 +1322,7 @@ public sealed class SqliteConversationStore : IConversationStore
                     model_override TEXT,
                     thinking_override TEXT,
                     context_window_override INTEGER,
+                    compaction_token_ceiling INTEGER,
                     tool_override_json TEXT,
                     version INTEGER NOT NULL DEFAULT 1
                 );
@@ -1316,7 +1378,7 @@ public sealed class SqliteConversationStore : IConversationStore
             if (archived > 0)
                 _logger.LogInformation("Archived {Count} stale signalr:connection-id conversations (pre-v0.1.3 cleanup)", archived);
 
-            SqliteSchemaMigrator.Apply(connection, CurrentSchemaVersion, Migrations);
+            connection.Apply( CurrentSchemaVersion, Migrations);
 
             _initialized = true;
         }
@@ -1406,6 +1468,7 @@ public sealed class SqliteConversationStore : IConversationStore
         ("model_override", "ALTER TABLE conversations ADD COLUMN model_override TEXT;"),
         ("thinking_override", "ALTER TABLE conversations ADD COLUMN thinking_override TEXT;"),
         ("context_window_override", "ALTER TABLE conversations ADD COLUMN context_window_override INTEGER;"),
+        ("compaction_token_ceiling", "ALTER TABLE conversations ADD COLUMN compaction_token_ceiling INTEGER;"),
         // #2523: per-session narrowing tool overlay, stored as opaque JSON.
         ("tool_override_json", "ALTER TABLE conversations ADD COLUMN tool_override_json TEXT;"),
         ("initiator", "ALTER TABLE conversations ADD COLUMN initiator TEXT;"),
@@ -1598,7 +1661,7 @@ public sealed class SqliteConversationStore : IConversationStore
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, tool_override_json, parent_conversation_id, spawning_tool_call_id, version
+            SELECT id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, compaction_token_ceiling, tool_override_json, parent_conversation_id, spawning_tool_call_id, version
             FROM conversations
             WHERE id = $id
             """;
@@ -1707,7 +1770,7 @@ public sealed class SqliteConversationStore : IConversationStore
         {
             var inClause = BuildIdInClause(command, ids);
             command.CommandText = $"""
-                SELECT id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, tool_override_json, parent_conversation_id, spawning_tool_call_id, version
+                SELECT id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, compaction_token_ceiling, tool_override_json, parent_conversation_id, spawning_tool_call_id, version
                 FROM conversations
                 WHERE id IN ({inClause})
                 """;
@@ -1888,8 +1951,8 @@ public sealed class SqliteConversationStore : IConversationStore
         conversationCommand.Transaction = transaction;
         conversationCommand.CommandText = upsert
             ? """
-                INSERT INTO conversations (id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, tool_override_json, parent_conversation_id, spawning_tool_call_id, version)
-                VALUES ($id, $agentId, $title, $purpose, $isDefault, $status, $activeSessionId, $metadata, $createdAt, $updatedAt, $instructions, $canvasHtml, $initiator, $kind, $source, $sourceId, $visibility, $worldId, $isPinned, $pinnedAt, $todoJson, $pendingAskUserJson, $modelOverride, $thinkingOverride, $contextWindowOverride, $toolOverrideJson, $parentConversationId, $spawningToolCallId, 1)
+                INSERT INTO conversations (id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, compaction_token_ceiling, tool_override_json, parent_conversation_id, spawning_tool_call_id, version)
+                VALUES ($id, $agentId, $title, $purpose, $isDefault, $status, $activeSessionId, $metadata, $createdAt, $updatedAt, $instructions, $canvasHtml, $initiator, $kind, $source, $sourceId, $visibility, $worldId, $isPinned, $pinnedAt, $todoJson, $pendingAskUserJson, $modelOverride, $thinkingOverride, $contextWindowOverride, $compactionTokenCeiling, $toolOverrideJson, $parentConversationId, $spawningToolCallId, 1)
                 ON CONFLICT(id) DO UPDATE SET
                     agent_id = excluded.agent_id,
                     title = excluded.title,
@@ -1914,14 +1977,15 @@ public sealed class SqliteConversationStore : IConversationStore
                     model_override = excluded.model_override,
                     thinking_override = excluded.thinking_override,
                     context_window_override = excluded.context_window_override,
+                    compaction_token_ceiling = excluded.compaction_token_ceiling,
                     tool_override_json = excluded.tool_override_json,
                     version = conversations.version + 1
                 WHERE $expectedVersion = 0 OR conversations.version = $expectedVersion
                 RETURNING version
                 """
             : """
-                INSERT INTO conversations (id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, tool_override_json, parent_conversation_id, spawning_tool_call_id, version)
-                VALUES ($id, $agentId, $title, $purpose, $isDefault, $status, $activeSessionId, $metadata, $createdAt, $updatedAt, $instructions, $canvasHtml, $initiator, $kind, $source, $sourceId, $visibility, $worldId, $isPinned, $pinnedAt, $todoJson, $pendingAskUserJson, $modelOverride, $thinkingOverride, $contextWindowOverride, $toolOverrideJson, $parentConversationId, $spawningToolCallId, 1)
+                INSERT INTO conversations (id, agent_id, title, purpose, is_default, status, active_session_id, metadata, created_at, updated_at, instructions, canvas_html, initiator, kind, source, source_id, visibility, world_id, is_pinned, pinned_at, todo_json, pending_ask_user_json, model_override, thinking_override, context_window_override, compaction_token_ceiling, tool_override_json, parent_conversation_id, spawning_tool_call_id, version)
+                VALUES ($id, $agentId, $title, $purpose, $isDefault, $status, $activeSessionId, $metadata, $createdAt, $updatedAt, $instructions, $canvasHtml, $initiator, $kind, $source, $sourceId, $visibility, $worldId, $isPinned, $pinnedAt, $todoJson, $pendingAskUserJson, $modelOverride, $thinkingOverride, $contextWindowOverride, $compactionTokenCeiling, $toolOverrideJson, $parentConversationId, $spawningToolCallId, 1)
                 """;
         conversationCommand.Parameters.AddWithValue("$id", conversation.ConversationId.Value);
         conversationCommand.Parameters.AddWithValue("$agentId", conversation.AgentId.Value);
@@ -1950,6 +2014,7 @@ public sealed class SqliteConversationStore : IConversationStore
         conversationCommand.Parameters.AddWithValue("$pendingAskUserJson", conversation.PendingAskUserJson is null ? (object)DBNull.Value : conversation.PendingAskUserJson);
         conversationCommand.Parameters.AddWithValue("$modelOverride", conversation.ModelOverride is null ? (object)DBNull.Value : conversation.ModelOverride);
         conversationCommand.Parameters.AddWithValue("$thinkingOverride", conversation.ThinkingOverride is null ? (object)DBNull.Value : conversation.ThinkingOverride);
+        conversationCommand.Parameters.AddWithValue("$compactionTokenCeiling", (object?)conversation.CompactionTokenCeiling ?? DBNull.Value);
         conversationCommand.Parameters.AddWithValue("$contextWindowOverride", conversation.ContextWindowOverride.HasValue ? conversation.ContextWindowOverride.Value : (object)DBNull.Value);
         conversationCommand.Parameters.AddWithValue("$toolOverrideJson", conversation.ToolOverrideJson is null ? (object)DBNull.Value : conversation.ToolOverrideJson);
         // #2338: deliberately NOT in the upsert's DO UPDATE SET list - the parent edge and the
@@ -2039,6 +2104,7 @@ public sealed class SqliteConversationStore : IConversationStore
             ModelOverride = conversation.ModelOverride,
             ThinkingOverride = conversation.ThinkingOverride,
             ContextWindowOverride = conversation.ContextWindowOverride,
+            CompactionTokenCeiling = conversation.CompactionTokenCeiling,
             // #2523: same reasoning - an overlay omitted from the clone would be NULLed by every
             // full save, silently lifting a blast-radius restriction the operator set.
             ToolOverrideJson = conversation.ToolOverrideJson,

@@ -35,7 +35,7 @@ namespace BotNexus.Gateway.Sessions;
 /// </list>
 /// <para>Thread-safe via <see cref="SemaphoreSlim"/>. Suitable for single-instance deployments.</para>
 /// </remarks>
-public sealed class FileSessionStore : SessionStoreBase
+public sealed partial class FileSessionStore : SessionStoreBase
 {
     private static readonly ActivitySource ActivitySource = new("BotNexus.Gateway");
     private readonly string _storePath;
@@ -184,10 +184,118 @@ public sealed class FileSessionStore : SessionStoreBase
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _cache[session.SessionId] = session;
-            await PersistSessionAsync(session, cancellationToken).ConfigureAwait(false);
+            await SaveUnderLockAsync(session, cancellationToken).ConfigureAwait(false);
         }
         finally { _lock.Release(); }
+    }
+
+    /// <inheritdoc />
+    public override Task<SessionSaveOutcome> SaveAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        CancellationToken cancellationToken = default)
+        => SaveFencedAsync(session, fence, null, cancellationToken);
+
+    /// <inheritdoc />
+    public override Task<SessionSaveOutcome> SaveCompactionAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange> metadataChanges,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metadataChanges);
+        return SaveFencedAsync(session, fence, metadataChanges, cancellationToken);
+    }
+
+    private async Task<SessionSaveOutcome> SaveFencedAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange>? metadataChanges,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        await EnsureMigratedAsync(cancellationToken).ConfigureAwait(false);
+        // Match ordinary save's resolver ordering; never acquire the conversation resolver
+        // while holding the store lock just to prepare a candidate for persistence.
+        await EnsureConversationIdStampedAsync(session, cancellationToken).ConfigureAwait(false);
+
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Cache state includes a reset that has already sealed its retained aggregate.
+            // On a cold store, read the durable aggregate under this same lock. Neither a
+            // regular save nor delete/archive may slip between this check and the write.
+            var current = _cache.GetValueOrDefault(fence.ExpectedSessionId)
+                ?? await LoadFromFileAsync(fence.ExpectedSessionId, cancellationToken).ConfigureAwait(false);
+            if (!SessionFenceEvaluator.Passes(fence, current))
+                return SessionSaveOutcome.Rebound;
+            if (fence.ExpectedContentFingerprint is { } expected &&
+                (current is null || SessionWriteFence.ContentFingerprint(current) != expected))
+                return SessionSaveOutcome.Conflict;
+
+            await SaveUnderLockAsync(session, cancellationToken, metadataChanges).ConfigureAwait(false);
+            if (metadataChanges is not null)
+                SessionCompactionExtensions.ApplyCompactionMetadata(session.Metadata, metadataChanges);
+            return SessionSaveOutcome.Persisted;
+        }
+        finally { _lock.Release(); }
+    }
+
+    /// <inheritdoc />
+    public override async Task<SessionAppendMutationResult> AppendEntriesAsync(SessionId sessionId,
+        IReadOnlyList<SessionEntry> entries, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        await EnsureMigratedAsync(cancellationToken).ConfigureAwait(false);
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = _cache.GetValueOrDefault(sessionId)
+                ?? await LoadFromFileAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            if (current is null)
+                return new SessionAppendMutationResult(SessionMutationOutcome.NotFound, 0);
+            if (SessionMutationPolicy.IsTerminal(current.Status))
+                return new SessionAppendMutationResult(SessionMutationOutcome.Conflict, 0);
+            if (entries.Count > 0)
+            {
+                current.AddEntries(entries);
+                current.UpdatedAt = DateTimeOffset.UtcNow;
+                await SaveUnderLockAsync(current, cancellationToken).ConfigureAwait(false);
+            }
+            return new SessionAppendMutationResult(SessionMutationOutcome.Applied, entries.Count);
+        }
+        finally { _lock.Release(); }
+    }
+
+    /// <inheritdoc />
+    public override async Task<SessionMetadataMutationResult> PatchMetadataAsync(SessionId sessionId,
+        IReadOnlyDictionary<string, object?> patch, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(patch);
+        await EnsureMigratedAsync(cancellationToken).ConfigureAwait(false);
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = _cache.GetValueOrDefault(sessionId)
+                ?? await LoadFromFileAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            if (current is null)
+                return SessionMetadataMutationResult.NotFound;
+            SessionMutationPolicy.ApplyMetadataPatch(current.Metadata, patch);
+            current.UpdatedAt = DateTimeOffset.UtcNow;
+            await SaveUnderLockAsync(current, cancellationToken).ConfigureAwait(false);
+            return new SessionMetadataMutationResult(SessionMutationOutcome.Applied,
+                new Dictionary<string, object?>(current.Metadata));
+        }
+        finally { _lock.Release(); }
+    }
+
+    // Both aggregate save overloads must hold _lock for the complete persistence operation.
+    private async Task SaveUnderLockAsync(
+        GatewaySession session, CancellationToken cancellationToken,
+        IReadOnlyList<CompactionMetadataChange>? metadataChanges = null)
+    {
+        await PersistSessionAsync(session, cancellationToken, metadataChanges).ConfigureAwait(false);
+        _cache[session.SessionId] = session;
     }
 
     /// <inheritdoc />
@@ -289,6 +397,120 @@ public sealed class FileSessionStore : SessionStoreBase
         }
         finally { _lock.Release(); }
     }
+
+    /// <inheritdoc />
+    public override async Task<SessionSummaryPage> ListSummaryPageAsync(
+        SessionSummaryQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (query.ConversationIds is { Count: 0 })
+            return SessionSummaryPage.Empty;
+
+        // Keep legacy recovery for ordinary list callers. Eligible search and metadata-only
+        // tool reads must never run migration, hydrate replay, or rewrite orphan sidecars.
+        if (query.ConversationIds is null && !query.MetadataOnly)
+            return await base.ListSummaryPageAsync(query, cancellationToken).ConfigureAwait(false);
+
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var summaries = new List<SessionSummary>();
+            var agents = new Dictionary<ConversationId, AgentId>();
+            foreach (var metaPath in _fileSystem.Directory.GetFiles(_storePath, "*.meta.json"))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Deliberately deserialize only summary fields, not transcript or replay data.
+                var meta = query.MetadataOnly
+                    ? await ReadSummaryMetadataAsync(_fileSystem, metaPath, JsonOptions, cancellationToken).ConfigureAwait(false)
+                    : JsonSerializer.Deserialize<SessionSummaryMeta>(
+                        await _fileSystem.File.ReadAllTextAsync(metaPath, cancellationToken).ConfigureAwait(false), JsonOptions);
+                if (meta?.ConversationId is not { } conversationId
+                    || (query.ConversationIds is not null && !query.ConversationIds.Contains(conversationId))
+                    || (query.ConversationIdFilter is not null
+                        && !string.Equals(conversationId.Value, query.ConversationIdFilter, StringComparison.Ordinal))
+                    || meta.UpdatedAt < query.UpdatedAfter
+                    || (!query.IncludeInactive && meta.Status is not (SessionStatus.Active or SessionStatus.Suspended)))
+                    continue;
+
+                // Ownership is canonical on the conversation, never on a legacy sidecar.
+                // Resolve only after eligibility, with no orphan resolver or global list.
+                if (!agents.TryGetValue(conversationId, out var agentId))
+                {
+                    // Existing eligible search callers retain their original store contract.
+                    // Tool metadata-only reads explicitly require the fresh narrow projection.
+                    var owner = query.MetadataOnly
+                        ? (await _conversationStore.GetOwnershipAsync(conversationId, cancellationToken).ConfigureAwait(false))?.AgentId
+                        : (await _conversationStore.GetAsync(conversationId, cancellationToken).ConfigureAwait(false))?.AgentId;
+                    if (owner is null)
+                        continue;
+                    agentId = owner.Value;
+                    agents.Add(conversationId, agentId);
+                }
+                if (query.AgentId is not null && !string.Equals(agentId.Value, query.AgentId, StringComparison.Ordinal))
+                    continue;
+
+                var encodedId = Path.GetFileName(metaPath)[..^".meta.json".Length];
+                var sessionId = SessionId.From(Uri.UnescapeDataString(encodedId));
+                var sessionType = meta.SessionType ?? InferSessionType(sessionId, meta.ChannelType);
+                var interactive = sessionType.Equals(SessionType.UserAgent)
+                    && (!meta.ChannelType.HasValue
+                        || !string.Equals(meta.ChannelType.Value.Value, "cron", StringComparison.OrdinalIgnoreCase));
+                summaries.Add(new SessionSummary(sessionId.Value, agentId.Value, meta.ChannelType,
+                    meta.Status, sessionType, interactive, meta.MessageCount ?? -1, meta.CreatedAt, meta.UpdatedAt, conversationId.Value));
+            }
+
+            // Count matching metadata before windowing. Tool reads use the persisted count
+            // (unknown for legacy sidecars); ordinary eligible search retains exact history counts.
+            var page = SessionSummaryWindow.ApplyQuery(summaries, query);
+            var items = new List<SessionSummary>(page.Items.Count);
+            foreach (var summary in page.Items)
+            {
+                var count = query.MetadataOnly
+                    ? summary.MessageCount
+                    : await CountHistoryAsync(SessionId.From(summary.SessionId), cancellationToken).ConfigureAwait(false);
+                items.Add(summary with { MessageCount = count });
+            }
+            return page with { Items = items };
+        }
+        finally { _lock.Release(); }
+    }
+
+    private async Task<int> CountHistoryAsync(SessionId sessionId, CancellationToken cancellationToken)
+    {
+        var path = GetHistoryPath(sessionId);
+        if (!_fileSystem.File.Exists(path))
+            return 0;
+        await using var stream = _fileSystem.FileStream.New(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var reader = new StreamReader(stream);
+        var count = 0;
+        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            try
+            {
+                // Match SessionJsonl's non-null, valid-entry count. Compaction marks entries
+                // historical but does not remove them from Session.MessageCount.
+                if (JsonSerializer.Deserialize<SessionEntry>(line, JsonOptions) is not null)
+                    count++;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Skipping malformed session history JSONL entry");
+            }
+        }
+        return count;
+    }
+
+    private sealed record SessionSummaryMeta(
+        ConversationId? ConversationId,
+        ChannelKey? ChannelType,
+        SessionType? SessionType,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset UpdatedAt,
+        SessionStatus Status = SessionStatus.Active,
+        int? MessageCount = null);
 
     protected override async Task<IReadOnlyList<GatewaySession>> EnumerateSessionsAsync(CancellationToken cancellationToken)
     {
@@ -838,8 +1060,11 @@ public sealed class FileSessionStore : SessionStoreBase
             session.SessionId, session.AgentId, legacy.ConversationId);
     }
 
-    private async Task PersistSessionAsync(GatewaySession session, CancellationToken cancellationToken)
+    private async Task PersistSessionAsync(
+        GatewaySession session, CancellationToken cancellationToken,
+        IReadOnlyList<CompactionMetadataChange>? metadataChanges = null)
     {
+        if (await PersistWithReceiptsAsync(session, cancellationToken, metadataChanges).ConfigureAwait(false)) return;
         var historyPath = GetHistoryPath(session.SessionId);
         var history = session.CaptureHistoryForPersistence();
         if (history.RequiresReplacement)
@@ -873,11 +1098,12 @@ public sealed class FileSessionStore : SessionStoreBase
         }
 
         session.AcknowledgeHistoryPersistence(history, new Dictionary<long, long>());
-        await WriteMetadataAsync(session, cancellationToken).ConfigureAwait(false);
+        await WriteMetadataAsync(session, cancellationToken, metadataChanges).ConfigureAwait(false);
     }
 
     private async Task WriteToFileAsync(GatewaySession session, CancellationToken cancellationToken)
     {
+        if (await PersistWithReceiptsAsync(session, cancellationToken).ConfigureAwait(false)) return;
         var historyPath = GetHistoryPath(session.SessionId);
         await SessionJsonl.WriteAllAsync(
             _fileSystem,
@@ -888,9 +1114,14 @@ public sealed class FileSessionStore : SessionStoreBase
         await WriteMetadataAsync(session, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task WriteMetadataAsync(GatewaySession session, CancellationToken cancellationToken)
+    private async Task WriteMetadataAsync(
+        GatewaySession session, CancellationToken cancellationToken,
+        IReadOnlyList<CompactionMetadataChange>? metadataChanges = null)
     {
         var metaPath = GetMetaPath(session.SessionId);
+        var metadata = new Dictionary<string, object?>(session.Metadata);
+        if (metadataChanges is not null)
+            SessionCompactionExtensions.ApplyCompactionMetadata(metadata, metadataChanges);
         var meta = new SessionMeta(
             // P9-I (#674): never write AgentId on new sidecars. Agent ownership is hydrated
             // from Conversation.AgentId on load. Pre-existing sidecars that still carry it
@@ -918,7 +1149,8 @@ public sealed class FileSessionStore : SessionStoreBase
             // Nullable<ConversationId>(HasValue=true, Value=default) and the Vogen STJ
             // converter would throw "uninitialized value object" at write time.
             session.ConversationId.IsInitialized() ? session.ConversationId : (ConversationId?)null,
-            session.Metadata.Count == 0 ? null : new Dictionary<string, object?>(session.Metadata));
+            metadata.Count == 0 ? null : metadata,
+            session.MessageCount);
         await SessionMetadataSidecar.WriteAsync(
             _fileSystem,
             metaPath,
@@ -930,7 +1162,7 @@ public sealed class FileSessionStore : SessionStoreBase
     private string GetHistoryPath(SessionId sessionId) => Path.Combine(_storePath, SessionFileNames.HistoryFileName(sessionId.Value));
     private string GetMetaPath(SessionId sessionId) => Path.Combine(_storePath, SessionFileNames.MetadataFileName(sessionId.Value));
 
-    private sealed record SessionMeta(
+    internal sealed record SessionMeta(
         // P9-I (#674): AgentId is now NULLABLE. New writes ALWAYS pass null — durable
         // agent ownership lives on Conversation.AgentId post-P9-I and is hydrated on
         // load via Conversation.AgentId. The legacy field is retained for back-compat
@@ -955,5 +1187,6 @@ public sealed class FileSessionStore : SessionStoreBase
         // (OwnedByRequester validates RemoteSessionId via sourceWorldId/sourceAgentId stashed
         // here). Historically this record dropped Metadata entirely, silently breaking the receiver
         // after any gateway restart on a FileSessionStore-backed deployment.
-        Dictionary<string, object?>? Metadata = null);
+        Dictionary<string, object?>? Metadata = null,
+        int? MessageCount = null);
 }

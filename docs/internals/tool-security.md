@@ -64,7 +64,7 @@ public record ToolExecutionDecision(bool Block, string? Reason = null)
 ```
 
 Returning `null` means "no opinion, allow". `Block: true` is a positive deny. `Indeterminate` is the
-*absence* of a decision — introduced by issue #2476 so an approval provider whose quorum failed
+*absence* of a decision — it exists so an approval provider whose quorum failed
 cannot have its silence coerced into an auto-approve. The executor fails closed on it.
 
 ---
@@ -369,16 +369,16 @@ matches on the name must handle both.
 ## Audit logging
 
 Durable tool auditing is the responsibility of `IToolAuditSink`
-(`src/gateway/BotNexus.Gateway/Audit/IToolAuditSink.cs`), introduced by issue #2614. It is the
+(`src/gateway/BotNexus.Gateway/Audit/IToolAuditSink.cs`). It is the
 **single execution-layer sink** both transports write through:
 
 - **Streaming callers** use the start/result/incomplete renderers as events arrive.
-- **Blocking `PromptAsync` callers** hand the settled `ToolInvocationRecord` timeline (the #2613
+- **Blocking `PromptAsync` callers** hand the settled `ToolInvocationRecord` timeline (the
   shared record) to `ProjectBlockingRun`.
 
 Both routes emit `MessageRole.Tool` session-history rows of the same shape, so removing the sink call
-from either path removes the audit record entirely — which is exactly what the #2614 mutation tests
-assert. Before #2614 the audit guarantee depended on which transport the caller happened to pick.
+from either path removes the audit record entirely — which is exactly what the mutation tests
+assert. A single sink keeps the audit guarantee independent of which transport the caller picks.
 
 Write-ahead behaviour (so an interrupted invocation still leaves a record) lives in
 `ToolAuditWriteAhead.cs` alongside it. A tool may be exempted from auditing with
@@ -547,7 +547,7 @@ var agent = new Agent(new AgentOptions
     GetApiKey = async (provider, ct) => apiKey,
     InitialState = new AgentInitialState
     {
-        SystemPrompt = "You are a coding assistant.",
+        SystemContext = "You are a coding assistant.",
         Tools = [new ReadTool(workingDir), new WriteTool(workingDir), new ShellTool(workingDir)]
     },
     GenerationSettings = new SimpleStreamOptions { MaxTokens = 8192 },

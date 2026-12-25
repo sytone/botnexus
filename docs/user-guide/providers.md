@@ -2,7 +2,7 @@
 
 A **provider type** is a service family such as GitHub Copilot, OpenAI, Anthropic or Ollama. A **provider instance** is the named entry under `providers.<name>` that holds one endpoint and credential selection. Its **API contract** is the wire format used to contact the service, such as OpenAI Completions or Anthropic Messages. A **model** is the program selected within that instance. Each agent chooses a provider instance with `agents.<id>.provider` and a model with `agents.<id>.model`.
 
-BotNexus can use several provider types in one gateway. It also supports multiple named OpenAI-compatible instances, for example separate `local-vllm` and `team-proxy` endpoints. Built-in providers have a narrower boundary: current GitHub Copilot authentication, discovery, diagnostics, health and quota handling use one canonical GitHub Copilot account named `github-copilot`. See [GitHub Copilot accounts and aliases](../providers/github-copilot.md#accounts-provider-instances-and-the-copilot-alias).
+BotNexus can use several provider types in one gateway. It also supports multiple named OpenAI-compatible instances, for example separate `local-vllm` and `team-proxy` endpoints. Existing named Copilot instances can be selected in Portal Usage; canonical CLI login and diagnostics still use `github-copilot`. This does not imply that every built-in provisioning or enterprise scenario supports named accounts. See [GitHub Copilot accounts and aliases](../providers/github-copilot.md#accounts-provider-instances-and-the-copilot-alias).
 
 This guide explains the setup route in the current source. A saved setting or a listed model does not prove that your account can use it. Check the result with a small request before relying on the connection.
 
@@ -82,6 +82,29 @@ Grant the identity the least-privilege inference role applicable to the resource
 
 The endpoint must use HTTPS on the default port and end in `/openai/v1`. BotNexus sends Responses requests to `/openai/v1/responses` and refuses redirects so a bearer token is not forwarded to another origin.
 
+### Check a Foundry connection
+
+Run these commands in the same home as the running gateway. Replace `azure-foundry-example` with your configured provider instance name:
+
+```powershell
+botnexus provider list
+botnexus provider test --name azure-foundry-example
+```
+
+The list shows the selected authentication mode as **configured; not validated**. Listing settings does not acquire a token or prove that the gateway has activated those settings.
+
+The test asks the running gateway to check the instance's models endpoint using its configured identity or API key. It does not generate a response, follow redirects, or try another authentication mode. A successful check proves access to that endpoint, not permission to run every model deployment. Send a small chat request with an agent assigned to the instance to check deployment inference separately.
+
+| Diagnostic | What to check |
+| --- | --- |
+| Credential unavailable | Make the selected identity source available to the gateway's operating-system account. |
+| Token acquisition failed | Check the selected Azure identity and its sign-in configuration. |
+| HTTP 401 | Check the credential and expected audience `https://ai.azure.com/.default`. This status alone does not prove a wrong audience. |
+| HTTP 403 | Check the identity's resource permissions and endpoint access policy. This status alone does not identify a missing role. |
+| Redirect, connectivity failure, timeout, or another upstream HTTP status | Check the inference endpoint and service availability. BotNexus does not fall back to another origin, an API key, or an inference request. |
+
+Health checks request cancellation after ten seconds. An implementation of an identity credential must observe cancellation for this deadline to take effect. Diagnostics omit credential values, upstream response bodies, and exception details; do not share secrets when collecting additional troubleshooting information.
+
 ## Configure two provider types for different agents
 
 This example assigns one agent to Copilot and another to OpenAI. It uses supported setup commands, does not put credentials on the command line, and works from PowerShell or Bash.
@@ -128,7 +151,7 @@ Run:
 botnexus provider list
 ```
 
-Check that the intended provider is listed. This checks saved configuration, not whether a request will succeed. A running gateway normally refreshes config-defined provider models when it receives the configuration reload signal, so adding or changing one does not require a process restart. If a store-backed installation has not delivered that signal yet, the saved provider can appear in the CLI before the running gateway catalogue changes. Retry only after checking the gateway's available providers; do not treat persistence alone as a successful connection test.
+Check that the intended provider is listed. This checks saved configuration, not whether a request will succeed. A running gateway normally refreshes config-defined provider models when it receives the configuration reload signal, so adding or changing one does not require a process restart. GitHub Copilot is different: its model catalogue and discovery setup run at gateway startup, including named Copilot instances. After configuring Copilot, restart the gateway yourself, then run `botnexus provider test --name <NAME>` with your instance name before assigning an agent. The setup receipt confirms persistence, not runtime activation, and does not restart the gateway for you. If a store-backed installation has not delivered that signal yet, the saved provider can appear in the CLI before the running gateway catalogue changes. Retry only after checking the gateway's available providers; do not treat persistence alone as a successful connection test.
 
 For the canonical Copilot instance, these additional commands contact the service and may refresh the saved `github-copilot` credential:
 

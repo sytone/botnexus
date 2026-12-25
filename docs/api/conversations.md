@@ -11,10 +11,27 @@ in the table below.
 
 Sources: `src/gateway/BotNexus.Gateway.Api/Controllers/ConversationsController.cs` and
 `src/gateway/BotNexus.Gateway.Api/Controllers/ConversationCanvasController.cs`. The
-canvas concern was extracted into its own controller (#1688) but deliberately keeps the
+canvas concern was extracted into its own controller but deliberately keeps the
 `api/conversations` base route, so it is part of this surface rather than a separate one.
 
 ---
+
+## Client write visibility
+
+Conversation visibility is stamped by the server when the conversation is created.
+API credentials and agent scope do not override it.
+
+- `UserFacing` conversations retain normal client interactions.
+- `InspectableReadOnly` conversations remain readable, but client mutations return
+  `403 Forbidden`.
+- `InternalHidden` conversations are not disclosed through client mutation endpoints;
+  these requests return `404 Not Found`.
+
+Client message, metadata, binding, lifecycle, override, pin, and canvas writes check
+stored visibility before dispatch or persistence. Session-addressed operations check
+the session's stored parent conversation, not a caller-supplied conversation hint.
+Trusted runtime persistence and lifecycle operations remain separate from client
+write permission. Per-reader read-state is observer state and remains available.
 
 ## Endpoints
 
@@ -54,8 +71,19 @@ canvas concern was extracted into its own controller (#1688) but deliberately ke
 | Parameter | In | Type | Notes |
 |-----------|----|------|-------|
 | `agentId` | query | string | Optional. When omitted, returns global active summaries. When set, returns conversations relevant to that agent (owned + participating). |
+| `activitySince` | query | ISO 8601 timestamp | Optional inclusive lower bound for effective last activity. Filters before summary projection; SQLite also applies the bound before participant enrichment. |
+| `effectiveActivity` | query | bool | Defaults to `false`. Set to `true` to return effective last activity without a lower bound. A supplied `activitySince` also enables effective activity. |
 
-Returns `200 OK` with a JSON array of conversation summaries (active only).
+Returns `200 OK` with a JSON array of conversation summaries (active, top-level conversations only).
+Effective last activity is the latest creation, update, binding inbound, or binding outbound timestamp,
+returned as `updatedAt`. Calls that omit both Activity parameters retain their existing unbounded
+query and update-timestamp meaning. Agent-relative queries retain owner and participant relevance.
+
+The Activity overview selects **Today (last 24 hours)** by default. Initial load, polling, filter
+changes, and reset send the selected time cutoff. Today, Last 7 days, and Last 30 days use rolling
+windows. Any time sends `effectiveActivity=true` without a cutoff,
+so older conversations can return without changing the timestamp meaning. Other Activity facets
+are applied in the client after the time-bounded response. Cost reporting defaults are unchanged.
 
 ### `GET /api/conversations/costs`
 
@@ -183,12 +211,12 @@ the move is recorded in the audit log as `binding_moved` (attach and detach reco
 Returns `200 OK` with a paginated history response, `400 Bad Request` when
 `offset < 0` or `limit <= 0`, or `404 Not Found`.
 
-Each entry carries `kind` (`message`, `boundary`, or `compaction`) and, since
-#2936, an `isFolded` boolean. Since #2840 a message entry also carries `senderId`
+Each entry carries `kind` (`message`, `boundary`, or `compaction`) and an
+`isFolded` boolean. A message entry also carries `senderId`
 — the origin attribution of a message posted through the
 [messages endpoint](#post-api-agents-agentid-conversations-conversationid-messages),
 e.g. `api:cron:pr-doctor`. It is `null` for ordinary channel turns and for every
-entry persisted before #2840. Treat it as caller-supplied display text: render it
+entry persisted before the field existed. Treat it as caller-supplied display text: render it
 as provenance, never as an identity claim.
 
 `isFolded` is true when the underlying transcript
@@ -215,14 +243,43 @@ configured), or `404 Not Found`.
 ### `PUT /api/conversations/{conversationId}/override`
 
 Sets per-conversation model / thinking / context overrides. Body fields: `model`,
-`thinking` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `contextWindow`
-(positive token count). Each null field clears that override. Overrides are
+`thinking` (see the canonical [ThinkingLevel values](../internals/07-thinking-levels.md#thinkinglevel-enum)), `contextWindow`
+(positive token count). Each omitted or null field clears that override. Overrides are
 validated against the resolved model's capabilities; an unsupported value returns
 `400 Bad Request`. Returns `200 OK` with the updated conversation, or `404 Not Found`.
 
+The optional `compactionTokenCeiling` is a positive 32-bit integer or null. It is written
+only when `applyCompactionTokenCeiling` is `true`; false or omission leaves the stored
+ceiling unchanged. Applying null resets the conversation ceiling to agent/world inheritance.
+Zero and negative values return `400`; fractions, overflow, and quoted numbers are rejected
+by request binding. Responses include `compactionTokenCeiling` (the stored override, not
+the effective inherited threshold).
+
+**This PUT is not a field-only patch.** When changing only the ceiling, resend the current
+`model`, `thinking`, and `contextWindow` values to preserve them. A body containing only
+`compactionTokenCeiling` and its apply flag clears those three overrides. The tool overlay
+is unchanged unless `applyToolOverride` is also true. For example, after reading the
+conversation, a caller preserving its existing overrides might send:
+
+```json
+{
+  "model": "existing-model-id",
+  "thinking": "high",
+  "contextWindow": 8192,
+  "compactionTokenCeiling": 4000,
+  "applyCompactionTokenCeiling": true
+}
+```
+
+Use the actual stored values rather than copying these example values. To reset only the
+ceiling, resend those same three fields with `compactionTokenCeiling: null` and
+`applyCompactionTokenCeiling: true`. See [scoped ceiling behavior](../configuration.md#scoped-compaction-token-ceilings)
+for precedence and runtime limitations.
+
 ### `DELETE /api/conversations/{conversationId}/override`
 
-Clears all three overrides back to the agent default. Returns `200 OK`, or
+Clears model, thinking, context-window, tool-overlay, and compaction-ceiling overrides
+back to inheritance. Returns `200 OK`, or
 `404 Not Found`.
 
 ### `POST` / `DELETE /api/conversations/{conversationId}/pin`
@@ -264,9 +321,9 @@ this route and does accept the range parameters.
 
 Served by `ConversationCanvasController`, which keeps the `api/conversations` base route
 deliberately: the iframe canvas bridge posts to `api/conversations/{id}/canvas-state/{key}`,
-and a token-expanded `api/ConversationCanvas/...` base once 404'd every iframe write while
+and a token-expanded `api/ConversationCanvas/...` base would 404 every iframe write while
 the agent tool path — which writes to the store directly rather than over HTTP — kept
-working and hid the break (#1900).
+working and hid the break.
 
 | Verb | Route | Behaviour |
 |------|-------|-----------|

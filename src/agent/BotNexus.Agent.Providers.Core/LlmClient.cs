@@ -42,6 +42,7 @@ public sealed class LlmClient
         try
         {
             var provider = ResolveProvider(model.Api);
+            ValidatePreparedPair(provider, model, context, options);
             var stream = provider.Stream(model, context, options);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
@@ -79,6 +80,7 @@ public sealed class LlmClient
         try
         {
             var provider = ResolveProvider(model.Api);
+            ValidatePreparedPair(provider, model, context, options);
             var stream = provider.StreamSimple(model, context, options);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
@@ -133,6 +135,54 @@ public sealed class LlmClient
         return ApiProviders.Get(model.Api)?.Capabilities ?? ProviderCapabilities.Default;
     }
 
+    /// <summary>Resolves optional provider model selection; static providers return the selected model without a lease.</summary>
+    public async Task<ProviderExecution.ProviderModelResolution> ResolveModelAsync(
+        LlmModel model, Context context, GenerationOptions generation, ProviderExecutionOptions? execution,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var provider = ResolveProvider(model.Api);
+        if (provider is not ProviderExecution.IProviderModelResolver resolver)
+            return new ProviderExecution.ProviderModelResolution(model);
+        var resolution = await resolver.ResolveAsync(new(model, context, generation, execution), cancellationToken).ConfigureAwait(false)
+            ?? throw new ProviderExecution.ProviderPreparationException();
+        cancellationToken.ThrowIfCancellationRequested();
+        resolution.MarkDynamic();
+        return resolution;
+    }
+
+    /// <summary>Trusted host binding after concrete permission, prompt and budget preparation; never called by resolution itself.</summary>
+    public ProviderExecution.PreparedProviderInvocation BindPreparedInvocation(
+        ProviderExecution.ProviderModelResolution resolution, ProviderExecution.ProviderInvocationRun run,
+        ProviderExecution.PreparedInvocationValidator validator)
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(validator);
+        throw new ProviderExecution.ProviderPreparationException();
+    }
+
+    /// <summary>Trusted host binding captures exact prepared semantic limits, selected account and execution policy after authorization.</summary>
+    public ProviderExecution.PreparedProviderInvocation BindPreparedInvocation(
+        ProviderExecution.ProviderModelResolution resolution, ProviderExecution.ProviderInvocationRun run,
+        Context preparedContext, GenerationOptions preparedGeneration, ProviderExecutionOptions execution,
+        ProviderExecution.PreparedInvocationValidator validator)
+    {
+        if (resolution is null || run is null || preparedContext is null || preparedGeneration is null || execution is null || validator is null)
+            throw new ProviderExecution.ProviderPreparationException();
+        return ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, preparedContext, preparedGeneration, execution, validator);
+    }
+
+    private static void ValidatePreparedPair(IApiProvider provider, LlmModel model, Context context, StreamOptions? options)
+    {
+        if (provider is ProviderExecution.IProviderModelResolver || model.PreparedOrigin is not null)
+        {
+            if (options?.PreparedInvocation is not { } invocation || options.PreparedRequest is not { } request)
+                throw new ProviderExecution.ProviderPreparationException();
+            invocation.ValidatePair(model, context, options, request);
+        }
+    }
+
     internal static SimpleStreamOptions MapSimpleOptions(
         GenerationOptions generation,
         ProviderExecutionOptions? execution)
@@ -140,6 +190,7 @@ public sealed class LlmClient
         ArgumentNullException.ThrowIfNull(generation);
         return new SimpleStreamOptions
         {
+            ToolChoiceMode = generation.ToolChoiceMode,
             Temperature = generation.Temperature,
             MaxTokens = generation.MaxTokens,
             ContextWindow = generation.ContextWindow,
@@ -155,6 +206,9 @@ public sealed class LlmClient
             Metadata = execution?.Metadata is null ? null : new Dictionary<string, object>(execution.Metadata),
             MaxRetryDelayMs = execution?.MaxRetryDelayMs ?? new ProviderExecutionOptions().MaxRetryDelayMs,
             StreamSetupTimeoutMs = execution?.StreamSetupTimeoutMs ?? 0,
+            AccountIdentity = execution?.AccountIdentity,
+            PreparedInvocation = execution?.PreparedInvocation,
+            PreparedRequest = execution?.PreparedRequest,
             StreamIdleTimeoutMs = execution?.StreamIdleTimeoutMs
         };
     }

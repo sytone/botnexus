@@ -46,7 +46,7 @@ date: "2026-06-06"
 - **gateway:** Wire InterruptAndSteer hub method on GatewayHub (#895)
 - **sessions:** Expose sub-agent session history via GET /api/sessions/{id}/subagents/history (#898)
 - **gateway:** Expose CacheRetentionMode in AgentDescriptor and wire into InProcessIsolationStrategy (#900)
-- **sessions:** Capture LastRenderedSystemPrompt on GatewaySession at dispatch time (#901)
+- **sessions:** Capture LastRenderedSystemContext on GatewaySession at dispatch time (#901)
 - **portal:** Add Interrupt+Redirect button and InterruptAndSteer hub call (#902)
 - **tools:** Add DataStoreTool domain model and DataStoreToolContributor registration (#903)
 - **platform:** Introduce BotNexus.Yaml targeted frontmatter parser and migrate SkillParser (#904)

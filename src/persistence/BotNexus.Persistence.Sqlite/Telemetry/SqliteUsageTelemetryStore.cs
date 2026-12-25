@@ -20,12 +20,7 @@ namespace BotNexus.Persistence.Sqlite.Telemetry;
 /// </remarks>
 public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposable
 {
-    private readonly string _dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance;
-    private readonly string _connectionString;
-    private readonly IFileSystem _fileSystem;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
+    private readonly SqliteStoreDatabase _db;
 
     /// <summary>
     /// The schema version this build of the usage-telemetry store writes and understands (#2835).
@@ -50,64 +45,25 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
     /// </summary>
     public SqliteUsageTelemetryStore(string dbPath, IFileSystem? fileSystem = null)
     {
+        // Validated here so a blank path fails at construction, as it always has, not on first use.
         ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
-        _dbPath = dbPath;
-        _fileSystem = fileSystem ?? new FileSystem();
-        _walMaintenance = new SqliteWalMaintenance(fileSystem);
-        _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    }
-
-    private async Task InitializeAsync(CancellationToken ct)
-    {
-        if (_initialized)
-            return;
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_initialized)
-                return;
-
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
-            await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS usage_entity (
-                    namespace TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    last_used_at TEXT NULL,
-                    created_by TEXT NULL,
-                    pinned INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (namespace, key)
-                );
-                CREATE TABLE IF NOT EXISTS usage_counter (
-                    namespace TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    counter TEXT NOT NULL,
-                    count INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (namespace, key, counter)
-                );
-                """;
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-            // #2835: declare and enforce this store's schema version AFTER the DDL and after the
-            // identity guard has run on open. There are no migrations yet because version 1 is this
-            // store's baseline - the PBI explicitly excludes backfilling history for shapes already
-            // shipped - but the version is recorded now so the FIRST real schema change has a
-            // defined starting point, and so a store written by a future build is refused today
-            // rather than silently half-read by this one.
-            SqliteSchemaMigrator.Apply(connection, CurrentSchemaVersion, Migrations);
-
-            _initialized = true;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        _db = new SqliteStoreDatabase(dbPath, """
+            CREATE TABLE IF NOT EXISTS usage_entity (
+                namespace TEXT NOT NULL,
+                key TEXT NOT NULL,
+                last_used_at TEXT NULL,
+                created_by TEXT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (namespace, key)
+            );
+            CREATE TABLE IF NOT EXISTS usage_counter (
+                namespace TEXT NOT NULL,
+                key TEXT NOT NULL,
+                counter TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (namespace, key, counter)
+            );
+            """, CurrentSchemaVersion, Migrations, fileSystem);
     }
 
     /// <inheritdoc />
@@ -116,13 +72,9 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(counterName);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
             await using var entity = connection.CreateCommand();
@@ -146,11 +98,7 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
             counter.Parameters.AddWithValue("$key", key);
             counter.Parameters.AddWithValue("$counter", counterName);
             await counter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -158,13 +106,9 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             // Stamp provenance on first creation; a later create for the same key (after delete +
             // recreate) refreshes created_by without disturbing the accumulated counters.
@@ -180,11 +124,7 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
             command.Parameters.AddWithValue("$createdBy", (object?)createdBy ?? DBNull.Value);
             command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -192,13 +132,9 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO usage_entity (namespace, key, pinned)
@@ -209,21 +145,15 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
             command.Parameters.AddWithValue("$key", key);
             command.Parameters.AddWithValue("$pinned", pinned ? 1 : 0);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<UsageRecord>> GetAllAsync(string @namespace, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT namespace, key, last_used_at, created_by, pinned
@@ -255,10 +185,8 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT namespace, key, last_used_at, created_by, pinned
@@ -304,14 +232,8 @@ public sealed class SqliteUsageTelemetryStore : IUsageTelemetry, IAsyncDisposabl
     }
 
     /// <inheritdoc />
-    public ValueTask DisposeAsync()
-    {
-        _writeLock.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private SqliteConnection CreateConnection()
-        => SqliteConnectionFactory.Create(_connectionString);
 
     // Reads the metadata columns; counters are populated by the caller in a follow-up query.
     private static UsageRecord ReadEntity(SqliteDataReader reader) => new()

@@ -22,10 +22,27 @@ namespace BotNexus.Gateway.Abstractions.Sessions;
 /// </remarks>
 public interface ISessionStore
 {
+    /// <summary>Reads a bounded transcript prefix after checking canonical ownership. Unsupported
+    /// stores fail closed rather than falling back to full session hydration.</summary>
+    Task<SessionHistoryScanPage> ScanHistoryAsync(SessionId sessionId, SessionHistoryScan scan,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This store does not support bounded history reads.");
+
     /// <summary>
     /// Gets a session by ID, or <c>null</c> if it doesn't exist.
     /// </summary>
     Task<GatewaySession?> GetAsync(SessionId sessionId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns IDs belonging to the agent whose IDs begin with the literal, ordinal prefix,
+    /// without loading session transcripts. Unsupported stores fail closed.
+    /// </summary>
+    /// <param name="agentId">The canonical conversation owner.</param>
+    /// <param name="sessionIdPrefix">The case-sensitive literal prefix.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IReadOnlyList<SessionId>> ListIdsByPrefixAsync(
+        AgentId agentId, string sessionIdPrefix, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This store does not support transcript-free session ID lookup.");
 
     /// <summary>
     /// Gets an existing session or creates a new one bound to the specified agent.
@@ -50,6 +67,18 @@ public interface ISessionStore
     /// path when multiple fields change together or history was explicitly replaced.
     /// </remarks>
     Task SaveAsync(GatewaySession session, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Persists an applied compaction and its conditional metadata changes under the same
+    /// fence. Implementations must not publish the metadata on a rejected or failed write.
+    /// Stores without a coordinated implementation fail closed.
+    /// </summary>
+    Task<SessionSaveOutcome> SaveCompactionAsync(
+        GatewaySession session,
+        SessionWriteFence fence,
+        IReadOnlyList<CompactionMetadataChange> metadataChanges,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This session store cannot persist compaction metadata with a fenced history write.");
 
     /// <summary>
     /// Rebinds sessions owned by an agent whose IDs begin with an exact prefix to a target
@@ -128,6 +157,9 @@ public interface ISessionStore
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
+        // Detached content fences require an atomic check/write override, not this fallback.
+        if (fence.ExpectedContentFingerprint is not null)
+            return SessionSaveOutcome.Conflict;
 
         var current = await GetAsync(fence.ExpectedSessionId, cancellationToken).ConfigureAwait(false);
         if (!SessionFenceEvaluator.Passes(fence, current))
@@ -281,7 +313,7 @@ public interface ISessionStore
     }
 
     /// <summary>
-    /// Returns one globally-scoped, bounded, transcript-free page of sessions that still contain crash sentinels.
+    /// Returns one globally-scoped, bounded, transcript-free page of nonterminal sessions that still contain crash sentinels.
     /// Callers hydrate one selected session at a time through <see cref="GetAsync"/>.
     /// </summary>
     async Task<UnresolvedCrashSentinelPage> ListUnresolvedCrashSentinelsAsync(
@@ -292,7 +324,8 @@ public interface ISessionStore
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         var sessions = await ListAsync(null, cancellationToken).ConfigureAwait(false);
         var rows = sessions
-            .Where(session => session.History.Any(static entry => entry.IsCrashSentinel))
+            .Where(session => !SessionMutationPolicy.IsTerminal(session.Status)
+                && session.History.Any(static entry => entry.IsCrashSentinel))
             .OrderBy(session => session.SessionId.Value, StringComparer.Ordinal)
             .Where(session => cursor is null || string.CompareOrdinal(session.SessionId.Value, cursor) > 0)
             .Take(limit + 1)
@@ -534,20 +567,20 @@ public interface ISessionStore
 
     /// <summary>
     /// Persists a new sub-agent session row when a sub-agent is spawned.
-    /// Implementations that do not support sub-agent session tracking may no-op.
+    /// Unsupported stores may no-op only for direct manager callers; tool-origin admission
+    /// requires durable retry identity and must fail closed.
     /// </summary>
     /// <param name="info">The sub-agent runtime info to persist.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task SaveSubAgentSessionAsync(SubAgentInfo info, CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
+        => info.SpawningToolCallId is null ? Task.CompletedTask
+            : throw new NotSupportedException("This store cannot durably admit tool-origin sub-agents.");
 
     /// <summary>
     /// Updates the sub-agent session row when the sub-agent completes, fails, times out, or is killed.
     /// Implementations that do not support sub-agent session tracking may no-op.
     /// </summary>
-    /// <param name="subAgentId">The sub-agent ID whose row to update.</param>
-    /// <param name="endedAt">When the sub-agent ended.</param>
-    /// <param name="status">The final status string (Completed, Failed, TimedOut, Killed).</param>
+    /// <param name="info">The retained terminal run metadata to update.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task UpdateSubAgentSessionAsync(
         SubAgentInfo info,
@@ -587,6 +620,25 @@ public interface ISessionStore
         string? childAgentId = null,
         int offset = 0)
         => Task.FromResult<IReadOnlyList<SubAgentRunDetail>>(Array.Empty<SubAgentRunDetail>());
+
+    /// <summary>Finds the retained admission for an original parent spawn tool call without consuming it.</summary>
+    Task<SubAgentRunDetail?> FindSubAgentSpawnAsync(SessionId parentSessionId, string toolCallId, CancellationToken cancellationToken = default)
+        => Task.FromResult<SubAgentRunDetail?>(null);
+
+    /// <summary>Reads the full retained final summary, or null when legacy storage has no full copy. Does not consume delivery.</summary>
+    Task<string?> GetSubAgentResultSummaryAsync(string subAgentId, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
+
+    /// <summary>Reads one retained run by its indexed identity without consuming it.</summary>
+    Task<SubAgentRunDetail?> GetSubAgentSessionAsync(string subAgentId, CancellationToken cancellationToken = default)
+        => Task.FromResult<SubAgentRunDetail?>(null);
+
+    /// <summary>Commits a terminal result receipt and its original parent ToolResult atomically.
+    /// Same-call retries return the original payload; another call receives no result payload.
+    /// Unsupported stores fail closed, never acknowledge an unpersisted receipt.</summary>
+    Task<string?> ConsumeSubAgentResultAsync(string subAgentId, SessionId parentSessionId,
+        ConversationId? parentConversationId, SessionEntry result, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This store cannot atomically retain sub-agent tool results.");
 
     /// <summary>
     /// Gets aggregate session statistics. Default implementation returns null (not supported).

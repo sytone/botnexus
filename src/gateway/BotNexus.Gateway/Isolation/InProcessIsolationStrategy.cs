@@ -34,6 +34,7 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Diagnostics;
 using BotNexus.Gateway.Security;
 using BotNexus.Gateway.Sessions;
+using BotNexus.Gateway.Streaming;
 using BotNexus.Gateway.Telemetry;
 using BotNexus.Gateway.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -42,6 +43,8 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Contracts.Memory;
 using BotNexus.Memory;
 using BotNexus.Memory.Tools;
+using BotNexus.Tools.Utils;
+using BotNexus.Skills;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -160,6 +163,18 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             conversationOverrideLayer = conversationOverrideLayer with { Thinking = runThinking };
         }
 
+        // The scheduler already resolved and validated this occurrence. Overlay ONLY model,
+        // leaving conversation thinking/context behavior to its existing authority (#4636).
+        if (context.Parameters.TryGetValue("cronModelOverride", out var cronModelRaw)
+            && cronModelRaw is string cronModel && !string.IsNullOrWhiteSpace(cronModel))
+        {
+            var separator = cronModel.LastIndexOf('/');
+            conversationOverrideLayer = conversationOverrideLayer with
+            {
+                Model = separator >= 0 ? cronModel[(separator + 1)..] : cronModel
+            };
+        }
+
         var effectiveModel = ModelOverrideResolver.Resolve(
             modelDefaults: default,
             agent: new ModelOverrideLayer(
@@ -175,6 +190,14 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         var model = _llmClient.Models.GetModel(descriptor.ApiProvider, resolvedModelId)
             ?? throw new InvalidOperationException($"Model '{resolvedModelId}' for provider '{descriptor.ApiProvider}' is not registered.");
 
+        // Capture declarations separately from the selected working window. An override may enable
+        // extended context, so this deliberately does not clamp it to the model's standard window.
+        var contextBudget = ContextWindowResolver.ResolveBudget(
+            effectiveModel.ContextWindow,
+            conversationOverrideLayer.ContextWindow.HasValue ? "conversation"
+                : descriptor.ContextWindow.HasValue ? "agent" : null,
+            model.ToContextDeclarations());
+
         // #2796: hand the prompt builder the SAME resolved settings that configure the model and
         // AgentOptions below. This is the single value; the context builder must never re-resolve
         // the override or read descriptor.ModelId for the runtime block, or the block drifts from
@@ -183,13 +206,15 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             Provider: descriptor.ApiProvider,
             Model: resolvedModelId,
             DescriptorDefaultModel: descriptor.ModelId,
-            Thinking: effectiveModel.Thinking,
+            Thinking: effectiveModel.Thinking.ToGatewayThinking(),
             ContextWindow: effectiveModel.ContextWindow);
 
-        var enrichedSystemPrompt = await _contextBuilder.BuildSystemPromptAsync(descriptor, context, effectiveSettings, cancellationToken);
-
+        var isDynamic = _llmClient.ApiProviders.Get(model.Api)
+            is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        ActiveProviderSnapshotState? activeSnapshot = null;
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
-        var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
+        var platformHome = _serviceProvider.GetService<BotNexusHome>() ?? new BotNexusHome();
+        var pathValidator = new DefaultPathValidator(BuildSkillFileAccessPolicy(descriptor, platformHome), workspacePath);
         var workspaceTools = _toolFactory.CreateTools(WorkingDir.From(workspacePath), pathValidator, descriptor.ShellCommand);
         var workspaceToolNames = new HashSet<string>(workspaceTools.Select(tool => tool.Name), StringComparer.OrdinalIgnoreCase);
 
@@ -306,7 +331,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 continue;
             var providerTools = await toolProvider.CreateToolsAsync(toolProviderContext).ConfigureAwait(false);
             if (providerTools.Count > 0)
-                tools.AddRange(providerTools);
+                tools.AddRange(providerTools.Select(tool => isDynamic && tool is ModelProfileTool
+                    ? new ModelProfileTool(null, descriptor.ApiProvider, workspaceDir: workspacePath,
+                        activeProfile: () => activeSnapshot?.Current is { } snapshot
+                            ? new ModelProfileTool.ActiveProfile(snapshot.Model.Id, snapshot.Model.Provider, snapshot.Capabilities)
+                            : null)
+                    : tool));
         }
 
         List<object> extensionResourcesToDispose = [];
@@ -335,11 +365,25 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // Narrowing-only by construction: SessionToolOverrideResolver filters THIS list and never
         // appends, so a conversation override cannot introduce a tool the agent was not already
         // going to receive. Pinned by SessionToolOverrideResolverTests on the resolved list.
+        var eligibleTools = tools.ToList();
         tools = await ApplySessionToolOverrideAsync(
             tools,
             conversationStore => GetConversationIdAsync(conversationStore, _serviceProvider.GetService<ISessionStore>()),
             descriptor.AgentId,
             cancellationToken).ConfigureAwait(false);
+
+        var promptSession = (_contextBuilder as IVersionedContextBuilder)?.CreatePromptSession(descriptor, context, effectiveSettings);
+        var enrichedSystemContext = promptSession is null
+            ? await _contextBuilder.BuildSystemContextAsync(descriptor, context, effectiveSettings, cancellationToken).ConfigureAwait(false)
+            : await promptSession.BuildAsync(tools.Select(static tool => tool.Name).ToList(), newInteraction: true, cancellationToken)
+                .ConfigureAwait(false);
+        var retainedSummary = string.Empty;
+
+        string WithSummary(string prompt) => string.IsNullOrWhiteSpace(retainedSummary)
+            ? prompt
+            : string.IsNullOrWhiteSpace(prompt)
+                ? retainedSummary
+                : $"{prompt}\n\n## Prior conversation (compacted summary)\n{retainedSummary}";
 
         var hookDispatcher = _serviceProvider.GetService<IHookDispatcher>();
         ToolAuditGate? beforeToolAudit = null;
@@ -491,7 +535,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<AgentMessage>? initialMessages = null;
-        var resumeSystemPrompt = enrichedSystemPrompt;
+        var resumeSystemContext = enrichedSystemContext;
         if (context.History.Count > 0)
         {
             // The cold-start resume projection — what survives a session hydration without
@@ -504,7 +548,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
             // Compaction summaries are System entries. The default message converter
             // (agent-core) deliberately drops System messages from the LLM message list
-            // because system context belongs in Context.SystemPrompt, not the timeline.
+            // because system context belongs in Context.SystemContext, not the timeline.
             // So a summary materialised into the list never reaches the model -- the agent
             // resumes blind (#1693/#1698-adjacent: lost-context-on-resume). Fold summaries
             // into the system prompt so the folded context survives the converter contract.
@@ -515,20 +559,24 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 .ToList();
             if (summaries.Count > 0)
             {
-                var summaryBlock = string.Join("\n\n", summaries);
-                resumeSystemPrompt = string.IsNullOrWhiteSpace(enrichedSystemPrompt)
-                    ? summaryBlock
-                    : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{summaryBlock}";
+                retainedSummary = string.Join("\n\n", summaries);
+                resumeSystemContext = WithSummary(enrichedSystemContext);
             }
 
-            initialMessages = resumeEntries
-                .Select(ConvertSessionEntryToAgentMessage)
-                .OfType<AgentMessage>()
-                .ToList();
+            initialMessages = summaries.Count > 0
+                ? ConvertCompactedHistoryToAgentMessages(context.History, recoverInterruptedTools: true)
+                : resumeEntries.Select(ConvertSessionEntryToAgentMessage).OfType<AgentMessage>().ToList();
 
             _logger.LogInformation(
                 "Injecting {Count} history messages ({Summaries} summary folded into prompt, of {Total} entries) into agent context for session '{SessionId}'",
                 initialMessages.Count, summaries.Count, context.History.Count, context.SessionId);
+        }
+
+        if (isDynamic)
+        {
+            activeSnapshot = new ActiveProviderSnapshotState(resumeSystemContext,
+                resumeSystemContext[enrichedSystemContext.Length..]);
+            extensionResourcesToDispose.Add(activeSnapshot);
         }
 
         // #1710/#4121/#4379: fail-closed mid-loop auto-compaction hook. A long dispatch re-checks
@@ -537,38 +585,90 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // coordinator persists without eviction and this callback returns a replacement context for
         // the loop's next provider turn. Null preserves prior behaviour when services are unavailable.
         Func<CancellationToken, Task<AgentContext?>>? maybeCompactAsync = null;
+        BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.TrustedContextCompactionService? trustedCompactAsync = null;
         var compactor = _serviceProvider.GetService<ISessionCompactor>();
         var compactionCoordinator = _serviceProvider.GetService<ISessionCompactionCoordinator>();
         var compactionOptions = _serviceProvider.GetService<IOptionsMonitor<CompactionOptions>>();
+        var compactionCeilingResolver = _serviceProvider.GetService<ISessionCompactionCeilingResolver>();
+        var compactionWindowResolver = _serviceProvider.GetService<ISessionContextWindowResolver>();
+        var turnPersistenceBoundary = new StreamingTurnPersistenceBoundary();
         if (compactor is not null && compactionCoordinator is not null && compactionOptions is not null && sessionStore is not null)
         {
             var compactSessionId = context.SessionId;
             var compactAgentId = descriptor.AgentId;
-            // #2896: this path has already resolved the effective window through
-            // ModelOverrideResolver above (conversation override > agent descriptor), so reuse it
-            // rather than re-reading the stores, falling back to the registered model's own window.
-            // Null leaves CompactionOptions.ContextWindowTokens exactly as configured.
-            var scopedContextWindow = ScopedCompactionWindow.Resolve(
-                conversationOverride: null,
-                agentWindow: effectiveModel.ContextWindow,
-                modelWindow: model.ContextWindow);
+            // Resolve live policy on every check. Legacy hosts without a resolver use the
+            // handle's known capacity (or its scoped budget only when inheritance is selected).
             maybeCompactAsync = async cancellationToken =>
             {
-                var scopedOptions = ScopedCompactionWindow.Apply(compactionOptions.CurrentValue, scopedContextWindow);
+                var acceptedSnapshot = activeSnapshot?.Current;
+                if (isDynamic && acceptedSnapshot is null)
+                    throw new ProactiveCompactionException("Dynamic proactive compaction requires accepted concrete preparation.", retryable: false);
+                try
+                {
+                    await turnPersistenceBoundary.WaitForLatestAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new ProactiveCompactionException(
+                        "Required proactive compaction could not confirm that the preceding turn was durably saved.",
+                        retryable: true,
+                        ex);
+                }
+
                 GatewaySession? liveSession = null;
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
-                    liveSession = await sessionStore.GetAsync(compactSessionId, cancellationToken).ConfigureAwait(false);
-                    if (liveSession is null)
+                    // The live session supplies policy identity, so its lookup is part of the
+                    // fail-closed policy boundary, including conflict retries. Ordinary store
+                    // failures must not escape as best-effort compaction errors in AgentLoopRunner.
+                    CompactionOptions scopedOptions;
+                    try
                     {
-                        if (attempt == 0)
+                        liveSession = await sessionStore.GetAsync(compactSessionId, cancellationToken).ConfigureAwait(false);
+                        if (liveSession is null)
                         {
-                            return null;
+                            // Preserve the legacy no-op only for directly constructed callers
+                            // without the production ceiling resolver.
+                            if (attempt == 0 && compactionCeilingResolver is null)
+                                return null;
+
+                            throw new InvalidOperationException(attempt == 0
+                                ? "Required proactive compaction session state is missing."
+                                : "Required proactive compaction could not refresh the session after a conflict.");
                         }
 
+                        // Resolve EVERY check from the live conversation; never cache a ceiling.
+                        var currentOptions = compactionOptions.CurrentValue;
+                        // A dynamic (Fusion) run compacts against the accepted concrete model's
+                        // budget, never the synthetic selection's configured window.
+                        var scopedContextWindow = acceptedSnapshot?.Budget.EffectiveWorkingBudgetTokens
+                            ?? (compactionWindowResolver is not null
+                                ? await compactionWindowResolver.ResolveAsync(
+                                    compactAgentId, liveSession.ConversationId, cancellationToken).ConfigureAwait(false)
+                                : currentOptions.PolicySource == CompactionPolicySource.Conversation
+                                    ? contextBudget.EffectiveWorkingBudgetTokens
+                                    : contextBudget.ModelContextWindowTokens);
+                        scopedOptions = ScopedCompactionWindow.Apply(currentOptions, scopedContextWindow);
+                        if (compactionCeilingResolver is not null)
+                        {
+                            var ceiling = await compactionCeilingResolver.ResolveAsync(
+                                compactAgentId, liveSession.ConversationId, cancellationToken).ConfigureAwait(false);
+                            scopedOptions = scopedOptions with { CompactionTokenCeiling = ceiling.Tokens };
+                        }
+                        _ = CompactionThreshold.Resolve(scopedOptions);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
                         throw new ProactiveCompactionException(
-                            "Required proactive compaction could not refresh the session after a conflict.",
-                            retryable: true);
+                            "Required proactive compaction policy could not be resolved.", retryable: true, ex);
                     }
 
                     if (!compactor.ShouldCompact(liveSession.Session, scopedOptions))
@@ -591,7 +691,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                             compactAgentId,
                             liveSession,
                             cancellationToken,
-                            handlePolicy: CompactionHandlePolicy.KeepCurrent).ConfigureAwait(false);
+                            handlePolicy: CompactionHandlePolicy.KeepCurrent,
+                            resolvedOptions: scopedOptions).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -648,18 +749,28 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     .Select(entry => entry.Content)
                     .Where(content => !string.IsNullOrWhiteSpace(content))
                     .ToList();
-                var compactedSystemPrompt = compactedSummaries.Count == 0
-                    ? enrichedSystemPrompt
-                    : string.IsNullOrWhiteSpace(enrichedSystemPrompt)
-                        ? string.Join("\n\n", compactedSummaries)
-                        : $"{enrichedSystemPrompt}\n\n## Prior conversation (compacted summary)\n{string.Join("\n\n", compactedSummaries)}";
-                var compactedMessages = compactedEntries
-                    .Select(ConvertSessionEntryToAgentMessage)
-                    .OfType<AgentMessage>()
-                    .ToList();
+                List<AgentMessage> compactedMessages;
+                try
+                {
+                    compactedMessages = ConvertCompactedHistoryToAgentMessages(liveSession.History);
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+                {
+                    throw new ProactiveCompactionException(
+                        "Required proactive compaction could not restore retained tool evidence.", retryable: false, ex);
+                }
 
-                return new AgentContext(compactedSystemPrompt, compactedMessages, tools);
+                retainedSummary = string.Join("\n\n", compactedSummaries);
+                return new AgentContext(WithSummary(acceptedSnapshot?.BasePrompt ?? enrichedSystemContext), compactedMessages, tools);
             };
+            if (isDynamic)
+            {
+                trustedCompactAsync = async (request, cancellationToken) =>
+                {
+                    var replacement = await maybeCompactAsync(cancellationToken).ConfigureAwait(false);
+                    return replacement is null ? null : request.Stage(replacement);
+                };
+            }
         }
 
         // #3015: resolve the non-secret auth-profile identity BEFORE building options so a
@@ -697,9 +808,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
 
         var options = new AgentOptions(
             InitialState: new AgentInitialState(
-                SystemPrompt: resumeSystemPrompt,
+                SystemContext: resumeSystemContext,
                 Model: model,
-                ThinkingLevel: effectiveModel.Thinking,
+                ThinkingLevel: effectiveSettings.Thinking.ToProviderThinking(),
                 Tools: tools,
                 Messages: initialMessages),
             Model: model,
@@ -751,7 +862,26 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 descriptor.AgentId.Value, context.SessionId.Value, diagnostic),
             ToolTimeout: ResolveToolTimeout(descriptor),
             ClaimAudit: ResolveClaimAuditOptions(platformConfig?.Value.Gateway?.ClaimAudit),
-            ContextCompactionService: maybeCompactAsync,
+            ContextCompactionService: isDynamic ? null : maybeCompactAsync,
+            // Dynamic runs rebuild their prompt for the resolved concrete model during preparation;
+            // a mid-run refresh for the synthetic selection would break the owned-prompt fence.
+            PromptContextProvider: promptSession is null || isDynamic ? null : async (boundary, refreshCancellationToken) =>
+            {
+                // Reapply only the narrowing overlay to the original eligible set. A prompt refresh
+                // cannot invent a new capability or bypass descriptor/provider authorization.
+                var refreshedTools = await ApplySessionToolOverrideAsync(
+                    eligibleTools,
+                    conversationStore => GetConversationIdAsync(conversationStore, sessionStore),
+                    descriptor.AgentId,
+                    refreshCancellationToken).ConfigureAwait(false);
+                var refreshedPrompt = await promptSession.BuildAsync(
+                    refreshedTools.Select(static tool => tool.Name).ToList(),
+                    newInteraction: boundary == ContextRefreshBoundary.Interaction,
+                    refreshCancellationToken).ConfigureAwait(false);
+                tools = refreshedTools;
+                enrichedSystemContext = refreshedPrompt;
+                return new AgentSystemContext(WithSummary(refreshedPrompt), refreshedTools);
+            },
             RunCompletionPolicy: evaluateRunCompletion,
             // #3015: the exhaustion lane's memory. The registry is a gateway singleton so a
             // suspension recorded on one turn is still visible on the next -- pre-#3015 all retry
@@ -773,7 +903,128 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // retain actionable local login instructions.
             ToolResultTextTransformer: (_serviceProvider.GetService<ISecretRedactor>() ?? new SecretRedactor()).Redact,
             ToolAuditGate: beforeToolAudit,
-            ToolExecutionDecisionObserver: onToolCallDisposition);
+            ToolExecutionDecisionObserver: onToolCallDisposition,
+            MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128)
+        {
+            ProviderExecutionPreparer = _llmClient.ApiProviders.Get(model.Api)
+                is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
+                ? PrepareDynamicExecutionAsync : null,
+            TrustedContextCompactionService = trustedCompactAsync
+        };
+
+        void ValidateConcrete(LlmModel concrete, ProviderExecutionOptions? execution,
+            BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationRun run)
+        {
+            var liveDescriptor = _agentRegistry is null ? descriptor : _agentRegistry.Get(descriptor.AgentId);
+            var currentConfig = _serviceProvider.GetService<IOptionsMonitor<PlatformConfig>>()?.CurrentValue
+                ?? platformConfig?.Value;
+            ProviderConfig? providerConfig = null;
+            if (currentConfig?.Providers is { } configuredProviders)
+                providerConfig = configuredProviders.FirstOrDefault(pair => pair.Key == descriptor.ApiProvider).Value;
+            var registered = _llmClient.Models.GetModel(descriptor.ApiProvider, concrete.Id);
+            var identity = execution?.AccountIdentity;
+            if (!run.IsActive || liveDescriptor is null
+                || !AgentModelPermission.IsPermitted(liveDescriptor, concrete.Id)
+                || concrete.Provider != descriptor.ApiProvider || registered is null
+                || registered.Provider != concrete.Provider || registered.Api != concrete.Api
+                || registered.BaseUrl.TrimEnd('/') != concrete.BaseUrl.TrimEnd('/')
+                || registered.ContextWindow != concrete.ContextWindow || registered.MaxTokens != concrete.MaxTokens
+                || concrete.ContextWindow <= 0 || concrete.MaxTokens <= 0
+                || concrete.Api is not ("github-copilot-responses" or "github-copilot-messages" or "github-copilot-completions")
+                || _llmClient.ApiProviders.Get(concrete.Api) is null
+                || (providerConfig is not null && (!providerConfig.Enabled
+                    || (providerConfig.Models is { } allowed && !allowed.Contains(concrete.Id, StringComparer.Ordinal))))
+                || identity is null || identity.Instance != concrete.Provider
+                || identity.Endpoint != concrete.BaseUrl.TrimEnd('/')
+                || !_authManager.IsExecutionIdentityCurrent(concrete.Provider, identity))
+                throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+        }
+
+        async Task<BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.PreparedProviderExecution> PrepareDynamicExecutionAsync(
+            BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.ProviderExecutionPreparationContext preparation,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? ownedSuffix = null;
+            if (preparation.Previous is null)
+                ownedSuffix = activeSnapshot?.Begin(preparation.Run, preparation.Context.SystemContext)
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            if (preparation.Previous is { } previous)
+            {
+                ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
+                if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
+                    throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var acceptedSnapshot = activeSnapshot?.Current
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorExecution = preparation.Execution
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorPrompt = preparation.Context.SystemContext
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorSuffix = successorPrompt.StartsWith(acceptedSnapshot.BasePrompt, StringComparison.Ordinal)
+                    ? successorPrompt[acceptedSnapshot.BasePrompt.Length..]
+                    : throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                var successorContext = new BotNexus.Agent.Providers.Core.Models.Context(successorPrompt, [],
+                    preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
+                var successor = invocation.BindSuccessor(preparation.Run, successorContext, preparation.Generation, successorExecution,
+                    (actualExecution, sendCt) =>
+                    {
+                        sendCt.ThrowIfCancellationRequested();
+                        ValidateConcrete(previous.Model, actualExecution, preparation.Run);
+                        return ValueTask.CompletedTask;
+                    });
+                var successorSnapshot = acceptedSnapshot with { Prompt = successorPrompt };
+                var successorPublication = activeSnapshot?.Stage(preparation.Run, successorSnapshot, successorSuffix)
+                    ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                return previous with
+                {
+                    Context = preparation.Context,
+                    Execution = successorExecution,
+                    Invocation = successor,
+                    Publication = successorPublication
+                };
+            }
+            var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
+            var resolutionContext = new BotNexus.Agent.Providers.Core.Models.Context(preparation.Context.SystemContext, messages,
+                preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
+            var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
+                preparation.Generation, preparation.Execution, ct).ConfigureAwait(false);
+            var concrete = resolution.Model;
+            ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            var bounded = preparation.Generation with
+            {
+                MaxTokens = Math.Min(preparation.Generation.MaxTokens ?? concrete.MaxTokens, concrete.MaxTokens),
+                ContextWindow = Math.Min(preparation.Generation.ContextWindow ?? concrete.ContextWindow, concrete.ContextWindow)
+            };
+            var concreteSettings = effectiveSettings with
+            {
+                Model = concrete.Id,
+                Provider = concrete.Provider,
+                ContextWindow = bounded.ContextWindow,
+                Thinking = bounded.Reasoning.ToGatewayThinking()
+            };
+            var concretePrompt = await _contextBuilder.BuildSystemContextAsync(descriptor, context, concreteSettings, ct).ConfigureAwait(false);
+            // Preserve the host-added resume summary verbatim, but never retain the synthetic
+            // model's runtime/instruction prefix after resolving concrete identity.
+            var suffix = ownedSuffix ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var preparedContext = preparation.Context with { SystemContext = concretePrompt + suffix };
+            ct.ThrowIfCancellationRequested();
+            ValidateConcrete(concrete, preparation.Execution, preparation.Run);
+            var execution = preparation.Execution
+                ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+            var binding = _llmClient.BindPreparedInvocation(resolution, preparation.Run,
+                resolutionContext with { SystemContext = preparedContext.SystemContext }, bounded, execution,
+                (actualExecution, sendCt) =>
+                {
+                    sendCt.ThrowIfCancellationRequested();
+                    ValidateConcrete(concrete, actualExecution, preparation.Run);
+                    return ValueTask.CompletedTask;
+                });
+            var preparedBudget = ContextWindowResolver.ResolveBudget(bounded.ContextWindow, "prepared", concrete.ToContextDeclarations());
+            var publication = activeSnapshot?.Stage(preparation.Run,
+                new(concrete, concreteSettings, _llmClient.GetCapabilities(concrete), concretePrompt,
+                    preparedContext.SystemContext ?? string.Empty, preparedBudget), suffix);
+            return new(concrete, preparedContext, bounded, execution, binding) { Publication = publication };
+        }
 
         var agent = new BotNexus.Agent.Core.Agent(options);
 
@@ -804,6 +1055,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             descriptor.AgentId,
             context.SessionId,
             _logger,
+            turnPersistenceBoundary,
             tools,
             extensionResourcesToDispose,
             _serviceProvider.GetService<IActivityTracker>(),
@@ -811,9 +1063,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // #3091: the diagnostics endpoint must report the window this run is ACTUALLY bound to.
             // Resolved from the same effectiveModel/model pair that configures the run below, so the
             // reported window cannot drift from the executed one (same single-derivation rule as #2796).
-            ContextWindowResolver.Resolve(effectiveModel.ContextWindow, model))
+            contextWindowTokens: contextBudget.EffectiveWorkingBudgetTokens,
+            contextBudget: contextBudget,
+            agentRunEvidenceStore: _serviceProvider.GetService<ISessionStore>() as IAgentRunEvidenceStore,
+            activeSnapshot: activeSnapshot)
         {
-            RenderedSystemPrompt = resumeSystemPrompt
+            RenderedSystemContext = resumeSystemContext
         };
         IAgentHandle handle = inProcessHandle;
 
@@ -848,6 +1103,39 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         return null;
+    }
+
+    private static FileAccessPolicy? BuildSkillFileAccessPolicy(AgentDescriptor descriptor, BotNexusHome home)
+    {
+        var skills = SkillsConfigResolver.Resolve(descriptor) ?? new SkillsConfig();
+        if (!skills.Enabled)
+            return descriptor.FileAccess;
+
+        var sharedRoot = Path.Combine(home.RootPath, "skills");
+        var agentRoot = Path.Combine(home.AgentsPath, descriptor.AgentId.Value, "skills");
+        var sharedPaths = SkillRootPaths(sharedRoot);
+        var agentPaths = SkillRootPaths(agentRoot);
+        var policy = descriptor.FileAccess ?? new FileAccessPolicy();
+        var writable = new List<string>(policy.AllowedWritePaths);
+        if (!skills.ProtectionsEnabled || skills.AllowSkillCreation)
+        {
+            writable.AddRange(agentPaths);
+            if (!skills.ProtectionsEnabled || skills.AllowSharedSkillManagement)
+                writable.AddRange(sharedPaths);
+        }
+
+        // Runtime-only grants upgrade existing agents without rewriting operator allowlists.
+        // Cloning preserves explicit denies; the normal validator still checks physical paths.
+        return policy with
+        {
+            AllowedReadPaths = [.. policy.AllowedReadPaths, .. sharedPaths, .. agentPaths],
+            AllowedWritePaths = writable
+        };
+
+        IReadOnlyList<string> SkillRootPaths(string root)
+            => !skills.ProtectionsEnabled || skills.AllowSymlinkedSkills
+                ? [root, PathUtils.NormalizePath(root)]
+                : [root];
     }
 
     private static bool IsWildcardToolIds(IReadOnlyList<string> toolIds)
@@ -1163,6 +1451,83 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         return conversations.FirstOrDefault(conversation => conversation.ActiveSessionId == sessionId)?.ConversationId;
     }
 
+    private List<AgentMessage> ConvertCompactedHistoryToAgentMessages(
+        IReadOnlyList<SessionEntry> history, bool recoverInterruptedTools = false)
+    {
+        // Legacy rows lack the typed pairing evidence needed for safe provider replay.
+        var visible = SessionContextProjector.ProjectForLiveContext(history)
+            .Where(entry => entry.Role != MessageRole.Tool
+                || entry.Kind == MessageKind.ToolStart || entry.Kind == MessageKind.ToolResult).ToArray();
+        foreach (var entry in visible.Where(entry => entry.Role.Equals(MessageRole.Tool)))
+        {
+            if (string.IsNullOrEmpty(entry.ToolCallId))
+                throw new InvalidOperationException("Retained typed tool evidence is missing its call identity.");
+        }
+        var spans = SessionContextProjector.GetToolCallSpans(visible);
+        if (spans.Any(span => span.Ambiguous
+            || (!recoverInterruptedTools && (span.StartIndex is null || span.ResultIndex is null))))
+            throw new InvalidOperationException("Retained tool evidence contains an unfinished or orphaned call.");
+        var unpairedResults = new HashSet<SessionEntry>(
+            spans.Where(span => span.StartIndex is null && span.ResultIndex is not null)
+                .Select(span => visible[span.ResultIndex.GetValueOrDefault()]),
+            ReferenceEqualityComparer.Instance);
+        if (unpairedResults.Count > 0)
+        {
+            _logger.LogWarning(
+                "Restoring {Count} unpaired retained tool result(s) as host-attributed evidence without fabricating calls or replaying tools.",
+                unpairedResults.Count);
+        }
+        var results = new Dictionary<SessionEntry, SessionEntry>(ReferenceEqualityComparer.Instance);
+        foreach (var span in spans)
+            if (span.StartIndex is { } start && span.ResultIndex is { } end)
+                results.Add(visible[start], visible[end]);
+
+        var messages = new List<AgentMessage>();
+        foreach (var entry in visible)
+        {
+            if (entry.Role.Equals(MessageRole.Tool))
+            {
+                if (unpairedResults.Contains(entry))
+                {
+                    messages.Add(new AssistantAgentMessage(
+                        SessionContextProjector.CreateUnpairedToolResultRecovery(entry).Content));
+                    continue;
+                }
+                if (entry.Kind != MessageKind.ToolStart)
+                    continue;
+                if (entry.ToolCallId is not { } id || string.IsNullOrWhiteSpace(entry.ToolName) || entry.ToolArgs is null)
+                    throw new InvalidOperationException("Retained tool evidence is missing its name or arguments.");
+                var args = JsonSerializer.Deserialize<Dictionary<string, object?>>(entry.ToolArgs)
+                    ?? throw new InvalidOperationException($"Retained tool arguments are null for '{id}'.");
+                if (!results.TryGetValue(entry, out var result))
+                {
+                    // A cold handle cannot finish the old process's call. Keep its actual
+                    // arguments and unknown outcome without fabricating a provider tool result.
+                    messages.Add(new AssistantAgentMessage(
+                        $"Interrupted tool call '{entry.ToolName}' (id '{id}') has an unknown outcome; " +
+                        "no result was recorded. Inspect existing evidence before repeating side effects. " +
+                        $"Arguments: {entry.ToolArgs}"));
+                    continue;
+                }
+
+                // Typed audit rows preserve the observed call and result, but not the original
+                // assistant batch. Replay complete exchanges rather than orphaned tool results.
+                messages.Add(new AssistantAgentMessage(
+                    "", [new ToolCallContent(id, entry.ToolName, args)], FinishReason: StopReason.ToolUse));
+                messages.Add(new ToolResultAgentMessage(
+                    id, entry.ToolName,
+                    new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, result.Content)]),
+                    IsError: result.ToolIsError));
+            }
+            else if (SessionContextProjector.IsVisibleOnResume(entry) &&
+                     ConvertSessionEntryToAgentMessage(entry) is { } message)
+            {
+                messages.Add(message);
+            }
+        }
+        return messages;
+    }
+
     // Compaction-summary System entries are folded into the system prompt on resume
     // (see CreateAsync); they are not materialised into the timeline because the
     // default converter drops list-level System messages. Any other System entry is
@@ -1207,6 +1572,9 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     // #3091: the resolved context window for this run, or null when it could not be established.
     // Never defaulted to a literal - see ContextWindowResolver.
     private readonly int? _contextWindowTokens;
+    private readonly ContextBudgetDiagnostics? _contextBudget;
+    private readonly ActiveProviderSnapshotState? _activeSnapshot;
+    private string? _renderedSystemContext;
 
     /// <summary>
     /// The fail-closed tool-audit write-ahead this handle's run writes through (#2615). The handle
@@ -1215,6 +1583,9 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// result. Optional so unit tests can construct the handle without the gateway DI graph.
     /// </summary>
     private readonly ToolAuditWriteAhead? _toolWriteAhead;
+    private readonly IDisposable? _disposableRunAudit;
+    private readonly IDisposable _disposableTurnPersistenceReset;
+    internal StreamingTurnPersistenceBoundary TurnPersistenceBoundary { get; }
 
     /// <summary>
     /// The THIRD deliberate-cancellation source (#3384): signalled when the gateway itself destroys
@@ -1253,18 +1624,122 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         IReadOnlyList<object>? resourcesToDispose = null,
         IActivityTracker? activityTracker = null,
         ToolAuditWriteAhead? toolWriteAhead = null,
-        int? contextWindowTokens = null)
+        int? contextWindowTokens = null,
+        ContextBudgetDiagnostics? contextBudget = null,
+        IAgentRunEvidenceStore? agentRunEvidenceStore = null,
+        ActiveProviderSnapshotState? activeSnapshot = null)
+        : this(
+            agent,
+            agentId,
+            sessionId,
+            logger,
+            new StreamingTurnPersistenceBoundary(),
+            tools,
+            resourcesToDispose,
+            activityTracker,
+            toolWriteAhead,
+            contextWindowTokens,
+            contextBudget,
+            agentRunEvidenceStore,
+            activeSnapshot)
     {
+    }
+
+    internal InProcessAgentHandle(
+        BotNexus.Agent.Core.Agent agent,
+        AgentId agentId,
+        SessionId sessionId,
+        ILogger logger,
+        StreamingTurnPersistenceBoundary turnPersistenceBoundary,
+        IReadOnlyList<IAgentTool>? tools = null,
+        IReadOnlyList<object>? resourcesToDispose = null,
+        IActivityTracker? activityTracker = null,
+        ToolAuditWriteAhead? toolWriteAhead = null,
+        int? contextWindowTokens = null,
+        ContextBudgetDiagnostics? contextBudget = null,
+        IAgentRunEvidenceStore? agentRunEvidenceStore = null,
+        ActiveProviderSnapshotState? activeSnapshot = null)
+    {
+        _activeSnapshot = activeSnapshot;
         _agent = agent;
+        if (activeSnapshot is not null)
+        {
+            var subscription = agent.Subscribe((evt, _) =>
+            {
+                if (evt is AgentStartEvent) activeSnapshot.Clear();
+                return Task.CompletedTask;
+            });
+            resourcesToDispose = [.. resourcesToDispose ?? [], subscription];
+        }
         AgentId = agentId;
         SessionId = sessionId;
         _logger = logger;
         _activityTracker = activityTracker;
-        _contextWindowTokens = contextWindowTokens;
+        _contextBudget = contextBudget;
+        _contextWindowTokens = contextBudget is null ? contextWindowTokens : contextBudget.EffectiveWorkingBudgetTokens;
         _toolWriteAhead = toolWriteAhead;
+        TurnPersistenceBoundary = turnPersistenceBoundary;
+        _disposableTurnPersistenceReset = agent.Subscribe((evt, _) =>
+        {
+            if (evt is AgentStartEvent)
+            {
+                TurnPersistenceBoundary.BeginRun();
+            }
+            return Task.CompletedTask;
+        });
+        if (toolWriteAhead is not null || agentRunEvidenceStore is not null)
+        {
+            DateTimeOffset startedAt = default;
+            var completedResults = 0;
+            var incomplete = 0;
+            _disposableRunAudit = agent.Subscribe(async (evt, _) =>
+            {
+                if (evt is AgentStartEvent)
+                {
+                    startedAt = evt.Timestamp;
+                    Interlocked.Exchange(ref completedResults, 0);
+                    Interlocked.Exchange(ref incomplete, 0);
+                    toolWriteAhead?.BeginRun(ToDomainRunId(evt.AgentRunId));
+                }
+                else if (evt is ToolExecutionEndEvent toolEnd)
+                {
+                    if (toolEnd.Result.IsIncomplete) Interlocked.Exchange(ref incomplete, 1);
+                    else Interlocked.Increment(ref completedResults);
+                }
+                else if (evt is AgentEndEvent && toolWriteAhead is not null)
+                    await toolWriteAhead.RecordInterruptedAsync(CancellationToken.None).ConfigureAwait(false);
+
+                if (agentRunEvidenceStore is null || ToDomainRunId(evt.AgentRunId) is not { } runId)
+                    return;
+                AgentRunEvidence? evidence = evt switch
+                {
+                    AgentStartEvent => new(runId, startedAt, null, "Running", null, []),
+                    AgentEndEvent end => new(runId, startedAt, end.Timestamp,
+                        end.Completion?.Status.ToString() ?? "Unknown",
+                        Volatile.Read(ref incomplete) == 0 && (end.Completion?.Status is RunCompletionStatus.Completed or RunCompletionStatus.Parked)
+                            ? Volatile.Read(ref completedResults) : null,
+                        end.Completion is { } completion ? ProjectCompletion(completion).GuardObservations : []),
+                    _ => null
+                };
+                if (evidence is null) return;
+                try
+                {
+                    // The subscriber is awaited before tools and before prompt return. Terminal persistence
+                    // must not inherit the cancelled run token. Failed persistence leaves an unknown sample.
+                    await agentRunEvidenceStore.RecordAgentRunAsync(SessionId, evidence, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Agent-run evidence persistence failed for session {SessionId}, run {AgentRunId}", SessionId, runId);
+                    throw;
+                }
+            });
+        }
         _disposableResources = (tools ?? [])
             .Where(static tool => tool is IAsyncDisposable || tool is IDisposable)
             .Cast<object>()
+            .Concat(_disposableRunAudit is null ? [] : new object[] { _disposableRunAudit })
+            .Concat([_disposableTurnPersistenceReset])
             .Concat((resourcesToDispose ?? [])
                 .Where(static resource => resource is IAsyncDisposable || resource is IDisposable))
             .Distinct(ReferenceEqualityComparer.Instance)
@@ -1280,17 +1755,24 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// <summary>
     /// The system prompt that was rendered and injected into the agent at creation time.
     /// Populated by <see cref="InProcessIsolationStrategy.CreateAsync"/> immediately after
-    /// <see cref="IContextBuilder.BuildSystemPromptAsync"/> returns so that the supervisor
-    /// can stamp <see cref="GatewaySession.LastRenderedSystemPrompt"/> without round-tripping
+    /// <see cref="IContextBuilder.BuildSystemContextAsync"/> returns so that the supervisor
+    /// can stamp <see cref="GatewaySession.LastRenderedSystemContext"/> without round-tripping
     /// through the isolation strategy contract.
     /// </summary>
-    internal string? RenderedSystemPrompt { get; set; }
+    internal string? RenderedSystemContext
+    {
+        get => _activeSnapshot is null ? _renderedSystemContext : _activeSnapshot.Current?.Prompt;
+        set => _renderedSystemContext = value;
+    }
 
     /// <inheritdoc />
     public SessionId SessionId { get; }
 
     /// <inheritdoc />
     public bool IsRunning => _agent.Status == AgentStatus.Running;
+
+    /// <inheritdoc />
+    public IDisposable? TryReserveMaintenance() => _agent.TryReserveMaintenance();
 
     /// <inheritdoc />
     public IAgentHandle? GetHandle(AgentId agentId, SessionId sessionId)
@@ -1313,19 +1795,32 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     }
 
     /// <inheritdoc />
-    public int? GetContextWindowTokens() => _contextWindowTokens;
+    public int? GetContextWindowTokens() => _activeSnapshot is null
+        ? _contextWindowTokens : _activeSnapshot.Current?.Budget.EffectiveWorkingBudgetTokens;
+
+    /// <inheritdoc />
+    public ContextBudgetDiagnostics? GetContextBudgetDiagnostics() => _activeSnapshot is null
+        ? _contextBudget : _activeSnapshot.Current?.Budget;
 
     /// <inheritdoc />
     public ContextDiagnostics? GetContextDiagnostics()
     {
         var state = _agent.State;
-        var systemPromptChars = state.SystemPrompt?.Length ?? 0;
-        var toolDefinitions = state.Tools
-            .Select(static t => new ToolDiagInfo(
-                t.Name,
-                t.Definition.Description,
-                t.Definition.Parameters.GetRawText().Length))
-            .ToList();
+        var systemContextChars = state.SystemContext?.Length ?? 0;
+        var toolDefinitions = new List<ToolDiagInfo>(state.Tools.Count);
+        var toolDefinitionChars = 0;
+        var toolDefinitionUnits = 0L;
+        foreach (var tool in state.Tools)
+        {
+            var definition = tool.Definition;
+            var schema = definition.Parameters.GetRawText();
+            toolDefinitions.Add(new ToolDiagInfo(tool.Name, definition.Description, schema.Length));
+            toolDefinitionChars += tool.Name.Length + (definition.Description?.Length ?? 0) + schema.Length;
+            // JSON syntax is ASCII, but schema descriptions and property names need not be.
+            toolDefinitionUnits += TokenEstimator.WeightedCharUnits(tool.Name)
+                + TokenEstimator.WeightedCharUnits(definition.Description)
+                + TokenEstimator.WeightedCharUnits(schema);
+        }
         var historyEntries = state.Messages.Count;
 
         var userAssistantChars = state.Messages.Sum(static message => message switch
@@ -1361,24 +1856,22 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             _ => 0L
         });
 
-        var systemPromptUnits = TokenEstimator.WeightedCharUnits(state.SystemPrompt);
-        var toolDefinitionChars = toolDefinitions.Sum(static t => t.SchemaChars);
+        var systemContextUnits = TokenEstimator.WeightedCharUnits(state.SystemContext);
         var historyChars = userAssistantChars + toolResultChars;
         var historyUnits = userAssistantUnits + toolResultUnits;
-        var totalUnits = systemPromptUnits
-            + ((long)toolDefinitions.Sum(static t => t.SchemaChars + t.Name.Length + (t.Description?.Length ?? 0)))
-            + historyUnits;
+        // Embedded skills stay in their enclosing prompt/history category: no separate attribution
+        // or second charge. Convert summed units once for each subtotal and once for the total;
+        // independent truncation means the displayed integer subtotals need not sum exactly.
+        var totalUnits = systemContextUnits + toolDefinitionUnits + historyUnits;
         var estimatedTokens = TokenEstimator.TokensFromUnits(totalUnits);
 
         return new ContextDiagnostics
         {
-            SystemPromptChars = systemPromptChars,
-            SystemPromptTokens = TokenEstimator.TokensFromUnits(systemPromptUnits),
+            SystemContextChars = systemContextChars,
+            SystemContextTokens = TokenEstimator.TokensFromUnits(systemContextUnits),
             ToolCount = state.Tools.Count,
             ToolDefinitionChars = toolDefinitionChars,
-            // Tool schemas are JSON emitted by the runtime: structurally ASCII, so the script-blind
-            // ratio is the right estimate and inspecting them would cost a scan for no accuracy.
-            ToolDefinitionTokens = TokenEstimator.EstimateTokensFromCharCount(toolDefinitionChars),
+            ToolDefinitionTokens = TokenEstimator.TokensFromUnits(toolDefinitionUnits),
             Tools = toolDefinitions,
             HistoryEntryCount = historyEntries,
             HistoryChars = historyChars,
@@ -1388,7 +1881,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             ToolResultChars = toolResultChars,
             ToolResultTokens = TokenEstimator.TokensFromUnits(toolResultUnits),
             TotalEstimatedTokens = estimatedTokens,
-            SystemPrompt = state.SystemPrompt
+            SystemContext = state.SystemContext
         };
     }
 
@@ -1405,7 +1898,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         try
         {
             var messages = await _agent.PromptAsync(message, cancellationToken);
-            var response = BuildResponse(messages, _agent.State.LastCompletion);
+            var response = CompleteBlockingRun(messages);
 
             activity?.SetStatus(ActivityStatusCode.Ok);
             return response;
@@ -1413,19 +1906,14 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         catch (OperationCanceledException oce)
         {
             activity?.SetStatus(ActivityStatusCode.Error, oce.Message);
-            // #2615 AC3/AC4: a cancellation or timeout after tool-start must not make the
-            // invocation vanish. Close out every still-unaccounted call with the shared explicit
-            // incomplete record before the cancellation propagates.
-            await RecordInterruptedToolsAsync(oce.CancellationToken).ConfigureAwait(false);
-            throw BuildInterruptedException(oce);
+            // Core returns admitted interruptions as run snapshots. A thrown cancellation is
+            // before admission: do not read history or close tools belonging to another active run.
+            throw new AgentPromptInterruptedException(BuildResponse([], null),
+                cancellationToken.IsCancellationRequested ? cancellationToken : oce.CancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not AgentPromptInterruptedException)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            // A crash mid-run is the other half of AC3: the run unwinds through here, and an
-            // in-flight tool has to leave the same auditable incomplete record it would on a
-            // cancellation.
-            await RecordInterruptedToolsAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
     }
@@ -1440,20 +1928,19 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         try
         {
             var messages = await _agent.PromptWithoutToolsAsync(message, cancellationToken);
-            var response = BuildResponse(messages, _agent.State.LastCompletion);
+            var response = CompleteBlockingRun(messages);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return response;
         }
         catch (OperationCanceledException oce)
         {
             activity?.SetStatus(ActivityStatusCode.Error, oce.Message);
-            await RecordInterruptedToolsAsync(oce.CancellationToken).ConfigureAwait(false);
-            throw BuildInterruptedException(oce);
+            throw new AgentPromptInterruptedException(BuildResponse([], null),
+                cancellationToken.IsCancellationRequested ? cancellationToken : oce.CancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not AgentPromptInterruptedException)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            await RecordInterruptedToolsAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
     }
@@ -1471,7 +1958,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         try
         {
             var messages = await _agent.PromptAsync(message.ToCore(), cancellationToken);
-            var response = BuildResponse(messages, _agent.State.LastCompletion);
+            var response = CompleteBlockingRun(messages);
 
             activity?.SetStatus(ActivityStatusCode.Ok);
             return response;
@@ -1479,13 +1966,12 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         catch (OperationCanceledException oce)
         {
             activity?.SetStatus(ActivityStatusCode.Error, oce.Message);
-            await RecordInterruptedToolsAsync(oce.CancellationToken).ConfigureAwait(false);
-            throw BuildInterruptedException(oce);
+            throw new AgentPromptInterruptedException(BuildResponse([], null),
+                cancellationToken.IsCancellationRequested ? cancellationToken : oce.CancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not AgentPromptInterruptedException)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            await RecordInterruptedToolsAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
     }
@@ -1507,32 +1993,26 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         {
             var messages = await _agent.PromptWhenAvailableAsync(
                 message.ToCore(), onStartedAsync, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            var response = BuildResponse(messages, _agent.State.LastCompletion);
+            var response = CompleteBlockingRun(messages);
+            // Preserve producer-owned late cancellation without re-reading mutable agent state
+            // or closing a queued successor's audit. AgentEnd has already settled this run.
+            if (cancellationToken.IsCancellationRequested)
+                throw new AgentPromptInterruptedException(response, cancellationToken);
             activity?.SetStatus(ActivityStatusCode.Ok);
             return response;
         }
         catch (OperationCanceledException oce)
         {
             activity?.SetStatus(ActivityStatusCode.Error, oce.Message);
-            await RecordInterruptedToolsAsync(oce.CancellationToken).ConfigureAwait(false);
-            throw BuildInterruptedException(oce);
+            throw new AgentPromptInterruptedException(BuildResponse([], null),
+                cancellationToken.IsCancellationRequested ? cancellationToken : oce.CancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not AgentPromptInterruptedException)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            await RecordInterruptedToolsAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
     }
-
-    /// <summary>
-    /// Writes the explicit incomplete record for every tool call that started and never reported a
-    /// result (#2615 AC3/AC4). Safe to call more than once and on a handle constructed without a
-    /// write-ahead; the write-ahead itself is idempotent and never throws.
-    /// </summary>
-    private Task RecordInterruptedToolsAsync(CancellationToken cancellationToken)
-        => _toolWriteAhead?.RecordInterruptedAsync(cancellationToken) ?? Task.CompletedTask;
 
     /// <summary>
     /// Projects the messages a completed blocking run produced into a gateway <see cref="AgentResponse"/>,
@@ -1540,18 +2020,39 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// such as the cron trigger can persist a tool timeline with parity to the interactive streaming path
     /// (issue #2118). Tool calls are surfaced in execution order.
     /// </summary>
-    private static AgentResponse BuildResponse(
+    internal AgentResponse CompleteBlockingRun(IReadOnlyList<AgentMessage> messages)
+    {
+        var run = messages as AgentRunMessages;
+        var response = BuildResponse(messages, run?.Completion);
+        if (run?.Completion?.Status == RunCompletionStatus.Cancelled)
+        {
+            // Awaited AgentEnd subscribers closed this run before core released its slot.
+            // A queued run may now own the mutable write-ahead; never close it here.
+            // Mutation seam: RemoveInterruptedPartialPropagation replaces the next throw with return response.
+            throw new AgentPromptInterruptedException(response, run.CancellationToken);
+        }
+        return response;
+    }
+
+    internal static AgentResponse BuildResponse(
         IReadOnlyList<AgentMessage> messages,
         RunCompletionResult? completion)
     {
+        var run = messages as AgentRunMessages;
+        var runId = ToDomainRunId(run?.AgentRunId);
+        messages = run?.EvidenceMessages ?? messages;
+        if (completion?.Status == RunCompletionStatus.Cancelled && run?.SyntheticTerminalMessage is { } synthetic)
+            messages = messages.Where(message => !ReferenceEquals(message, synthetic)).ToArray();
         var lastAssistant = messages.OfType<AssistantAgentMessage>().LastOrDefault();
+        var lastUsage = lastAssistant?.Usage;
         return new AgentResponse
         {
+            AgentRunId = runId,
             Content = lastAssistant?.Content ?? string.Empty,
-            Usage = lastAssistant?.Usage is { } u ? new AgentResponseUsage(u.InputTokens, u.OutputTokens) : null,
+            Usage = lastUsage is { } u ? new AgentResponseUsage(u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite) : null,
             RunUsage = AggregateRunUsage(messages),
             TurnCount = messages.OfType<AssistantAgentMessage>().Count(),
-            ToolCalls = BuildToolCalls(messages, pendingToolCallIds: null),
+            ToolCalls = BuildToolCalls(messages, run?.PendingToolCalls).Select(call => call with { AgentRunId = runId }).ToArray(),
             // #3565: the blocking boundary now carries the terminal message's provider error, so a
             // sub-agent run that ended on a rejected turn is distinguishable from one that merely
             // said little. Gated strictly on StopReason.Error for the same reason MapTurnError is:
@@ -1571,7 +2072,18 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             completion.Evidence,
             completion.ContinuationOwner,
             completion.WakeCondition,
-            completion.ContinuationAttempts);
+            completion.ContinuationAttempts)
+        {
+            ToolResultBudget = completion.ToolResultBudget is { } budget
+                ? new ToolResultBudgetSignal(budget.Limit, budget.ExecutedResults, budget.Overshoot)
+                : null,
+            GuardObservations = GuardEvidenceSanitizer.Sanitize(completion.GuardObservations.Select(g => new BotNexus.Gateway.Abstractions.Models.GuardObservation(
+                g.GuardKind, g.ConsecutiveCount, g.TotalResults, g.WarningThreshold, g.StopThreshold,
+                g.AbsoluteLimitReached, g.Disposition, g.EvidenceReferences)).ToArray())
+        };
+
+    private static BotNexus.Domain.Primitives.AgentRunId? ToDomainRunId(BotNexus.Agent.Core.Types.AgentRunId? id)
+        => id is { } value ? BotNexus.Domain.Primitives.AgentRunId.From(value.Value) : null;
 
     /// <summary>
     /// Returns the provider error to report for a run's terminal assistant message, or
@@ -1638,40 +2150,11 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     }
 
     /// <summary>
-    /// Builds the interruption exception carried out of a cancelled/timed-out blocking run. Reads the
-    /// live agent timeline (<see cref="AgentState.Messages"/>) to capture every tool call that completed
-    /// before cancellation, plus any tool still in-flight (<see cref="AgentState.PendingToolCalls"/>),
-    /// which is marked <see cref="AgentToolCallInfo.IsIncomplete"/> so the transcript represents the
-    /// interrupted tool consistently (issue #2118).
-    /// </summary>
-    private AgentPromptInterruptedException BuildInterruptedException(OperationCanceledException oce)
-    {
-        var snapshot = _agent.State.Messages;
-        var lastAssistant = snapshot.OfType<AssistantAgentMessage>().LastOrDefault();
-        var partial = new AgentResponse
-        {
-            Content = lastAssistant?.Content ?? string.Empty,
-            Usage = lastAssistant?.Usage is { } u ? new AgentResponseUsage(u.InputTokens, u.OutputTokens) : null,
-            // #2641 AC1: an interrupted run still cost what it cost. Carrying the aggregate out on
-            // the partial response is what lets the timeout/abort paths record a real figure
-            // instead of leaving the most expensive runs on the platform unmeasured.
-            RunUsage = AggregateRunUsage(snapshot),
-            TurnCount = snapshot.OfType<AssistantAgentMessage>().Count(),
-            ToolCalls = BuildToolCalls(snapshot, _agent.State.PendingToolCalls),
-            TerminalError = DescribeTerminalError(lastAssistant),
-            Completion = _agent.State.LastCompletion is { } completion
-                ? ProjectCompletion(completion)
-                : null
-        };
-        return new AgentPromptInterruptedException(partial, oce.CancellationToken);
-    }
-
-    /// <summary>
     /// Correlates the assistant tool-call requests (which carry arguments) with the tool-result messages
     /// (which carry result content and error state) in a run timeline, producing one
-    /// <see cref="AgentToolCallInfo"/> per requested call in execution order. A call whose id appears in
-    /// <paramref name="pendingToolCallIds"/> but has no matching result was interrupted mid-flight and is
-    /// flagged <see cref="AgentToolCallInfo.IsIncomplete"/>. Shared by the completed and interrupted paths
+    /// <see cref="AgentToolCallInfo"/> per requested call in execution order. A missing result is
+    /// incomplete: pending IDs prove a start, but absent IDs cannot distinguish an unstarted sibling
+    /// from unknown completion. Neither is evidence of success. Shared by the completed and interrupted paths
     /// so both persist the same tool-timeline shape (issue #2118).
     /// </summary>
     internal static IReadOnlyList<AgentToolCallInfo> BuildToolCalls(
@@ -1712,13 +2195,13 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                         result.IsError,
                         arguments,
                         AgentToolResultText.Extract(result.Result),
-                        IsIncomplete: false));
+                        IsIncomplete: result.Result.IsIncomplete));
                 }
                 else
                 {
                     // No result row: the call is either still in-flight at cancellation (pending) or
                     // otherwise never completed. Either way it is an incomplete/interrupted call.
-                    var incomplete = pendingToolCallIds?.Contains(call.Id) ?? true;
+                    const bool incomplete = true;
                     toolCalls.Add(new AgentToolCallInfo(
                         call.Id,
                         call.Name,
@@ -1742,7 +2225,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                     result.IsError,
                     Arguments: null,
                     AgentToolResultText.Extract(result.Result),
-                    IsIncomplete: false));
+                    IsIncomplete: result.Result.IsIncomplete));
             }
         }
 
@@ -1808,15 +2291,15 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                         rawArguments: arguments,
                         rawResultContent: AgentToolResultText.Extract(result.Result),
                         isError: result.IsError,
-                        isIncomplete: false,
+                        isIncomplete: result.Result.IsIncomplete,
                         startedAt: assistant.Timestamp,
-                        completedAt: result.Timestamp ?? assistant.Timestamp));
+                        completedAt: result.Result.IsIncomplete ? null : result.Timestamp ?? assistant.Timestamp));
                 }
                 else
                 {
                     // No result row: the call was either still in flight at cancellation or never
                     // completed. Either way it is an incomplete/interrupted call.
-                    var incomplete = pendingToolCallIds?.Contains(call.Id) ?? true;
+                    const bool incomplete = true;
                     records.Add(policy.Create(
                         orderIndex: records.Count,
                         toolCallId: call.Id,
@@ -1844,9 +2327,9 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                     rawArguments: null,
                     rawResultContent: AgentToolResultText.Extract(result.Result),
                     isError: result.IsError,
-                    isIncomplete: false,
+                    isIncomplete: result.Result.IsIncomplete,
                     startedAt: result.Timestamp,
-                    completedAt: result.Timestamp));
+                    completedAt: result.Result.IsIncomplete ? null : result.Timestamp));
             }
         }
 
@@ -1875,6 +2358,12 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// every emitted event.
     /// </remarks>
     internal static AgentStreamEvent? MapAgentEvent(AgentEvent agentEvent, string messageId)
+    {
+        var mapped = MapAgentEventUncorrelated(agentEvent, messageId);
+        return mapped is null ? null : mapped with { AgentRunId = ToDomainRunId(agentEvent.AgentRunId) };
+    }
+
+    private static AgentStreamEvent? MapAgentEventUncorrelated(AgentEvent agentEvent, string messageId)
         => agentEvent switch
         {
             // RunStarted/RunEnded bracket the ENTIRE loop (all turns, tool cycles, follow-up
@@ -1920,6 +2409,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                 ToolName = toolEnd.ToolName,
                 ToolResult = AgentToolResultText.Extract(toolEnd.Result),
                 ToolIsError = toolEnd.IsError,
+                ToolIsIncomplete = toolEnd.Result.IsIncomplete,
                 MessageId = messageId
             },
             MessageEndEvent end when end.Message is AssistantAgentMessage assistant
@@ -2057,6 +2547,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         return new AgentStreamEvent
         {
             Type = AgentStreamEventType.Error,
+            AgentRunId = ToDomainRunId(agentEvent.AgentRunId),
             // A provider that errors without detail is rare but must still be distinguishable from
             // a turn that simply produced nothing, so the event is emitted either way.
             ErrorMessage = string.IsNullOrWhiteSpace(turnEnd.Message.ErrorMessage)
@@ -2066,7 +2557,29 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         };
     }
 
-    internal static async Task WriteAgentEventAsync(
+    /// <summary>
+    /// Projects a failed run that has not already surfaced a turn error. Required proactive
+    /// compaction fails before TurnEnd, so its precise completion detail must reach the same
+    /// error persistence and delivery seam as provider failures. Cancellation is not a fault.
+    /// </summary>
+    internal static AgentStreamEvent? MapRunError(
+        AgentEvent agentEvent, string messageId, bool errorAlreadyEmitted)
+    {
+        if (errorAlreadyEmitted || agentEvent is not AgentEndEvent { Completion.Status: RunCompletionStatus.Failed } end)
+            return null;
+
+        return new AgentStreamEvent
+        {
+            Type = AgentStreamEventType.Error,
+            AgentRunId = ToDomainRunId(agentEvent.AgentRunId),
+            ErrorMessage = string.IsNullOrWhiteSpace(end.Completion.Detail)
+                ? "The agent run failed but supplied no detail."
+                : end.Completion.Detail,
+            MessageId = messageId
+        };
+    }
+
+    internal static async Task<bool> WriteAgentEventAsync(
         AgentEvent agentEvent,
         string messageId,
         System.Threading.Channels.ChannelWriter<AgentStreamEvent> writer,
@@ -2075,10 +2588,20 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         Func<bool> isCallerCancellation,
         ILogger logger,
         AgentId agentId,
-        SessionId sessionId)
+        SessionId sessionId,
+        bool errorAlreadyEmitted = false)
     {
         try
         {
+            // Publish failure detail BEFORE RunEnded: clients may finalize their run on that
+            // terminal event. The completion signal itself remains unchanged and authoritative.
+            var runError = MapRunError(agentEvent, messageId, errorAlreadyEmitted);
+            if (runError is not null)
+            {
+                await writer.WriteAsync(runError, cancellationToken);
+                errorAlreadyEmitted = true;
+            }
+
             var streamEvent = map(agentEvent, messageId);
 
             if (streamEvent is not null)
@@ -2090,7 +2613,10 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             var turnError = MapTurnError(agentEvent, messageId);
 
             if (turnError is not null)
+            {
                 await writer.WriteAsync(turnError, cancellationToken);
+                errorAlreadyEmitted = true;
+            }
         }
         catch (OperationCanceledException) when (isCallerCancellation())
         {
@@ -2109,6 +2635,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                 await writer.WriteAsync(new AgentStreamEvent
                 {
                     Type = AgentStreamEventType.Error,
+            AgentRunId = ToDomainRunId(agentEvent.AgentRunId),
                     ErrorMessage = $"Internal streaming error: {ex.Message}",
                     MessageId = messageId
                 }, cancellationToken);
@@ -2120,6 +2647,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
 
             writer.TryComplete(ex);
         }
+
+        return errorAlreadyEmitted;
     }
 
     private async IAsyncEnumerable<AgentStreamEvent> StreamCoreAsync(
@@ -2134,6 +2663,9 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         var messageId = Guid.NewGuid().ToString("N");
         var events = System.Threading.Channels.Channel.CreateUnbounded<AgentStreamEvent>();
         using var promptCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // Run-local latch: a provider TurnEnd error already explains a failed AgentEnd. Agent
+        // listeners are awaited in order, so this state follows the channel's event order.
+        var errorAlreadyEmitted = false;
 
         using var subscription = _agent.Subscribe(async (agentEvent, eventCancellation) =>
         {
@@ -2145,7 +2677,12 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
             // sibling catches in this method already use - caller cancelled the stream, or the
             // linked prompt token tripped. Passing it as a delegate keeps the guard evaluated at
             // throw time (token state), never at subscribe time.
-            await WriteAgentEventAsync(
+            if (agentEvent is TurnEndEvent)
+            {
+                TurnPersistenceBoundary.RegisterTurn();
+            }
+
+            errorAlreadyEmitted = await WriteAgentEventAsync(
                 agentEvent,
                 messageId,
                 events.Writer,
@@ -2157,7 +2694,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                 () => IsDeliberateTeardown(promptCancellation, cancellationToken),
                 _logger,
                 AgentId,
-                SessionId);
+                SessionId,
+                errorAlreadyEmitted);
         });
 
         async Task RunPromptAsync()
@@ -2205,6 +2743,7 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         finally
         {
             promptCancellation.Cancel();
+            TurnPersistenceBoundary.CancelOutstanding(cancellationToken);
 
             if (cancellationToken.IsCancellationRequested)
             {
@@ -2227,11 +2766,34 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
                 // Expected when caller cancels stream.
             }
 
-            // #2615 AC3/AC4: the streamed run may have been abandoned mid-tool (client disconnect,
-            // turn cancellation, provider death). Any call that started and never reported a result
-            // is closed out with the explicit incomplete record rather than left silently open.
-            await RecordInterruptedToolsAsync(cancellationToken).ConfigureAwait(false);
+            // Awaited AgentEnd subscribers closed this run before core released its slot.
+            // Do not touch write-ahead state that may already belong to a queued run.
         }
+    }
+
+    /// <inheritdoc />
+    public IDisposable? ObserveActivity(Action<AgentActivityObservation> onActivity)
+    {
+        ArgumentNullException.ThrowIfNull(onActivity);
+        return _agent.Subscribe((agentEvent, _) =>
+        {
+            var observation = agentEvent switch
+            {
+                ToolExecutionEndEvent completed => AgentActivityEvidence.Project(completed),
+                TurnEndEvent => new AgentActivityObservation(AgentActivityKind.TurnCompleted, 0, 0),
+                _ => null
+            };
+            if (observation is not null)
+            {
+                try { onActivity(observation); }
+                catch (Exception)
+                {
+                    // Do not leak tool payloads through observer exception messages.
+                    _logger.LogWarning("Agent activity observer threw.");
+                }
+            }
+            return Task.CompletedTask;
+        });
     }
 
     /// <inheritdoc />
@@ -2363,24 +2925,70 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     public Task<bool> TryFollowUpWhileRunningAsync(string message, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        return TryFollowUpCoreAsync(new AgentCoreUserMessage(message), cancellationToken);
+    }
 
-        if (!IsRunning)
-            return Task.FromResult(false);
+    /// <summary>
+    /// Shared enqueue-then-reverify body for both <c>TryFollowUpWhileRunningAsync</c> overloads.
+    /// </summary>
+    /// <remarks>
+    /// #4688 / #4731 review: an ABORTING run never drains its follow-up queue - it exits at the
+    /// deliberate pre-drain cancellation check (#2388) and goes Idle without touching the queue.
+    /// So a follow-up must never be reported as queued against an aborting run: we wait (honouring
+    /// <paramref name="cancellationToken"/>) for the abort to settle and hand the message back to
+    /// the caller (<c>false</c>) so it is dispatched as a fresh prompt on an idle agent. This also
+    /// covers an abort that lands between the busy check and the enqueue: the post-enqueue
+    /// re-check sees Aborting, waits for idle and reclaims the still-pending message.
+    /// </remarks>
+    private async Task<bool> TryFollowUpCoreAsync(AgentMessage queued, CancellationToken cancellationToken)
+    {
+        if (_agent.Status == AgentStatus.Aborting)
+        {
+            await _agent.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
 
-        var queued = new AgentCoreUserMessage(message);
+        // #4688: gate on the agent's own busy predicate (Status != Idle), NOT IsRunning
+        // (Status == Running). Gating on IsRunning would send a caller down the direct-prompt
+        // path while RunAsync still throws "Agent is already running.".
+        if (!_agent.IsBusy)
+            return false;
 
         // Enqueue unconditionally; a PendingMessageQueueFullException from the bounded queue
         // propagates to the caller by design - overflow is a visible refusal, not a drop.
         _agent.FollowUp(queued);
+        AfterFollowUpEnqueuedForTest?.Invoke();
 
-        if (IsRunning)
-            return Task.FromResult(true);
+        // #4731 review P1: take ONE status snapshot. Reading Status and then IsBusy separately let
+        // an abort land between the reads and report a message queued on a run that never drains.
+        BeforeLifecycleSnapshotForTest?.Invoke();
+        var status = _agent.Status;
+        if (status == AgentStatus.Aborting)
+        {
+            // Abort raced the enqueue: the cancelled run will not drain, so wait for it to
+            // settle and take the message back. If the reclaim fails the run's drain already
+            // claimed it before the abort was observed, i.e. it is being delivered.
+            try
+            {
+                await _agent.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // #4731 review P2: never leave the message ownerless when the caller gives up.
+                _agent.TryReclaimFollowUp(queued);
+                throw;
+            }
+
+            return !_agent.TryReclaimFollowUp(queued);
+        }
+
+        if (status != AgentStatus.Idle)
+            return true;
 
         // The run settled between the first check and the enqueue. Either the loop's final drain
         // already claimed our message (reclaim fails -> it IS being delivered) or it did not
         // (reclaim succeeds -> we own it again and the caller must send it normally).
-        var reclaimed = _agent.TryReclaimFollowUp(queued);
-        return Task.FromResult(!reclaimed);
+        return !_agent.TryReclaimFollowUp(queued);
     }
 
     /// <inheritdoc />
@@ -2393,20 +3001,16 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        if (!IsRunning)
-            return Task.FromResult(false);
-
-        // Map ONCE: the reclaim below is identity-sensitive, so the instance enqueued and the
+        // Map ONCE: the reclaim is identity-sensitive, so the instance enqueued and the
         // instance reclaimed must be the same object (#2438 ordering preserved under #3040).
-        var core = message.ToCore();
-        _agent.FollowUp(core);
-
-        if (IsRunning)
-            return Task.FromResult(true);
-
-        var reclaimedTyped = _agent.TryReclaimFollowUp(core);
-        return Task.FromResult(!reclaimedTyped);
+        return TryFollowUpCoreAsync(message.ToCore(), cancellationToken);
     }
+
+    /// <summary>Test seam invoked immediately after the follow-up is enqueued.</summary>
+    internal Action? AfterFollowUpEnqueuedForTest { get; set; }
+
+    /// <summary>Test seam at the point the pre-#4731 code sat between its Status and IsBusy reads.</summary>
+    internal Action? BeforeLifecycleSnapshotForTest { get; set; }
 
     /// <inheritdoc />
     public Task<bool> PingAsync(CancellationToken cancellationToken = default)
@@ -2415,6 +3019,8 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        _activeSnapshot?.Dispose();
+        _agent.CloseAdmission();
         // #3384: signal BEFORE aborting. AbortAsync is what cancels the in-flight run, so any
         // cancellation it raises inside the streaming pipeline must already see the deliberate-stop
         // source set, or the guard races the teardown it is classifying.
@@ -2443,5 +3049,3 @@ internal sealed class InProcessAgentHandle : IAgentHandle, IHealthCheckable, IAg
         _deliberateStop.Dispose();
     }
 }
-
-

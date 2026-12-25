@@ -1,6 +1,8 @@
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.Diagnostics;
 using BotNexus.Agent.Core.ExtensionPoints.Messages;
+using BotNexus.Agent.Core.ExtensionPoints.ProviderExecution;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Core.ExtensionPoints.RunCompletion;
 using BotNexus.Agent.Core.ExtensionPoints.ToolResults;
 using BotNexus.Agent.Core.Tools;
@@ -35,15 +37,26 @@ public static class AgentLoopRunner
     /// Emits AgentStartEvent, TurnStartEvent, then MessageStart/End for each prompt,
     /// then enters the main loop. Used by Agent.PromptAsync.
     /// </remarks>
-    public static async Task<IReadOnlyList<AgentMessage>> RunAsync(
+    public static Task<IReadOnlyList<AgentMessage>> RunAsync(
+        IReadOnlyList<AgentMessage> prompts,
+        AgentContext context,
+        AgentLoopConfig config,
+        Func<AgentEvent, Task> emit,
+        CancellationToken cancellationToken)
+        => ExecuteAdmittedAsync(config, emit, cancellationToken,
+            (admitted, sink) => RunAsyncCore(prompts, context, admitted, sink, cancellationToken));
+
+    private static async Task<IReadOnlyList<AgentMessage>> RunAsyncCore(
         IReadOnlyList<AgentMessage> prompts,
         AgentContext context,
         AgentLoopConfig config,
         Func<AgentEvent, Task> emit,
         CancellationToken cancellationToken)
     {
+        AgentLoopConfig.ValidateToolResultBudget(config.MaxToolResults);
         cancellationToken.ThrowIfCancellationRequested();
 
+        config.ProviderExecutionRunState?.SetPriorHistory(context.Messages);
         var runStartIndex = context.Messages.Count;
         var timeline = context.Messages.ToList();
         var newMessages = new List<AgentMessage>(prompts.Count);
@@ -61,7 +74,7 @@ public static class AgentLoopRunner
         }
 
         await RunLoopAsync(
-                new AgentContext(context.SystemPrompt, timeline, context.Tools),
+                new AgentContext(context.SystemContext, timeline, context.Tools),
                 newMessages,
                 config,
                 emit,
@@ -84,15 +97,26 @@ public static class AgentLoopRunner
     /// <param name="emit">The event sink for the one-turn lifecycle.</param>
     /// <param name="cancellationToken">The absolute caller deadline.</param>
     /// <returns>The prompt and the single assistant response.</returns>
-    public static async Task<IReadOnlyList<AgentMessage>> RunSingleProviderTurnAsync(
+    public static Task<IReadOnlyList<AgentMessage>> RunSingleProviderTurnAsync(
+        AgentMessage prompt,
+        AgentContext context,
+        AgentLoopConfig config,
+        Func<AgentEvent, Task> emit,
+        CancellationToken cancellationToken)
+        => ExecuteAdmittedAsync(config, emit, cancellationToken,
+            (admitted, sink) => RunSingleProviderTurnAsyncCore(prompt, context, admitted, sink, cancellationToken));
+
+    private static async Task<IReadOnlyList<AgentMessage>> RunSingleProviderTurnAsyncCore(
         AgentMessage prompt,
         AgentContext context,
         AgentLoopConfig config,
         Func<AgentEvent, Task> emit,
         CancellationToken cancellationToken)
     {
+        AgentLoopConfig.ValidateToolResultBudget(config.MaxToolResults);
         cancellationToken.ThrowIfCancellationRequested();
 
+        config.ProviderExecutionRunState?.SetPriorHistory(context.Messages);
         var startedAt = DateTimeOffset.UtcNow;
         var messages = context.Messages.ToList();
 
@@ -102,17 +126,28 @@ public static class AgentLoopRunner
         messages.Add(prompt);
         await emit(new MessageEndEvent(prompt, DateTimeOffset.UtcNow)).ConfigureAwait(false);
 
+        var capacityGuard = new ToolNonProgressGuard(
+            config.ToolProgressPolicy ?? DefaultToolProgressPolicy.EvaluateAsync, config.GuardEvidenceObserver,
+            config.MaxToolResults, config.AgentRunId, config.ToolCapacityObserver);
+        var singleGeneration = config.GenerationSettings with { CancellationToken = cancellationToken, ToolChoiceMode = ToolChoice.None };
+        var singlePrepared = await PrepareExecutionAsync(config, new AgentContext(context.SystemContext, messages, []), singleGeneration, cancellationToken).ConfigureAwait(false);
+        config = singlePrepared.Config;
+        context = singlePrepared.Context;
         var transformed = config.AgentContextTransformer is null
             ? messages
             : (await config.AgentContextTransformer(messages, cancellationToken).ConfigureAwait(false)).ToList();
         var providerContext = await ContextConverter.ToProviderContext(
-                new AgentContext(context.SystemPrompt, transformed, []),
+                new AgentContext(context.SystemContext, transformed, []),
                 config.ProviderMessageTransformer,
                 cancellationToken)
             .ConfigureAwait(false);
-        var executionOptions = await config.ProviderExecutionOptionsProvider(config.Model.Provider, cancellationToken)
+        providerContext = await ProjectRequestContextAsync(providerContext, capacityGuard.Capacity, config, cancellationToken)
             .ConfigureAwait(false);
-        var generationOptions = config.GenerationSettings with { CancellationToken = cancellationToken };
+        var executionOptions = config.ProviderExecutionPreparer is null
+            ? await config.ProviderExecutionOptionsProvider(config.Model.Provider, cancellationToken).ConfigureAwait(false)
+            : singlePrepared.Execution;
+        var generationOptions = singlePrepared.Generation;
+        executionOptions = await PairRequestAsync(config, providerContext, generationOptions, executionOptions, cancellationToken).ConfigureAwait(false);
         var stream = config.LlmClient.StreamSimple(config.Model, providerContext, generationOptions, executionOptions);
         var messageCountBeforeAssistant = messages.Count;
         var assistant = await StreamAccumulator
@@ -162,12 +197,21 @@ public static class AgentLoopRunner
     /// Throws InvalidOperationException if the last message is from the assistant.
     /// </para>
     /// </remarks>
-    public static async Task<IReadOnlyList<AgentMessage>> ContinueAsync(
+    public static Task<IReadOnlyList<AgentMessage>> ContinueAsync(
+        AgentContext context,
+        AgentLoopConfig config,
+        Func<AgentEvent, Task> emit,
+        CancellationToken cancellationToken)
+        => ExecuteAdmittedAsync(config, emit, cancellationToken,
+            (admitted, sink) => ContinueAsyncCore(context, admitted, sink, cancellationToken));
+
+    private static async Task<IReadOnlyList<AgentMessage>> ContinueAsyncCore(
         AgentContext context,
         AgentLoopConfig config,
         Func<AgentEvent, Task> emit,
         CancellationToken cancellationToken)
     {
+        AgentLoopConfig.ValidateToolResultBudget(config.MaxToolResults);
         cancellationToken.ThrowIfCancellationRequested();
         if (context.Messages.Count == 0)
         {
@@ -179,6 +223,7 @@ public static class AgentLoopRunner
             throw new InvalidOperationException("Cannot continue when the last message is from the assistant.");
         }
 
+        config.ProviderExecutionRunState?.SetPriorHistory(context.Messages);
         var runStartIndex = context.Messages.Count;
         var newMessages = new List<AgentMessage>();
         var metrics = new RunMetricsAccumulator(DateTimeOffset.UtcNow);
@@ -189,6 +234,49 @@ public static class AgentLoopRunner
             .ConfigureAwait(false);
 
         return newMessages;
+    }
+
+    private static async Task<IReadOnlyList<AgentMessage>> ExecuteAdmittedAsync(
+        AgentLoopConfig config, Func<AgentEvent, Task> emit, CancellationToken cancellationToken,
+        Func<AgentLoopConfig, Func<AgentEvent, Task>, Task<IReadOnlyList<AgentMessage>>> execute)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var id = config.AgentRunId ?? AgentRunId.Create();
+        using var preparationState = new ProviderExecutionRunState(config.Model);
+        var ended = false;
+        var started = false;
+        IReadOnlyList<GuardObservation> observedGuards = [];
+        var priorGuardObserver = config.GuardEvidenceObserver;
+        async Task Sink(AgentEvent evt)
+        {
+            if (evt is AgentStartEvent) started = true;
+            if (evt is AgentEndEvent) ended = true;
+            await emit(evt with { AgentRunId = id }).ConfigureAwait(false);
+        }
+        try
+        {
+            return await execute(config with
+            {
+                AgentRunId = id,
+                ProviderExecutionRunState = preparationState,
+                GuardEvidenceObserver = guards =>
+                {
+                    observedGuards = guards;
+                    priorGuardObserver?.Invoke(guards);
+                }
+            }, Sink).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (config.AgentRunId is null && started && !ended)
+        {
+            var cancelled = ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
+            var failure = new AssistantAgentMessage(string.Empty,
+                FinishReason: cancelled ? StopReason.Aborted : StopReason.Error,
+                ErrorMessage: ex.Message, Timestamp: DateTimeOffset.UtcNow);
+            await Sink(new AgentEndEvent([failure], null, DateTimeOffset.UtcNow,
+                new RunCompletionResult(cancelled ? RunCompletionStatus.Cancelled : RunCompletionStatus.Failed,
+                    [], cancelled ? RunStopReason.Cancellation : null, ex.Message) { GuardObservations = observedGuards })).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static async Task RunLoopAsync(
@@ -207,7 +295,8 @@ public static class AgentLoopRunner
         var completionContinuationAttempts = 0;
         RunCompletionDecision? lastCompletionDecision = null;
         var nonProgressGuard = new ToolNonProgressGuard(
-            config.ToolProgressPolicy ?? DefaultToolProgressPolicy.EvaluateAsync);
+            config.ToolProgressPolicy ?? DefaultToolProgressPolicy.EvaluateAsync, config.GuardEvidenceObserver,
+            config.MaxToolResults, config.AgentRunId, config.ToolCapacityObserver);
 
         // #2519: taint accumulation is scoped to the whole RUN, not to each provider turn. The
         // laundering path this closes is inherently multi-turn - the model fetches a page on one
@@ -252,14 +341,78 @@ public static class AgentLoopRunner
                 // follow-ups without a second cadence path. When compaction applies, replace the
                 // live in-memory snapshot so the provider sees the summary and retained tail rather
                 // than the stale pre-compaction tool chain (#4121).
-                var refreshedContext = await MaybeCompactAsync(config, cancellationToken).ConfigureAwait(false);
+                if (config.ProviderExecutionPreparer is not null || config.TrustedContextCompactionService is not null)
+                {
+                    // Admit queued messages once before preparation or trusted replacement. The
+                    // resulting live timeline owns them; do not append them again after compaction.
+                    if (!hasMoreToolCalls && pendingMessages.Count == 0 && deferredMessages.Count > 0)
+                    {
+                        pendingMessages = deferredMessages;
+                        deferredMessages = [];
+                    }
+                    foreach (var pending in pendingMessages)
+                    {
+                        await emit(new MessageStartEvent(pending, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+                        messages.Add(pending);
+                        newMessages.Add(pending);
+                        await emit(new MessageEndEvent(pending, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+                    }
+                    pendingMessages.Clear();
+                }
+                var admittedInput = new AgentContext(currentContext.SystemContext, [.. messages, .. pendingMessages], currentContext.Tools);
+                var prepared = await PrepareExecutionAsync(config, admittedInput,
+                    config.GenerationSettings with { CancellationToken = cancellationToken }, cancellationToken).ConfigureAwait(false);
+                config = prepared.Config;
+                currentContext = prepared.Context;
+                if (config.ProviderExecutionPreparer is not null)
+                {
+                    messages = prepared.Context.Messages.ToList();
+                    newMessages.Clear();
+                    newMessages.AddRange(messages.Skip(runStartIndex));
+                }
+                TrustedContextTransition? transition = null;
+                AgentContext? refreshedContext;
+                if (config.TrustedContextCompactionService is { } trustedCompactor)
+                {
+                    var runState = config.ProviderExecutionRunState ?? throw new ProviderPreparationException();
+                    var opportunity = new TrustedContextCompactionRequest(runState.Run, currentContext, runState.PriorHistoryCount);
+                    transition = await trustedCompactor(opportunity, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    transition?.Consume(opportunity, cancellationToken);
+                    refreshedContext = transition?.Context;
+                }
+                else
+                {
+                    refreshedContext = await MaybeCompactAsync(config, cancellationToken).ConfigureAwait(false);
+                }
                 if (refreshedContext is not null)
                 {
-                    NotifyContextReplaced(refreshedContext.Tools);
                     currentContext = refreshedContext;
                     messages = refreshedContext.Messages.ToList();
+                    if (config.ProviderExecutionPreparer is not null || transition is not null)
+                    {
+                        prepared = await PrepareExecutionAsync(config, refreshedContext with { Messages = [.. messages, .. pendingMessages] },
+                            config.GenerationSettings with { CancellationToken = cancellationToken }, cancellationToken, transition).ConfigureAwait(false);
+                        config = prepared.Config;
+                        currentContext = prepared.Context;
+                        messages = prepared.Context.Messages.ToList();
+                        if (transition is not null)
+                            runStartIndex = transition.PriorHistoryCount;
+                        newMessages.Clear();
+                        newMessages.AddRange(messages.Skip(runStartIndex));
+                    }
+                    NotifyContextReplaced(currentContext.Tools);
                     DiagnosticNotification.Report(config.DiagnosticObserver,
                         "Proactive durable compaction applied before the next provider turn; live context resynchronized.");
+                }
+
+                if (config.PromptContextProvider is { } refreshPrompt)
+                {
+                    var boundary = firstTurn || pendingMessages.Count > 0 || (!hasMoreToolCalls && deferredMessages.Count > 0)
+                        ? ContextRefreshBoundary.Interaction
+                        : ContextRefreshBoundary.ToolBatch;
+                    var promptContext = await refreshPrompt(boundary, cancellationToken).ConfigureAwait(false);
+                    currentContext = new AgentContext(promptContext.SystemContext, currentContext.Messages, promptContext.Tools);
                 }
 
                 // Release deferred (defer-while-busy) messages only once the original run is idle:
@@ -290,17 +443,20 @@ public static class AgentLoopRunner
                 pendingMessages.Clear();
 
                 var generationOptions = config.GenerationSettings with { CancellationToken = cancellationToken };
-                var executionOptions = await config.ProviderExecutionOptionsProvider(config.Model.Provider, cancellationToken).ConfigureAwait(false);
+                var executionOptions = config.ProviderExecutionPreparer is null
+                    ? await config.ProviderExecutionOptionsProvider(config.Model.Provider, cancellationToken).ConfigureAwait(false)
+                    : prepared.Execution;
                 var messageCountBeforeAssistant = messages.Count;
                 var assistantMessage = await ExecuteWithRetryAsync(
                         messages,
-                        currentContext.SystemPrompt,
+                        currentContext.SystemContext,
                         currentContext.Tools,
                         config,
                         generationOptions,
                         executionOptions,
                         emit,
                         toolResultContextLease,
+                        nonProgressGuard,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -327,8 +483,9 @@ public static class AgentLoopRunner
                 // assistant turn -- and, worse, risked having genuine prose containing well-formed
                 // invoke markup rewritten into an executed tool call -- to compensate for one
                 // transport's defect. Providers that declare RecoversLeakedToolCallMarkup keep the
-                // exact previous behaviour; everyone else gets their text left alone.
-                if (assistantMessage.FinishReason != StopReason.ToolUse
+                // recovery behaviour for successful Stop turns; everyone else gets their text
+                // left alone. Never promote an unsuccessful terminal into executable tool calls.
+                if (assistantMessage.FinishReason == StopReason.Stop
                     && assistantMessage.ToolCalls is not { Count: > 0 }
                     && config.LlmClient.GetCapabilities(config.Model).RecoversLeakedToolCallMarkup)
                 {
@@ -372,7 +529,7 @@ public static class AgentLoopRunner
                             status,
                             [],
                             stopReason,
-                            assistantMessage.ErrorMessage))).ConfigureAwait(false);
+                            assistantMessage.ErrorMessage) { GuardObservations = nonProgressGuard.Evidence })).ConfigureAwait(false);
                     return;
                 }
 
@@ -385,7 +542,7 @@ public static class AgentLoopRunner
                 hasMoreToolCalls = assistantMessage.FinishReason == StopReason.ToolUse
                     && assistantMessage.ToolCalls is { Count: > 0 };
                 var executionContext = new AgentContext(
-                    currentContext.SystemPrompt,
+                    currentContext.SystemContext,
                     messages,
                     currentContext.Tools);
 
@@ -411,6 +568,19 @@ public static class AgentLoopRunner
                 metrics.AddTokens(assistantMessage.Usage?.InputTokens, assistantMessage.Usage?.OutputTokens);
                 metrics.AddToolCalls(toolResults.Count);
 
+                if (hasMoreToolCalls && nonProgressGuard.WouldReachAbsoluteLimit(toolResults.Count))
+                {
+                    // Count the whole retained batch before boundary callbacks can cancel or
+                    // stall. ObserveAsync's hard-edge path invokes no progress-policy callback.
+                    var budget = await nonProgressGuard.ObserveAsync(
+                        assistantMessage.ToolCalls!, toolResults, cancellationToken).ConfigureAwait(false);
+                    nonProgressGuard.Record(budget, "terminal");
+                    await FinalizeBudgetAsync(messages, newMessages, currentContext, config, emit,
+                        metrics, budget, nonProgressGuard.Capacity, nonProgressGuard.Evidence, lastCompletionDecision, completionContinuationAttempts,
+                        assistantMessage, toolResults, turnToolNames, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
                 await emit(new TurnEndEvent(assistantMessage, toolResults, DateTimeOffset.UtcNow))
                     .ConfigureAwait(false);
 
@@ -428,6 +598,7 @@ public static class AgentLoopRunner
                     : null;
                 if (nonProgress is { WarningReady: true })
                 {
+                    nonProgressGuard.Record(nonProgress, "warning");
                     var guidance = BuildNonProgressGuidance(nonProgress);
                     var feedback = new BotNexus.Agent.Core.Types.UserMessage(guidance);
                     await emit(new MessageStartEvent(feedback, DateTimeOffset.UtcNow)).ConfigureAwait(false);
@@ -449,6 +620,7 @@ public static class AgentLoopRunner
                 {
                     // Preserve the assistant call and all of its tool results in the transcript,
                     // then stop as incomplete instead of converting repeated no-progress into success.
+                    nonProgressGuard.Record(nonProgress, "terminal");
                     var detail = BuildNonProgressStopDetail(nonProgress);
                     try
                     {
@@ -467,11 +639,11 @@ public static class AgentLoopRunner
                         new RunCompletionResult(
                             RunCompletionStatus.Parked,
                             ["tool-non-progress"],
-                            RunStopReason.UserInput,
+                            RunStopReason.ToolNonProgress,
                             Detail: detail,
                             Evidence: $"Repeated {nonProgress.Kind} tool outcomes without observable progress.",
                             ContinuationOwner: "user",
-                            WakeCondition: "Provide new direction or resume after changing the underlying state.")))
+                            WakeCondition: "Provide new direction or resume after changing the underlying state.") { GuardObservations = nonProgressGuard.Evidence }))
                         .ConfigureAwait(false);
                     return;
                 }
@@ -530,13 +702,195 @@ public static class AgentLoopRunner
             break;
         }
 
-        var completion = BuildCompletionResult(lastCompletionDecision, completionContinuationAttempts);
+        var completion = BuildCompletionResult(lastCompletionDecision, completionContinuationAttempts) with { GuardObservations = nonProgressGuard.Evidence };
         var endTime2 = DateTimeOffset.UtcNow;
         await emit(new AgentEndEvent(
             messages.Skip(runStartIndex).ToList(),
             metrics.ToMetrics(endTime2),
             endTime2,
             completion)).ConfigureAwait(false);
+    }
+
+    private static async Task FinalizeBudgetAsync(
+        List<AgentMessage> messages, List<AgentMessage> newMessages, AgentContext context,
+        AgentLoopConfig config, Func<AgentEvent, Task> emit, RunMetricsAccumulator metrics,
+        ToolNonProgressObservation observation, ToolCapacitySnapshot capacity, IReadOnlyList<GuardObservation> guardObservations,
+        RunCompletionDecision? priorDecision,
+        int continuationAttempts, AssistantAgentMessage boundaryMessage,
+        IReadOnlyList<ToolResultAgentMessage> boundaryResults, IReadOnlySet<string> boundaryToolNames,
+        CancellationToken cancellationToken)
+    {
+        var evidence = new ToolResultBudgetEvidence(config.MaxToolResults, observation.TotalResults,
+            observation.TotalResults - config.MaxToolResults);
+        var detail = $"Tool result budget exhausted (absolute-tool-result-limit): {evidence.ExecutedResults} executed results, limit {evidence.Limit}, overshoot {evidence.Overshoot}. " +
+            "The entire batch is retained. Work remains incomplete; no side effects will be retried automatically.";
+        // One absolute deadline also bounds lifecycle listeners. Caller cancellation ends generation,
+        // but cannot prevent the controlled message/end notifications from persisting the decision.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var summaryCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        var summaryToken = summaryCancellation.Token;
+        var summaryMessages = new List<AgentMessage>();
+        AssistantAgentMessage? assistant = null;
+        AssistantAgentMessage? emittedSummary = null;
+        var assistantEndEmitted = false;
+
+        void ThrowIfSummaryCancelled()
+        {
+            // The deadline's WaitAsync callback can resume this lane before cancellation
+            // propagates to the linked token. Consult the source tokens before any work.
+            deadline.Token.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+            summaryToken.ThrowIfCancellationRequested();
+        }
+
+        // A provider may ignore ToolChoice.None. No summary call is executable, so neither
+        // streaming observers nor transcript consumers may see it as an attempted dispatch.
+        // Copy snapshots rather than mutating provider-owned partials; retain text and usage.
+        static AssistantAgentMessage SanitizeSummary(AssistantAgentMessage message) => message with
+        {
+            ToolCalls = null,
+            ContentBlocks = message.ContentBlocks?.Where(block => block is not ToolCallContent).ToList()
+        };
+
+        async Task EmitSummaryAsync(AgentEvent evt)
+        {
+            ThrowIfSummaryCancelled();
+            evt = evt switch
+            {
+                MessageStartEvent { Message: AssistantAgentMessage message } start => start with { Message = SanitizeSummary(message) },
+                MessageUpdateEvent update => update with
+                {
+                    Message = SanitizeSummary(update.Message), ToolCallId = null, ToolName = null, ArgumentsDelta = null
+                },
+                MessageEndEvent { Message: AssistantAgentMessage message } end => end with { Message = SanitizeSummary(message) },
+                _ => evt
+            };
+            // MessageEnd may have reached Agent.ProcessEvent before a listener fails or stalls.
+            // Do not append that same assistant a second time during controlled terminalization.
+            if (evt is MessageEndEvent { Message: AssistantAgentMessage completed })
+            {
+                assistantEndEmitted = true;
+                emittedSummary = completed;
+            }
+            await emit(evt).WaitAsync(summaryToken).ConfigureAwait(false);
+        }
+
+        async Task EmitTerminalAsync(AgentEvent evt)
+        {
+            try
+            {
+                // Invoke even after the deadline: the synchronous state transition precedes
+                // listener waits. Never allow callback cancellation to escape this terminal lane.
+                await emit(evt).WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Only this already-decided budget finalizer isolates authoritative callbacks.
+            }
+        }
+
+        // Preserve completed-turn ordering and emit once, inside the already-decided lane.
+        // A failed/stalled boundary listener cannot replace Parked with cancellation or failure.
+        await EmitTerminalAsync(new TurnEndEvent(boundaryMessage, boundaryResults, DateTimeOffset.UtcNow))
+            .ConfigureAwait(false);
+        await AuditClaimsAsync(config, boundaryMessage, boundaryToolNames, EmitTerminalAsync).ConfigureAwait(false);
+
+        try
+        {
+            ThrowIfSummaryCancelled();
+            var steering = await GetMessagesAsync(config.SteeringMessageProvider, summaryToken)
+                .WaitAsync(summaryToken).ConfigureAwait(false);
+            foreach (var message in steering)
+            {
+                await EmitSummaryAsync(new MessageStartEvent(message, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+                messages.Add(message);
+                newMessages.Add(message);
+                await EmitSummaryAsync(new MessageEndEvent(message, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            }
+            var summaryGeneration = config.GenerationSettings with
+            {
+                CancellationToken = summaryToken, MaxTokens = Math.Clamp(config.GenerationSettings.MaxTokens ?? 1024, 1, 1024),
+                ToolChoiceMode = ToolChoice.None, Reasoning = null, ThinkingBudgets = null
+            };
+            var summaryPrepared = await PrepareExecutionAsync(config, new AgentContext(context.SystemContext, messages, []), summaryGeneration, summaryToken).ConfigureAwait(false);
+            config = summaryPrepared.Config;
+            context = summaryPrepared.Context;
+            var prompt = new BotNexus.Agent.Core.Types.UserMessage(
+                "[Tool result budget] " + detail +
+                " Summarize existing evidence, prior failures and unresolved work only. Do not claim completion or request tools.");
+            await EmitSummaryAsync(new TurnStartEvent(DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            await EmitSummaryAsync(new MessageStartEvent(prompt, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            messages.Add(prompt);
+            newMessages.Add(prompt);
+            await EmitSummaryAsync(new MessageEndEvent(prompt, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            // Abandoned transformers and producers must never hold either live run list.
+            var isolatedContext = messages.ToList();
+            var transformed = config.AgentContextTransformer is null ? isolatedContext
+                : (await config.AgentContextTransformer(isolatedContext, summaryToken).WaitAsync(summaryToken).ConfigureAwait(false)).ToList();
+            var providerContext = await ContextConverter.ToProviderContext(
+                new AgentContext(context.SystemContext, transformed, []), config.ProviderMessageTransformer, summaryToken)
+                .WaitAsync(summaryToken).ConfigureAwait(false);
+            providerContext = await ProjectRequestContextAsync(providerContext, capacity, config, summaryToken)
+                .WaitAsync(summaryToken).ConfigureAwait(false);
+            var execution = config.ProviderExecutionPreparer is null
+                ? await config.ProviderExecutionOptionsProvider(config.Model.Provider, summaryToken).WaitAsync(summaryToken).ConfigureAwait(false)
+                : summaryPrepared.Execution;
+            var generation = config.GenerationSettings with
+            {
+                CancellationToken = summaryToken,
+                MaxTokens = Math.Clamp(config.GenerationSettings.MaxTokens ?? 1024, 1, 1024),
+                ToolChoiceMode = ToolChoice.None,
+                Reasoning = null,
+                ThinkingBudgets = null
+            };
+            // The deadline bounds asynchronous work, not synchronous user code invoked to
+            // obtain a stream. Providers/callbacks must return promptly; do not spawn orphan
+            // invocations to pretend that synchronous code can be forcibly interrupted.
+            ThrowIfSummaryCancelled();
+            execution = await PairRequestAsync(config, providerContext, generation, execution, summaryToken).ConfigureAwait(false);
+            var stream = config.LlmClient.StreamSimple(config.Model, providerContext, generation, execution);
+            // Do not race the accumulator itself against WaitAsync: its emitter and channel reads
+            // observe cancellation, so it fully unwinds before its isolated partial is inspected.
+            assistant = await StreamAccumulator.AccumulateAsync(stream, EmitSummaryAsync, summaryToken, summaryMessages)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            detail += ex is OperationCanceledException ? " Summary cancelled or timed out." : " Summary generation failed.";
+            if (!assistantEndEmitted && summaryMessages.LastOrDefault() is AssistantAgentMessage partial)
+            {
+                assistant = partial with
+                {
+                    FinishReason = ex is OperationCanceledException ? StopReason.Aborted : StopReason.Error,
+                    ErrorMessage = "Budget summary interrupted.",
+                    ToolCalls = null,
+                    ContentBlocks = partial.ContentBlocks?.Where(block => block is not ToolCallContent).ToList()
+                };
+            }
+            else
+            {
+                assistant = summaryMessages.LastOrDefault() as AssistantAgentMessage;
+            }
+        }
+        if (assistant is not null)
+        {
+            // Accumulator return/partial storage is independent of the sanitized event surface,
+            // including result-only and failed-listener paths. Keep terminal messages identical.
+            assistant = emittedSummary ?? SanitizeSummary(assistant);
+            messages.Add(assistant);
+            newMessages.Add(assistant);
+            metrics.IncrementTurns();
+            metrics.AddTokens(assistant.Usage?.InputTokens, assistant.Usage?.OutputTokens);
+            if (!assistantEndEmitted)
+                await EmitTerminalAsync(new MessageEndEvent(assistant, DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            await EmitTerminalAsync(new TurnEndEvent(assistant, [], DateTimeOffset.UtcNow)).ConfigureAwait(false);
+        }
+        var open = (priorDecision?.OpenItemIds ?? []).Append("tool-result-budget").Distinct().ToArray();
+        var end = DateTimeOffset.UtcNow;
+        await EmitTerminalAsync(new AgentEndEvent(newMessages.ToArray(), metrics.ToMetrics(end), end,
+            new RunCompletionResult(RunCompletionStatus.Parked, open, RunStopReason.ToolResultBudget,
+                detail, detail, "user", "Review retained evidence and explicitly start a new run with new direction.",
+                continuationAttempts, evidence) { GuardObservations = guardObservations })).ConfigureAwait(false);
     }
 
     private static string BuildNonProgressGuidance(ToolNonProgressObservation observation)
@@ -781,15 +1135,136 @@ public static class AgentLoopRunner
         return (int)Math.Min(candidate, ceiling);
     }
 
+    private static async Task<Context> ProjectRequestContextAsync(
+        Context context, ToolCapacitySnapshot capacity, AgentLoopConfig config, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var request = new ProviderRequestContext(capacity);
+        var section = await (config.ProviderRequestContextProvider ?? DefaultProviderRequestContextProvider.RenderAsync)(request, cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(section))
+            section = await DefaultProviderRequestContextProvider.RenderAsync(request, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Copy only the provider message list. Never expose this dynamic section to transforms,
+        // stored run lists, result leases, compaction or the cache-stable system prefix.
+        return context with { Messages = [.. context.Messages, new BotNexus.Agent.Providers.Core.Models.UserMessage(
+            new UserMessageContent(section ?? throw new InvalidOperationException("Missing default capacity section.")),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) { IsRequestOnlyContext = true }] };
+    }
+
+    private static async Task<(AgentLoopConfig Config, AgentContext Context, GenerationOptions Generation, ProviderExecutionOptions? Execution)> PrepareExecutionAsync(
+        AgentLoopConfig config, AgentContext context, GenerationOptions generation, CancellationToken cancellationToken,
+        TrustedContextTransition? transition = null)
+    {
+        if (config.ProviderExecutionPreparer is null)
+        {
+            if (transition is not null)
+            {
+                var staticState = config.ProviderExecutionRunState ?? throw new ProviderPreparationException();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!staticState.Run.IsActive) throw new ProviderPreparationException();
+                var replacement = context.Messages.Take(transition.PriorHistoryCount).ToArray();
+                staticState.CommitTransition(transition.PriorHistoryCount, replacement);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!staticState.Run.IsActive) throw new ProviderPreparationException();
+                config.TrustedHistoryApplied?.Invoke(transition.PriorHistoryCount);
+                config.PreparedContextApplied?.Invoke(context);
+            }
+            return (config, context, generation, null);
+        }
+        var execution = await config.ProviderExecutionOptionsProvider(config.Model.Provider, cancellationToken).ConfigureAwait(false);
+        var state = config.ProviderExecutionRunState ?? throw new ProviderPreparationException();
+        var lastUser = context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().LastOrDefault(user => !string.IsNullOrWhiteSpace(user.Content));
+        if (state.Previous is null && lastUser is null) throw new ProviderPreparationException();
+        if (lastUser?.Content.Length > 256 * 1024) throw new ProviderPreparationException();
+        var prepared = await config.ProviderExecutionPreparer(new(state.Configured, context, generation, execution,
+            state.Run, state.Previous, lastUser?.Content, context.Messages.OfType<BotNexus.Agent.Core.Types.UserMessage>().Any(user => user.Images is { Count: > 0 })), cancellationToken).ConfigureAwait(false)
+            ?? throw new ProviderPreparationException();
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!state.Run.IsActive || prepared.Model is null || prepared.Context is null || prepared.Generation is null
+                || prepared.Generation.MaxTokens is <= 0 || prepared.Generation.ContextWindow is <= 0
+                || generation.MaxTokens is <= 0 || generation.ContextWindow is <= 0
+                || (prepared.Invocation is { } binding && !binding.BelongsTo(state.Run))
+                || prepared.Model.ContextWindow <= 0 || prepared.Model.MaxTokens <= 0
+                || (state.Previous is { } previous && (prepared.Model.Id != previous.Model.Id || prepared.Model.Api != previous.Model.Api
+                    || prepared.Model.Provider != previous.Model.Provider || prepared.Model.BaseUrl != previous.Model.BaseUrl)))
+                throw new ProviderPreparationException();
+            var bounded = prepared.Generation with
+            {
+                CancellationToken = cancellationToken,
+                MaxTokens = Math.Min(Math.Min(generation.MaxTokens ?? prepared.Model.MaxTokens, prepared.Generation.MaxTokens ?? prepared.Model.MaxTokens), prepared.Model.MaxTokens),
+                ContextWindow = Math.Min(Math.Min(generation.ContextWindow ?? prepared.Model.ContextWindow,
+                    prepared.Generation.ContextWindow ?? prepared.Model.ContextWindow), prepared.Model.ContextWindow),
+                ToolChoiceMode = generation.ToolChoiceMode == ToolChoice.None ? ToolChoice.None : prepared.Generation.ToolChoiceMode,
+                Reasoning = generation.Reasoning is null ? null : prepared.Generation.Reasoning,
+                ThinkingBudgets = generation.ThinkingBudgets is null ? null : prepared.Generation.ThinkingBudgets
+            };
+            if (transition is null)
+            {
+                state.ValidatePriorHistory(prepared.Context.Messages);
+            }
+            else if (!prepared.Context.Messages.SequenceEqual(transition.Context.Messages)
+                || prepared.Context.SystemContext != transition.Context.SystemContext
+                || !prepared.Context.Tools.SequenceEqual(transition.Context.Tools))
+            {
+                throw new ProviderPreparationException();
+            }
+            var activeContext = prepared.Context with { Tools = generation.ToolChoiceMode == ToolChoice.None ? [] : prepared.Context.Tools };
+            if (transition is not null && prepared.Invocation is { } transitionBinding)
+            {
+                // Validate the new binding's exact semantic intent and live account/run before
+                // committing the history baseline. Provider projection still runs once at send.
+                var bindingContext = new Context(activeContext.SystemContext, [], activeContext.Tools.Select(tool => tool.Definition).ToArray());
+                var bindingRequest = transitionBinding.CreateRequest(bindingContext, bounded);
+                await transitionBinding.ValidateAsync(prepared.Model, bindingContext, bounded, prepared.Execution,
+                    bindingRequest, cancellationToken).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            prepared.Publication?.Accept(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!state.Run.IsActive) throw new ProviderPreparationException();
+            if (transition is not null)
+            {
+                state.CommitTransition(transition.PriorHistoryCount, activeContext.Messages.Take(transition.PriorHistoryCount).ToArray());
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!state.Run.IsActive) throw new ProviderPreparationException();
+                config.TrustedHistoryApplied?.Invoke(transition.PriorHistoryCount);
+            }
+            config.PreparedContextApplied?.Invoke(activeContext);
+            if (state.Previous?.Invocation is { } oldBinding && !ReferenceEquals(oldBinding, prepared.Invocation)) oldBinding.Dispose();
+            state.Previous = prepared with { Context = activeContext, Generation = bounded };
+            return (config with { Model = prepared.Model, GenerationSettings = bounded }, activeContext, bounded, prepared.Execution);
+        }
+        catch
+        {
+            prepared.Publication?.Reject();
+            if (!ReferenceEquals(state.Previous?.Invocation, prepared.Invocation)) prepared.Invocation?.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<ProviderExecutionOptions?> PairRequestAsync(AgentLoopConfig config, Context context,
+        GenerationOptions generation, ProviderExecutionOptions? execution, CancellationToken cancellationToken)
+    {
+        if (config.ProviderExecutionRunState?.Previous?.Invocation is not { } invocation)
+            return execution;
+        var request = invocation.CreateRequest(context, generation);
+        await invocation.ValidateAsync(config.Model, context, generation, execution, request, cancellationToken).ConfigureAwait(false);
+        return (execution ?? new ProviderExecutionOptions()) with { PreparedInvocation = invocation, PreparedRequest = request };
+    }
+
     private static async Task<AssistantAgentMessage> ExecuteWithRetryAsync(
         List<AgentMessage> messages,
-        string? systemPrompt,
+        string? systemContext,
         IReadOnlyList<IAgentTool> tools,
         AgentLoopConfig config,
         GenerationOptions generationOptions,
         ProviderExecutionOptions? executionOptions,
         Func<AgentEvent, Task> emit,
         ToolResultContextLease toolResultContextLease,
+        ToolNonProgressGuard nonProgressGuard,
         CancellationToken cancellationToken)
     {
         const int maxAttempts = 4;
@@ -839,6 +1314,16 @@ public static class AgentLoopRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (config.ProviderExecutionPreparer is not null && (attempt > 0 || overflowRecovered || authenticationRecovered))
+            {
+                var revalidated = await PrepareExecutionAsync(config, new AgentContext(systemContext, messages, tools), generationOptions, cancellationToken).ConfigureAwait(false);
+                config = revalidated.Config;
+                systemContext = revalidated.Context.SystemContext;
+                tools = revalidated.Context.Tools;
+                generationOptions = revalidated.Generation;
+                executionOptions = revalidated.Execution;
+            }
+
             // Re-run transforms per attempt so context overflow compaction is visible. Typed
             // stored-result detail remains leased across retries; only a successful assistant
             // continuation commits the offered batch and makes later requests receipt-only.
@@ -846,11 +1331,13 @@ public static class AgentLoopRunner
             var transformedMessages = config.AgentContextTransformer is null
                 ? toolResultProjection.Messages
                 : await config.AgentContextTransformer(toolResultProjection.Messages, cancellationToken).ConfigureAwait(false);
-            var transformedContext = new AgentContext(systemPrompt, transformedMessages, tools);
+            var transformedContext = new AgentContext(systemContext, transformedMessages, tools);
             var providerContext = await ContextConverter.ToProviderContext(
                     transformedContext,
                     config.ProviderMessageTransformer,
                     cancellationToken)
+                .ConfigureAwait(false);
+            providerContext = await ProjectRequestContextAsync(providerContext, nonProgressGuard.Capacity, config, cancellationToken)
                 .ConfigureAwait(false);
 
             var messageCountBeforeStream = messages.Count;
@@ -872,9 +1359,11 @@ public static class AgentLoopRunner
                     }
                 }
 
+                executionOptions = await PairRequestAsync(config, providerContext, generationOptions, executionOptions, cancellationToken).ConfigureAwait(false);
                 var stream = config.LlmClient.StreamSimple(config.Model, providerContext, generationOptions, executionOptions);
+                var attemptFailure = new ProviderAttemptFailure();
                 var assistantMessage = await StreamAccumulator
-                    .AccumulateAsync(stream, emit, cancellationToken, messages)
+                    .AccumulateAsync(stream, emit, cancellationToken, messages, attemptFailure)
                     .ConfigureAwait(false);
                 if (assistantMessage.FinishReason == StopReason.Error
                     && ContextOverflowDetector.IsContextOverflow(assistantMessage.ErrorMessage)
@@ -891,8 +1380,29 @@ public static class AgentLoopRunner
                     continue;
                 }
 
-                recoveryLease?.ReportSuccess();
-                if (attempt > 0)
+                var providerFailed = assistantMessage.FinishReason is StopReason.Error or StopReason.Aborted;
+                if (providerFailed)
+                {
+                    if (attemptFailure.DiagnosticDetail is { } detail)
+                        DiagnosticNotification.Report(config.DiagnosticObserver, detail);
+                    if (attemptFailure.Classification == ProviderFailureClass.Transient)
+                        recoveryLease?.ReportTransientFailure(null);
+                    else
+                        recoveryLease?.ReportNonTransientFailure();
+                    // Unsafe-to-replay partials still carry authoritative exhaustion evidence.
+                    // Keep their transcript while protecting subsequent turns on this profile.
+                    if (attemptFailure.Classification == ProviderFailureClass.Exhausted)
+                        config.SuspensionRegistry?.Suspend(
+                            config.Model.Provider,
+                            config.AuthProfile ?? string.Empty,
+                            ProviderSuspensionRegistry.DefaultDuration,
+                            assistantMessage.ErrorMessage ?? "Provider exhausted after partial output.");
+                }
+                else
+                {
+                    recoveryLease?.ReportSuccess();
+                }
+                if (attempt > 0 && !providerFailed)
                 {
                     await EmitRecoveryAsync(AttemptObservation(ProviderRecoveryStage.Recovered, attempt + 1))
                         .ConfigureAwait(false);
@@ -923,6 +1433,7 @@ public static class AgentLoopRunner
             catch (ProviderAuthenticationException) when
                 (!authenticationRecovered && config.CredentialInvalidationService is not null)
             {
+                recoveryLease?.ReportNonTransientFailure();
                 RestoreMessagesAfterFailedStream(messages, messageCountBeforeStream);
                 authenticationRecovered = true;
                 await config.CredentialInvalidationService(config.Model.Provider, cancellationToken)
@@ -933,6 +1444,8 @@ public static class AgentLoopRunner
             }
             catch (Exception ex) when (ClassifyFailure(ex) == ProviderFailureClass.Exhausted)
             {
+                if (ex is ProviderInBandFailureException inBand)
+                    DiagnosticNotification.Report(config.DiagnosticObserver, inBand.DiagnosticDetail);
                 recoveryLease?.ReportNonTransientFailure();
                 // #3015 -- the non-transient exhaustion lane. Quota exhausted / billing disabled /
                 // credential rejected will not clear by waiting, so spending the remaining three
@@ -957,6 +1470,8 @@ public static class AgentLoopRunner
             catch (Exception ex) when (ClassifyFailure(ex) == ProviderFailureClass.Transient && attempt < maxAttempts - 1)
             {
                 RestoreMessagesAfterFailedStream(messages, messageCountBeforeStream);
+                if (ex is ProviderInBandFailureException inBand)
+                    DiagnosticNotification.Report(config.DiagnosticObserver, inBand.DiagnosticDetail);
                 var retryAfterDelay = (ex as ProviderRateLimitException)?.RetryAfter;
                 recoveryLease?.ReportTransientFailure(retryAfterDelay);
                 var delayMs = ComputeRetryDelayMs(backoffMs, retryAfterDelay, config);
@@ -972,6 +1487,8 @@ public static class AgentLoopRunner
             }
             catch (Exception ex)
             {
+                if (ex is ProviderInBandFailureException inBand)
+                    DiagnosticNotification.Report(config.DiagnosticObserver, inBand.DiagnosticDetail);
                 if (ClassifyFailure(ex) == ProviderFailureClass.Transient)
                 {
                     recoveryLease?.ReportTransientFailure((ex as ProviderRateLimitException)?.RetryAfter);
@@ -1044,5 +1561,7 @@ public static class AgentLoopRunner
     /// second, divergent copy of the classification rules.
     /// </summary>
     private static ProviderFailureClass ClassifyFailure(Exception exception)
-        => TransientErrorClassifier.Classify(exception);
+        => exception is ProviderInBandFailureException inBand
+            ? inBand.FailureClass
+            : TransientErrorClassifier.Classify(exception);
 }

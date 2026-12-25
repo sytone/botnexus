@@ -13,9 +13,11 @@ using BotNexus.Gateway.Abstractions.Security;
 using Microsoft.Extensions.Logging;
 using BotNexus.Agent.Providers.Core.Resilience;
 using BotNexus.Agent.Providers.Anthropic;
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Copilot.Responses;
 using BotNexus.Agent.Providers.Copilot.Completions;
+using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
@@ -54,6 +56,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args
 });
+builder.Services.AddSingleton<CopilotHeaderQuotaStore>();
 
 // Enable running as an OS service (no-op when running interactively)
 builder.Host.UseSystemd();
@@ -74,6 +77,9 @@ var platformConfigPath = builder.Configuration["BotNexus:ConfigPath"];
 var resolvedConfigPath = string.IsNullOrWhiteSpace(platformConfigPath)
     ? PlatformConfigLoader.GetDefaultConfigPath(new System.IO.Abstractions.FileSystem())
     : Path.GetFullPath(platformConfigPath);
+
+await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(),
+    (exception, path) => Log.Warning(exception, "Ignoring invalid extension manifest during skills upgrade: {ManifestPath}", path));
 
 // Add config.json to the IConfiguration pipeline so IOptionsMonitor<T> gets reload and extension
 // assemblies can bind their own config sections without a separate file-reading path.
@@ -238,6 +244,7 @@ builder.Services.Configure<CronOptions>(options =>
     if (cron is null)
         return;
 
+    options.DefaultModel = cron.DefaultModel;
     options.Enabled = cron.Enabled;
     options.TickIntervalSeconds = cron.TickIntervalSeconds;
     // #3779: the operator-configured webhook blocked-host list must reach BOTH the API create/update
@@ -261,6 +268,7 @@ builder.Services.Configure<CronOptions>(options =>
                 Model = ResolveCronModel(pair.Value),
                 WebhookUrl = pair.Value.WebhookUrl,
                 ShellCommand = pair.Value.ShellCommand,
+                PreconditionCommand = pair.Value.PreconditionCommand,
                 Enabled = pair.Value.Enabled,
                 CreatedBy = pair.Value.CreatedBy,
                 Metadata = pair.Value.Metadata?.ToDictionary(entry => entry.Key, entry => (object?)entry.Value)
@@ -307,6 +315,8 @@ builder.Services.AddSignalR(options =>
 builder.Services.AddSingleton(_ => new BotNexus.Gateway.Diagnostics.CleanShutdownMarker(
     new System.IO.Abstractions.FileSystem(),
     BotNexusHome.ResolveDataPath() ?? BotNexusHome.ResolveHomePath()));
+builder.Services.AddSingleton<BotNexus.Cron.IPlannedShutdownState>(services =>
+    services.GetRequiredService<BotNexus.Gateway.Diagnostics.CleanShutdownMarker>());
 builder.Services.AddBotNexusGatewayApi();
 builder.Services.AddCors(options =>
 {
@@ -431,12 +441,15 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     var providerSecretRedactor = serviceProvider.GetService<ISecretRedactor>();
 
     apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor));
-    apiProviders.Register(new CopilotMessagesProvider(httpClient, providerSecretRedactor));
+    var copilotHeaderSink = serviceProvider.GetRequiredService<CopilotHeaderQuotaStore>();
+    apiProviders.Register(new CopilotMessagesProvider(httpClient, providerSecretRedactor, copilotHeaderSink));
     apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor));
     apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor));
 
-    apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor));
-    apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor));
+    apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
+    apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
+    // #5179: Fusion Standard resolves per run to a concrete model already registered by discovery.
+    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>()));
     apiProviders.Register(new OpenAICompatProvider(httpClient));
     apiProviders.Register(new IntegrationMockProvider());
 
@@ -653,8 +666,7 @@ app.MapGet("/api/version", () =>
 {
     var assembly = typeof(Program).Assembly;
     var buildTime = File.GetLastWriteTimeUtc(assembly.Location).ToString("yyyyMMddHHmmss");
-    var gitHash = GetGitCommitHash();
-    return Results.Ok(new { version = buildTime, commit = gitHash });
+    return Results.Ok(new { version = buildTime, commit = GatewayBuildInfo.CommitSha });
 });
 var gatewayStartedAtUtc = DateTimeOffset.UtcNow;
 app.MapGet("/api/uptime", () => Results.Ok(new { startedAt = gatewayStartedAtUtc }));
@@ -839,24 +851,6 @@ static void LogGatewayStartup(
         worldDescriptor.Locations.Count,
         worldDescriptor.AvailableStrategies.Count,
         worldDescriptor.CrossWorldPermissions.Count);
-}
-
-static string? GetGitCommitHash()
-{
-    try
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo("git", "rev-parse --short HEAD")
-        {
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        using var proc = System.Diagnostics.Process.Start(psi);
-        var hash = proc?.StandardOutput.ReadToEnd().Trim();
-        proc?.WaitForExit(3000);
-        return string.IsNullOrEmpty(hash) ? null : hash;
-    }
-    catch { return null; }
 }
 
 // Returns true when the file exists and contains syntactically valid JSON.

@@ -84,6 +84,7 @@ public static class StreamingSessionHelper
         RunCompletionSignal? runCompletion = null;
         AgentResponseUsage? runUsage = null;
         var turnCount = 0;
+        AgentRunId? agentRunId = null;
 
         // Apply stall watchdog if configured — wraps the stream with inactivity timeout.
         var effectiveStream = options.StallWatchdog is not null
@@ -92,6 +93,7 @@ public static class StreamingSessionHelper
 
         await foreach (var evt in effectiveStream.WithCancellation(cancellationToken))
         {
+            agentRunId = evt.AgentRunId ?? agentRunId;
             switch (evt.Type)
             {
                 case AgentStreamEventType.ContentDelta when evt.ContentDelta is not null:
@@ -149,13 +151,13 @@ public static class StreamingSessionHelper
                         evt.ToolName,
                         evt.ToolArgs is { Count: > 0 }
                             ? System.Text.Json.JsonSerializer.Serialize(evt.ToolArgs)
-                            : null);
+                            : null) with { AgentRunId = evt.AgentRunId, PersistenceKey = DefaultToolAuditSink.GetToolStartPersistenceKey(evt.ToolCallId, evt.AgentRunId) };
                     // The write-ahead can append directly through ISessionStore, so this aggregate
                     // may be stale. The stable persistence key on ProjectStart is the authoritative
                     // idempotency contract; this snapshot check is only a cheap in-memory guard.
                     var alreadyPersisted = evt.ToolCallId is not null
                         && session.GetHistorySnapshot().Any(entry =>
-                            entry.ToolCallId == evt.ToolCallId && entry.IsToolStartRow());
+                            entry.ToolCallId == evt.ToolCallId && entry.AgentRunId == evt.AgentRunId && entry.IsToolStartRow());
                     if (!alreadyPersisted)
                         streamedHistory.Add(startEntry);
                     allHistoryEntries.Add(startEntry);
@@ -217,7 +219,7 @@ public static class StreamingSessionHelper
                         evt.ToolResult,
                         evt.ToolIsError == true,
                         options.MaxPersistedToolResultBytes,
-                        resultArgs));
+                        resultArgs) with { AgentRunId = evt.AgentRunId, ToolIsIncomplete = evt.ToolIsIncomplete });
                     allHistoryEntries.Add(streamedHistory[^1]);
                     if (evt.ToolCallId is not null)
                         toolEndIds.Add(evt.ToolCallId);
@@ -231,7 +233,7 @@ public static class StreamingSessionHelper
                         endBuilder.ResultContent = evt.ToolResult;
                         endBuilder.IsError = evt.ToolIsError == true;
                         endBuilder.CompletedAt = evt.Timestamp;
-                        endBuilder.Completed = true;
+                        endBuilder.Completed = !evt.ToolIsIncomplete;
                     }
                     else
                     {
@@ -244,8 +246,8 @@ public static class StreamingSessionHelper
                             ResultContent = evt.ToolResult,
                             IsError = evt.ToolIsError == true,
                             StartedAt = evt.Timestamp,
-                            CompletedAt = evt.Timestamp,
-                            Completed = true
+                            CompletedAt = evt.ToolIsIncomplete ? null : evt.Timestamp,
+                            Completed = !evt.ToolIsIncomplete
                         };
                         toolInvocationBuilders.Add(orphan);
                         toolInvocationIndex[endKey] = orphan;
@@ -255,49 +257,65 @@ public static class StreamingSessionHelper
                 case AgentStreamEventType.Error when options.IncludeErrorsInHistory && !string.IsNullOrWhiteSpace(evt.ErrorMessage):
                     streamedHistory.Add(new SessionEntry
                     {
+                        AgentRunId = agentRunId,
                         Role = MessageRole.System,
                         Content = $"Agent stream error: {evt.ErrorMessage}"
                     });
                     allHistoryEntries.Add(streamedHistory[^1]);
                     break;
-                case AgentStreamEventType.TurnEnd when streamedHistory.Count > 0 || streamedContent.Length > 0:
-                    // Flush accumulated entries at each turn boundary so a second client
-                    // opening the session mid-run sees partial progress rather than nothing.
-                    // The final SaveAsync below remains the authoritative write for the
-                    // completed assistant message; this flush persists tool calls eagerly.
-                    // Fixes #362.
-                    var turnSnapshot = streamedHistory.ToList();
-                    streamedHistory.Clear();
-                    if (streamedContent.Length > 0)
+                case AgentStreamEventType.TurnEnd:
+                    var turnHasPendingHistory = streamedHistory.Count > 0 || streamedContent.Length > 0;
+                    if (turnHasPendingHistory)
                     {
-                        if (runAssistantContent.Length > 0)
-                            runAssistantContent.AppendLine();
-                        runAssistantContent.Append(streamedContent);
-                        turnSnapshot.Add(new SessionEntry { Role = MessageRole.Assistant, Content = streamedContent.ToString(), ThinkingContent = thinkingBuffer.Length > 0 ? thinkingBuffer.ToString() : null, Kind = assistantKind });
-                        emittedAssistantContent = true;
-                        thinkingBuffer.Clear();
-                        streamedContent.Clear();
-                        // #3336: the buffer this anchor indexed into is gone.
-                        currentMessageStart = 0;
+                        // Flush accumulated entries at each turn boundary so a second client
+                        // opening the session mid-run sees partial progress rather than nothing.
+                        // The final SaveAsync below remains the authoritative write for the
+                        // completed assistant message; this flush persists tool calls eagerly.
+                        // Fixes #362.
+                        var turnSnapshot = streamedHistory.ToList();
+                        streamedHistory.Clear();
+                        if (streamedContent.Length > 0)
+                        {
+                            if (runAssistantContent.Length > 0)
+                                runAssistantContent.AppendLine();
+                            runAssistantContent.Append(streamedContent);
+                            turnSnapshot.Add(new SessionEntry { AgentRunId = agentRunId, Role = MessageRole.Assistant, Content = streamedContent.ToString(), ThinkingContent = thinkingBuffer.Length > 0 ? thinkingBuffer.ToString() : null, Kind = assistantKind });
+                            emittedAssistantContent = true;
+                            thinkingBuffer.Clear();
+                            streamedContent.Clear();
+                            // #3336: the buffer this anchor indexed into is gone.
+                            currentMessageStart = 0;
+                        }
+                        session.AddEntries(turnSnapshot);
+                        // Do NOT remove the crash sentinel here (#2135). A streamed agent run can
+                        // emit another MessageStart/tool turn after this intermediate TurnEnd; the
+                        // sentinel is a durable lease for the ENTIRE run, not one streamed model turn.
+                        // Clearing it at each intermediate TurnEnd left in-flight work with no
+                        // replayable marker if the process died before the run reached its final,
+                        // authoritative completion save (which is the only place the sentinel is
+                        // removed - see below).
+                        try
+                        {
+                            await sessionStore.SaveAsync(session, cancellationToken);
+                        }
+                        catch (OperationCanceledException ex)
+                        {
+                            options.TurnPersistenceBoundary?.AcknowledgeCancelled(ex);
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            var persistenceFailure = new StreamingTurnPersistenceException(ex);
+                            if (options.TurnPersistenceBoundary is { } boundary)
+                            {
+                                boundary.AcknowledgeFailed(persistenceFailure);
+                            }
+
+                            throw persistenceFailure;
+                        }
                     }
-                    session.AddEntries(turnSnapshot);
-                    // Do NOT remove the crash sentinel here (#2135). A streamed agent run can
-                    // emit another MessageStart/tool turn after this intermediate TurnEnd; the
-                    // sentinel is a durable lease for the ENTIRE run, not one streamed model turn.
-                    // Clearing it at each intermediate TurnEnd left in-flight work with no
-                    // replayable marker if the process died before the run reached its final,
-                    // authoritative completion save (which is the only place the sentinel is
-                    // removed - see below).
-                    try
-                    {
-                        await sessionStore.SaveAsync(session, cancellationToken);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        // Best-effort mid-run flush — log but don't abort the stream.
-                        // The final SaveAsync at AgentEnd is still authoritative.
-                        _ = ex; // Suppress unused-variable warning; caller's logger not available here.
-                    }
+
+                    options.TurnPersistenceBoundary?.AcknowledgePersisted();
                     break;
             }
 
@@ -317,7 +335,7 @@ public static class StreamingSessionHelper
             var toolName = hasStart ? entry!.ToolName ?? "unknown" : "unknown";
             // #2906: an interrupted call is exactly the case forensics needs the arguments for, so
             // the synthesized row carries them too.
-            var orphanEntry = auditSink.ProjectIncomplete(orphanId, toolName, hasStart ? entry!.ToolArgs : null);
+            var orphanEntry = auditSink.ProjectIncomplete(orphanId, toolName, hasStart ? entry!.ToolArgs : null) with { AgentRunId = hasStart ? entry?.AgentRunId : agentRunId };
             streamedHistory.Add(orphanEntry);
             allHistoryEntries.Add(orphanEntry);
         }
@@ -328,7 +346,7 @@ public static class StreamingSessionHelper
         var finalContent = streamedContent.ToString();
         if (!string.IsNullOrWhiteSpace(finalContent))
         {
-            session.AddEntry(new SessionEntry { Role = MessageRole.Assistant, Content = finalContent, ThinkingContent = thinkingBuffer.Length > 0 ? thinkingBuffer.ToString() : null, Kind = assistantKind });
+            session.AddEntry(new SessionEntry { AgentRunId = agentRunId, Role = MessageRole.Assistant, Content = finalContent, ThinkingContent = thinkingBuffer.Length > 0 ? thinkingBuffer.ToString() : null, Kind = assistantKind });
             emittedAssistantContent = true;
         }
         else if (streamedHistory.Count == 0 && hadThinkingContent && hadMessageEnd && !emittedAssistantContent)
@@ -339,6 +357,7 @@ public static class StreamingSessionHelper
             // thinking-only responses are a normal model behaviour, not an error (#1198).
             session.AddEntry(new SessionEntry
             {
+                AgentRunId = agentRunId,
                 Role = MessageRole.Assistant,
                 Content = string.Empty,
                 Kind = assistantKind
@@ -424,6 +443,24 @@ public static class StreamingSessionHelper
             }
         }
 
+        // A host-authored row survives both history endpoints, even when the optional model
+        // summary is empty. Do not mix it into AssistantContent or the provider's final text.
+        var budgetNotice = ToolResultBudgetNotice.Create(runCompletion?.StopReason,
+            runCompletion?.GuardObservations?.Any(guard => guard.AbsoluteLimitReached) == true,
+            runCompletion?.ToolResultBudget);
+        if (budgetNotice is not null && !session.GetHistorySnapshot().Any(entry =>
+            entry.ResolveKind().Value == ToolResultBudgetNotice.Kind && entry.AgentRunId == agentRunId))
+        {
+            session.AddEntry(new SessionEntry
+            {
+                AgentRunId = agentRunId,
+                Role = MessageRole.System,
+                Content = budgetNotice,
+                Kind = MessageKind.FromString(ToolResultBudgetNotice.Kind),
+                PersistenceKey = agentRunId is { } noticeRun ? $"tool-result-budget:{noticeRun.Value}" : null
+            });
+        }
+
         // Persist the authoritative finalization signal alongside the session before the same
         // final save that commits the transcript. This keeps history/debug callers truthful after a
         // restart instead of forcing them to infer completion from inactivity (#4165). Assign even
@@ -473,7 +510,7 @@ public static class StreamingSessionHelper
                 isError: builder.Completed ? builder.IsError : true,
                 isIncomplete: !builder.Completed,
                 startedAt: builder.StartedAt,
-                completedAt: builder.Completed ? builder.CompletedAt : null))
+                completedAt: builder.Completed ? builder.CompletedAt : null) with { AgentRunId = agentRunId })
             .ToList();
 
         if (streamedContent.Length > 0)
@@ -594,7 +631,10 @@ public sealed record StreamingSessionOptions(
     MessageKind? AssistantMessageKind = null,
     IToolAuditSink? ToolAuditSink = null,
     ILogger? Logger = null,
-    Sessions.IContextExhaustionNotifier? ContextExhaustionNotifier = null);
+    Sessions.IContextExhaustionNotifier? ContextExhaustionNotifier = null)
+{
+    internal StreamingTurnPersistenceBoundary? TurnPersistenceBoundary { get; init; }
+}
 
 /// <summary>
 /// Represents the accumulated results of stream processing.

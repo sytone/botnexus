@@ -264,6 +264,11 @@ public sealed class SessionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> KillSubAgent(string sessionId, string subAgentId, CancellationToken cancellationToken)
     {
+        var clientWriteFailure = await ClientConversationWriteGuard.CheckSessionAsync(this, _conversations,
+            await _sessions.GetAsync(SessionId.From(sessionId), cancellationToken), cancellationToken: cancellationToken);
+        if (clientWriteFailure is not null)
+            return clientWriteFailure;
+
         var typedSessionId = SessionId.From(sessionId);
         var session = await _sessions.GetAsync(typedSessionId, cancellationToken);
         if (session is null)
@@ -449,24 +454,24 @@ public sealed class SessionsController : ControllerBase
 
         // Resolve the system prompt with the live handle as the source of truth. An active
         // InProcessAgentHandle re-renders the prompt every turn and exposes it via
-        // GetContextDiagnostics().SystemPrompt, so reading it here reflects exactly what the
+        // GetContextDiagnostics().SystemContext, so reading it here reflects exactly what the
         // model sees right now — and survives the fact that the stamped field is in-memory only.
-        // Fall back to GatewaySession.LastRenderedSystemPrompt (stamped at handle creation) for
+        // Fall back to GatewaySession.LastRenderedSystemContext (stamped at handle creation) for
         // cold/inactive sessions whose handle is no longer resident (e.g. after an idle eviction).
-        string? systemPrompt = null;
-        DateTimeOffset? systemPromptCapturedAt = null;
+        string? systemContext = null;
+        DateTimeOffset? systemContextCapturedAt = null;
 
         var handle = _supervisor?.GetHandle(session.AgentId, session.SessionId);
         if (handle is IAgentHandleInspector inspector
-            && inspector.GetContextDiagnostics() is { SystemPrompt: { Length: > 0 } livePrompt })
+            && inspector.GetContextDiagnostics() is { SystemContext: { Length: > 0 } livePrompt })
         {
-            systemPrompt = livePrompt;
-            systemPromptCapturedAt = DateTimeOffset.UtcNow;
+            systemContext = livePrompt;
+            systemContextCapturedAt = DateTimeOffset.UtcNow;
         }
         else
         {
-            systemPrompt = session.LastRenderedSystemPrompt;
-            systemPromptCapturedAt = session.LastRenderedSystemPromptAt;
+            systemContext = session.LastRenderedSystemContext;
+            systemContextCapturedAt = session.LastRenderedSystemContextAt;
         }
 
         var isExecutionLive = handle?.IsRunning == true;
@@ -488,8 +493,10 @@ public sealed class SessionsController : ControllerBase
             channelType = session.ChannelType?.Value,
             isExecutionLive,
             lifecycleDiagnostic,
-            systemPrompt = systemPrompt,
-            systemPromptCapturedAt = systemPromptCapturedAt,
+            systemPrompt = systemContext,
+            systemPromptCapturedAt = systemContextCapturedAt,
+            systemContext = systemContext,
+            systemContextCapturedAt = systemContextCapturedAt,
             history = new
             {
                 totalCount,
@@ -551,6 +558,11 @@ public sealed class SessionsController : ControllerBase
         var authorizationFailure = AuthorizeSessionCaller(session);
         if (authorizationFailure is not null)
             return authorizationFailure;
+
+        var clientWriteFailure = await ClientConversationWriteGuard.CheckSessionAsync(this, _conversations,
+            session, cancellationToken: cancellationToken);
+        if (clientWriteFailure is not null)
+            return clientWriteFailure;
 
         var patch = new Dictionary<string, object?>();
         foreach (var property in metadataPatch.EnumerateObject())
@@ -648,6 +660,11 @@ public sealed class SessionsController : ControllerBase
         if (authorizationFailure is not null)
             return authorizationFailure;
 
+        var clientWriteFailure = await ClientConversationWriteGuard.CheckSessionAsync(this, _conversations,
+            session, cancellationToken: cancellationToken);
+        if (clientWriteFailure is not null)
+            return clientWriteFailure;
+
         await _sessions.DeleteAsync(sid, cancellationToken);
 
         // #2956: the session row and its indexed memory rows are two stores that only ever
@@ -717,6 +734,11 @@ public sealed class SessionsController : ControllerBase
         if (authorizationFailure is not null)
             return authorizationFailure;
 
+        var clientWriteFailure = await ClientConversationWriteGuard.CheckSessionAsync(this, _conversations,
+            session, cancellationToken: cancellationToken);
+        if (clientWriteFailure is not null)
+            return clientWriteFailure;
+
         if (session.Status != SessionStatus.Active)
             return Conflict(new { error = $"Cannot suspend session in '{session.Status}' state." });
 
@@ -755,6 +777,11 @@ public sealed class SessionsController : ControllerBase
         var authorizationFailure = AuthorizeSessionCaller(session);
         if (authorizationFailure is not null)
             return authorizationFailure;
+
+        var clientWriteFailure = await ClientConversationWriteGuard.CheckSessionAsync(this, _conversations,
+            session, cancellationToken: cancellationToken);
+        if (clientWriteFailure is not null)
+            return clientWriteFailure;
 
         if (session.Status != SessionStatus.Suspended)
             return Conflict(new { error = $"Cannot resume session in '{session.Status}' state." });
@@ -796,6 +823,11 @@ public sealed class SessionsController : ControllerBase
         var authorizationFailure = AuthorizeSessionCaller(session);
         if (authorizationFailure is not null)
             return authorizationFailure;
+
+        var clientWriteFailure = await ClientConversationWriteGuard.CheckSessionAsync(this, _conversations,
+            session, cancellationToken: cancellationToken);
+        if (clientWriteFailure is not null)
+            return clientWriteFailure;
 
         // Phase 5 / F-6 step 2b (#555): sub-agent eligibility is driven by the
         // typed SessionType discriminator (persisted on the session row by

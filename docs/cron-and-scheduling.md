@@ -1,7 +1,6 @@
 # BotNexus Cron and Scheduling Guide
 
 **Version:** 1.0  
-**Last Updated:** 2026-04-01  
 **Lead Architect:** Leela
 
 ---
@@ -19,8 +18,8 @@
 9. [CronTool — Runtime Job Management](#crontool--runtime-job-management)
 10. [REST API Endpoints](#rest-api-endpoints)
 11. [Migration from HeartbeatService](#migration-from-heartbeatservice)
-11a. [Failure Alerts](#11a-failure-alerts-2557)
-11b. [Zero-Tool-Call Runs](#11b-zero-tool-call-runs-2985)
+11a. [Failure Alerts](#11a-failure-alerts)
+11b. [Zero-Tool-Call Runs](#11b-zero-tool-call-runs)
 11c. [Delivery Failure](#11c-delivery-failure-delivery_failed)
 11d. [Operator Abort](#11d-operator-abort-aborted)
 12. [Observability](#observability)
@@ -31,6 +30,29 @@
 ## 1. Overview
 
 BotNexus provides a **centralized cron service** (`CronScheduler`) that schedules and executes jobs on a fixed tick interval. Unlike per-agent scheduling (legacy `AgentConfig.CronJobs`), all jobs are registered in a single, global configuration section: the `cron` section of `config.json`.
+
+### Optional global model routing
+
+Configure `cron.defaultModel` through the installed CLI's canonical configuration writer, not by editing JSON files. It is absent/null by default; no model is chosen by price, speed, or name.
+
+**CLI:** In a terminal with the installed `botnexus` command, run:
+
+```shell
+botnexus config set cron.defaultModel openai/gpt-4.1-mini
+botnexus config get cron.defaultModel
+```
+
+Choose a model registered in your installation and permitted for the jobs' agents. Use your normal `--target` option when managing a non-default installation. The existing `config set` path type-checks the value and uses `CliConfigMutation` and the canonical writer factory; it preserves unrelated configuration. The change is durable configuration, not a live-runtime override.
+
+**UI:** The schema-driven Cron settings expose **Default cron model**. Save through the normal settings writer, then restart the gateway.
+
+To roll back, run `botnexus config set cron.defaultModel null` and restart. Existing job model pins remain intact; clear a job's `model` through its API/tool update only when you want it to inherit the global setting.
+
+For model-running actions (`agent-prompt`, `heartbeat`, `skill-review`, `memory-dreaming`, and `agent-converse`), each occurrence selects **explicit job model > global default > standing conversation model > agent fallback**. `command` and `webhook` ignore this setting. System-provisioned, declarative, API-authored, and tool-authored jobs use the same dispatch path.
+
+A selection is resolved against the registered models and agent model permissions before dispatch. An invalid or forbidden explicit/global model fails the run; it does not silently fall back. The selected model applies only to that occurrence and never changes the conversation's durable model override. Job JSON exposes `modelRoutingIndicator`; run history exposes `effectiveModel` with the requested token, resolved provider/model, and winning layer. Historical runs and deterministic actions retain null model audit values. Session metadata carries the same selection. Listings also expose `configuredDefaultModel` and distinguish `global-default` from `job-override`. Pinned heartbeats use a separate heartbeat execution session, including for soul-enabled agents, so an occurrence cannot leave its model or cached handle on the shared interactive soul session. With no explicit/global pin, heartbeats retain their actual execution conversation's inheritance and exchanges retain their participant-specific model defaults and remote target routing; their single-model audit remains unknown. A pinned exchange requires a local target so both participants' model permissions can be verified. Minimal hosts without a model registry retain legacy unset behavior; a configured global default requires registry validation.
+
+Cron options are captured from startup configuration. **Restart the gateway after changing `cron.defaultModel`**; the configuration file watcher alone does not refresh this startup snapshot. A change does not retarget an occurrence already dispatched. Unset or clear the setting to restore normal conversation/agent inheritance. Thinking and context-window parity are separate work (#4636).
 
 ### Key Characteristics
 
@@ -79,9 +101,7 @@ separate agent/system/maintenance job taxonomy - every job is dispatched to the 
 | `heartbeat` | System-provisioned agent heartbeat | `agentId` | One model turn per fire |
 | `plugin-update` | Updates every installed plugin whose update preference is enabled (see [8.9](#_8-9-plugin-update)) | none - platform-wide, `agentId` is `null` | None |
 
-`heartbeat` and `skill-review` jobs are **auto-provisioned** by the gateway per user-defined agent
-and are marked `system` - they are hidden from `cron` tool `list` output unless `includeSystem` is
-set. The single `plugin-update` job is auto-provisioned the first time a plugin is installed and is
+For heartbeat provisioning and its opt-in agent configuration, see [Heartbeat ownership and configuration](#heartbeat-ownership-and-configuration). `skill-review` jobs are auto-provisioned per user-defined agent. These jobs are marked `system` and hidden from `cron` tool `list` output unless `includeSystem` is set. The single `plugin-update` job is auto-provisioned the first time a plugin is installed and is
 marked `system` for the same reason.
 
 ### 2.1 Agent prompt jobs (`actionType: "agent-prompt"`)
@@ -173,10 +193,10 @@ and leaves no row in the store.
 | `enabled` | bool | `true` | Enable/disable the cron service globally |
 | `tickIntervalSeconds` | int | `60` | How often the scheduler wakes to evaluate due jobs (seconds). This is the single normative default; it is set in `src/gateway/BotNexus.Cron/CronOptions.cs` and mirrored by `CronConfig` in `src/gateway/BotNexus.Gateway.Configuration/PlatformConfig.cs`. Values `<= 0` are rejected by config validation, and the scheduler additionally floors the effective delay at 1 second. |
 | `defaultJobTimeoutSeconds` | int | `3600` | Timeout applied to a run when the job declares none. A job can override it - or opt out of it entirely - via `metadata.timeoutSeconds`, see [Per-job timeout](#_3-2-1-per-job-timeout-timeoutseconds). |
-| `orphanedRunThresholdSeconds` | int | `86400` | How far a run's `started_at` may deviate from now (in **either** direction) before the scheduler treats a still-`running` row as orphaned and stamps it as an error (#2410). The bound is symmetric, so a clock skew forward widens the reap window rather than nulling live runs. |
-| `maxConcurrentJobs` | int | `5` | Aggregate cap on how many due jobs the scheduler executes concurrently on a single tick (#2670). Jobs beyond the cap **queue and run as slots free** - none are dropped. A value of `0` or less degrades to the default of `5` rather than to unbounded fan-out. Independent of the per-job lock, which separately prevents two runs of the *same* job from overlapping. |
-| `activeRunCancellationGraceSeconds` | int | `30` | How long a delete or disable waits for a cancelled in-flight run to actually observe its cancellation before archiving the conversation and sweeping the run's sessions (#3160). A grace period, not a guarantee: it **fails open**, so an action that swallows its cancellation token can never make its job permanently undeletable. `0` or less skips the wait entirely. |
-| `selfPacingFloorSeconds` | int | `60` | Floor for the self-pacing `next_check` action (#3338). A job may never ask to be woken sooner than this. A non-positive value degrades to the built-in default of 1 minute rather than to "no floor" — a bad config value must not be able to disable the bound the clamp exists to enforce. See [Self-pacing](./features/cron-session-targets.md#self-pacing-the-next-check-bound). |
+| `orphanedRunThresholdSeconds` | int | `86400` | How far a run's `started_at` may deviate from now (in **either** direction) before the scheduler treats a still-`running` row as orphaned and stamps it as an error. The bound is symmetric, so a clock skew forward widens the reap window rather than nulling live runs. |
+| `maxConcurrentJobs` | int | `5` | Aggregate cap on how many due jobs the scheduler executes concurrently on a single tick. Jobs beyond the cap **queue and run as slots free** - none are dropped. A value of `0` or less degrades to the default of `5` rather than to unbounded fan-out. Independent of the per-job lock, which separately prevents two runs of the *same* job from overlapping. |
+| `activeRunCancellationGraceSeconds` | int | `30` | How long a delete or disable waits for a cancelled in-flight run to actually observe its cancellation before archiving the conversation and sweeping the run's sessions. A grace period, not a guarantee: it **fails open**, so an action that swallows its cancellation token can never make its job permanently undeletable. `0` or less skips the wait entirely. |
+| `selfPacingFloorSeconds` | int | `60` | Floor for the self-pacing `next_check` action. A job may never ask to be woken sooner than this. A non-positive value degrades to the built-in default of 1 minute rather than to "no floor" — a bad config value must not be able to disable the bound the clamp exists to enforce. See [Self-pacing](./features/cron-session-targets.md#self-pacing-the-next-check-bound). |
 | `selfPacingCeilingSeconds` | int | `3600` | Ceiling for the self-pacing `next_check` action. A job asking to sleep longer than this is pinned here and told so, because a loop parked far out looks scheduled while doing nothing. A value at or below the floor degrades to the built-in default of 1 hour. |
 | `jobs` | dict | `{}` | Config-defined job registry (key → job descriptor, see §3.2) |
 
@@ -224,7 +244,7 @@ set through the `cron` tool or the REST API and persist in `cron.sqlite` — put
 | `timeZone` | string | `null` | IANA timezone the schedule is evaluated in (UTC when omitted) |
 | `deleteAfterRun` | bool | `false` | Opt-in cleanup for ephemeral jobs: when `true`, the scheduler deletes the run's agent session and its transcript after the run completes (across success / timeout / error / abort), provided the run produced a cron-scoped (`cron:`) session. Prevents run-scoped sessions from accumulating transcript entries indefinitely. Leave off for long-lived reporting jobs that intentionally persist context across runs — use compaction for those. Only ever deletes `cron:`-prefixed sessions, so a misconfigured flag cannot remove an unrelated long-lived session. |
 | `deleteJobAfterRun` | bool | `false` | Opt-in **job-level** one-shot disposition: when `true`, the scheduler deletes the **job itself** after its first terminal run - success, timeout, error, or host abort alike - from the same post-run teardown that already owns the run. Deliberately **not** `deleteAfterRun`, which removes the run's ephemeral *session* and leaves the job scheduled forever; the two compose. Use this instead of writing "delete this cron job after running" into the prompt: a prompt instruction has no enforcement and no retry if the turn ends early, this flag does. Off by default, and rows written before the column existed read `false`, so nothing is ever removed without an explicit opt-in. |
-| `executionClass` | bool | `false` | Marks the job as **execution-class**: its contract is to *perform work*, so a run that completes having made **zero tool calls** records `no_tool_calls` instead of `ok` (see [Zero-tool-call runs](#11b-zero-tool-call-runs-2985)). Off by default, and rows written before the column existed read `false`, so an unmarked job is completely unaffected and may legitimately finish with no tool call. Only meaningful for `agent-prompt` jobs -- `command` and `webhook` actions report no tool count at all and can never reach the outcome. |
+| `executionClass` | bool | `false` | Marks the job as **execution-class**: its contract is to *perform work*, so a run that completes having made **zero tool calls** records `no_tool_calls` instead of `ok` (see [Zero-tool-call runs](#11b-zero-tool-call-runs)). Off by default, and rows written before the column existed read `false`, so an unmarked job is completely unaffected and may legitimately finish with no tool call. Only meaningful for `agent-prompt` jobs -- `command` and `webhook` actions report no tool count at all and can never reach the outcome. |
 | `expiresAt` | string (ISO-8601) | `null` | Optional hard expiry instant. Once `now >= expiresAt` the job **stops executing**: the scheduler suppresses the fire and never invokes the action. Expiry **suppresses only** - it does not delete or disable the row, so the job stays visible with its history intact for a human to inspect and extend. Checked at both schedule time (cheap early-out) and fire time (the authoritative gate, so a past-due job or a manual run cannot leak through). `null` means no expiry - exactly today's behaviour. Pair with `deleteJobAfterRun` if removal is actually wanted. |
 
 ### 3.2.1 Per-Job Timeout (`metadata.timeoutSeconds`)
@@ -236,7 +256,7 @@ its `metadata`. `command` jobs use the same key, with their own lower default of
 |-------|---------|
 | absent / `null` | Use the default (`defaultJobTimeoutSeconds`, or `120` for `command` jobs). |
 | positive integer | Cancel the run after that many seconds. |
-| **`0`** | **Unlimited** - no timeout is armed at all (#2904). |
+| **`0`** | **Unlimited** - no timeout is armed at all. |
 | negative / unparseable | Invalid. A **warning** is logged naming the job id and the offending value, and the default is used. |
 
 `0` is an **explicit sentinel**, deliberately distinguished from "unset": it is how an operator says
@@ -363,11 +383,11 @@ This job runs at 9:00 AM **Eastern Time**, not UTC. Omitting `timeZone` (or sett
 the expression in UTC.
 
 **Id resolution accepts either family.** A timezone id is resolved through a single canonical resolver
-(`CronTimeZoneResolver`, issue #2748), which tries the id as given and then converts between the Windows
+(`CronTimeZoneResolver`), which tries the id as given and then converts between the Windows
 and IANA spellings and retries. `America/New_York` and `Eastern Standard Time` therefore both resolve on
 either a Linux or a Windows host, and the scheduler's next-run computation, the `cron` tool's validation
-and the missed-run detector all agree on the result - before #2748 three independent implementations
-disagreed, so a job could fire at the wrong hour while the action that ran it reported the right one.
+and the missed-run detector all agree on the result. Independent implementations could disagree, so a
+job could fire at the wrong hour while the action that ran it reported the right one.
 
 **An unresolvable id degrades to UTC rather than throwing**, because resolution runs inside the scheduler
 loop and a throw would stop all scheduling. This is fail-safe, not silent-correct: check the job's reported
@@ -470,9 +490,11 @@ would be refused at fire time cannot be stored silently.
 ### 8.4 `memory-dreaming`
 
 **Name:** `memory-dreaming`  
-**Description:** Periodic memory consolidation via LLM — reads recent daily notes, builds a consolidation prompt, and dispatches a session to update `MEMORY.md` with distilled insights.
+**Description:** Implemented LLM review action that reads recent daily notes and dispatches a consolidation prompt. Dispatch does not prove that workspace `MEMORY.md` was updated.
 
-Unlike a mechanical file merge, memory dreaming uses an LLM to extract patterns, decisions, and knowledge from daily notes and weave them into the agent's long-term memory.
+**Main branch:** source-verified at `08ae4a8c353ce8a6ecfa6d866c53b70be86a8310` in `MemoryDreamingCronAction` and `CronServiceCollectionExtensions`. The action is registered, but no memory-dreaming startup provisioner is registered. A job must be configured explicitly; the example schedule below is not a platform default.
+
+**Persistence limitation:** The prompt asks for an append to workspace `MEMORY.md` through `memory_save`. Under the default memory root, `file_path="MEMORY.md"` resolves to `memory/MEMORY.md`, not the workspace-root file loaded into prompt context. Omitting the path saves a daily note; parent traversal is rejected. [#4818](https://github.com/sytone/botnexus/issues/4818) tracks this mismatch. Do not broaden write access or change the memory root to work around it. See [Memory consolidation](development/workspace-and-memory.md#memory-consolidation) for normal-turn boundaries and future authority work.
 
 **Job fields:**
 - `actionType`: `"memory-dreaming"`
@@ -497,10 +519,10 @@ Unlike a mechanical file merge, memory dreaming uses an LLM to extract patterns,
 **Behavior:**
 - Reads `memory/YYYY-MM-DD.md` files from the last N days in the agent's workspace
 - Builds a consolidation prompt with the collected daily notes as context
-- Dispatches a cron-triggered session that writes distilled insights back to `MEMORY.md`
+- Dispatches a cron-triggered session with instructions to append distilled insights; the persistence limitation above still applies
 - Skips execution if no daily notes exist in the lookback window
 
-**Use case:** Keep an agent's long-term memory fresh and relevant without manual curation. Schedule weekly during off-hours.
+**Use case:** Review recent notes for possible durable insights. The configured action is not a verified automatic update of long-term prompt memory.
 
 ### 8.5 Cron run retention (background service, not a job)
 
@@ -589,7 +611,7 @@ A default-enabled `skill-review` job is **auto-provisioned at startup for every 
 ```
 
 **Behavior:**
-- Auto-provisioned per user-defined agent at startup (job id `skill-review:<agentId>`), default schedule `0 4 * * *` (daily at 04:00, staggered after `memory-dreaming`)
+- Auto-provisioned per user-defined agent at startup (job id `skill-review:<agentId>`), default schedule `0 4 * * *` (daily at 04:00; this does not imply a memory-dreaming job is automatically scheduled)
 - Reads the last `lookbackHours` of the agent's session transcripts, scanning at most `maxSessions` sessions newest-first
 - Derives signals: total tool-call count, whether a skill was loaded (`skills`/`skills_list`/`skill_view`), and whether a `skill_manage` call errored
 - Runs the review pass only when `enabled` is true and the aggregated tool-call count meets `minToolCalls`
@@ -621,8 +643,7 @@ Missed runs appear in `cron history` output and via `GET /api/cron/{jobId}/runs`
 
 ### 8.9 `plugin-update`
 
-Updates every installed plugin whose per-plugin update preference is enabled. Introduced by #2683
-as slice 4 of the plugin epic #2623.
+Updates every installed plugin whose per-plugin update preference is enabled.
 
 **Agentless.** Like `command`, it carries no `agentId`, bonds no session, and resolves no model, so
 it costs nothing and records no token usage. Cost fields stay `null` ("not measured") rather than
@@ -675,7 +696,7 @@ posture as the `exec` path. See [Command job authorization](#command-job-authori
 
 #### Command Job Authorization
 
-Command jobs are gated by `ICommandCronAuthorizer` (issue #2462). The default implementation,
+Command jobs are gated by `ICommandCronAuthorizer`. The default implementation,
 `ToolPolicyCommandCronAuthorizer`, does **not** define its own policy language: it delegates to
 the existing tool-boundary policy surface - `IToolPolicyProvider`, `ToolRiskLevel` and
 `ToolApprovalFallback` - classifying the command under the **`exec`** tool name. There is one
@@ -698,15 +719,15 @@ The decision order, identical in both phases:
 
 1. Extract the leading executable token from the command. If none can be extracted - the command
    opens with a shell operator, substitution, or is empty - it is **unclassifiable** and is
-   **denied**. This is fail-closed by design, matching the posture of `ChannelFailureClassifier`
-   (#2447): the gate never guesses.
+   **denied**. This is fail-closed by design, matching the posture of `ChannelFailureClassifier`:
+   the gate never guesses.
 2. Resolve `IToolPolicyProvider`. If it is unavailable the policy cannot be evaluated, so the
    command is **denied**. An unregistered dependency therefore fails closed rather than silently
    disabling the gate.
 3. If the `exec` tool does not require approval, **allow**.
 4. If it does require approval, consult the agent's approval fallback. A cron firing is
    unattended, so no approval workflow can ever service the request: `deny` refuses,
-   `allow` (the platform default, per #2391) permits with an audit log entry.
+   `allow` (the platform default) permits with an audit log entry.
 
 Because `ToolApprovalFallback.Allow` remains the default, out of the box a command job still runs
 and simply records an audit line; blocking is opt-in via `askFallback: deny`. The unclassifiable
@@ -887,12 +908,12 @@ authorisation rule as the per-job path; an agent with no manageable jobs gets an
 rather than every job's history.
 
 Returns the matching run records serialized as JSON, newest first. Each record carries a `cost`
-object (see [12.6](#126-per-run-cost-metrics-2641)); a `null` field there means "not measured",
+object (see [12.6](#126-per-run-cost-metrics)); a `null` field there means "not measured",
 not zero.
 
 #### `costs`
 
-Per-job cost rollup over a bounded window, ordered by **total** spend descending (#2641).
+Per-job cost rollup over a bounded window, ordered by **total** spend descending.
 
 **Arguments:**
 - `action` = `"costs"`
@@ -1026,6 +1047,18 @@ System jobs are excluded from the list by default, matching the API behaviour.
 
 The legacy `HeartbeatService` and `AgentConfig.CronJobs` have been replaced by the centralized `CronService`.
 
+### Heartbeat ownership and configuration
+
+**Main branch:** source-verified at `08ae4a8c353ce8a6ecfa6d866c53b70be86a8310`. This section owns the heartbeat feature and configuration relationship; other references link here.
+
+`HeartbeatCronProvisioner`, registered by `AddBotNexusCron`, creates and synchronizes system jobs named `heartbeat:<agentId>` from each registered descriptor's `heartbeat` object. The action type is `heartbeat`, executed by `HeartbeatAction` through `CronScheduler`. There is no separate `HeartbeatService` timer or health-check adapter.
+
+Configure `agents.<id>.heartbeat`, not `gateway.heartbeat.*`. The old gateway `Heartbeat.Enabled` and `Heartbeat.IntervalSeconds` settings have no current declaration, binder, or consumer and do not control these jobs. A present `HeartbeatAgentConfig` defaults to `enabled: true` and `intervalMinutes: 30`; an absent object does not enable a job. The provisioner converts minutes and optional active hours to a cron expression. Disabling the object removes the corresponding system-owned job; runtime agent creation and updates also invoke provisioning.
+
+`agents.defaults.heartbeat` is declared and bound, but `PlatformConfigAgentSource` does not merge agent defaults into descriptors. Set the heartbeat object on the individual agent. Do not infer effective inheritance from the defaults schema.
+
+`HeartbeatAction` skips quiet hours and an absent or effectively empty `HEARTBEAT.md`. Scheduled runs defer while the agent is busy. This is periodic agent work, not an HTTP keepalive or proof of gateway health. Inspect system jobs and their run history using the scheduling interfaces described in this guide.
+
 ### Legacy Configuration (Deprecated)
 
 ```json
@@ -1103,7 +1136,7 @@ This maintains backwards compatibility while encouraging migration.
 
 ---
 
-## 11a. Failure Alerts (#2557)
+## 11a. Failure Alerts
 
 A cron job that starts failing every night at 02:00 is otherwise invisible until somebody reads
 the run history or the log. **Failure alerts** deliver a message to a configured conversation when
@@ -1127,9 +1160,8 @@ on can never accidentally retarget a job's long-lived run conversation.
 
 Both fields are writable from **every** authoring surface: the config file, `POST /api/cron` (create)
 and `PUT /api/cron/{jobId}` (update), and the agent-facing `cron` tool's `create` and `update`
-actions (#2838). Before #2838 the tool
-declared neither parameter, so no agent-created job could ever be made alertable - silent cron
-death was the default failure mode for the only surface agents have.
+actions, so an agent-created job can be made alertable; without that, silent cron death would be the
+default failure mode for the only surface agents have.
 
 Configuration example:
 
@@ -1200,17 +1232,13 @@ at `Error` level.
 
 ---
 
-## 11b. Zero-Tool-Call Runs (#2985)
+## 11b. Zero-Tool-Call Runs
 
-A cron run that throws is visible and retried. A cron run that **completes having done nothing** was
-not: before #2985 a job of action type `agent-prompt` whose turn produced one text reply and made no
-tool calls recorded `status: ok`, `error: null` -- byte-identical to a healthy run.
-
-That is not hypothetical. On 2026-08-11 the autonomous-maintenance job had **four consecutive runs**
-of 9-11 seconds (healthy runs of the same job take 200-550s) that made zero tool calls, each recorded
-as a success, each emitting a detailed report of PR rebases and dispatches that never happened. The
-discrepancy was found days later only by hand-counting `session_history` rows. Because run status is
-the input to the [failure-alert path](#11a-failure-alerts-2557), alerting could not fire on it either.
+A cron run that throws is visible and retried. A cron run that **completes having done nothing** is
+not: without a marker, an `agent-prompt` job whose turn produced one text reply and made no tool calls
+records `status: ok`, `error: null` -- byte-identical to a healthy run, even when the reply reports
+work that never happened. Because run status is the input to the
+[failure-alert path](#11a-failure-alerts), alerting cannot fire on such a run either.
 
 ### The `executionClass` marker
 
@@ -1268,20 +1296,40 @@ Two conditions must both hold, and each guards a distinct way of getting this wr
 1. **The job is marked `executionClass`.** An unmarked job is untouched (a reporting job may
    legitimately make no tool call).
 2. **The action actually reported a tool count.** `command` and `webhook` actions have no tool
-   concept and report nothing; an interrupted turn already carries its own terminal outcome. That
-   silence means *not applicable*, and is never read as "zero tools" -- otherwise every shell job on
-   the platform would be classified as a do-nothing run.
+   concept and report nothing. That silence means *not applicable*, and is never read as "zero
+   tools" -- otherwise every shell job on the platform would be classified as a do-nothing run.
+   Interrupted agent turns can report partial counts, but retain their interruption outcome rather
+   than being classified by the zero-tool rule.
 
-A run that invokes one or more tools continues to record `ok` exactly as before.
+A genuinely completed run that invokes one or more tools can record `ok`; a tool invocation
+alone does not prove that the run completed successfully.
+
+### Interrupted runs and partial evidence
+
+Cancellation is not a completed zero-tool run. Operator cancellation records `aborted`; host
+cancellation records `error` and still propagates cancellation to the caller. A timeout records
+`timed_out`. If a returned agent response explicitly reports cancellation, failure, incomplete work,
+or a parked run, that disposition takes precedence over the zero-tool rule.
+
+Cron and soul-triggered runs retain the current run's partial tool timeline and measured usage.
+An unfinished tool is marked incomplete, not successful. Missing token measurements remain unknown
+(`null`), not zero; a missing final answer does not mean that no tools ran or that the run was free.
+Cancellation does **not** roll back tool side effects. Inspect the retained transcript and the target
+system before retrying work that could have changed external state.
+
+Disposable no-op cleanup applies only to an empty or `NO_REPLY` response with no tool calls and no
+explicit non-completed disposition. Interrupted cron sessions are retained rather than deleted as
+silent wakes. A genuinely completed silent no-tool run can still be cleaned up. This is separate
+from an explicitly configured `deleteAfterRun` retention policy.
 
 ## 11c. Delivery failure (`delivery_failed`)
 
 A cron run has two halves: the action does the work, and that work is **delivered** to the job's
-destination conversation. Before #3161 only the first half decided the run status, so a run whose
-output reached nobody was recorded as `ok` with a `null` error -- byte-identical to a run that
-delivered perfectly. A destination that had been archived or deleted therefore produced an unbroken
+destination conversation. Both halves decide the run status: if only the first did, a run whose
+output reached nobody would be recorded as `ok` with a `null` error -- byte-identical to a run that
+delivered perfectly. A destination that had been archived or deleted would then produce an unbroken
 streak of successful-looking runs indefinitely, and the consecutive-error backoff could not help
-because no error was ever recorded.
+because no error would ever be recorded.
 
 ### The `delivery_failed` outcome
 
@@ -1303,7 +1351,7 @@ responses: `error` means the job is broken, `delivery_failed` means the job work
 
 ### When `delivery_failed` is recorded
 
-Only when an action reported a delivery failure. Today that is the `agent-prompt` path, when the
+Only when an action reported a delivery failure. That is the `agent-prompt` path, when the
 job's pinned destination conversation no longer resolves: the run still executes and its output
 still lands somewhere (a freshly created conversation, which the scheduler's CAS then reconciles),
 but because that is not where the operator is reading, the run is recorded as undelivered rather
@@ -1319,7 +1367,7 @@ reached nobody, that is the actionable problem to fix first.
 ### Fail-closed when the alert itself cannot be delivered
 
 Alert delivery still **never** fails or alters a cron run -- a broken alert channel must not convert
-one failure into a second, different one. But it is no longer silently discarded either. When the
+one failure into a second, different one. But it is not silently discarded either. When the
 failure alert cannot be delivered and no alternate destination is configured, the reason is appended
 to the run's recorded error (and to the job's `lastRunError`) behind the marker:
 
@@ -1333,14 +1381,12 @@ instead of existing only as one log line that nothing queries and no operator re
 
 ## 11d. Operator abort (`aborted`)
 
-Deleting or disabling a cron job used to do nothing at all to a run that was **already executing**
-(#3160). `DeleteJobAsync` removed the row and returned; the in-flight action kept burning a model
-turn and tool budget, kept writing into the conversation that had just been archived, raced the
-session sweep that was concurrently deleting the rows it was writing, and could still fire a failure
-alert for a job the operator had deliberately removed. The scheduler simply kept no handle to signal
--- `_jobLocks` is a serialisation mutex, and the per-run timeout source was a method local.
+Deleting or disabling a cron job also stops a run that is **already executing**. Left running, the
+in-flight action would keep burning a model turn and tool budget, keep writing into the conversation
+being archived, race the session sweep deleting the rows it was writing, and could still fire a
+failure alert for a job the operator had deliberately removed.
 
-The scheduler now keeps a registry of in-flight runs keyed by run id, each holding the cancellation
+The scheduler keeps a registry of in-flight runs keyed by run id, each holding the cancellation
 source the run executes under. Both operator paths -- delete, and the `enabled: true -> false`
 transition of an update -- cancel that source before anything is torn down.
 
@@ -1363,7 +1409,7 @@ be able to tell the three apart.
 
 ### Host cancellation is *not* an operator abort
 
-A gateway shutdown or scheduler stop keeps its pre-#3160 shape verbatim: recorded as `error`, and
+A gateway shutdown or scheduler stop is recorded as `error`, and
 the `OperationCanceledException` still propagates to the caller. Only a delete or disable produces
 `aborted`, and that call does **not** throw -- the caller asked for the run to stop, so reporting
 their successful request as a fault would be wrong.
@@ -1372,8 +1418,8 @@ their successful request as a fault would be wrong.
 
 Cancellation is issued **before** the conversation archive and the run-session sweep, and the delete
 then waits for each cancelled run to actually *observe* the cancellation and leave its action body.
-That ordering is the substance of the fix: archiving or sweeping while the action is still writing
-is what resurrected archived conversations and destroyed session rows mid-write.
+That ordering matters: archiving or sweeping while the action is still writing
+can resurrect archived conversations and destroy session rows mid-write.
 
 The wait is bounded by `activeRunCancellationGraceSeconds` (default 30) and **fails open**. An
 action that swallows its cancellation token must never be able to make its job permanently
@@ -1457,12 +1503,9 @@ foreach (var job in jobs)
 
 ### 12.5 Health Check Integration
 
-The `HeartbeatService` (now a thin adapter) delegates to the cron service:
+Heartbeat feature ownership is described in [Heartbeat ownership and configuration](#heartbeat-ownership-and-configuration). There is no `HeartbeatService.IsHealthy` / `LastBeat` adapter in current source. Job execution history is not a substitute for gateway health diagnostics.
 
-- `IsHealthy` returns `true` if the cron service is running
-- `LastBeat` returns the timestamp of the most recent job execution
-
-### 12.6 Per-run cost metrics (#2641)
+### 12.6 Per-run cost metrics
 
 Every cron run records what it cost, written by the same run-finalization path that records the
 terminal status. Because it rides that path, the measurements are recorded for **every** terminal
@@ -1480,7 +1523,7 @@ broken jobs on the platform look like the cheapest.
 | `prompt_tokens` | Provider-reported prompt tokens, summed across every turn (cache reads/writes folded in). |
 | `completion_tokens` | Provider-reported completion tokens, summed across every turn. |
 
-> **`NULL` means "not measured", never zero.** This is the #2554 `ScheduleActivatedAt` rule applied
+> **`NULL` means "not measured", never zero.** This is the `ScheduleActivatedAt` rule applied
 > to cost. A `command` or `webhook` job has no turn or token concept, and a run recorded before
 > these columns existed measured nothing. Coercing either to `0` presents "we did not look" as
 > "this job is free" — the single most misleading value this feature could produce, because it
@@ -1494,7 +1537,7 @@ reports usage and stay `NULL` when it does not.
 ### 12.7 Per-job cost rollup
 
 The rollup is **derived from run history at read time**, not stored as a counter on `cron_jobs` —
-the same pattern #2557 established for failure streaks. A stored aggregate is state every write
+the same pattern failure streaks use. A stored aggregate is state every write
 path must remember to keep current, and the one that forgets is invisible until the number is
 already wrong.
 
@@ -1582,7 +1625,7 @@ Run a shell script every hour with no model turn.
 
 ### Example 3: Nightly Memory Consolidation
 
-Run an LLM memory-consolidation pass every night.
+Configure an LLM review of recent notes every night. The [memory-dreaming persistence limitation](#_8-4-memory-dreaming) applies; this example does not establish a successful `MEMORY.md` update.
 
 ```json
 {
@@ -1606,8 +1649,7 @@ Run an LLM memory-consolidation pass every night.
 ```
 
 **Behavior:**
-- **2:00 AM** (Pacific, daily): reads the agent's last 14 days of daily notes and writes distilled
-  insights back to `MEMORY.md`
+- **2:00 AM** (Pacific, daily): reads recent daily notes and dispatches a consolidation prompt. The persistence limitation above applies; dispatch does not verify an update to workspace `MEMORY.md`.
 - Skips execution if no daily notes exist in the lookback window
 - Old run records are purged automatically by the cron run retention service - no cleanup job needed
 

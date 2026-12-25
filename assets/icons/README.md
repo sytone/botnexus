@@ -25,7 +25,7 @@ Neutral utility icons use `currentColor` and inherit CSS colour when embedded in
 From the repository root, run:
 
 ```shell
-python scripts/generate-icons.py
+python scripts/dev/generate-icons.py
 ```
 
 The generator reads every file in `assets/icons/svg/` and writes `src/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient.Core/Components/IconLibrary.g.cs`. Change the SVG source and rerun the generator instead of editing `IconLibrary.g.cs` by hand.
@@ -43,7 +43,7 @@ Omit `Title` when an icon is decorative or sits beside its own visible label. Th
 From the repository root, run the generator. Its success message reports the number of SVG files that it read and generated:
 
 ```shell
-python scripts/generate-icons.py
+python scripts/dev/generate-icons.py
 ```
 
 The generated-library test `IconLibraryTests.AssetReadmeDescribesTheDeliveredDistribution` also compares this README's count and artifact claims with the copied SVG inventory.

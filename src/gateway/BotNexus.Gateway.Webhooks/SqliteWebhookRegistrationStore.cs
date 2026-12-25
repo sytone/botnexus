@@ -16,78 +16,40 @@ public sealed class SqliteWebhookRegistrationStore(
     IFileSystem? fileSystem = null,
     ILogger<SqliteWebhookRegistrationStore>? logger = null) : IWebhookRegistrationStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteWebhookRegistrationStore> _logger = logger ?? NullLogger<SqliteWebhookRegistrationStore>.Instance;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
-
     /// <summary>The schema version of the shared webhook database understood by this store.</summary>
     public const int CurrentSchemaVersion = WebhookSqliteSchema.CurrentVersion;
 
-    public async Task InitializeAsync(CancellationToken ct = default)
-    {
-        if (_initialized) return;
+    private readonly SqliteStoreDatabase _db = new(dbPath, """
+        CREATE TABLE IF NOT EXISTS webhook_registrations (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            pinned_conversation_id TEXT NULL,
+            secret TEXT NOT NULL,
+            default_response_mode TEXT NOT NULL DEFAULT 'Async',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            last_used_at TEXT NULL
+        );
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_initialized) return;
+        CREATE INDEX IF NOT EXISTS idx_webhook_registrations_agent_id
+        ON webhook_registrations(agent_id);
+        """, CurrentSchemaVersion, WebhookSqliteSchema.Migrations, fileSystem);
+    private readonly ILogger<SqliteWebhookRegistrationStore> _logger = logger ?? NullLogger<SqliteWebhookRegistrationStore>.Instance;
 
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
-            // #1436: filesystem-aware journal mode (WAL on local disk, DELETE on network
-            // mounts) with bounded wal_autocheckpoint, consolidated into the shared helper.
-            await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
-
-            await using var cmd = connection.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS webhook_registrations (
-                    id TEXT PRIMARY KEY,
-                    label TEXT NOT NULL,
-                    agent_id TEXT NOT NULL,
-                    pinned_conversation_id TEXT NULL,
-                    secret TEXT NOT NULL,
-                    default_response_mode TEXT NOT NULL DEFAULT 'Async',
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL,
-                    last_used_at TEXT NULL
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_webhook_registrations_agent_id
-                ON webhook_registrations(agent_id);
-                """;
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-            SqliteSchemaMigrator.Apply(connection, CurrentSchemaVersion, WebhookSqliteSchema.Migrations);
-
-            _initialized = true;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
+    public Task InitializeAsync(CancellationToken ct = default) => _db.InitializeAsync(ct);
 
     public async Task<WebhookRegistration> CreateAsync(WebhookRegistration registration, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(registration);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
         var record = registration with
         {
             CreatedAt = registration.CreatedAt == default ? DateTimeOffset.UtcNow : registration.CreatedAt
         };
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO webhook_registrations
@@ -99,19 +61,12 @@ public sealed class SqliteWebhookRegistrationStore(
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Created webhook registration '{WebhookId}' for agent '{AgentId}'.", record.Id, record.AgentId);
             return record;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task<WebhookRegistration?> GetAsync(WebhookId webhookId, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             SELECT id, label, agent_id, pinned_conversation_id, secret, default_response_mode, enabled, created_at, last_used_at
@@ -126,10 +81,7 @@ public sealed class SqliteWebhookRegistrationStore(
 
     public async Task<IReadOnlyList<WebhookRegistration>> ListAsync(AgentId? agentId = null, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             SELECT id, label, agent_id, pinned_conversation_id, secret, default_response_mode, enabled, created_at, last_used_at
@@ -149,13 +101,9 @@ public sealed class SqliteWebhookRegistrationStore(
     public async Task<WebhookRegistration> UpdateAsync(WebhookRegistration registration, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(registration);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 UPDATE webhook_registrations
@@ -177,11 +125,7 @@ public sealed class SqliteWebhookRegistrationStore(
             var updated = ReadRegistration(reader);
             _logger.LogInformation("Updated webhook registration '{WebhookId}'.", registration.Id);
             return updated;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -190,44 +134,26 @@ public sealed class SqliteWebhookRegistrationStore(
         DateTimeOffset lastUsedAt,
         CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = "UPDATE webhook_registrations SET last_used_at = $lastUsedAt WHERE id = $id";
             cmd.Parameters.AddWithValue("$lastUsedAt", lastUsedAt.ToString("O"));
             cmd.Parameters.AddWithValue("$id", webhookId.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task DeleteAsync(WebhookId webhookId, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = "DELETE FROM webhook_registrations WHERE id = $id";
             cmd.Parameters.AddWithValue("$id", webhookId.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Deleted webhook registration '{WebhookId}'.", webhookId);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -236,14 +162,8 @@ public sealed class SqliteWebhookRegistrationStore(
         ConversationId conversationId,
         CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync<ConversationId?>(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
             await using var cas = connection.CreateCommand();
             cas.CommandText = """
                 UPDATE webhook_registrations
@@ -261,15 +181,8 @@ public sealed class SqliteWebhookRegistrationStore(
 
             if (result is null or DBNull) return null;
             return ConversationId.From((string)result);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
-
-    private SqliteConnection CreateConnection()
-        => SqliteConnectionFactory.Create(_connectionString);
 
     private static void BindRegistration(SqliteCommand cmd, WebhookRegistration r)
     {

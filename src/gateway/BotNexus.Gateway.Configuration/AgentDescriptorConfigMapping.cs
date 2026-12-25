@@ -44,6 +44,7 @@ public static class AgentDescriptorConfigMapping
     public static readonly IReadOnlySet<string> Persisted = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(AgentDescriptor.AgentId),
+        nameof(AgentDescriptor.Enabled),
         nameof(AgentDescriptor.DisplayName),
         nameof(AgentDescriptor.Kind),
         nameof(AgentDescriptor.Emoji),
@@ -59,6 +60,7 @@ public static class AgentDescriptorConfigMapping
         nameof(AgentDescriptor.CacheRetentionMode),
         nameof(AgentDescriptor.Thinking),
         nameof(AgentDescriptor.ContextWindow),
+        nameof(AgentDescriptor.CompactionTokenCeiling),
         nameof(AgentDescriptor.MaxConcurrentSessions),
         nameof(AgentDescriptor.Metadata),
         nameof(AgentDescriptor.IsolationOptions),
@@ -72,6 +74,7 @@ public static class AgentDescriptorConfigMapping
         nameof(AgentDescriptor.ConversationAllowedAgents),
         nameof(AgentDescriptor.FileAccess),
         nameof(AgentDescriptor.ExtensionConfig),
+        nameof(AgentDescriptor.Skills),
         nameof(AgentDescriptor.ShellCommand),
     };
 
@@ -86,7 +89,7 @@ public static class AgentDescriptorConfigMapping
     /// <item><see cref="AgentDescriptor.Order"/> - display-ordering hint; there is no
     /// <c>agents.&lt;id&gt;.order</c> config field and <see cref="PlatformConfigAgentSource"/>
     /// never reads one, so it cannot round-trip through config and is not persisted.</item>
-    /// <item><see cref="AgentDescriptor.SystemPrompt"/> - inline prompt text is supplied by
+    /// <item><see cref="AgentDescriptor.SystemContext"/> - inline prompt text is supplied by
     /// non-config sources; <see cref="PlatformConfigAgentSource"/> never populates it from config,
     /// so it is not round-trippable and is not persisted.</item>
     /// <item><see cref="AgentDescriptor.ConversationRetention"/> - there is no corresponding
@@ -101,8 +104,9 @@ public static class AgentDescriptorConfigMapping
     public static readonly IReadOnlySet<string> UnsupportedForPersistence = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(AgentDescriptor.Order),
-        nameof(AgentDescriptor.SystemPrompt),
+        nameof(AgentDescriptor.SystemContext),
         nameof(AgentDescriptor.ConversationRetention),
         nameof(AgentDescriptor.DefaultExtensionConfig),
+        nameof(AgentDescriptor.DefaultSkills),
     };
 }

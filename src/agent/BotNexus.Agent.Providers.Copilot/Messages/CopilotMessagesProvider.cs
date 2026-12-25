@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -24,7 +25,7 @@ namespace BotNexus.Agent.Providers.Copilot.Messages;
 /// Optional secret redactor applied to a non-2xx error body before it is interpolated into an
 /// exception message that the agent loop persists as the session-visible <c>ErrorMessage</c> (#2881).
 /// </param>
-public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecretRedactor? secretRedactor = null) : IApiProvider
+public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecretRedactor? secretRedactor = null, Headers.ICopilotHeaderSink? headerSink = null) : IApiProvider
 {
     private const string ApiVersion = "2023-06-01";
     public const string ApiId = "github-copilot-messages";
@@ -39,6 +40,10 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly CopilotEffortCapabilityCache _effortCapabilities = new();
 
+    // Instance-local seam lets tests control queued dispatch without thread-pool timing.
+    internal Func<Func<Task>, CancellationToken, Task> ScheduleProducer { get; init; }
+        = static (producer, token) => Task.Run(producer, token);
+
     public string Api => ApiId;
 
     /// <summary>
@@ -50,14 +55,19 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
     /// </summary>
     public ProviderCapabilities Capabilities { get; } = new(
         RecoversLeakedToolCallMarkup: true,
-        SystemPromptPlacement: SystemPromptPlacement.DedicatedField);
+        SystemContextPlacement: SystemContextPlacement.DedicatedField);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        Fusion.CopilotFusionSession.RejectCallerToken(options);
+        var capture = Headers.CopilotHeaderCapture.Begin(headerSink, model, options);
         var stream = new LlmStream();
         var ct = options?.CancellationToken ?? CancellationToken.None;
 
-        _ = Task.Run(async () =>
+        // The producer owns terminal completion even when cancellation precedes dispatch.
+        // Never let scheduling cancellation prevent its protected cancellation handler from running.
+        _ = ScheduleProducer(async () =>
         {
             var usage = Usage.Empty();
             string? responseId = null;
@@ -70,7 +80,8 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
 
             try
             {
-                await StreamCoreAsync(model, context, options, stream,
+                ct.ThrowIfCancellationRequested();
+                await StreamCoreAsync(model, context, options, capture, stream,
                     contentBlocks, usage,
                     updatedUsage => usage = updatedUsage,
                     id => responseId = id,
@@ -95,20 +106,28 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 stream.End(msg);
                 activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             }
-        }, ct);
+        }, CancellationToken.None);
 
         return stream;
     }
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
+        BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, null);
         var apiKey = credential.Value;
         var baseOptions = SimpleOptionsHelper.BuildBaseOptions(model, options, apiKey);
 
         var copilotOpts = new CopilotMessagesOptions
         {
+            ContextWindow = baseOptions.ContextWindow,
+            Reasoning = baseOptions.Reasoning,
+            ThinkingBudgets = baseOptions.ThinkingBudgets,
+            AccountIdentity = baseOptions.AccountIdentity,
+            PreparedInvocation = baseOptions.PreparedInvocation,
+            PreparedRequest = baseOptions.PreparedRequest,
             Temperature = baseOptions.Temperature,
+            ToolChoiceMode = baseOptions.ToolChoiceMode,
             MaxTokens = baseOptions.MaxTokens,
             CancellationToken = baseOptions.CancellationToken,
             ApiKey = baseOptions.ApiKey,
@@ -127,11 +146,11 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         {
             var clamped = SimpleOptionsHelper.ClampReasoning(reasoning);
 
-            if (IsAdaptiveThinkingModel(model.Id))
+            if (CopilotThinkingPolicy.IsAdaptive(model))
             {
                 copilotOpts.ThinkingEnabled = true;
                 var maxCapable = ModelRegistry.SupportsExtraHigh(model);
-                copilotOpts.Effort = reasoning switch
+                copilotOpts.Effort = CopilotThinkingPolicy.SelectEffort(model, reasoning switch
                 {
                     ThinkingLevel.Minimal => "low",
                     ThinkingLevel.Low => "low",
@@ -140,7 +159,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                     ThinkingLevel.ExtraHigh => maxCapable ? "max" : "high",
                     ThinkingLevel.Max => maxCapable ? "max" : "high",
                     _ => "high"
-                };
+                });
             }
             else if (model.Reasoning)
             {
@@ -150,8 +169,8 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 var maxTokens = copilotOpts.MaxTokens;
                 var budgetTokens = budgetLevel ?? SimpleOptionsHelper.GetDefaultThinkingBudget(clamped ?? ThinkingLevel.Medium);
 
-                var (adjustedMax, adjustedBudget) = SimpleOptionsHelper.AdjustMaxTokensForThinking(
-                    model, maxTokens, budgetTokens);
+                var adjustedMax = Math.Min(maxTokens ?? model.MaxTokens, model.MaxTokens);
+                var adjustedBudget = Math.Min(budgetTokens, Math.Max(0, adjustedMax - 1024));
 
                 copilotOpts = copilotOpts with
                 {
@@ -171,7 +190,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
 
     private async Task StreamCoreAsync(
         LlmModel model, Context context, StreamOptions? options,
-        LlmStream stream, List<ContentBlock> contentBlocks, Usage initialUsage,
+        Headers.CopilotHeaderCapture capture, LlmStream stream, List<ContentBlock> contentBlocks, Usage initialUsage,
         Action<Usage> setUsage,
         Action<string?> setResponseId, Action<StopReason> setStopReason,
         CancellationToken ct)
@@ -199,10 +218,14 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 requestBody = modifiedObject;
         }
 
+        requestBody.EnforceToolFree(options?.ToolChoiceMode, messagesChoice: true);
+
         var requestedEffort = requestBody["output_config"]?["effort"]?.GetValue<string>();
         if (requestedEffort is not null)
         {
-            var clamped = _effortCapabilities.Clamp(model.Id, model.Name, requestedEffort);
+            var clamped = CopilotResolvedModelDescriptors.Get(model).ReasoningEffort is null
+                ? _effortCapabilities.Clamp(model.Id, model.Name, requestedEffort)
+                : CopilotThinkingPolicy.SelectEffort(model, requestedEffort);
             requestBody["output_config"]!["effort"] = clamped;
             requestedEffort = clamped;
         }
@@ -226,9 +249,11 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             {
                 using var httpRequest = BuildHttpRequest(
                     requestBody, baseUrl, apiKey, copilotOpts, model, context, hasImages, headerOptions);
+                Fusion.CopilotFusionSession.Apply(httpRequest, options);
                 response = await _httpClient.SendAsync(
                     httpRequest, HttpCompletionOption.ResponseHeadersRead, effectiveCt);
 
+                capture.Observe(response);
                 Headers.CopilotResponseHeaders.EmitToActivity(response, Activity.Current);
                 if (response.IsSuccessStatusCode)
                     break;
@@ -272,7 +297,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 }
                 : null;
 
-            var (usage, responseId, stopReason) = await CopilotMessagesStreamParser.ProcessStreamAsync(
+            var result = await CopilotMessagesStreamParser.ProcessStreamAsync(
                 responseStream,
                 model,
                 stream,
@@ -285,9 +310,13 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 StreamIdleTimeout.Resolve(options),
                 secretRedactor);
 
-            setUsage(usage);
-            setResponseId(responseId);
-            setStopReason(stopReason);
+            // Publish parsed metadata before reporting incomplete EOF so the terminal error
+            // retains the response identity and usage, rather than losing parser-local state.
+            setUsage(result.Usage);
+            setResponseId(result.ResponseId);
+            setStopReason(result.StopReason);
+            if (!result.MessageStopped)
+                throw new InvalidOperationException("Copilot streaming error: stream ended before message_stop.");
         }
         finally
         {
@@ -310,8 +339,9 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             Content = new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json")
         };
         ConfigureRequestHeaders(request, apiKey, copilotOpts, model);
-        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages, headerOptions))
+        foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages, CopilotClientPolicy.InferenceOptions(headerOptions)))
             request.Headers.TryAddWithoutValidation(key, value);
+        CopilotClientPolicy.Apply(request, CopilotClientPolicy.InferenceVersion, headerOptions);
         return request;
     }
 
@@ -349,8 +379,11 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         }
 
         var betaFeatures = new List<string>();
-        if (opts?.InterleavedThinking == true && !IsAdaptiveThinkingModel(model.Id))
+        if (opts?.InterleavedThinking == true && !CopilotThinkingPolicy.IsAdaptive(model))
             betaFeatures.Add("interleaved-thinking-2025-05-14");
+
+        if (model.Reasoning && !CopilotThinkingPolicy.IsDisabled(model) && CopilotThinkingPolicy.IsAdaptive(model))
+            betaFeatures.Add("thinking-binding-controls-2026-08-01");
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 

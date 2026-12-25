@@ -11,6 +11,7 @@ public record SubAgentRunDetail
     public const int MaxCollectionCount = 32;
 
     public required string SubAgentId { get; init; }
+    public string? SpawningToolCallId { get; init; }
     public string? ParentSessionId { get; init; }
     public string? ChildSessionId { get; init; }
     public string? ParentConversationId { get; init; }
@@ -32,6 +33,12 @@ public record SubAgentRunDetail
     public double? RemainingTimeSeconds { get; init; }
     public int? TurnsUsed { get; init; }
     public string? ResultSummary { get; init; }
+    /// <summary>Whether the summary projection omits retained characters.</summary>
+    public bool SummaryTruncated { get; init; }
+    /// <summary>Original summary length before projection; null for legacy records.</summary>
+    public int? OriginalLength { get; init; }
+    /// <summary>Run identifier for manage_subagent result paging, not a filesystem path.</summary>
+    public string? ResultReference { get; init; }
     public SubAgentRunResult? Result { get; init; }
     [JsonConverter(typeof(JsonStringEnumConverter<SubAgentCompletionDelivery>))]
     public SubAgentCompletionDelivery? CompletionDelivery { get; init; }
@@ -52,6 +59,7 @@ public record SubAgentRunDetail
         return new SubAgentRunDetail
         {
             SubAgentId = Bound(info.SubAgentId, MaxShortTextLength)!,
+            SpawningToolCallId = info.SpawningToolCallId,
             ParentSessionId = info.ParentSessionId.Value, ChildSessionId = info.ChildSessionId.Value,
             ParentConversationId = info.ParentConversationId?.Value, ChildConversationId = info.ChildConversationId?.Value,
             ParentAgentId = Bound(info.ParentAgentId, MaxShortTextLength), ChildAgentId = Bound(info.ChildAgentId, MaxShortTextLength),
@@ -61,6 +69,9 @@ public record SubAgentRunDetail
             EffectiveMaxTurns = info.EffectiveMaxTurns, EffectiveTimeoutSeconds = info.EffectiveTimeoutSeconds,
             RemainingTurns = remainingTurns, RemainingTimeSeconds = remainingTime, TurnsUsed = info.TurnsUsed,
             ResultSummary = Bound(info.ResultSummary, MaxLongTextLength), Result = SubAgentRunResult.From(info.PartialResult),
+            SummaryTruncated = info.RetainedResultSummaryTruncated || (info.ResultSummary?.Length ?? 0) > MaxLongTextLength,
+            OriginalLength = info.RetainedResultFullCopyUnavailable ? info.RetainedResultOriginalLength
+                : info.RetainedResultOriginalLength ?? info.ResultSummary?.Length ?? 0, ResultReference = info.SubAgentId,
             CompletionDelivery = info.CompletionDelivery, CompletionDeliveryError = Bound(info.CompletionDeliveryError, MaxLongTextLength),
             DeliveryWarning = info.CompletionDelivery == SubAgentCompletionDelivery.Failed
                 ? "This sub-agent finished but its completion announcement never reached this session. Treat this record as the retained result; no wake-up is coming."
@@ -86,9 +97,14 @@ public sealed record SubAgentRunResult
     {
         Completion = value.Completion, StopReason = value.StopReason, Summary = SubAgentRunDetail.Bound(value.Summary, SubAgentRunDetail.MaxLongTextLength),
         TurnsUsed = value.TurnsUsed, Usage = value.Usage,
-        VerifiedTools = value.VerifiedEvidence.Select(x => SubAgentRunDetail.Bound(x.ToolName, SubAgentRunDetail.MaxShortTextLength)!).Where(x => x is not null).Distinct().Take(SubAgentRunDetail.MaxCollectionCount).ToArray(),
+        VerifiedTools = BoundVerifiedTools(value.VerifiedEvidence.Select(x => x.ToolName).Concat(value.RetainedVerifiedTools)),
         UnresolvedWork = value.UnresolvedWork.Select(x => SubAgentRunDetail.Bound(x, SubAgentRunDetail.MaxShortTextLength)!).Where(x => x is not null && !Path.IsPathRooted(x)).Take(SubAgentRunDetail.MaxCollectionCount).ToArray()
     };
+
+    /// <summary>Normalizes retained tool classifications using the same bounds as live evidence.</summary>
+    public static IReadOnlyList<string> BoundVerifiedTools(IEnumerable<string> names)
+        => names.Select(x => SubAgentRunDetail.Bound(x, SubAgentRunDetail.MaxShortTextLength))
+            .OfType<string>().Distinct().Take(SubAgentRunDetail.MaxCollectionCount).ToArray();
 }
 
 /// <summary>Safe references to bounded worktree recovery artifacts; host-private roots are omitted.</summary>

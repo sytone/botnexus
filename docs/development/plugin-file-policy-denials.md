@@ -1,7 +1,7 @@
 # Plugin file-policy denials
 
 The plugin descriptor fence treats omitted `fileAccess`, explicit JSON `null`, and an empty
-policy consistently with respect to the installing ceiling's denials (#3969).
+policy consistently with respect to the installing ceiling's denials.
 
 - Ceiling denials always participate, including restrictions inside the agent workspace.
 - Omission does not inherit the ceiling's read or write grants. With denials present, the
@@ -30,10 +30,10 @@ pins null and empty ceiling defaults. The existing no-policy assertion checks ab
 grants rather than requiring a null representation that would erase restrictions.
 
 Restoring the early null-policy return or conditional ceiling-denial validation must fail the
-omitted/null cases. Retain the relative-path, absolute-path, denial-precedence, root-boundary,
-and platform-comparison regressions from #3941.
+omitted/null cases. Retain the existing relative-path, absolute-path, denial-precedence,
+root-boundary, and platform-comparison regressions.
 
-This repair concerns file-policy composition only. Production source registration, serialized
-forbidden-member rejection, exhaustive behavioral mutation recipes (#3956), and the advertised
-versus bound descriptor-field mismatch (#3966) remain separate obligations of #2685. It does
-not widen the permitted descriptor member set or change hosted reconciliation.
+This contract concerns file-policy composition only. It does not cover production source
+registration, serialized forbidden-member rejection, behavioral mutation recipes, or the
+advertised versus bound descriptor-field set, and it does not widen the permitted descriptor
+member set or change hosted reconciliation.
