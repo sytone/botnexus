@@ -501,10 +501,35 @@ public sealed class CopilotResponsesProvider : IApiProvider
         {
             var final = (onPayload is null ? null : await onPayload(payload, payloadModel).ConfigureAwait(false)) as JsonObject
                 ?? (JsonObject)payload;
-            CopilotResponsesRequestBuilder.ResetItemIdentities(final);
+            ResetItemIdentities(final);
             return final;
         };
         return options is null ? new StreamOptions { OnPayload = reset } : options with { OnPayload = reset };
+    }
+
+    // Removes replayed connection-scoped item identities so Copilot accepts saved history on a new
+    // connection. Text, encrypted reasoning and tool call/result correlations are kept; unsigned
+    // reasoning is dropped because it is only replayable through its server-side identity.
+    private static void ResetItemIdentities(JsonObject payload)
+    {
+        if (payload["input"] is not JsonArray input)
+            return;
+
+        for (var index = input.Count - 1; index >= 0; index--)
+        {
+            if (input[index] is not JsonObject item)
+                continue;
+
+            if (item["type"] is JsonValue type && type.TryGetValue<string>(out var typeName) && typeName == "reasoning" &&
+                !(item["encrypted_content"] is JsonValue encrypted && encrypted.TryGetValue<string>(out var content) &&
+                  !string.IsNullOrWhiteSpace(content)))
+            {
+                input.RemoveAt(index);
+                continue;
+            }
+
+            item.Remove("id");
+        }
     }
 
     private static ResponsesTransportProfile BuildProfile(
