@@ -116,12 +116,19 @@ public sealed class DotNetExtensionProjectBuildRunner(bool verbose, TimeSpan? ti
         }
         catch (OperationCanceledException) when (bounded.IsCancellationRequested)
         {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { } // Root already exited.
+            // Once the root has exited, Kill(entireProcessTree) can no longer reach a reparented
+            // descendant that still holds the pipes, so do not claim cleanup in that case.
+            var rootExited = process.HasExited;
+            if (!rootExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { rootExited = true; } // Exited after the check.
+            }
             if (cancellationToken.IsCancellationRequested)
                 throw;
-            throw new TimeoutException(
-                $"Extension build of '{invocation.ProjectPath}' did not complete within {deadline}; its process tree was killed.");
+            throw new TimeoutException(rootExited
+                ? $"Extension build of '{invocation.ProjectPath}' exited but its output did not close within {deadline}; a descendant process may still be running."
+                : $"Extension build of '{invocation.ProjectPath}' did not complete within {deadline}; its process tree was killed.");
         }
         var text = (await output.ConfigureAwait(false)) + (await error.ConfigureAwait(false));
         if (verbose || process.ExitCode != 0) Console.Write(text);
