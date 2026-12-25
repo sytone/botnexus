@@ -4,9 +4,10 @@ using System.Text.Json.Nodes;
 using BotNexus.Cli;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
+using Shouldly;
 using Spectre.Console;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 public sealed class CliJsonOutputTests : IDisposable
 {
