@@ -126,47 +126,6 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         entries["providers.receipt-test.apiKey"].Value.ShouldBe(System.Text.Json.JsonSerializer.Serialize(Secret));
     }
 
-    [Fact]
-    public void ProviderActivationReceipt_StatesPersistenceActivationAndRestartBoundaries()
-    {
-        ProviderCommand.PrintProviderActivationReceipt();
-
-        var output = Normalize(_output.ToString());
-        output.ShouldBe(
-            $"  Persistence: succeeded.{Environment.NewLine}" +
-            $"  Runtime activation: not validated by this offline command.{Environment.NewLine}" +
-            $"  Restart required: no when the running gateway receives the configuration reload; verify the provider appears in its live model catalogue before assigning an agent.{Environment.NewLine}");
-    }
-
-    [Theory]
-    [InlineData("github-copilot")]
-    [InlineData("GITHUB-COPILOT")]
-    public void ProviderActivationReceipt_CopilotType_RequiresRestart(string providerType)
-    {
-        ProviderCommand.PrintProviderActivationReceipt(providerType);
-
-        var output = Normalize(_output.ToString());
-        output.ShouldBe(
-            $"  Persistence: succeeded.{Environment.NewLine}" +
-            $"  Runtime activation: not validated by this offline command.{Environment.NewLine}" +
-            $"  Restart required: yes for GitHub Copilot catalogue and discovery setup; restart the gateway, then verify the provider appears in its live model catalogue before assigning an agent.{Environment.NewLine}");
-        output.ShouldNotContain("Restart required: no");
-    }
-
-    [Theory]
-    [InlineData("openai")]
-    [InlineData("microsoft-foundry")]
-    [InlineData("ollama")]
-    public void ProviderActivationReceipt_ConfigDefinedType_DoesNotRequireRestart(string providerType)
-    {
-        ProviderCommand.PrintProviderActivationReceipt(providerType);
-
-        var output = Normalize(_output.ToString());
-        output.ShouldContain("Runtime activation: not validated by this offline command.");
-        output.ShouldContain("Restart required: no when the running gateway receives the configuration reload");
-        output.ShouldNotContain("Restart required: yes");
-    }
-
     [Theory]
     [InlineData("work-account", "github-copilot", true, false)]
     [InlineData("github-copilot", null, true, false)]

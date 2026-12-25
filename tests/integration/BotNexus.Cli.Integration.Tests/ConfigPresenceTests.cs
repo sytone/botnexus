@@ -24,6 +24,10 @@ namespace BotNexus.Cli.Integration.Tests;
 /// The guards are kept rather than deleted: refusing loudly on a genuinely unconfigured home is
 /// better than silently reporting defaults as the operator's settings. Only the predicate changes.
 /// </para>
+/// <para>
+/// Only the store-only case needs a physical SQLite file; the file-only, unconfigured and message
+/// cases run in memory in <c>BotNexus.Cli.Tests.ConfigPresenceTests</c>.
+/// </para>
 /// </remarks>
 public sealed class ConfigPresenceTests : IDisposable
 {
@@ -51,32 +55,6 @@ public sealed class ConfigPresenceTests : IDisposable
         File.Exists(_configPath).ShouldBeFalse();
         ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeTrue(
             "a store-only home is configured; refusing here blocks every read command (#3823)");
-    }
-
-    [Fact]
-    public void Exists_WithFileButNoStore_IsTrue()
-    {
-        File.WriteAllText(_configPath, """{ "gateway": {} }""");
-        ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeTrue();
-    }
-
-    /// <summary>
-    /// The genuinely-unconfigured home must still be refused, so the fix does not turn a loud,
-    /// correct failure into a silent one reporting defaults.
-    /// </summary>
-    [Fact]
-    public void Exists_WithNeitherSource_IsFalse()
-    {
-        ConfigPresence.Exists(_configPath, _fileSystem).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void NotFoundMessage_NamesBothSources()
-    {
-        var message = ConfigPresence.NotFoundMessage(_configPath);
-        message.ShouldContain("SQLite store",
-            customMessage: "the operator must not be sent to 'botnexus init' when the real problem " +
-                           "is a store they expected to be present");
     }
 
     public void Dispose()
