@@ -132,6 +132,28 @@ botnexus init --verbose
 botnexus agent list --verbose
 ```
 
+### `--output-format <text|json>`
+
+Select the output format. The default, `text`, keeps the existing human-readable output.
+`json` writes one JSON value to stdout, without the banner or verbose text. Diagnostics
+go to stderr. JSON output is currently supported by `config get`, `config set`,
+`config schema`, `config backups list`, `config restore`, and every `config store`
+subcommand. Other commands reject JSON mode before they run.
+
+`config get` returns the value itself, including quoted strings. `config set` returns
+the key and the written backends, but does not echo the value. Backup and store commands
+return their own structured results. `config store parity` still uses its documented
+exit codes for drift or an unavailable comparison and returns its diagnostic JSON.
+JSON output can contain sensitive configuration values when explicitly requested.
+
+```powershell
+$url = botnexus --output-format json config get gateway.listenUrl | ConvertFrom-Json
+$receipt = botnexus config set gateway.listenUrl http://localhost:5005 --output-format json | ConvertFrom-Json
+```
+
+The existing command-specific `--output` file paths and `--format`/`--json` options
+are separate from this global option.
+
 ---
 
 ## install

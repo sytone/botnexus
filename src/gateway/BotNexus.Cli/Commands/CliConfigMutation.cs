@@ -61,9 +61,11 @@ internal static class CliConfigMutation
         string reason,
         bool verbose,
         CancellationToken cancellationToken,
-        IReadOnlyCollection<string>? namedSections = null)
+        IReadOnlyCollection<string>? namedSections = null,
+        IAnsiConsole? diagnostics = null)
     {
         var writer = CreateWriter(configPath);
+        diagnostics ??= AnsiConsole.Console;
 
         IReadOnlyList<string> errors;
         try
@@ -75,15 +77,15 @@ internal static class CliConfigMutation
             // #2134: another BotNexus process (a second CLI invocation, or the running gateway) is
             // inside the config critical section. Report the conflict explicitly and exit non-zero
             // rather than writing without the lock - a silently lost config edit is the defect.
-            AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(ex.Message)}");
+            diagnostics.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(ex.Message)}");
             return new(1, writer.Backends);
         }
 
         if (errors.Count > 0)
         {
-            AnsiConsole.MarkupLine("[red]Config validation failed; the existing config was not modified:[/]");
+            diagnostics.MarkupLine("[red]Config validation failed; the existing config was not modified:[/]");
             foreach (var error in errors)
-                AnsiConsole.MarkupLine($"  [red]\u2022[/] {CliText.SafeDisplay(error)}");
+                diagnostics.MarkupLine($"  [red]\u2022[/] {CliText.SafeDisplay(error)}");
             return new(1, writer.Backends);
         }
 
