@@ -31,8 +31,8 @@ nothing runs.
 
 This is currently a **standing guard-rail, not a live fix**. BotNexus has no
 download-then-execute installer path today — `bn update` pulls source with git and builds
-locally, and the `Invoke-WebRequest` calls in `scripts/botnexus-watchdog.ps1` and
-`scripts/recover-gateway.ps1` are health probes whose responses are inspected, never
+locally, and the `Invoke-WebRequest` calls in `scripts/ops/botnexus-watchdog.ps1` and
+`scripts/ops/recover-gateway.ps1` are health probes whose responses are inspected, never
 executed. The rule is documented and the helper is in place so that the first path which
 *does* fetch an artifact inherits verification instead of inheriting the exposure.
 
@@ -79,7 +79,7 @@ if (!result.Succeeded)
 or compare a digest for a file already on disk.
 
 Behaviour is covered by
-`tests/gateway/BotNexus.Cli.Tests/Commands/VerifiedPayloadDownloaderTests.cs`, which
+`tests/unit/gateway/BotNexus.Cli.Tests/Commands/VerifiedPayloadDownloaderTests.cs`, which
 exercises the happy path plus checksum mismatch, non-2xx, truncated body, empty body,
 malformed expected digest, and transport failure.
 

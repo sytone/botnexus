@@ -24,13 +24,25 @@ internal static class CopilotResponsesRequestBuilder
         Func<IReadOnlyList<Tool>, JsonArray> convertTools)
     {
         var input = convertMessages(messages, model);
-        if (!string.IsNullOrWhiteSpace(systemContext))
+        var usesInstructions = BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "mai");
+        var systemPrompt = systemContext;
+        if (systemPrompt is not null && !usesInstructions)
         {
-            input.Insert(0, new JsonObject
+            if (BotNexus.Agent.Providers.Core.Registry.ModelFamilyVersion.ContainsFamilyToken(model.Id, "gpt"))
             {
-                ["role"] = model.Reasoning ? "developer" : "system",
-                ["content"] = systemContext.SanitizeSurrogates()
-            });
+                var text = new JsonObject { ["type"] = "input_text", ["text"] = systemPrompt.SanitizeSurrogates() };
+                if ((options?.CacheRetention ?? CacheRetention.Short) != CacheRetention.None)
+                    text["prompt_cache_breakpoint"] = new JsonObject { ["mode"] = "explicit" };
+                input.Insert(0, new JsonObject { ["role"] = "system", ["content"] = new JsonArray(text) });
+            }
+            else
+            {
+                input.Insert(0, new JsonObject
+                {
+                    ["role"] = model.Reasoning ? "developer" : "system",
+                    ["content"] = systemPrompt.SanitizeSurrogates()
+                });
+            }
         }
         var payload = new JsonObject
         {
@@ -39,6 +51,14 @@ internal static class CopilotResponsesRequestBuilder
             ["store"] = false,
             ["input"] = input
         };
+        if (usesInstructions && systemPrompt is not null)
+            payload["instructions"] = systemPrompt.SanitizeSurrogates();
+        if (options is CopilotResponsesOptions { Verbosity: not null } verbosityOptions)
+        {
+            if (verbosityOptions.Verbosity is not ("low" or "medium" or "high"))
+                throw new InvalidOperationException("Copilot response verbosity is unsupported.");
+            payload["text"] = new JsonObject { ["verbosity"] = verbosityOptions.Verbosity };
+        }
         if (options?.MaxTokens is not null)
             payload["max_output_tokens"] = options.MaxTokens.Value;
         if (options?.Temperature is not null)
@@ -52,9 +72,10 @@ internal static class CopilotResponsesRequestBuilder
             payload["prompt_cache_retention"] = promptCacheRetention;
         if (tools is { Count: > 0 })
             payload["tools"] = convertTools(tools);
-        if (model.Reasoning)
+        if (model.Reasoning && !CopilotThinkingPolicy.IsDisabled(model))
         {
-            var effort = options is CopilotResponsesOptions { ReasoningEffort: not null } ro ? ro.ReasoningEffort : null;
+            var effort = options is CopilotResponsesOptions { ReasoningEffort: not null } ro
+                ? CopilotThinkingPolicy.SelectEffort(model, ro.ReasoningEffort) : null;
             var summary = options is CopilotResponsesOptions { ReasoningSummary: not null } rs ? rs.ReasoningSummary : null;
             if (effort is not null || summary is not null)
             {

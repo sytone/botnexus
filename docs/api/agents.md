@@ -46,10 +46,9 @@ Source: `src/gateway/BotNexus.Gateway.Api/Controllers/AgentsController.cs`.
 `includeDisabled` is an additional boolean query parameter, defaulting to `false`. Set it to `true` for administration; it does not grant runtime admission. The Agents management page opts in, while runtime pickers use the enabled-only default.
 
 Returns `200 OK` with an array of `AgentListItem` - a **lean list projection**, not the full
-`AgentDescriptor` (#2755). The domain model was previously serialised directly, putting 36
-properties per agent on the portal's cold-boot path where consumers read at most seven, and
-broadcasting `systemContext` / `fileAccess` / `toolPolicy` / `extensionConfig` on a call that is
-unauthenticated by default. Clients needing the full shape use `GET /api/agents/{agentId}`.
+`AgentDescriptor`. Serialising the domain model directly would put every descriptor property on the
+portal's cold-boot path where consumers read at most seven, and would broadcast `systemContext` /
+`fileAccess` / `toolPolicy` / `extensionConfig` on a call that is unauthenticated by default. Clients needing the full shape use `GET /api/agents/{agentId}`.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -215,7 +214,7 @@ diagnostics. Both preconditions return `404 Not Found` with a plain-text reason:
 the session is actually bound to (after the conversation > agent override stack), and
 `usagePercent` is computed against it. When the window cannot be resolved - for example the
 handle exposes no model binding - both fields are `null` rather than a placeholder value, so a
-consumer can tell "unknown" apart from a real number (#3091).
+consumer can tell "unknown" apart from a real number.
 
 ```json
 {

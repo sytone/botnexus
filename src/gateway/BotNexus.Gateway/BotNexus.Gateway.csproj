@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Integration.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,6 +24,7 @@
     <ProjectReference Include="..\BotNexus.Gateway.Dispatching\BotNexus.Gateway.Dispatching.csproj" />
     <ProjectReference Include="..\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
     <ProjectReference Include="..\BotNexus.Tools\BotNexus.Tools.csproj" />
+    <ProjectReference Include="..\BotNexus.Skills\BotNexus.Skills.csproj" />
     <ProjectReference Include="..\BotNexus.Memory\BotNexus.Memory.csproj" />
     <ProjectReference Include="..\BotNexus.Cron\BotNexus.Cron.csproj" />
     <ProjectReference Include="..\BotNexus.Gateway.Channels\BotNexus.Gateway.Channels.csproj" />

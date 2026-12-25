@@ -145,11 +145,8 @@ Adds an `X-Correlation-Id` header to every request/response for end-to-end traci
 ### Running the API
 
 ```powershell
-# Via dev-loop script
-.\scripts\dev-loop.ps1
-
-# Or start directly
-.\scripts\start-gateway.ps1
+# Build and start from the repository root
+dotnet run --project src/gateway/BotNexus.Cli -- serve --source .
 ```
 
 The API starts at `http://localhost:5005` by default.
@@ -159,7 +156,7 @@ The API starts at `http://localhost:5005` by default.
 The API is fully documented with OpenAPI annotations. XML documentation from source code appears in Swagger. To export the spec:
 
 ```powershell
-.\scripts\export-openapi.ps1
+.\scripts\dev\export-openapi.ps1
 # Saves to docs/api/openapi.json
 ```
 
@@ -193,4 +190,4 @@ See [Configuration Guide](../../docs/configuration.md) for full reference.
 - [BotNexus.Gateway](../BotNexus.Gateway/README.md) — Orchestration runtime
 - [BotNexus.Gateway.Abstractions](../BotNexus.Gateway.Abstractions/README.md) — Contract surface
 - [API Reference](../../docs/api-reference.md) — Detailed endpoint documentation
-- [Development Loop](../../docs/dev-loop.md) — Build and run guide
+- [Development workflow](../../../docs/getting-started-dev.md#4-development-workflow) — Build and run guide

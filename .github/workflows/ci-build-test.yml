@@ -63,11 +63,11 @@ jobs:
   # E2E is excluded on purpose and temporarily: on 2026-08-06 a full run reported exit 0 with
   # 265 of 280 E2E tests NotExecuted, which is neither passed nor failed, so a fixture crash
   # certified a green gate that had silently skipped them. Core must be trustworthy before E2E
-  # is folded back in. The filter matches infra/buildtest/runner/entrypoint.ps1 'core' mode so
-  # CI and the remote container gate agree on what core means.
+  # is folded back in. Invoke-Tests.ps1 -Scope ci-core runs the tests/dirs.proj core scope and applies the
+  # fail-closed test-result contract (#3602), so a crashed fixture or missing TRX cannot certify green.
   core-tests:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -88,32 +88,29 @@ jobs:
         run: dotnet build dirs.proj --no-restore
 
       - name: Provision file watcher capacity
-        # Match the Azure runner: configuration integration fixtures need more than Linux's
+        # Configuration integration fixtures need more than Linux's
         # 128 per-user inotify instances. This changes runner capacity, not test scope.
         run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
 
-      # Canonical CORE scope consumed by Invoke-BoundedCoreTests.ps1:
-      # FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E
       - name: Test (core)
         shell: pwsh
-        run: ./scripts/repo/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results'
 
-      # Judge the run by the same fail-closed contract the remote container gate uses (#3602).
-      #
-      # The step above answers only "did any test that ran fail?". It is silent on whether the
-      # tests ran at all, so a crashed fixture, a filter typo or a missing TRX exits 0 and paints
-      # this check green. On 2026-08-06 the E2E project emitted notExecuted=0 while carrying 265
-      # NotExecuted rows -- 15 of 280 tests executed and the gate passed. The container grew
-      # RunnerResult.ps1 for exactly that (#2851); CI never did, so a PR could be certified by a
-      # standard this repo had already rejected.
-      #
-      # `if: always()` so a red dotnet test still gets its result contract evaluated and reported
-      # rather than being short-circuited -- the contract's failureReason is the more informative
-      # diagnostic of the two.
-      - name: Validate test-result contract (core)
-        if: always()
+      - name: Test (script tests)
+        # Runs every scripts/**/*.Tests.ps1, including the Invoke-Tests contract. It runs even when
+        # CORE fails so both results are reported; either failure still fails the job.
+        if: ${{ !cancelled() }}
         shell: pwsh
-        run: ./scripts/repo/Assert-TestResultContract.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-core.json' -MinimumTotal 12000 -SummaryPath '${{ github.workspace }}/artifacts/test-results/contract-core.json'
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope pester -Environment local -OutputPath '${{ github.workspace }}/artifacts/script-test-results'
+
+      - name: Upload script test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: script-test-results
+          path: artifacts/script-test-results
+          if-no-files-found: warn
+
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -126,7 +123,7 @@ jobs:
   # Push to main: full test suite with coverage (safety net)
   full-tests:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -146,32 +143,13 @@ jobs:
         run: dotnet build dirs.proj --no-restore
 
       - name: Provision file watcher capacity
-        # Match the PR job and Azure runner for the same CORE test scope.
+        # Match the PR job for the same CORE test scope.
         run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
 
       - name: Test
-        # Core scope: everything except the browser/E2E projects. The filter is kept identical to
-        # the core-tests job above and to infra/buildtest/runner/entrypoint.ps1 'core' mode --
-        # three spellings of the same scope is how they drift apart.
-        #
-        # This previously also excluded BotNexus.Integration.* and BotNexus.Conversation.*, which
-        # was over-broad: those projects declare their own environmental skips with stated reasons
-        # ("Dev gateway not running at localhost:5006", "GITHUB_TOKEN not set"), so the runner can
-        # execute them and report honest skips rather than never running them at all.
-        # FullyQualifiedName!~BotNexus.Integration.E2E&FullyQualifiedName!~BotNexus.E2E
         shell: pwsh
-        run: ./scripts/repo/Invoke-BoundedCoreTests.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -TimeoutSeconds 2100 -HangTimeoutMinutes 10 -CollectCoverage
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope ci-core -Environment local -NoBuild -OutputPath '${{ github.workspace }}/artifacts/test-results' -CollectCoverage
 
-      # Same fail-closed contract as the PR job above (#3602). Main's push run is the safety net;
-      # a safety net judged by a weaker standard than the PR gate it backstops is not one.
-      #
-      # This job previously emitted no TRX at all -- only coverage -- so there was literally
-      # nothing to audit after the fact. The --logger/--results-directory added above is what
-      # makes main's true red/green state reconstructable per commit.
-      - name: Validate test-result contract (full)
-        if: always()
-        shell: pwsh
-        run: ./scripts/repo/Assert-TestResultContract.ps1 -ResultsDirectory '${{ github.workspace }}/artifacts/test-results' -CompletionPath '${{ github.workspace }}/artifacts/test-results/completion-full.json' -MinimumTotal 12000 -SummaryPath '${{ github.workspace }}/artifacts/test-results/contract-full.json'
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -189,6 +167,6 @@ jobs:
           fail_ci_if_error: true
 
   # Browser-emulated E2E is quarantined from automatic CI while #3601 is reviewed.
-  # The projects and explicit `Invoke-AzureBuildTest.ps1 -Mode playwright|full` diagnostic paths
+  # The projects and the explicit `Invoke-Tests.ps1 -Scope browser` diagnostic path
   # remain intact. Re-entry requires repeatable complete runs and a deliberate scope decision;
   # excluded browser coverage must never be represented as passing.

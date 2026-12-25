@@ -1,25 +1,23 @@
 # Hub event inventory generator
 
-**Status:** shipped for [#3318](https://github.com/Sytone/botnexus/issues/3318) — candidate 1 of the
-[source generator survey](./source-generator-survey.md).
+Candidate 1 of the [source generator survey](./source-generator-survey.md).
 
 ## What it removes
 
-`IGatewayHubClient` is the single declaration of the SignalR server→client contract, but before this
-generator it was restated by hand in three places. Two of those — the `AllHubEvents` arrays in both
-integration harnesses — carried **13 of the interface's 24 events**, so eleven declared events were
-unobservable to those suites.
+`IGatewayHubClient` is the single declaration of the SignalR server→client contract. Without this
+generator it has to be restated by hand, including in the `AllHubEvents` arrays of both integration
+harnesses, and a hand-maintained list drifts: a declared event missing from the list is unobservable
+to that suite.
 
-That gap failed silently by construction. A harness cannot receive an event it never subscribed to,
-so a regression in `RunStarted`, `RunEnded`, `TurnEnd`, `TurnInterrupted`, `UserInputRequired`,
-`AgentsChanged`, `ConversationChanged`, `SteeringFeedback`, `CanvasUpdated`, `CanvasStateChanged` or
-`TodoUpdated` presented as *nothing was received* — indistinguishable from a quiet but passing run.
+That gap fails silently by construction. A harness cannot receive an event it never subscribed to,
+so a regression in any event the harness omits presents as *nothing was received* —
+indistinguishable from a quiet but passing run.
 
 ## How it works
 
 `HubEventInventorySourceGenerator` is a Roslyn incremental generator in
-`tools/BotNexus.SourceGenerators/`, following the same shape as the feature-flag generator (#2769)
-and the tool-schema generator (#3320).
+`tools/BotNexus.SourceGenerators/`, following the same shape as the feature-flag generator
+and the tool-schema generator.
 
 1. It injects a marker attribute, `BotNexus.SourceGenerators.Generated.HubEventInventoryAttribute`,
    via post-initialization. The attribute exists only during compilation, so the annotated project
@@ -59,20 +57,19 @@ reference closure. The consuming test projects take an ordinary `ProjectReferenc
 |---|---|---|
 | `BNHE001` | Error | An interface marked `[HubEventInventory]` declares no methods. |
 
-An empty inventory is a build error rather than silence, following the #2769 precedent: it would
+An empty inventory is a build error rather than silence, following the feature-flag generator precedent: it would
 make every consumer subscribe to nothing, which is precisely the "nothing was received" failure the
 generator exists to remove.
 
 ## What is still hand-written - and why it stays that way
 
 The Blazor client's `On<T>(...)` registration block in `GatewayHubConnection.cs` is **not** generated,
-and [#3430](https://github.com/Sytone/botnexus/issues/3430) measured that it cannot be. Three
-independent blockers, any one of which is decisive:
+and it cannot be. Three independent blockers, any one of which is decisive:
 
 1. **The dependency edge runs the wrong way, deliberately.** The block lives in
    `BlazorClient.Core`, whose only permitted project reference is `BotNexus.Domain.Wire` - enforced
    by `WasmPayloadDependencyArchitectureTests`, because every assembly reachable from a WASM entry
-   point is downloaded by the browser ([#2329](https://github.com/Sytone/botnexus/issues/2329)).
+   point is downloaded by the browser.
    `IGatewayHubClient` sits in an assembly that transitively drags `BotNexus.Domain` and Vogen. A
    generator needs the annotated interface's symbol in the *consuming* compilation, so generating
    the block means breaching that payload fence to delete 24 lines.
@@ -84,8 +81,8 @@ independent blockers, any one of which is decisive:
    destructure into positional `Action<,,>` invocations rather than the single-argument shape the
    other twenty-one use.
 
-The emission is therefore not a true projection of the interface, which is the exact condition
-[#2770](https://github.com/Sytone/botnexus/issues/2770) AC4 uses to rule generation out.
+The emission is therefore not a true projection of the interface, which is the exact condition the
+[source generator survey](./source-generator-survey.md)'s AC4 rule uses to rule generation out.
 
 What *is* projectable is the set of names, and that is pinned by
 `HubRegistrationExhaustivenessTests` in `BotNexus.Gateway.Tests` - the one project that references

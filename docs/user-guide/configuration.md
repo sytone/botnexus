@@ -123,7 +123,7 @@ botnexus config set gateway.world.id local-gateway
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `listenUrl` | string | `http://localhost:5005` | HTTP listen URL for REST API and WebUI. Loopback by default (#2798) — see [Remote and mesh access](#remote-and-mesh-access) before widening it. |
+| `listenUrl` | string | `http://localhost:5005` | HTTP listen URL for REST API and WebUI. Loopback by default — see [Remote and mesh access](#remote-and-mesh-access) before widening it. |
 | `defaultAgentId` | string | `null` | Agent to route to when none specified |
 | `agentsDirectory` | string | `~/.botnexus/agents` | Directory containing agent descriptor JSON files |
 | `defaultTimezone` | string | `null` | Server-wide default IANA timezone ID (e.g. `America/Los_Angeles`) used when an agent has no `soul.timezone` of its own. Blank or invalid falls back to UTC |
@@ -205,7 +205,7 @@ botnexus config set gateway.world.id local-gateway
 ### Remote and mesh access
 
 `botnexus init` writes a **loopback** listen URL (`http://localhost:5005`). A fresh install is therefore
-reachable only from the machine it runs on. This is deliberate (issue #2798): binding every interface is
+reachable only from the machine it runs on. This is deliberate: binding every interface is
 an operator decision, not an out-of-box state.
 
 To expose the gateway to a NetBird/Tailscale overlay, a reverse proxy, or a LAN, opt in explicitly:
@@ -220,8 +220,8 @@ botnexus config set gateway.listenUrl http://0.0.0.0:5005
 
 **What a wildcard bind exposes.** `listenUrl` serves the portal UI, the SignalR hub, the agent REST API
 **and the gateway admin endpoints** on the same address. Binding `0.0.0.0` (or `*`, `+`, `::`) publishes
-all of them to every network this host can reach. The admin endpoints do not yet enforce an authorization
-scope check (issue #506), so treat a wildcard bind as an administrative exposure and put an authenticated
+all of them to every network this host can reach. Treat a wildcard bind
+ as an administrative exposure and put an authenticated
 reverse proxy or a private overlay network in front of it.
 
 `botnexus doctor config` reports a wildcard bind as an advisory finding, naming the exposed surface. It is
@@ -596,7 +596,7 @@ the conversation layer.
 
 The agent's hidden runtime-context block reports the effective settings that reached the run, so the
 value the agent is told is the same one the resolver produced rather than an independently-derived
-guess (issue #2796). When a context-window size is in force, the runtime line carries a
+guess. When a context-window size is in force, the runtime line carries a
 `context_window=<tokens>` field:
 
 ```text

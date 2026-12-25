@@ -4,7 +4,7 @@ An agent cannot self-detect that its prose is shaped by its own model family, be
 simply what "clear" looks like from inside its own context. Left alone, an agent editing `AGENTS.md`
 writes rules that are true only for itself into the file every model reads.
 
-Two pieces address that, introduced by issue #2436 under epic #2431:
+Two pieces address that:
 
 - the **`model-awareness` prompt section**, which tells the agent its instructions were *resolved*
   for it rather than written universally, and
@@ -65,7 +65,7 @@ through `ModelFamilyVersion`, the single version parser in the tree, so a releas
 mistaken for a version. An id that carries no parseable version is reported as such rather than
 defaulted to zero.
 
-**Declared provider capabilities** — the `ProviderCapabilities` record from issue #2432, as
+**Declared provider capabilities** — the `ProviderCapabilities` record, as
 *declared* by the provider rather than probed. This is where the capability contract becomes
 actionable: an agent can learn that its transport frames streamed deltas with CRLF, or that no
 leaked-tool-call recovery applies, before relying on the behaviour instead of after reading a

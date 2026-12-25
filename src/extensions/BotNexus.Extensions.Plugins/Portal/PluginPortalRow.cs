@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 using System.Text.Json.Serialization;
 
 namespace BotNexus.Extensions.Plugins.Portal;

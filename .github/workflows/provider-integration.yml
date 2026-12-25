@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - 'src/agent/BotNexus.Agent.Providers.*/**'
-      - 'tests/integration/BotNexus.Integration.ProviderTests/**'
+      - 'tests/integration/BotNexus.Provider.Integration.Tests/**'
   schedule:
     - cron: '0 6 * * *'  # Daily at 06:00 UTC
   workflow_dispatch:
@@ -17,7 +17,7 @@ permissions:
 jobs:
   github-models:
     name: GitHub Models Integration
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     steps:
@@ -29,23 +29,20 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Restore
-        run: dotnet restore tests/integration/BotNexus.Integration.ProviderTests/BotNexus.Integration.ProviderTests.csproj
+        run: dotnet restore tests/integration/BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj
 
       - name: Build
-        run: dotnet build tests/integration/BotNexus.Integration.ProviderTests/BotNexus.Integration.ProviderTests.csproj --no-restore
+        run: dotnet build tests/integration/BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj --no-restore
 
       - name: Run integration tests
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          dotnet test tests/integration/BotNexus.Integration.ProviderTests/BotNexus.Integration.ProviderTests.csproj \
-            --no-build \
-            --logger "trx;LogFileName=results.trx" \
-            --filter "Category=ProviderIntegration&Provider=github-models"
+        shell: pwsh
+        run: ./scripts/repo/test/Invoke-Tests.ps1 -Scope focused -Environment local -NoBuild -Project tests/integration/BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj -Filter 'Category=ProviderIntegration&Provider=github-models' -OutputPath "$env:GITHUB_WORKSPACE/artifacts/provider-integration"
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: provider-integration-results
-          path: '**/results.trx'
+          path: 'artifacts/provider-integration/**/*.trx'

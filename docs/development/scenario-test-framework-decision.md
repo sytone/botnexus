@@ -2,14 +2,14 @@
 
 **Status:** Accepted
 **Date:** 2026-08-16
-**Issue:** [#1963](https://github.com/Sytone/botnexus/issues/1963) (parent epic [#1958](https://github.com/Sytone/botnexus/issues/1958))
+**Epic:** [#1958](https://github.com/Sytone/botnexus/issues/1958)
 **Decision:** Keep the hand-rolled scenario harness on xUnit. Formalise it. Do **not** adopt
 Reqnroll or TUnit.
 
 ## Context
 
 BotNexus scenario tests are full user journeys — "install the platform, bring up the first
-agent, send it a message, get a reply" — rather than unit tests. Issue #1963 asked whether
+agent, send it a message, get a reply" — rather than unit tests. The question was whether
 those journeys deserve a purpose-built BDD or DI-native test framework, and named three
 candidates: Reqnroll, TUnit, or formalising what already exists.
 
@@ -62,8 +62,8 @@ xUnit and first-class async lifecycle hooks.
 Against:
 
 - **It is a second test framework, not a replacement.** Migrating 13,000 existing tests is
-  not on the table, so adopting TUnit means the solution runs xUnit *and* TUnit. The remote
-  gate (`Invoke-AzureBuildTest.ps1`) aggregates TRX counters across every test project; a
+  not on the table, so adopting TUnit means the solution runs xUnit *and* TUnit. The test
+  result contract (`scripts/repo/test/test-library/RunnerResult.ps1`) aggregates TRX counters across every test project; a
   second runner is a real risk to the "counters must corroborate" contract that
   `result.json` depends on.
 - **The ceremony it removes is not the ceremony we have.** TUnit's headline win is DI

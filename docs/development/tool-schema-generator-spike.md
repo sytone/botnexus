@@ -1,4 +1,4 @@
-# Tool schema generator spike (#3320)
+# Tool schema generator spike
 
 A measured answer to one question: can a `[ToolParameter]`-annotated declaration emit both a tool's
 JSON schema and its `PrepareArgumentsAsync` copy list, without changing what the model sees or losing
@@ -12,7 +12,7 @@ contended by open branches at the time.
 ## Premise correction
 
 The issue's framing implies the generator project is new. It is not. `tools/BotNexus.SourceGenerators`
-already exists and already ships `FeatureFlagSourceGenerator` (#2769), wired as an `Analyzer` reference
+already exists and already ships `FeatureFlagSourceGenerator`, wired as an `Analyzer` reference
 from `BotNexus.Gateway.Configuration`. A repo-wide scan of every `*.csproj` and every non-`bin`/`obj`
 `*.cs` for `IIncrementalGenerator|ISourceGenerator|analyzer` found **1** generator implementation file
 and **67** matching project files (the great majority of which are ordinary `IncludeAssets` analyzer
@@ -32,7 +32,7 @@ netstandard2.0/Roslyn-version archaeology. The second generator was added alongs
 | The grep declaration — 10 attributes, the whole argument surface | `src/gateway/BotNexus.Tools/GrepToolSchema.cs` |
 
 The attributes are *injected* rather than referenced, so `BotNexus.Tools` takes no runtime dependency
-on the generator — the same analyzer-not-assembly posture #2769 established.
+on the generator — the same analyzer-not-assembly posture `FeatureFlagSourceGenerator` established.
 
 ## AC2 — schema comparison
 
@@ -45,16 +45,16 @@ same `"required": ["pattern"]`. Verified two ways:
    constant in the test and asserts equality, so future drift fails rather than passes quietly.
 
 The emitter's formatting is deliberately shaped to match the hand-written convention. That is not
-cosmetic: "changing any tool's observable schema" is explicitly out of scope for #3320, so
+cosmetic: "changing any tool's observable schema" is explicitly out of scope for this spike, so
 byte-identity is the out-of-scope guard, and it is asserted rather than argued.
 
 The two undocumented aliases are declared with `HiddenFromSchema = true`: accepted by the prepare
 stage, not advertised to the model. Advertising them would have enlarged the model-visible schema;
 dropping them would have broken callers already sending them. Neither was acceptable.
 
-## AC3 — the #2641 failure is now unrepresentable
+## AC3 — schema/copy-list drift is now unrepresentable
 
-#2641 was a parameter present in the JSON schema and absent from the `PrepareArgumentsAsync` copy
+The motivating defect was a parameter present in the JSON schema and absent from the `PrepareArgumentsAsync` copy
 list. Nothing threw. The caller's `windowDays=90` was silently discarded and the 7-day default
 answered instead — a plausible number for the wrong question.
 
@@ -66,7 +66,7 @@ cannot reach one representation without reaching the other, because there is onl
 and asserts it appears in the emitted schema *and* the emitted table, with no second edit.
 `EveryDeclaredParameter_ReachesThePreparedDictionaryWithItsEffectiveValue` asserts the **effective
 value** of every declared parameter, not merely key presence — presence was never the property that
-failed in #2641, which is precisely why it hid.
+failed in that defect, which is precisely why it hid.
 
 ## AC4 — pre-existing tests
 
@@ -84,11 +84,11 @@ are not schema shape, and the spike deliberately did not try to generate them.
 
 | Defect | Prevented? | Why |
 |---|---|---|
-| #2641 — declared in schema, forgotten in copy list | **Yes** | The copy list no longer exists as a separate artifact. |
-| #2415 — schema says X, reader reads Y | **Partly** | The declared keys and their types now agree by construction. A reader that consults an entirely undeclared key is still possible; the generator does not police `ExecuteAsync`. |
-| #2690 — callers send malformed values (`edits` as a JSON string, non-unique `oldText`) | **No** | These are correctly-described parameters carrying wrong values. Declaration agreement constrains nothing about what a caller actually sends. The coercion layers (`TryParseStringifiedEdits`, grep's aliases) earn their place regardless. |
+| Declared in schema, forgotten in copy list | **Yes** | The copy list no longer exists as a separate artifact. |
+| Schema says X, reader reads Y | **Partly** | The declared keys and their types now agree by construction. A reader that consults an entirely undeclared key is still possible; the generator does not police `ExecuteAsync`. |
+| Callers send malformed values (`edits` as a JSON string, non-unique `oldText`) | **No** | These are correctly-described parameters carrying wrong values. Declaration agreement constrains nothing about what a caller actually sends. The coercion layers (`TryParseStringifiedEdits`, grep's aliases) earn their place regardless. |
 
-Claiming this fixes #2690 would be overselling it, and the issue asks explicitly for the honest split.
+Claiming this fixes the malformed-value class would be overselling it, and the issue asks explicitly for the honest split.
 
 ## AC5 — measured cost and recommendation
 
@@ -108,7 +108,7 @@ layer would be several times that and should be last, not first.
 
 Reasoning, including the case against:
 
-- The generator works, the schema is provably unchanged, and the #2641 class is genuinely gone for the
+- The generator works, the schema is provably unchanged, and the schema/copy-list drift class is genuinely gone for the
   converted tool. That is a real result, not a hopeful one.
 - But the issue is honest that **current drift is low** — 1 of 218 apparently-unreferenced properties,
   and that one a false positive. This is regression *prevention*, not a live-bug fix. A 46-tool sweep
@@ -124,14 +124,14 @@ This is my recommendation as the implementing agent, not a decision. Jon rules o
 
 ## Diagnostics
 
-Failure is a build error with a named cause, following the #2769 posture — a malformed declaration
+Failure is a build error with a named cause, following the `FeatureFlagSourceGenerator` posture — a malformed declaration
 must not emit nothing and produce a cascade of errors at innocent call sites.
 
 | ID | Severity | Condition |
 |---|---|---|
 | `BNTS001` | Error | A parameter declares a JSON type that is not a JSON Schema type keyword. |
 | `BNTS002` | Error | A parameter name is declared more than once. |
-| `BNTS003` | Error | An alias targets a key not declared before it — the #2641 failure reintroduced through the alias path. |
+| `BNTS003` | Error | An alias targets a key not declared before it — schema/copy-list drift reintroduced through the alias path. |
 
 Each has a dedicated test asserting the ID and `DiagnosticSeverity.Error`, plus
 `AliasDeclaredAfterItsTarget_IsAccepted` as the non-vacuity counterpart so the ordering rule cannot
@@ -141,5 +141,5 @@ pass by rejecting everything.
 
 - Generate the range/clamp rules (`limit > 0`, `MaxLimit`) rather than leaving them hand-written.
 - An analyzer that flags `ExecuteAsync` reading a key no declaration mentions — closing the remaining
-  half of the #2415 class.
+  half of the schema-says-X, reader-reads-Y class.
 - A convention test requiring any new `*Tool.cs` to carry a declaration rather than an inline literal.

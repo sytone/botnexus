@@ -5,10 +5,10 @@ BotNexus persists conversations and the sessions inside them. A conversation's
 to the correct live session. Under rare interleavings — a cron job that hijacked the
 pointer, a session deleted out from under a conversation, or a cron session left `Active`
 long past completion — this pointer (or a session's lifecycle status) can drift into an
-inconsistent state. Historically these discrepancies were only discoverable through ad-hoc
+inconsistent state. Without the monitor these discrepancies are discoverable only through ad-hoc
 SQLite queries, and repairing them by hand would bypass the product's invariants.
 
-The **session consistency monitor** (issue #2046) detects, reports, and safely repairs the
+The **session consistency monitor** detects, reports, and safely repairs the
 recoverable discrepancies itself, entirely through the supported session/conversation store
 APIs — there is no raw SQL mutation.
 
@@ -37,7 +37,7 @@ operators can validate detection before enabling auto-heal.
 ### Live-turn safety
 
 Repairs never re-point or terminalize a session while a turn is genuinely executing on it.
-The checker consults the live-turn tracker introduced in #2030 (`ISessionTurnTracker`): if a
+The checker consults the live-turn tracker (`ISessionTurnTracker`): if a
 turn is in flight on the pointer or session in question, the discrepancy is reported but not
 repaired, and the next pass reconsiders it once the turn completes.
 
@@ -70,10 +70,10 @@ for the full option table. Summary:
 
 ## Related work
 
-- **#867** — prevention: a cron session must never overwrite `ActiveSessionId` on a non-cron
+- **Cron-session isolation** — prevention: a cron session must never overwrite `ActiveSessionId` on a non-cron
   conversation. The monitor repairs pre-existing or newly-introduced inconsistencies that
   prevention alone cannot undo.
-- **#2030** — interrupted-turn recovery and the live-turn tracker the monitor reuses rather
+- **Interrupted-turn recovery** — the live-turn tracker the monitor reuses rather
   than inventing a second concurrency signal.
 - **Session cleanup** — the complementary `SessionCleanupService` prunes expired/sealed and
   near-empty cron noop sessions; the consistency monitor focuses on pointer and lifecycle

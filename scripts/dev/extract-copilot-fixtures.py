@@ -18,7 +18,7 @@ scripts/dev/capture-copilot-flows.ps1.
 USAGE:
     python scripts/dev/extract-copilot-fixtures.py \
         --input  $HOME/captures \
-        --output tests/agent/BotNexus.Agent.Providers.Copilot.Tests/Fixtures/Wire \
+        --output tests/unit/agent/BotNexus.Agent.Providers.Copilot.Tests/Fixtures/Wire \
         --models claude-haiku-4.5,gpt-5.5,mai-code-1-flash-internal,gemini-3.5-flash
 
 If --models is omitted, every flows-*.mitm in --input is processed.

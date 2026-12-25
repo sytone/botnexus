@@ -45,9 +45,10 @@ public sealed class SqliteBusyTimeoutArchitectureTests : ArchitectureTest
     // Post-#1541: the busy_timeout policy is owned by the shared SqliteConnectionFactory, which
     // attaches a StateChange Open-handler that applies `PRAGMA busy_timeout` on every open. A store
     // satisfies the fence either by the literal inline pragma (legacy shape), by routing through
-    // SqliteConnectionFactory.Create, or by attaching the shared policy as a connection extension.
+    // SqliteConnectionFactory.Create, by attaching the shared policy as a connection extension, or by
+    // composing SqliteStoreDatabase (#5263), which owns both the factory and the journal-mode call.
     private static readonly Regex BusyTimeoutPragma =
-        new(@"PRAGMA\s+busy_timeout|SqliteConnectionFactory\.Create|\.AttachBusyTimeout\(", RegexOptions.IgnoreCase);
+        new(@"PRAGMA\s+busy_timeout|SqliteConnectionFactory\.Create|\.AttachBusyTimeout\(|\bSqliteStoreDatabase\b", RegexOptions.IgnoreCase);
 
     // Post-#1436: the seven unblocked stores delegate journal-mode selection to the shared
     // SqliteWalMaintenance helper (WAL on local disk, DELETE on network mounts) instead of an
@@ -55,7 +56,7 @@ public sealed class SqliteBusyTimeoutArchitectureTests : ArchitectureTest
     // precondition of the busy_timeout fence: the literal pragma (still used by the deferred
     // SqliteConversationStore) OR a call to the helper's ApplyJournalModeAsync.
     private static readonly Regex JournalModeWalPragma =
-        new(@"PRAGMA\s+journal_mode\s*=\s*WAL|ApplyJournalModeAsync", RegexOptions.IgnoreCase);
+        new(@"PRAGMA\s+journal_mode\s*=\s*WAL|ApplyJournalModeAsync|\bSqliteStoreDatabase\b", RegexOptions.IgnoreCase);
 
     [Fact]
     public void AllCoveredStoreFiles_Exist()
@@ -65,6 +66,18 @@ public sealed class SqliteBusyTimeoutArchitectureTests : ArchitectureTest
             var path = Path.Combine(Repository.Root, rel.Replace('/', Path.DirectorySeparatorChar));
             File.Exists(path).ShouldBeTrue($"Expected SQLite store source not found: {path}");
         }
+    }
+
+    [Fact]
+    public void SqliteStoreDatabase_AppliesBothPoliciesItself()
+    {
+        // Composed stores pass the fences above by naming SqliteStoreDatabase, so the helper must
+        // keep the concrete factory and journal-mode calls those stores inherit.
+        const string rel = "src/persistence/BotNexus.Persistence.Sqlite/SqliteStoreDatabase.cs";
+        var source = File.ReadAllText(Path.Combine(Repository.Root, rel.Replace('/', Path.DirectorySeparatorChar)));
+
+        source.ShouldContain("SqliteConnectionFactory.Create(", customMessage: $"{rel} must open connections through the busy-timeout factory.");
+        source.ShouldContain(".ApplyJournalModeAsync(", customMessage: $"{rel} must apply the shared journal-mode policy.");
     }
 
     [Fact]

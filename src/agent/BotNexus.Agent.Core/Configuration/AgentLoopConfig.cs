@@ -182,6 +182,9 @@ public record AgentLoopConfig(
     ToolCapacityObserver? ToolCapacityObserver = null,
     Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? PromptContextProvider = null)
 {
+    /// <summary>Optional authoritative pre-generation preparation. Null leaves static providers unchanged.</summary>
+    public ProviderExecutionPreparer? ProviderExecutionPreparer { get; init; }
+
     /// <summary>Largest supported executed-result budget; zero never means unlimited.</summary>
     public const int MaximumToolResults = 1_000_000;
 
@@ -193,6 +196,10 @@ public record AgentLoopConfig(
 
     /// <summary>Admitted identity supplied by Agent; direct loop calls mint one when absent.</summary>
     public AgentRunId? AgentRunId { get; init; }
+
+    internal ProviderExecutionRunState? ProviderExecutionRunState { get; init; }
+    // Agent-owned live snapshot synchronization, not a public persistence/event seam.
+    internal Action<AgentContext>? PreparedContextApplied { get; init; }
 
     // Run-owner snapshot for exceptional terminal paths; no control authority or payload.
     internal Action<IReadOnlyList<GuardObservation>>? GuardEvidenceObserver { get; init; }
@@ -230,4 +237,8 @@ public record AgentLoopConfig(
 
     /// <summary>The non-negative automatic continuation bound.</summary>
     public int EffectiveMaxCompletionContinuations => Math.Max(0, MaxCompletionContinuations);
+    /// <summary>Optional trusted staged compaction. Null retains the legacy callback and its history guard.
+    /// When supplied, replaces the legacy compaction callback; failures/cancellation propagate without committing the transition.</summary>
+    public TrustedContextCompactionService? TrustedContextCompactionService { get; init; }
+    internal Action<int>? TrustedHistoryApplied { get; init; }
 }

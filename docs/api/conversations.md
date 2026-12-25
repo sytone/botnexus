@@ -11,7 +11,7 @@ in the table below.
 
 Sources: `src/gateway/BotNexus.Gateway.Api/Controllers/ConversationsController.cs` and
 `src/gateway/BotNexus.Gateway.Api/Controllers/ConversationCanvasController.cs`. The
-canvas concern was extracted into its own controller (#1688) but deliberately keeps the
+canvas concern was extracted into its own controller but deliberately keeps the
 `api/conversations` base route, so it is part of this surface rather than a separate one.
 
 ---
@@ -211,12 +211,12 @@ the move is recorded in the audit log as `binding_moved` (attach and detach reco
 Returns `200 OK` with a paginated history response, `400 Bad Request` when
 `offset < 0` or `limit <= 0`, or `404 Not Found`.
 
-Each entry carries `kind` (`message`, `boundary`, or `compaction`) and, since
-#2936, an `isFolded` boolean. Since #2840 a message entry also carries `senderId`
+Each entry carries `kind` (`message`, `boundary`, or `compaction`) and an
+`isFolded` boolean. A message entry also carries `senderId`
 — the origin attribution of a message posted through the
 [messages endpoint](#post-api-agents-agentid-conversations-conversationid-messages),
 e.g. `api:cron:pr-doctor`. It is `null` for ordinary channel turns and for every
-entry persisted before #2840. Treat it as caller-supplied display text: render it
+entry persisted before the field existed. Treat it as caller-supplied display text: render it
 as provenance, never as an identity claim.
 
 `isFolded` is true when the underlying transcript
@@ -321,9 +321,9 @@ this route and does accept the range parameters.
 
 Served by `ConversationCanvasController`, which keeps the `api/conversations` base route
 deliberately: the iframe canvas bridge posts to `api/conversations/{id}/canvas-state/{key}`,
-and a token-expanded `api/ConversationCanvas/...` base once 404'd every iframe write while
+and a token-expanded `api/ConversationCanvas/...` base would 404 every iframe write while
 the agent tool path — which writes to the store directly rather than over HTTP — kept
-working and hid the break (#1900).
+working and hid the break.
 
 | Verb | Route | Behaviour |
 |------|-------|-----------|

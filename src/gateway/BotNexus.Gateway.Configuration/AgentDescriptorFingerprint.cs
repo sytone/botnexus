@@ -107,6 +107,8 @@ internal static class AgentDescriptorFingerprint
         builder.Append(SerializeStable(d.IsolationOptions)).Append('\u001f');
         builder.Append(SerializeExtensions(d.DefaultExtensionConfig)).Append('\u001f');
         builder.Append(SerializeExtensions(d.ExtensionConfig)).Append('\u001f');
+        builder.Append(SerializeStable(d.Skills)).Append('\u001f');
+        builder.Append(SerializeStable(d.DefaultSkills)).Append('\u001f');
         builder.Append(SerializeStable(d.Memory)).Append('\u001f');
         builder.Append(SerializeStable(d.Soul)).Append('\u001f');
         builder.Append(SerializeStable(d.Heartbeat)).Append('\u001f');

@@ -32,4 +32,7 @@ public record LlmModel(
     OpenAICompletionsCompat? Compat = null,
     string ContextWindowSource = "registered",
     string MaxTokensSource = "registered"
-);
+)
+{
+    internal object? PreparedOrigin { get; init; }
+}

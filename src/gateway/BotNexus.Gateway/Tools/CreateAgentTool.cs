@@ -146,7 +146,6 @@ public sealed class CreateAgentTool(
         var platformConfig = platformConfigOptions?.Value;
         var memory = BuildMemoryConfig(platformConfig);
         var soul = BuildSoulConfig(platformConfig);
-        var extensionConfig = BuildExtensionConfig(platformConfig);
 
         var descriptor = new AgentDescriptor
         {
@@ -161,7 +160,7 @@ public sealed class CreateAgentTool(
             ContextWindow = contextWindow,
             Memory = memory,
             Soul = soul,
-            ExtensionConfig = extensionConfig
+            DefaultSkills = platformConfig?.AgentDefaults?.Skills?.Clone()
         };
 
         // #1705: reject thinking/context defaults the selected model cannot honour before the
@@ -274,24 +273,6 @@ public sealed class CreateAgentTool(
             DayBoundary = "00:00",
             ReflectionOnSeal = false
         };
-    }
-
-    private static IReadOnlyDictionary<string, JsonElement> BuildExtensionConfig(PlatformConfig? platformConfig)
-    {
-        var config = new Dictionary<string, JsonElement>();
-
-        var extensionDefaults = platformConfig?.AgentDefaults?.Extensions;
-        if (extensionDefaults is not null &&
-            extensionDefaults.TryGetValue("botnexus-skills", out var skillsDefault) &&
-            skillsDefault.ValueKind == JsonValueKind.Object &&
-            skillsDefault.TryGetProperty("enabled", out var enabledProp) &&
-            enabledProp.ValueKind == JsonValueKind.True)
-        {
-            config["botnexus-skills"] = JsonSerializer.SerializeToElement(
-                new { enabled = true, maxLoadedSkills = 20, allowSkillCreation = false, allowSkillDeletion = false });
-        }
-
-        return config;
     }
 
     private static string? ReadString(IReadOnlyDictionary<string, object?> args, string key)

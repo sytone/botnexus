@@ -4,8 +4,6 @@ Workspace instruction files can have **model-specific variants** selected by a f
 one agent conversation running on GPT and another running on Claude read different instructions from
 the *same* workspace — without forking the workspace or branching inside the prose.
 
-Introduced by issue #2435.
-
 ## The grammar
 
 ```

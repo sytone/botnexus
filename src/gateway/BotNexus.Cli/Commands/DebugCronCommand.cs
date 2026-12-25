@@ -92,7 +92,7 @@ internal sealed class DebugCronCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
         var status = new CronStatus();
 
         using (var cmd = connection.CreateCommand())
@@ -163,7 +163,7 @@ internal sealed class DebugCronCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
         using var cmd = connection.CreateCommand();
 
         if (jobId is not null)
@@ -255,7 +255,7 @@ internal sealed class DebugCronCommand
             return 1;
         }
 
-        using var connection = OpenReadOnly(dbPath);
+        using var connection = ReadOnlySqlite.Open(dbPath);
         using var cmd = connection.CreateCommand();
 
         // A job is "missed" if it's enabled, has a next_run_at in the past, and isn't currently running
@@ -330,12 +330,6 @@ internal sealed class DebugCronCommand
 
     // ── Helpers ──
 
-    private static SqliteConnection OpenReadOnly(string dbPath)
-    {
-        var connection = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
-        connection.Open();
-        return connection;
-    }
 
     /// <summary>
     /// Builds one rendered history row. Job name and error text are written by agents into

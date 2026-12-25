@@ -5,9 +5,6 @@ instruction producers into versioned snapshots, orders them, and refreshes activ
 replacing chronological history. Read [Agent execution](agent-execution.md) for handle and session
 ownership, and [LLM request lifecycle](llm-request-lifecycle.md) for provider transport.
 
-**Main branch:** source-verified at `667623f` on `main`, including the December 6, 2026 context
-migration. This describes that source, not a released version or an upgraded running platform.
-
 ## What is context, and what is a turn?
 
 The model request has three separate inputs: **system context** (the text assembled here),
@@ -273,7 +270,7 @@ supported; without a definition/revision they cannot claim stable snapshot reuse
 are never inserted into model-visible instructions. A producer can invalidate a changed section with
 `ContextSnapshotCache.Invalidate(id)`; this does not rebuild on the notifying path. Composition and
 invalidation are owned by the serialized handle boundary. Built-in workspace sources are polled at
-safe boundaries; they do not currently subscribe to change notifications.
+safe boundaries; they do not subscribe to change notifications.
 
 An optional `MaxBytes` is a UTF-8 ceiling for serialized content, including the wrapper and excluding
 empty lines omitted by serialization. Checksums describe that same emitted content. Duplicate IDs, invalid budgets and
@@ -453,7 +450,7 @@ request contains every section.
 | Core | `core` (0), `safety` (40) | Platform identity, operating contract and safety. |
 | World | `world-context` (180) | Selected operator/world files. |
 | Agent | `time-zone` (120), `voice` (160), `agent-context` (180), `extra-instructions` (220) | Supplied preferences, selected agent files and descriptor context. |
-| Capability | `tooling` (10), `tool-enforcement` (30), `shell-efficiency` (35), `cli` (42), `skills-guidance` (55), `subagent-scoping` (57), `memory-guidance` (60), `self-update` (70), `workspace` (90), `docs` (100), `model-guidance` (135), `model-awareness` (136), `reply-tags` (140), `conversations` (145), `messaging` (150), `canvas` (155), `reasoning` (170), `silent-replies` (190) | Effective tool/model protocols and workspace guidance. `reply-tags` is currently ineligible. |
+| Capability | `tooling` (10), `tool-enforcement` (30), `shell-efficiency` (35), `cli` (42), `skills-guidance` (55), `subagent-scoping` (57), `memory-guidance` (60), `self-update` (70), `workspace` (90), `docs` (100), `model-guidance` (135), `model-awareness` (136), `reply-tags` (140), `conversations` (145), `messaging` (150), `canvas` (155), `reasoning` (170), `silent-replies` (190) | Effective tool/model protocols and workspace guidance. `reply-tags` is ineligible. |
 | Runtime | `model-aliases` (80), `user-identity` (110), `runtime` (240) | Supplied effective execution facts; owner identity is private. |
 | Memory | `memory-context` (0) | Selected consolidated/daily memory; owner-private. |
 | Skills | Host hook contributions (`hook-prepend-*`, `hook-append-*`) | Hook-produced skill/extension text; no compiled built-in section in this placement. |
@@ -497,7 +494,7 @@ public enum SystemContextMode
 - `None`: For highly constrained agents (e.g., function-calling only)
 
 Eligibility belongs to each producer; Minimal is not a global instruction-size ceiling.
-The production `WorkspaceContextBuilder` currently supplies `Full`.
+The production `WorkspaceContextBuilder` supplies `Full`.
 
 ## Cache Boundaries
 
@@ -637,7 +634,7 @@ The following section IDs cannot be overridden (safety-critical or runtime data)
 
 ### Attribute-Declared Instruction Variants
 
-Per-model instruction sets are **declared**, not switched on (#2433). A section annotates static
+Per-model instruction sets are **declared**, not switched on. A section annotates static
 members with `[ContextVariant]`, and `ContextVariantRegistry` discovers them by reflection **once**,
 freezing the result into an immutable lookup. Nothing on the prompt-build path reflects - prompt
 assembly runs on every turn of every agent, so a type scan there would be a permanent per-turn cost.
@@ -680,11 +677,11 @@ a different rule set. It lives at the declaration site so the choice is visible 
 instruction text.
 
 **The `default` rung is mandatory.** A section that declares any family variant but no default fails
-at freeze time. This is what removes the previous fail-open: `ModelGuidanceSection` used to `switch`
-on the detected family with `_ => []`, so any model the switch had never heard of silently received
-**zero** behavioural guidance. An unrecognised model now gets the conservative default.
+at freeze time. This prevents a fail-open: a per-family `switch` with an empty fallback would give any
+model it had never heard of **zero** behavioural guidance. An unrecognised model gets the
+conservative default.
 
-**What each rung currently carries.** The rungs are not symmetric, and deliberately so - a family
+**What each rung carries.** The rungs are not symmetric, and deliberately so - a family
 rung exists to correct an observed behaviour of that family, not to give every family an equal share
 of the instruction text.
 
@@ -696,21 +693,19 @@ of the instruction text.
 | `gpt@6.*` | authorized follow-through; material clarification and approval boundaries; skill-conflict transparency; persona-aware writing; bounded delegation; proportionate verification |
 | `gemini` | absolute paths; workspace-root-relative references |
 
-The GPT rung was empty until #3375, on the reasoning that the verification rules it once carried had
-become the shared default. A controlled A/B evaluation of a GPT model against a Claude model - same
-task, same system prompt, equivalent engineering output - showed three operational divergences that
-the default does not address: a parameter transferred from a similar tool's schema, the same edit
-retried three times because a changing match count made each attempt look locally different, and one
-assistant message across 163 tool calls. The GPT-specific rules name the tool-schema and retry
-loopholes directly: a changed match count, whitespace, or anchor is the same strategy retried.
-Subsequent #3668 behavior measurements found 20 tool calls between messages on Default and Claude
-versus 10 on GPT with the same serving model and task. The countable narration boundary therefore
-lives in the shared default (#4579), inherited once by GPT, Claude, Gemini and unknown families;
-"when it helps" cannot bound a run of individually-routine calls.
+The GPT rung addresses operational divergences that a controlled A/B evaluation of a GPT model
+against a Claude model - same task, same system prompt, equivalent engineering output - showed the
+default does not cover: a parameter transferred from a similar tool's schema, and the same edit
+retried because a changing match count made each attempt look locally different. The GPT-specific
+rules name these loopholes directly: a changed match count, whitespace, or anchor is the same
+strategy retried. Long runs of tool calls without an assistant message occur on every family, not
+only GPT (see the behaviour measurements in #3668), so the countable narration boundary lives in the
+shared default, inherited once by GPT, Claude, Gemini and unknown families; "when it helps" cannot
+bound a run of individually-routine calls.
 
 `Family` and `Version` use the same lowercase token grammar as the override file suffixes
 (alphanumerics, `-` between tokens), and `Version` is parsed by `ModelFamilyVersion` - the one
-sanctioned family/version parser in the tree (#2374). Malformed declarations - a duplicate
+sanctioned family/version parser in the tree. Malformed declarations - a duplicate
 `(section, family, version, match scope)` key, a version with no family, an invalid major-match
 declaration, a duplicate or blank rule id, a removal on the default rung - are rejected while
 freezing, not silently ignored at resolve time.
@@ -737,8 +732,8 @@ clarification, tool failures/retries, evidence quality, and approval compliance.
 
 Built-in declarations are frozen at process startup and changes take effect when the operator
 deploys a new build. The standalone filesystem override resolver retains replacement semantics,
-but is not wired into production composition; no version-specific filenames are added under
-`prompts/system/model/` by this change.
+but is not wired into production composition; no version-specific override files ship under
+`prompts/system/model/`.
 Workspace instruction-file variants still select a single file rather than overlaying stable rule IDs.
 
 The gateway's `SystemContextBuilder` registers further named section definitions, including the
@@ -781,13 +776,13 @@ Detection is case-insensitive and matches on common prefixes and substrings. The
 An extension can register an `IContextContributor` in the host DI container. `WorkspaceContextBuilder`
 receives the complete `IEnumerable<IContextContributor>`, passes it through
 `SystemContextParams.ContextContributors`, and `SystemContextBuilder` calls
-`ContextPipeline.AddContributors`. This production collection path was added in #3667; before it,
-registered contributors were constructed but silently ignored.
+`ContextPipeline.AddContributors`, so a registered contributor is rendered rather than constructed
+and silently ignored.
 
-Only standalone contributors (`Target == null`) render today. The pipeline calls `ShouldInclude`, obtains
+Only standalone contributors (`Target == null`) render. The pipeline calls `ShouldInclude`, obtains
 the `ContextContribution`, and orders the block by `ContextContribution.Order` when supplied or by the
 contributor's `Priority` otherwise. A non-null `Target` is reserved for attaching to a named
-`ContextSectionKind`, but targeted rendering is not implemented yet.
+`ContextSectionKind`, but targeted rendering is not implemented.
 
 ```csharp
 public sealed class ExtensionPromptContributor : IContextContributor
@@ -855,8 +850,8 @@ documentation update.
 
 | Contract | Implementation / existing regression coverage |
 | --- | --- |
-| Refresh boundaries, history and failure propagation | [AgentLoopRunner](../../src/agent/BotNexus.Agent.Core/Loop/AgentLoopRunner.cs), `RunLoopAsync`; [AgentLoopRunnerContextCompactionTests](https://github.com/sytone/botnexus/blob/main/tests/agent/BotNexus.Agent.Core.Tests/Loop/AgentLoopRunnerContextCompactionTests.cs), including `RunAsync_RefreshesPromptAfterCompletedToolsWithoutReplacingHistory` and `RunAsync_WhenPromptRefreshFails_DoesNotUseStaleInstructions`. |
+| Refresh boundaries, history and failure propagation | [AgentLoopRunner](../../src/agent/BotNexus.Agent.Core/Loop/AgentLoopRunner.cs), `RunLoopAsync`; [AgentLoopRunnerContextCompactionTests](https://github.com/sytone/botnexus/blob/main/tests/unit/agent/BotNexus.Agent.Core.Tests/Loop/AgentLoopRunnerContextCompactionTests.cs), including `RunAsync_RefreshesPromptAfterCompletedToolsWithoutReplacingHistory` and `RunAsync_WhenPromptRefreshFails_DoesNotUseStaleInstructions`. |
 | Effective tools and atomic context publication | [InProcessIsolationStrategy](../../src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs), `CreateAsync` and its `PromptContextProvider`; [versioned builder contract](../../src/gateway/BotNexus.Gateway.Contracts/Agents/IVersionedContextBuilder.cs). |
-| File reads, consumed bootstrap and memory | [WorkspaceContextBuilder](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs), `PromptSession`, `BuildPromptAsync`, `LoadContextFilesAsync`, `LoadDailyMemoryAsync`; [ContextFileCache](../../src/gateway/BotNexus.Gateway/Agents/ContextFileCache.cs); [WorkspaceContextBuilderTests](https://github.com/sytone/botnexus/blob/main/tests/gateway/BotNexus.Gateway.Tests/WorkspaceContextBuilderTests.cs), `PromptSession_UsesEffectiveToolsAndRefreshesChangedFiles` and `PromptSession_RetainsConsumedBootstrapUntilTheNextInteraction`. |
-| Ordering, privacy, revisions and byte ceilings | [ContextPipeline](../../src/gateway/BotNexus.Gateway.Context/ContextPipeline.cs), [ContextComposition and caches](../../src/gateway/BotNexus.Gateway.Context/ContextComposition.cs), [ContextSection](../../src/gateway/BotNexus.Gateway.Context/ContextSection.cs), [ContextFileOrdering](../../src/gateway/BotNexus.Gateway.Context/ContextFileOrdering.cs); [VersionedSystemContextTests](https://github.com/sytone/botnexus/blob/main/tests/gateway/BotNexus.Gateway.Tests/Agents/VersionedSystemContextTests.cs) and [ContextCompositionTests](https://github.com/sytone/botnexus/blob/main/tests/gateway/BotNexus.Gateway.Context.Tests/ContextCompositionTests.cs). |
-| Startup-only producer discovery | [ContextSectionRegistry](../../src/gateway/BotNexus.Gateway.Context/ContextSectionRegistry.cs) and [ContextSectionDiscoveryTests](https://github.com/sytone/botnexus/blob/main/tests/gateway/BotNexus.Gateway.Context.Tests/ContextSectionDiscoveryTests.cs). |
+| File reads, consumed bootstrap and memory | [WorkspaceContextBuilder](../../src/gateway/BotNexus.Gateway/Agents/WorkspaceContextBuilder.cs), `PromptSession`, `BuildPromptAsync`, `LoadContextFilesAsync`, `LoadDailyMemoryAsync`; [ContextFileCache](../../src/gateway/BotNexus.Gateway/Agents/ContextFileCache.cs); [WorkspaceContextBuilderTests](https://github.com/sytone/botnexus/blob/main/tests/unit/gateway/BotNexus.Gateway.Tests/WorkspaceContextBuilderTests.cs), `PromptSession_UsesEffectiveToolsAndRefreshesChangedFiles` and `PromptSession_RetainsConsumedBootstrapUntilTheNextInteraction`. |
+| Ordering, privacy, revisions and byte ceilings | [ContextPipeline](../../src/gateway/BotNexus.Gateway.Context/ContextPipeline.cs), [ContextComposition and caches](../../src/gateway/BotNexus.Gateway.Context/ContextComposition.cs), [ContextSection](../../src/gateway/BotNexus.Gateway.Context/ContextSection.cs), [ContextFileOrdering](../../src/gateway/BotNexus.Gateway.Context/ContextFileOrdering.cs); [VersionedSystemContextTests](https://github.com/sytone/botnexus/blob/main/tests/unit/gateway/BotNexus.Gateway.Tests/Agents/VersionedSystemContextTests.cs) and [ContextCompositionTests](https://github.com/sytone/botnexus/blob/main/tests/unit/gateway/BotNexus.Gateway.Context.Tests/ContextCompositionTests.cs). |
+| Startup-only producer discovery | [ContextSectionRegistry](../../src/gateway/BotNexus.Gateway.Context/ContextSectionRegistry.cs) and [ContextSectionDiscoveryTests](https://github.com/sytone/botnexus/blob/main/tests/unit/gateway/BotNexus.Gateway.Context.Tests/ContextSectionDiscoveryTests.cs). |
