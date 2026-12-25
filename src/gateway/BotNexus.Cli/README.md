@@ -210,7 +210,7 @@ botnexus validate
 
 ```powershell
 # Start gateway in one terminal
-.\scripts\start-gateway.ps1
+botnexus serve
 
 # In another terminal, validate against running gateway
 botnexus validate --remote http://localhost:5005
@@ -293,6 +293,6 @@ if ($LASTEXITCODE -ne 0) {
 
 ## Further Reading
 
-- [Development Loop](../../docs/dev-loop.md) — Using the CLI in development workflow
+- [Development workflow](../../../docs/getting-started-dev.md#4-development-workflow) — Using the CLI in development workflow
 - [Configuration Guide](../../docs/configuration.md) — Full config.json reference
 - [Getting Started](../../docs/getting-started-dev.md) — First-time setup

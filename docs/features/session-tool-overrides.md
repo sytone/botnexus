@@ -4,8 +4,6 @@ A conversation can narrow the set of tools its agent may use, without editing th
 configuration. The restriction is persisted on the conversation row, so it survives a reconnect, a
 new session in the same conversation, and a gateway restart.
 
-Issue: [#2523](https://github.com/Sytone/botnexus/issues/2523).
-
 ## Why
 
 Tool availability in BotNexus is otherwise fixed at the **agent** level. Before this feature the
@@ -109,6 +107,4 @@ in a conversation that asked to disable it.
 
 ## Not yet covered
 
-The portal does not currently expose the overlay; it is driven from the slash-command surface only.
-That surface is tracked separately as
-[#3271](https://github.com/Sytone/botnexus/issues/3271).
+The portal does not expose the overlay; it is driven from the slash-command surface only.

@@ -13,7 +13,7 @@ auto-grants every caller a full admin identity (`gateway-dev`, `Permissions=["*"
 web page loaded in the operator's browser could silently drive the admin identity from an
 arbitrary origin (a DNS-rebind / CSRF class of attack).
 
-The **dev-mode browser-origin guard** (`#1931`) closes that hole by rejecting requests in
+The **dev-mode browser-origin guard** closes that hole by rejecting requests in
 no-key mode whose `Origin` header is present and **not** on an allow-list, *before* the admin
 identity is granted.
 
@@ -66,10 +66,8 @@ restart** — which also serves as a safety valve if enforcement ever locks some
 (`additionalProperties: false` at the root), so an unrecognised top-level key aborts the gateway
 rather than being ignored. `FeatureManagement` is a modelled property pinned to PascalCase with an
 explicit `[JsonPropertyName]`, because that is the section name `Microsoft.FeatureManagement`
-binds. Writing it as `featureManagement` — or having tooling camelCase it on your behalf — used to
-produce `NoAdditionalPropertiesAllowed: #/featureManagement` and a gateway that would not start
-(#3036, fixed in 0.44.0: schema normalisation now canonicalises the section name and preserves the
-casing of the flag names inside it). Flag names inside the section are matched **verbatim**, so a
+binds. Schema normalisation canonicalises the section name if it is written as `featureManagement` — or
+tooling camelCases it on your behalf — and preserves the casing of the flag names inside it. Flag names inside the section are matched **verbatim**, so a
 misspelling evaluates as absent rather than erroring.
 :::
 

@@ -1,0 +1,220 @@
+Set-StrictMode -Version Latest
+
+# RUNNER TIMEOUT AND ATTRIBUTION (#3305)
+#
+# A test run that is killed from outside leaves no evidence: no result, no TRX, and no way to
+# tell a genuine hang from a suite that is merely slow, or to name the project still running.
+# The runner therefore imposes its OWN deadline on the child process, so the run always ends
+# on a path it controls, with time left to write a completion receipt naming the projects that
+# never produced results. A longer budget would only hide the defect.
+#
+# The helpers are pure apart from process launch and MSBuild evaluation, and
+# RunnerTimeout.Tests.ps1 pins each of them.
+<#
+.SYNOPSIS
+    Lists the test assemblies that produced results, read from the TRX rows themselves.
+.DESCRIPTION
+    Attribution cannot come from TRX FILENAMES. `dotnet test` over a traversal project writes
+    every project's TRX into the one --results-directory using the same LogFilePrefix, so the
+    names differ only by host and timestamp and carry no project identity at all.
+
+    The rows do carry it: each `UnitTest` element records the assembly it came from in its
+    `storage` (and `codeBase`) attribute. Read over the raw text rather than parsing the XML,
+    because a TRX truncated by a kill is frequently not well-formed, and refusing to attribute
+    a partial run would defeat the purpose of collecting it.
+
+    BOTH the dll basename AND the owning project directory are recorded, because they are not
+    the same string. Measured on a real green run: `tests/unit/agent/BotNexus.Agent.Core.Tests`
+    sets `<AssemblyName>BotNexus.AgentCore.Tests</AssemblyName>`, so matching on the dll name
+    alone reports that project as never having run -- a false accusation against a project that
+    passed 438 tests. Two projects in the tree do this today. The directory segment preceding
+    `/bin/` is the project's own identity and survives any AssemblyName rename.
+#>
+function Get-CompletedTestAssemblies {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $TrxPaths
+    )
+
+    $assemblies = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in $TrxPaths) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $text = Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue
+        if ([string]::IsNullOrEmpty($text)) { continue }
+        foreach ($match in [regex]::Matches($text, '(?:storage|codeBase)="([^"]+)"')) {
+            $value = $match.Groups[1].Value.Replace('\', '/')
+            $leaf = [System.IO.Path]::GetFileNameWithoutExtension($value)
+            if (-not [string]::IsNullOrWhiteSpace($leaf)) { [void]$assemblies.Add($leaf) }
+
+            # The project directory: the segment immediately before /bin/. Independent of
+            # AssemblyName, so an assembly rename cannot make a project look unfinished.
+            $binIndex = $value.LastIndexOf('/bin/', [StringComparison]::OrdinalIgnoreCase)
+            if ($binIndex -gt 0) {
+                $projectDir = $value.Substring(0, $binIndex).Split('/')[-1]
+                if (-not [string]::IsNullOrWhiteSpace($projectDir)) { [void]$assemblies.Add($projectDir) }
+            }
+        }
+    }
+
+    return @($assemblies | Sort-Object)
+}
+
+<#
+.SYNOPSIS
+    Asks MSBuild which projects a tests/dirs.proj scope selects.
+.DESCRIPTION
+    tests/dirs.proj is the only definition of a scope. Evaluating it, rather than re-walking
+    folders here, means the timeout attribution can never disagree with what `dotnet test`
+    was actually told to run. The traversal's own bin/obj exclusion (#2666) applies too.
+#>
+function Get-TraversalProjectPaths {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $TraversalPath,
+        [Parameter(Mandatory)][string] $Scope
+    )
+
+    $json = & dotnet msbuild $TraversalPath "-p:BotNexusTestScope=$Scope" '-getItem:ProjectReference' -nologo
+    if ($LASTEXITCODE -ne 0) { throw "Could not evaluate $TraversalPath for scope '$Scope'." }
+    return @(($json | Out-String | ConvertFrom-Json).Items.ProjectReference | ForEach-Object { $_.FullPath })
+}
+
+<#
+.SYNOPSIS
+    Reduces selected project paths to the projects that can produce a TRX.
+.DESCRIPTION
+    `tests/` also holds shared harnesses and support libraries -- BotNexus.Scenarios.Harness
+    and BotNexus.Integration.Tests reference no test SDK, and BotNexus.Providers.Conformance.Tests
+    sets IsTestProject=false. `dotnet test` never runs those, so their absence from the results
+    is normal and naming them as unfinished would be a false accusation on every timeout.
+#>
+function Get-ExpectedTestProjects {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ProjectPaths
+    )
+
+    return @($ProjectPaths |
+        Where-Object {
+            $text = Get-Content -LiteralPath $_ -Raw -ErrorAction SilentlyContinue
+            $text -and ($text -match 'Microsoft\.NET\.Test\.Sdk') -and ($text -notmatch '<IsTestProject>\s*false')
+        } |
+        ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } |
+        Sort-Object -Unique)
+}
+
+<#
+.SYNOPSIS
+    Names the projects that had not produced results when the deadline expired.
+.DESCRIPTION
+    This is the answer to "which project was the run still in". It deliberately reports a SET
+    rather than a single project: `dotnet test` runs assemblies concurrently, so more than one
+    can be in flight, and naming just one of them would be a guess presented as a measurement.
+#>
+function Get-UnfinishedTestProjects {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ExpectedProjects,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $CompletedAssemblies
+    )
+
+    $completed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $CompletedAssemblies) { if ($item) { [void]$completed.Add($item) } }
+
+    return @($ExpectedProjects |
+        Where-Object { $_ -and -not $completed.Contains($_) } |
+        Sort-Object -Unique)
+}
+
+<#
+.SYNOPSIS
+    Runs a child process under a hard deadline, streaming its output to a log.
+.DESCRIPTION
+    `& dotnet test ... | Tee-Object` cannot be bounded: the pipeline blocks until the child
+    exits, so there is no moment at which the runner can notice its own deadline. Starting the
+    process explicitly with an argument list and polling it gives the runner a point of
+    control, while preserving collector names containing spaces as one child argument.
+
+    The child is killed with its entire tree. `dotnet test` spawns testhost processes that do
+    not die with their parent -- exactly the orphan-leak shape documented for local validation
+    -- and a surviving testhost would keep writing into the results directory while it is
+    being uploaded.
+
+    Returns the exit code, whether the deadline expired, and the measured elapsed time. A
+    timed-out process has no meaningful exit code, so it is reported as 1 alongside the
+    TimedOut flag rather than being conflated with a genuine test failure.
+#>
+function Invoke-BoundedProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $FilePath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $ArgumentList,
+        [Parameter(Mandatory)][string] $LogPath,
+        [Parameter(Mandatory)][int] $TimeoutSeconds,
+        [int] $PollMilliseconds = 1000
+    )
+
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $stdout = "$LogPath.stdout"
+    $stderr = "$LogPath.stderr"
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new($FilePath)
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in $ArgumentList) { [void]$startInfo.ArgumentList.Add($argument) }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    $stdoutStream = $null
+    $stderrStream = $null
+    try {
+        if (-not $process.Start()) { throw "Could not start $FilePath." }
+        $stdoutStream = [System.IO.File]::Create($stdout)
+        $stderrStream = [System.IO.File]::Create($stderr)
+        # Drain both pipes while the child runs: synchronous reads can deadlock a verbose test host.
+        $stdoutCopy = $process.StandardOutput.BaseStream.CopyToAsync($stdoutStream)
+        $stderrCopy = $process.StandardError.BaseStream.CopyToAsync($stderrStream)
+
+        $timedOut = $false
+        while (-not $process.HasExited) {
+            if ($stopwatch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                $timedOut = $true
+                try { $process.Kill($true) } catch { }
+                try { $process.WaitForExit(30000) | Out-Null } catch { }
+                break
+            }
+            Start-Sleep -Milliseconds $PollMilliseconds
+        }
+        $drain = [System.Threading.Tasks.Task]::WhenAll($stdoutCopy, $stderrCopy)
+        if ($timedOut) {
+            # A surviving descendant may retain an inherited pipe; do not undo the deadline
+            # by waiting forever for its EOF after the process tree has been killed.
+            try { [void]$drain.Wait(30000) } catch { }
+        }
+        else { [void]$drain.GetAwaiter().GetResult() }
+        $exitCode = if ($timedOut) { 1 } else { $process.ExitCode }
+    }
+    finally {
+        if ($null -ne $stdoutStream) { $stdoutStream.Dispose() }
+        if ($null -ne $stderrStream) { $stderrStream.Dispose() }
+        $process.Dispose()
+        $stopwatch.Stop()
+    }
+
+    # Merge the drained streams into the log the rest of the runner expects. Done after the
+    # fact so a timeout still leaves two readable sections rather than a half-written interleave.
+    $merged = @()
+    foreach ($part in @($stdout, $stderr)) {
+        if (Test-Path -LiteralPath $part) {
+            $merged += (Get-Content -LiteralPath $part -Raw -ErrorAction SilentlyContinue)
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Set-Content -Path $LogPath -Value ($merged -join [Environment]::NewLine) -ErrorAction SilentlyContinue
+
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        TimedOut = $timedOut
+        ElapsedSeconds = $stopwatch.Elapsed.TotalSeconds
+    }
+}

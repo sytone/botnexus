@@ -514,6 +514,9 @@ public sealed class VirtualWorld : IAsyncDisposable
             // Best-effort shutdown.
         }
         _host.Dispose();
+        // A config-plane world installs the process-wide store identity (#2833); clear it so no
+        // later world's stores are stamped or verified against this one's temp home.
+        BotNexus.Persistence.Sqlite.SqliteStoreIdentityGuard.Reset();
         try
         {
             ConfigStoreBootstrap.ReleaseConnections(

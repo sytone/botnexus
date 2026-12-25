@@ -78,19 +78,28 @@ public sealed class CopilotModelCapabilities
 public sealed class CopilotModelSupports
 {
     [JsonPropertyName("streaming")]
-    public bool Streaming { get; set; }
+    public bool? Streaming { get; set; }
 
     [JsonPropertyName("tool_calls")]
-    public bool ToolCalls { get; set; }
+    public bool? ToolCalls { get; set; }
 
     [JsonPropertyName("parallel_tool_calls")]
-    public bool ParallelToolCalls { get; set; }
+    public bool? ParallelToolCalls { get; set; }
 
     [JsonPropertyName("vision")]
-    public bool Vision { get; set; }
+    public bool? Vision { get; set; }
 
     [JsonPropertyName("structured_outputs")]
-    public bool StructuredOutputs { get; set; }
+    public bool? StructuredOutputs { get; set; }
+
+    /// <summary>Null means legacy silence; explicit false defeats adaptive family inference.</summary>
+    [JsonPropertyName("adaptive_thinking")]
+    public bool? AdaptiveThinking { get; set; }
+
+    /// <summary>Null means legacy silence; empty/false disables advertised effort.</summary>
+    [JsonPropertyName("reasoning_effort")]
+    [JsonConverter(typeof(CopilotReasoningEffortConverter))]
+    public IReadOnlyList<string>? ReasoningEffort { get; set; }
 
     /// <summary>
     /// Whether Copilot advertises the extended (long) context window for this model. Nullable on

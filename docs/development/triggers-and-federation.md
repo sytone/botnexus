@@ -252,12 +252,10 @@ explicit steering. `DefaultInboundDeliveryResolver` resolves `Auto` to queue; st
 against an idle or unaddressed handle falls back to queue. These are reusable delivery
 seams, not a durable peer-dialogue protocol or restart-safe reply ledger.
 
-Historical issue closure is not capability evidence. [Issue #414](https://github.com/sytone/botnexus/issues/414#issuecomment-4521872648)
-was superseded by the owner's normal-Conversation design, and [PR #474](https://github.com/sytone/botnexus/pull/474)
-was closed unmerged. [PR #1137](https://github.com/sytone/botnexus/pull/1137)
-delivered API/data-model metadata and explicitly deferred portal rendering despite closing
-#415. The broader completion claim on [#378](https://github.com/sytone/botnexus/issues/378#issuecomment-6354739862)
-has been corrected. No new `SessionType.MultiAgent` is required by that owner decision.
+Issue closure is not capability evidence: work in this area has been superseded by the owner's
+normal-Conversation design, closed unmerged, or delivered only API/data-model metadata while
+deferring portal rendering. The table above is the source-backed state. No new
+`SessionType.MultiAgent` is required by the normal-Conversation design.
 
 [Issue #5044](https://github.com/sytone/botnexus/issues/5044) owns the source-backed
 interactive-dialogue proposal, separate bilateral and group scopes, security boundaries
@@ -428,7 +426,7 @@ When `ConverseAsync` detects a `world:` prefix in the target agent ID, it delega
 4. Sends each turn via `CrossWorldChannelAdapter`
 5. Returns the response as an `AgentExchangeResult`
 
-Federation routing was split out of `AgentExchangeService` (#1542) so the peer, permission and call-chain
+Federation routing is separate from `AgentExchangeService` so the peer, permission and call-chain
 logic is testable against just a config plus a fake relay. The shared turn loop, session pinning, transcript
 and seal/archive stay in `AgentExchangeTurnEngine`; the router owns only the cross-world resolution,
 permission gate and per-turn relay.
