@@ -26,7 +26,7 @@ namespace BotNexus.Gateway.Api.Controllers;
 /// <para>
 /// The receiver-side conversation is owned by the local target agent. Source identity
 /// (<c>SourceWorldId</c>, <c>SourceAgentId</c>, sender-side conversation/session ids) is
-/// stashed on <see cref="Conversation.Metadata"/> only — it is NOT promoted into
+/// stashed on conversation metadata only - it is NOT promoted into
 /// <see cref="Conversation.Purpose"/> or <see cref="Conversation.Title"/>, both of which
 /// are rendered into the target agent's system prompt by
 /// <c>SystemContextBuilder.BuildConversationContextSection</c>. Promoting caller-controlled
@@ -394,12 +394,12 @@ public sealed class CrossWorldFederationController(
             targetAgentId,
             title: ConversationTitle,
             initiator: null);
-        relayConversation.Metadata["sourceWorldId"] = request.SourceWorldId;
-        relayConversation.Metadata["sourceAgentId"] = request.SourceAgentId;
-        relayConversation.Metadata["sourceConversationId"] = request.ConversationId;
-        relayConversation.Metadata["sourceSessionId"] = request.SourceSessionId;
-        relayConversation.Metadata["targetWorldId"] = _localWorldId;
-        relayConversation.Metadata["channelType"] = CrossWorldChannel.Value;
+        relayConversation.UpsertMetadata("sourceWorldId", request.SourceWorldId);
+        relayConversation.UpsertMetadata("sourceAgentId", request.SourceAgentId);
+        relayConversation.UpsertMetadata("sourceConversationId", request.ConversationId);
+        relayConversation.UpsertMetadata("sourceSessionId", request.SourceSessionId);
+        relayConversation.UpsertMetadata("targetWorldId", _localWorldId);
+        relayConversation.UpsertMetadata("channelType", CrossWorldChannel.Value);
 
         var conversation = await conversationStore.CreateAsync(relayConversation, cancellationToken).ConfigureAwait(false);
 
@@ -496,7 +496,7 @@ public sealed class CrossWorldFederationController(
     /// <c>AgentConverseTool.ResolveCallChainAsync</c> and <c>PreCompactionMemoryFlusher.
     /// GetLastFlushCycle</c> (PR #549 critique sweep — bug-hunt BLOCKING #1).
     /// </summary>
-    private static string? MetadataString(IDictionary<string, object?> metadata, string key)
+    private static string? MetadataString(IReadOnlyDictionary<string, object?> metadata, string key)
     {
         if (!metadata.TryGetValue(key, out var value) || value is null)
             return null;

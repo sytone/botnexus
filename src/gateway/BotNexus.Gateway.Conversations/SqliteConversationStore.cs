@@ -1994,7 +1994,7 @@ public sealed class SqliteConversationStore : IConversationStore
         conversationCommand.Parameters.AddWithValue("$isDefault", conversation.IsDefault ? 1 : 0);
         conversationCommand.Parameters.AddWithValue("$status", conversation.Status.ToString());
         conversationCommand.Parameters.AddWithValue("$activeSessionId", conversation.ActiveSessionId is null ? DBNull.Value : conversation.ActiveSessionId.Value.Value);
-        conversationCommand.Parameters.AddWithValue("$metadata", JsonSerializer.Serialize(conversation.Metadata, JsonOptions));
+        conversationCommand.Parameters.AddWithValue("$metadata", JsonSerializer.Serialize(conversation.GetMetadataPersistenceSnapshot(), JsonOptions));
         conversationCommand.Parameters.AddWithValue("$createdAt", conversation.CreatedAt.ToString("O"));
         conversationCommand.Parameters.AddWithValue("$updatedAt", conversation.UpdatedAt.ToString("O"));
         conversationCommand.Parameters.AddWithValue("$instructions", conversation.Instructions is null ? (object)DBNull.Value : conversation.Instructions);
@@ -2076,45 +2076,11 @@ public sealed class SqliteConversationStore : IConversationStore
         => SqliteConnectionFactory.Create(_connectionString);
 
     private static Conversation CloneConversation(Conversation conversation)
-        => new()
+    {
+        var clone = conversation with
         {
-            ConversationId = conversation.ConversationId,
-            AgentId = conversation.AgentId,
-            Title = conversation.Title,
-            Purpose = conversation.Purpose,
-            Instructions = conversation.Instructions,
-            CanvasHtml = conversation.CanvasHtml,
-            TodoJson = conversation.TodoJson,
-            PendingAskUserJson = conversation.PendingAskUserJson,
-            Initiator = conversation.Initiator,
-            Kind = conversation.Kind,
-            Source = conversation.Source,
-            ParentConversationId = conversation.ParentConversationId,
-            SpawningToolCallId = conversation.SpawningToolCallId,
-            Visibility = conversation.Visibility,
-            WorldId = conversation.WorldId,
-            IsPinned = conversation.IsPinned,
-            PinnedAt = conversation.PinnedAt,
-            IsDefault = conversation.IsDefault,
-            Status = conversation.Status,
-            // #2131: the per-conversation overrides were previously omitted from the clone, so
-            // SaveAsync - which persists a CLONE of the caller's aggregate - silently wrote NULL
-            // over a committed model/thinking/context override on every full save. Same class of
-            // clobber the CAS guard addresses, on the copy path rather than the SQL path.
-            ModelOverride = conversation.ModelOverride,
-            ThinkingOverride = conversation.ThinkingOverride,
-            ContextWindowOverride = conversation.ContextWindowOverride,
-            CompactionTokenCeiling = conversation.CompactionTokenCeiling,
-            // #2523: same reasoning - an overlay omitted from the clone would be NULLed by every
-            // full save, silently lifting a blast-radius restriction the operator set.
-            ToolOverrideJson = conversation.ToolOverrideJson,
-            CreatedAt = conversation.CreatedAt,
-            UpdatedAt = conversation.UpdatedAt,
-            // #2131: the revision travels with the snapshot so a caller that read a clone and
-            // saves it later is compare-and-swapped against the revision it actually read.
-            Version = conversation.Version,
-            ActiveSessionId = conversation.ActiveSessionId,
-            Metadata = CloneMetadata(conversation.Metadata),
+            // Canvas state lives in its own table and is not part of this snapshot.
+            CanvasState = null,
             ChannelBindings = conversation.ChannelBindings.Select(binding => new ChannelBinding
             {
                 BindingId = binding.BindingId,
@@ -2137,23 +2103,8 @@ public sealed class SqliteConversationStore : IConversationStore
                 .ToList()
         };
 
-    // #1751: defensive guard for the deep-clone metadata round-trip. A round-trip of a well-formed
-    // in-memory dictionary does not normally throw, but if a value cannot be re-materialised into a
-    // Dictionary<string, object?> we fall back to an empty dictionary rather than letting the clone
-    // (and therefore every list/cache-seed path that clones) abort. This method is static and has no
-    // instance logger; the row is degraded silently to a safe default which is acceptable because the
-    // authoritative on-disk read path (SqliteDataReaderExtensions.DeserializeMetadata) already logs.
-    private static Dictionary<string, object?> CloneMetadata(IReadOnlyDictionary<string, object?> metadata)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<Dictionary<string, object?>>(
-                JsonSerializer.Serialize(metadata, JsonOptions), JsonOptions) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
+        clone.RestoreMetadataFromPersistence(conversation.GetMetadataPersistenceSnapshot());
+        return clone;
     }
 
     // ── Canvas State ───────────────────────────────────────────────────────

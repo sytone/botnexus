@@ -19,17 +19,19 @@ public sealed class WebhookConversationProvenanceTests
         var conv = NewConversation();
         var webhookId = WebhookId.From("wh_abc123");
 
-        WebhookConversationProvenance.Stamp(conv.Metadata, webhookId);
+        WebhookConversationProvenance.Stamp(conv, webhookId);
 
-        conv.Metadata[WebhookConversationProvenance.SourceKey].ShouldBe(WebhookConversationProvenance.SourceWebhook);
-        conv.Metadata[WebhookConversationProvenance.WebhookIdKey].ShouldBe("wh_abc123");
+        conv.TryReadMetadata(WebhookConversationProvenance.SourceKey, out var source).ShouldBeTrue();
+        source.ShouldBe(WebhookConversationProvenance.SourceWebhook);
+        conv.TryReadMetadata(WebhookConversationProvenance.WebhookIdKey, out var storedId).ShouldBeTrue();
+        storedId.ShouldBe("wh_abc123");
     }
 
     [Fact]
     public void TryGetWebhookId_WhenStamped_ReturnsTrueWithId()
     {
         var conv = NewConversation();
-        WebhookConversationProvenance.Stamp(conv.Metadata, WebhookId.From("wh_abc123"));
+        WebhookConversationProvenance.Stamp(conv, WebhookId.From("wh_abc123"));
 
         var id = WebhookConversationProvenance.TryGetWebhookId(conv);
 
@@ -60,8 +62,8 @@ public sealed class WebhookConversationProvenanceTests
     public void TryGetWebhookId_WrongSource_ReturnsFalse()
     {
         var conv = NewConversation();
-        conv.Metadata[WebhookConversationProvenance.SourceKey] = "cron";
-        conv.Metadata[WebhookConversationProvenance.WebhookIdKey] = "wh_abc123";
+        conv.UpsertMetadata(WebhookConversationProvenance.SourceKey, "cron");
+        conv.UpsertMetadata(WebhookConversationProvenance.WebhookIdKey, "wh_abc123");
 
         WebhookConversationProvenance.TryGetWebhookId(conv).ShouldBeNull();
     }
@@ -72,16 +74,17 @@ public sealed class WebhookConversationProvenanceTests
         // Metadata is persisted as JSON; when hydrated from SQLite the values arrive as
         // JsonElement. The reader must still resolve the id.
         var conv = NewConversation();
-        WebhookConversationProvenance.Stamp(conv.Metadata, WebhookId.From("wh_roundtrip"));
+        WebhookConversationProvenance.Stamp(conv, WebhookId.From("wh_roundtrip"));
 
-        var json = System.Text.Json.JsonSerializer.Serialize(conv.Metadata);
+        var json = System.Text.Json.JsonSerializer.Serialize(conv.SnapshotMetadata());
         var hydrated = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(json)!;
         var rehydrated = new Conversation
         {
             ConversationId = ConversationId.From("c-1"),
             AgentId = AgentId.From("a-1"),
-            Metadata = hydrated,
         };
+        foreach (var (key, value) in hydrated)
+            rehydrated.UpsertMetadata(key, value);
 
         var id = WebhookConversationProvenance.TryGetWebhookId(rehydrated);
 

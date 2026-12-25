@@ -157,9 +157,11 @@ public sealed class CrossWorldFederationControllerTests
                 "(SystemContextBuilder.cs:601). It must be a constant, not caller-derived.");
         stored.Title.ShouldNotContain(malicious.SourceAgentId,
             customMessage: "Title must not echo caller-controlled SourceAgentId — XPIA path via prompt.");
-        stored.Metadata["sourceWorldId"].ShouldBe(SourceWorldId,
-            customMessage: "Source identity must be queryable for diagnostics — keep it on Metadata.");
-        stored.Metadata["sourceAgentId"].ShouldBe(malicious.SourceAgentId);
+        stored.TryReadMetadata("sourceWorldId", out var sourceWorldId).ShouldBeTrue();
+        sourceWorldId.ShouldBe(SourceWorldId,
+            customMessage: "Source identity must be queryable for diagnostics — keep it on metadata.");
+        stored.TryReadMetadata("sourceAgentId", out var sourceAgentId).ShouldBeTrue();
+        sourceAgentId.ShouldBe(malicious.SourceAgentId);
     }
 
     [Fact]
