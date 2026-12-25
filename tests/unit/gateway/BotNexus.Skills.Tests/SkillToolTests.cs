@@ -229,17 +229,18 @@ public sealed class SkillToolTests
     [Fact]
     public async Task Load_WhenSkillContentChanges_ReturnsUpdatedFullContent()
     {
-        var root = "/skills";
+        var root = Path.Combine(Path.GetTempPath(), $"skill-tool-content-change-{Guid.NewGuid():N}");
+        var skillPath = Path.Combine(root, "calendar", "SKILL.md");
         var fs = new System.IO.Abstractions.TestingHelpers.MockFileSystem(new Dictionary<string, System.IO.Abstractions.TestingHelpers.MockFileData>
         {
-            [$"{root}/calendar/SKILL.md"] = "---\nname: calendar\ndescription: Calendar\n---\nold body"
+            [skillPath] = "---\nname: calendar\ndescription: Calendar\n---\nold body"
         });
         var tool = new SkillTool(root, null, null, config: null);
         typeof(SkillTool).GetField("_fileSystem", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(tool, fs);
 
         var first = ResultText(await tool.ExecuteAsync("c1", Args("load", "calendar")));
-        fs.File.WriteAllText($"{root}/calendar/SKILL.md", "---\nname: calendar\ndescription: Calendar\n---\nnew body");
+        fs.File.WriteAllText(skillPath, "---\nname: calendar\ndescription: Calendar\n---\nnew body");
         var updated = ResultText(await tool.ExecuteAsync("c2", Args("load", "calendar")));
 
         first.ShouldContain("old body");

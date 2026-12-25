@@ -18,17 +18,73 @@ public sealed class ToolExecutorParallelLivenessTests
     private static readonly TimeSpan LivenessBound = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromMilliseconds(100);
 
-    [Fact]
-    public async Task ExecuteAsync_ParallelNonCooperativeTool_FastSiblingTerminalEventIsObservableBeforeRelease()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ExecuteAsync_CancellationCallback_DoesNotBlockOrReplaceTerminalOutcome(
+        bool cancelCaller, bool throwingCallback)
     {
-        var blocked = new NonCooperativeTool("blocked");
+        using var tool = new CancellationCallbackTool(throwingCallback);
+        using var cancellation = new CancellationTokenSource();
+        var execution = ToolExecutor.ExecuteAsync(
+            new AgentContext(null, [], [tool]),
+            CreateAssistant(("callback-call", tool.Name)),
+            TestHelpers.CreateTestConfig(toolTimeout: cancelCaller ? null : ToolTimeout),
+            _ => Task.CompletedTask,
+            cancellation.Token);
+
+        try
+        {
+            await tool.Entered.Task.WaitAsync(LivenessBound);
+            if (cancelCaller)
+                cancellation.Cancel();
+            await tool.CallbackEntered.Task.WaitAsync(LivenessBound);
+
+            if (cancelCaller)
+            {
+                await Should.ThrowAsync<OperationCanceledException>(
+                    () => execution.WaitAsync(LivenessBound));
+            }
+            else
+            {
+                var result = (await execution.WaitAsync(LivenessBound)).ShouldHaveSingleItem();
+                result.IsError.ShouldBeTrue();
+                result.Result.IsIncomplete.ShouldBeTrue();
+                result.Result.Content.ShouldHaveSingleItem().Value.ShouldContain("timed out");
+            }
+            tool.Released.ShouldBeFalse();
+        }
+        finally
+        {
+            tool.Release();
+            await tool.Exited.Task.WaitAsync(LivenessBound);
+            await tool.CallbackExited.Task.WaitAsync(LivenessBound);
+            try
+            {
+                _ = await execution.WaitAsync(LivenessBound);
+            }
+            catch (Exception) when (execution.IsCompleted)
+            {
+                // The assertion above owns the original outcome; still drain the fixture.
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_ParallelNonCooperativeTool_FastSiblingTerminalEventIsObservableBeforeRelease(bool synchronousStartup)
+    {
+        using var blocked = new NonCooperativeTool("blocked", synchronousStartup: synchronousStartup);
         var fast = new FastTool("fast", "fast-result");
         var context = new AgentContext(null, [], [blocked, fast]);
         var assistant = CreateAssistant(("blocked-call", "blocked"), ("fast-call", "fast"));
         var config = CreateParallelConfig();
         var fastTerminal = new TaskCompletionSource<ToolExecutionEndEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var execution = ToolExecutor.ExecuteAsync(
+        var execution = Task.Run(() => ToolExecutor.ExecuteAsync(
             context,
             assistant,
             config,
@@ -41,7 +97,7 @@ public sealed class ToolExecutorParallelLivenessTests
 
                 return Task.CompletedTask;
             },
-            CancellationToken.None);
+            CancellationToken.None));
 
         try
         {
@@ -60,10 +116,74 @@ public sealed class ToolExecutorParallelLivenessTests
         }
     }
 
+    [Theory]
+    [InlineData(ToolExecutionMode.Parallel)]
+    [InlineData(ToolExecutionMode.Sequential)]
+    public async Task ExecuteAsync_SynchronousStartup_TimesOutBeforeToolReturnsTask(ToolExecutionMode mode)
+    {
+        using var blocked = new NonCooperativeTool("blocked", synchronousStartup: true);
+        var context = new AgentContext(null, [], [blocked]);
+        var execution = Task.Run(() => ToolExecutor.ExecuteAsync(
+            context,
+            CreateAssistant(("blocked-call", "blocked")),
+            TestHelpers.CreateTestConfig(toolExecutionMode: mode, toolTimeout: ToolTimeout),
+            _ => Task.CompletedTask,
+            CancellationToken.None));
+
+        try
+        {
+            await blocked.Entered.WaitAsync(LivenessBound);
+
+            var result = (await execution.WaitAsync(LivenessBound)).ShouldHaveSingleItem();
+
+            result.IsError.ShouldBeTrue();
+            result.Result.IsIncomplete.ShouldBeTrue();
+            result.Result.Content.ShouldHaveSingleItem().Value.ShouldContain("timed out");
+            blocked.WasReleased.ShouldBeFalse();
+        }
+        finally
+        {
+            await ReleaseAndDrainAsync(blocked, execution);
+        }
+    }
+
+    [Theory]
+    [InlineData(ToolExecutionMode.Parallel)]
+    [InlineData(ToolExecutionMode.Sequential)]
+    public async Task ExecuteAsync_SynchronousStartupWithoutTimeout_UserCancellationDoesNotWaitForRelease(ToolExecutionMode mode)
+    {
+        using var blocked = new NonCooperativeTool("blocked", synchronousStartup: true);
+        using var cancellation = new CancellationTokenSource();
+        var context = new AgentContext(null, [], [blocked]);
+        var execution = Task.Run(() => ToolExecutor.ExecuteAsync(
+            context,
+            CreateAssistant(("blocked-call", "blocked")),
+            TestHelpers.CreateTestConfig(toolExecutionMode: mode, toolTimeout: null),
+            _ => Task.CompletedTask,
+            cancellation.Token));
+
+        try
+        {
+            await blocked.Entered.WaitAsync(LivenessBound);
+            cancellation.Cancel();
+
+            await Should.ThrowAsync<OperationCanceledException>(
+                async () => await execution.WaitAsync(LivenessBound));
+            blocked.WasReleased.ShouldBeFalse();
+        }
+        finally
+        {
+            blocked.Release();
+            await blocked.Exited.WaitAsync(LivenessBound);
+            await Should.ThrowAsync<OperationCanceledException>(
+                async () => await execution.WaitAsync(LivenessBound));
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_ParallelNonCooperativeTool_ReturnsExplicitIncompleteResultInSourceOrder()
     {
-        var blocked = new NonCooperativeTool("blocked");
+        using var blocked = new NonCooperativeTool("blocked");
         var fast = new FastTool("fast", "fast-result");
         var context = new AgentContext(null, [], [blocked, fast]);
         var assistant = CreateAssistant(("blocked-call", "blocked"), ("fast-call", "fast"));
@@ -98,7 +218,7 @@ public sealed class ToolExecutorParallelLivenessTests
     [Fact]
     public async Task ExecuteAsync_ParallelNonCooperativeTool_LateUpdateAndCompletionDoNotEmitStaleTerminalEvents()
     {
-        var blocked = new NonCooperativeTool("blocked", emitUpdateAfterRelease: true);
+        using var blocked = new NonCooperativeTool("blocked", emitUpdateAfterRelease: true);
         var fast = new FastTool("fast", "fast-result");
         var context = new AgentContext(null, [], [blocked, fast]);
         var assistant = CreateAssistant(("blocked-call", "blocked"), ("fast-call", "fast"));
@@ -145,7 +265,7 @@ public sealed class ToolExecutorParallelLivenessTests
     [Fact]
     public async Task ExecuteAsync_AfterParallelNonCooperativeTimeout_SubsequentCallSucceedsWithoutReset()
     {
-        var blocked = new NonCooperativeTool("blocked");
+        using var blocked = new NonCooperativeTool("blocked");
         var fast = new FastTool("fast", "fast-result");
         var context = new AgentContext(null, [], [blocked, fast]);
         var firstExecution = ToolExecutor.ExecuteAsync(
@@ -204,13 +324,17 @@ public sealed class ToolExecutorParallelLivenessTests
         _ = await execution.WaitAsync(LivenessBound);
     }
 
-    private sealed class NonCooperativeTool(string name, bool emitUpdateAfterRelease = false) : IAgentTool
+    private sealed class NonCooperativeTool(
+        string name,
+        bool emitUpdateAfterRelease = false,
+        bool synchronousStartup = false) : IAgentTool, IDisposable
     {
         private static readonly JsonElement Schema = JsonDocument.Parse("""{"type":"object"}""").RootElement.Clone();
         private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _lateUpdateInvoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _synchronousRelease = new();
         private int _wasReleased;
 
         public string Name => name;
@@ -235,8 +359,11 @@ public sealed class ToolExecutorParallelLivenessTests
             _entered.TrySetResult();
             try
             {
-                // Intentionally ignores cancellation to model a stuck provider or native operation.
-                await _release.Task.ConfigureAwait(false);
+                // Model both async hangs and blocking work before ExecuteAsync returns its task.
+                if (synchronousStartup)
+                    _synchronousRelease.Wait();
+                else
+                    await _release.Task.ConfigureAwait(false);
                 if (emitUpdateAfterRelease)
                 {
                     onUpdate?.Invoke(new AgentToolResult(
@@ -256,8 +383,11 @@ public sealed class ToolExecutorParallelLivenessTests
         public void Release()
         {
             Interlocked.Exchange(ref _wasReleased, 1);
+            _synchronousRelease.Set();
             _release.TrySetResult();
         }
+
+        public void Dispose() => _synchronousRelease.Dispose();
     }
 
     private sealed class FastTool(string name, string value) : IAgentTool
@@ -286,4 +416,62 @@ public sealed class ToolExecutorParallelLivenessTests
                 [new AgentToolContent(AgentToolContentType.Text, value)]));
         }
     }
+
+        private sealed class CancellationCallbackTool(bool throwingCallback) : IAgentTool, IDisposable
+        {
+            private readonly ManualResetEventSlim _callbackRelease = new();
+            private readonly TaskCompletionSource _executionRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource CallbackEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource CallbackExited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public bool Released { get; private set; }
+            public string Name => "callback_tool";
+            public string Label => Name;
+            public Tool Definition => new(Name, "Cancellation callback fixture",
+                JsonDocument.Parse("""{"type":"object"}""").RootElement.Clone());
+
+            public Task<IReadOnlyDictionary<string, object?>> PrepareArgumentsAsync(
+                IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default)
+                => Task.FromResult(arguments);
+
+            public async Task<AgentToolResult> ExecuteAsync(
+                string toolCallId, IReadOnlyDictionary<string, object?> arguments,
+                CancellationToken cancellationToken = default, AgentToolUpdateCallback? onUpdate = null)
+            {
+                using var registration = cancellationToken.Register(() =>
+                {
+                    CallbackEntered.TrySetResult();
+                    try
+                    {
+                        if (throwingCallback)
+                            throw new InvalidOperationException("callback failure");
+                        _callbackRelease.Wait();
+                    }
+                    finally
+                    {
+                        CallbackExited.TrySetResult();
+                    }
+                });
+                Entered.TrySetResult();
+                try
+                {
+                    await _executionRelease.Task;
+                    return new AgentToolResult([]);
+                }
+                finally
+                {
+                    Exited.TrySetResult();
+                }
+            }
+
+            public void Release()
+            {
+                Released = true;
+                _callbackRelease.Set();
+                _executionRelease.TrySetResult();
+            }
+
+            public void Dispose() => _callbackRelease.Dispose();
+        }
 }

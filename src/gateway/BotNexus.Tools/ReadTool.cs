@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using BotNexus.Agent.Core.ExtensionPoints.ToolResults;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Gateway.Abstractions.Security;
@@ -61,10 +62,12 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
     /// <summary>
     /// Per-session record of what each (path, offset, limit) slice last returned. Instance-scoped
     /// because the tool instance is created once per agent handle (#2689). Concurrent tool calls
-    /// within one session are possible, so the map is concurrent.
+    /// within one session are possible, so acceptance and context replacement share a short gate.
     /// </summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<ReadSliceKey, PreviousRead> _previousReads =
+    private readonly Dictionary<ReadSliceKey, PreviousRead> _previousReads =
         new(SliceKeyComparer);
+    private readonly object _readGate = new();
+    private long _contextGeneration;
 
     public ReadTool(string workingDirectory, IFileSystem? fileSystem = null)
         : this(workingDirectory, validator: null, fileSystem)
@@ -170,6 +173,9 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
         AgentToolUpdateCallback? onUpdate = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        long generation;
+        lock (_readGate)
+            generation = _contextGeneration;
 
         var relativePath = arguments["path"]?.ToString()
                            ?? throw new ArgumentException("Missing required argument: path.");
@@ -185,6 +191,7 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
         if (_fileSystem.File.Exists(resolvedPath))
         {
             var bytes = _fileSystem.File.ReadAllBytes(resolvedPath);
+            cancellationToken.ThrowIfCancellationRequested();
             if (TryGetImageMimeType(resolvedPath, bytes, out var mimeType))
             {
                 var imagePayload = EncodeImage(bytes, mimeType);
@@ -212,16 +219,21 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
             // file can never reach this branch - freshness is preserved by construction, not by a
             // staleness heuristic.
             var sliceKey = BuildSliceKey(resolvedPath, offset, limit);
-            if (_options.ElideUnchangedRereads &&
-                _previousReads.TryGetValue(sliceKey, out var previous) &&
-                string.Equals(previous.ContentToken, token, StringComparison.Ordinal))
+            PreviousRead? previous = null;
+            lock (_readGate)
+            {
+                if (_options.ElideUnchangedRereads && generation == _contextGeneration)
+                    _previousReads.TryGetValue(sliceKey, out previous);
+            }
+            if (previous is not null && string.Equals(previous.ContentToken, token, StringComparison.Ordinal))
             {
                 return new AgentToolResult(
                     [new AgentToolContent(AgentToolContentType.Text, BuildUnchangedNotice(relativePath, previous.RenderedLength, offset, limit))],
                     new ReadResultDetails(token));
             }
 
-            _previousReads[sliceKey] = new PreviousRead(token, content.Length);
+            cancellationToken.ThrowIfCancellationRequested();
+            ToolExecutionScope.RegisterResult(new ReadCommit(this, generation, sliceKey, new PreviousRead(token, content.Length)));
 
             // #2689 guardrail 1: name offset/limit on an oversized result so the NEXT call is cheap.
             content = AppendLargeReadNotice(content, relativePath, _options.LargeReadThresholdBytes);
@@ -247,7 +259,30 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
     /// Forgets which file slices were visible before a durable context replacement so subsequent
     /// reads restore their content to the model after compaction.
     /// </summary>
-    public void OnContextReplaced() => _previousReads.Clear();
+    public void OnContextReplaced()
+    {
+        lock (_readGate)
+        {
+            _contextGeneration++;
+            _previousReads.Clear();
+        }
+    }
+
+    private sealed class ReadCommit(
+        ReadTool owner, long generation, ReadSliceKey key, PreviousRead read) : IToolResultCommit
+    {
+        public void Accept()
+        {
+            lock (owner._readGate)
+            {
+                if (generation == owner._contextGeneration)
+                    owner._previousReads[key] = read;
+            }
+        }
+
+        // Nothing was published before acceptance, so abandonment cannot remove a newer read.
+        public void Abandon() { }
+    }
 
     private static string BuildUnchangedNotice(string relativePath, int renderedLength, int offset, int? limit)
     {

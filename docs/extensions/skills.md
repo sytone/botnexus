@@ -154,6 +154,19 @@ Returns all skills available to the current agent, with descriptions.
 
 Loads a skill's content into the current conversation context.
 
+The linked-file listing includes authored support files under `references/`, `templates/`,
+`scripts/`, and `assets/`. It omits dot-prefixed entries (including `.python_packages` and
+`.venv`), `node_modules`, `__pycache__`, and `__pypackages__`. Keep instructions and references
+outside those generated directories so agents can discover them in the listing.
+
+Catalog listing and prompt construction do not build linked-file listings. With protections
+disabled, they read skill definitions without walking support trees; `view_file` reads the named
+file without inventorying the installation. Discovery remains fresh on each call, so edits and
+new or removed skills do not require a restart. With protections enabled, full installation
+boundary checks, security scanning, and configured trust checks still run, including boundary
+validation of entries omitted from navigation. Large installations can therefore still cost
+more I/O in protected mode.
+
 ```json
 {
   "action": "load",

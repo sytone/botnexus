@@ -350,7 +350,7 @@ public sealed class SkillsCommandContributor : ICommandContributor
 
     private CommandResult ReloadSkills(SkillTool skillTool)
     {
-        var current = skillTool.GetDiscoveredSkills();
+        var current = skillTool.GetDiscoveredSkills(includeLinkedFiles: false);
         var currentSnapshot = BuildSnapshot(current);
 
         Dictionary<string, SkillSnapshot>? previous;
@@ -395,7 +395,7 @@ public sealed class SkillsCommandContributor : ICommandContributor
 
     private SkillState BuildState(SkillTool skillTool)
     {
-        var all = skillTool.GetDiscoveredSkills()
+        var all = skillTool.GetDiscoveredSkills(includeLinkedFiles: false)
             .OrderBy(skill => skill.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var resolution = SkillResolver.Resolve(all, skillTool.Config, skillTool.SessionLoadedSkills.ToList());

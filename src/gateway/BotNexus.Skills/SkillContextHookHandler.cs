@@ -30,9 +30,18 @@ public sealed class SkillContextHookHandler
         IAgentWorkspaceManager workspaceManager,
         ILogger<SkillContextHookHandler>? logger = null,
         BotNexusHome? home = null)
+        : this(workspaceManager, new FileSystem(), logger, home)
+    {
+    }
+
+    internal SkillContextHookHandler(
+        IAgentWorkspaceManager workspaceManager,
+        IFileSystem fileSystem,
+        ILogger<SkillContextHookHandler>? logger = null,
+        BotNexusHome? home = null)
     {
         _workspaceManager = workspaceManager;
-        _fileSystem = new FileSystem();
+        _fileSystem = fileSystem;
         _logger = logger ?? NullLogger<SkillContextHookHandler>.Instance;
         _home = home ?? new BotNexusHome(_fileSystem);
     }
@@ -96,7 +105,9 @@ public sealed class SkillContextHookHandler
             // that already gates the skills system, so remediation is config-driven and auditable.
             securityAcknowledgements: config?.SecurityAcknowledgements,
             allowSymlinkedSkills: config?.AllowSymlinkedSkills ?? false,
-            protectionsEnabled: config?.ProtectionsEnabled ?? false);
+            protectionsEnabled: config?.ProtectionsEnabled ?? false,
+            cancellationToken: ct,
+            includeLinkedFiles: false);
 
         if (allSkills.Count == 0)
             return Task.FromResult<BeforePromptBuildResult?>(null);

@@ -1,5 +1,6 @@
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Text;
+using System.IO.Abstractions;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.Loop;
 using BotNexus.Agent.Core.Tools;
@@ -10,6 +11,7 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Tools;
 using System.IO.Abstractions.TestingHelpers;
+using NSubstitute;
 using Xunit.Abstractions;
 
 namespace BotNexus.Gateway.Tests.Tools;
@@ -18,6 +20,156 @@ using AgentUserMessage = BotNexus.Agent.Core.Types.UserMessage;
 
 public sealed class ReadToolContextReplacementTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task ExecuteAsync_PendingRead_OnlySuppressesAfterAcceptance()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-pending");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [Path.Combine(workingDirectory, "file.txt")] = new("accepted content")
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+        using (var pending = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", arguments);
+            using (var newer = ToolExecutionScope.Begin())
+            {
+                var second = await tool.ExecuteAsync("newer", arguments);
+                second.Content.ShouldHaveSingleItem().Value.ShouldBe("accepted content");
+                newer.Accept();
+            }
+            pending.Abandon();
+        }
+
+        var repeat = await tool.ExecuteAsync("repeat", arguments);
+        repeat.Content.ShouldHaveSingleItem().Value.ShouldContain("Unchanged since your earlier read");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AbandonedRead_DoesNotSuppressRetry()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-abandoned");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [Path.Combine(workingDirectory, "file.txt")] = new("unseen content")
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("abandoned", arguments);
+            scope.Abandon();
+        }
+
+        var retry = await tool.ExecuteAsync("retry", arguments);
+        retry.Content.ShouldHaveSingleItem().Value.ShouldBe("unseen content");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ContextReplacedBeforeAcceptance_DoesNotRestoreStaleSuppression()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-pending-context");
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [Path.Combine(workingDirectory, "file.txt")] = new("restored content")
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+        using (var scope = ToolExecutionScope.Begin())
+        {
+            await tool.ExecuteAsync("pending", arguments);
+            tool.OnContextReplaced();
+            scope.Accept();
+        }
+
+        var retry = await tool.ExecuteAsync("retry", arguments);
+        retry.Content.ShouldHaveSingleItem().Value.ShouldBe("restored content");
+    }
+
+    [Fact]
+    public async Task RunAsync_TimedOutSynchronousRead_RetryReturnsUnseenContent()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-timeout");
+        var path = Path.Combine(workingDirectory, "large.txt");
+        var backing = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [path] = new("content never delivered")
+        });
+        var fileSystem = Substitute.For<IFileSystem>();
+        var file = Substitute.For<IFile>();
+        fileSystem.File.Returns(file);
+        fileSystem.Path.Returns(backing.Path);
+        file.Exists(path).Returns(true);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        file.ReadAllBytes(path).Returns(_ =>
+        {
+            if (Interlocked.Increment(ref reads) == 1)
+            {
+                entered.SetResult();
+                release.Wait();
+            }
+            return backing.File.ReadAllBytes(path);
+        });
+        var read = new ReadTool(workingDirectory, fileSystem);
+        var tracked = new CompletionTrackingRead(read);
+        var config = CreateConfig(new ReadScriptProvider(readsBeforeFinal: 1),
+            _ => Task.FromResult<AgentContext?>(null)) with
+        { ToolTimeout = TimeSpan.FromMilliseconds(100) };
+        var execution = AgentLoopRunner.RunAsync(
+            [new AgentUserMessage("read the file")], new AgentContext(null, [], [tracked]),
+            config, _ => Task.CompletedTask, CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var results = await execution.WaitAsync(TimeSpan.FromSeconds(10));
+            var timedOut = results.OfType<ToolResultAgentMessage>().ShouldHaveSingleItem();
+            timedOut.IsError.ShouldBeTrue();
+            timedOut.Result.IsIncomplete.ShouldBeTrue();
+            timedOut.Result.Content.ShouldHaveSingleItem().Value.ShouldContain("timed out");
+        }
+        finally
+        {
+            release.Set();
+            await tracked.Exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        var retry = await read.ExecuteAsync("retry", new Dictionary<string, object?> { ["path"] = "large.txt" });
+        retry.Content.ShouldHaveSingleItem().Value.ShouldBe("content never delivered");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CancelledFileRead_DoesNotElideUnseenContentOnRetry()
+    {
+        var workingDirectory = Path.GetFullPath("read-tool-cancelled");
+        var path = Path.Combine(workingDirectory, "file.txt");
+        var backing = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [path] = new("content never delivered")
+        });
+        using var cancellation = new CancellationTokenSource();
+        var fileSystem = Substitute.For<IFileSystem>();
+        var file = Substitute.For<IFile>();
+        fileSystem.File.Returns(file);
+        fileSystem.Path.Returns(backing.Path);
+        file.Exists(path).Returns(true);
+        file.ReadAllBytes(path).Returns(_ =>
+        {
+            cancellation.Cancel();
+            return backing.File.ReadAllBytes(path);
+        });
+        var tool = new ReadTool(workingDirectory, fileSystem);
+        var arguments = new Dictionary<string, object?> { ["path"] = "file.txt" };
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => tool.ExecuteAsync("cancelled", arguments, cancellation.Token));
+
+        var retry = await tool.ExecuteAsync("retry", arguments);
+        retry.Content.ShouldHaveSingleItem().Value.ShouldBe("content never delivered");
+    }
+
     [Fact]
     public async Task RunAsync_AfterContextReplacement_RestoresElidedReadContent()
     {
@@ -167,6 +319,32 @@ public sealed class ReadToolContextReplacementTests(ITestOutputHelper output)
         finally
         {
             Directory.Delete(workingDirectory, recursive: true);
+        }
+    }
+
+    private sealed class CompletionTrackingRead(ReadTool inner) : IAgentTool
+    {
+        public string Name => inner.Name;
+        public string Label => inner.Label;
+        public Tool Definition => inner.Definition;
+        public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IReadOnlyDictionary<string, object?>> PrepareArgumentsAsync(
+            IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default)
+            => inner.PrepareArgumentsAsync(arguments, cancellationToken);
+
+        public async Task<AgentToolResult> ExecuteAsync(
+            string toolCallId, IReadOnlyDictionary<string, object?> arguments,
+            CancellationToken cancellationToken = default, AgentToolUpdateCallback? onUpdate = null)
+        {
+            try
+            {
+                return await inner.ExecuteAsync(toolCallId, arguments, cancellationToken, onUpdate);
+            }
+            finally
+            {
+                Exited.TrySetResult();
+            }
         }
     }
 
