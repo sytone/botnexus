@@ -26,7 +26,7 @@ public sealed class UpdaterReleasePolicyTests
     public void ReleasePolicy_EnforcesFirstContractAwareRelease(string version, bool allowed)
     {
         var root = Root();
-        var result = Run("pwsh", root, "-NoProfile", "-File", Path.Combine(root, "scripts", "repo", "Test-UpdaterCompatibility.ps1"), "-ReleaseVersion", version);
+        var result = Run("pwsh", root, "-NoProfile", "-File", Path.Combine(root, "scripts", "repo", "release", "Test-UpdaterCompatibility.ps1"), "-ReleaseVersion", version);
         (result.Code == 0).ShouldBe(allowed, result.Output);
     }
 
@@ -60,7 +60,7 @@ public sealed class UpdaterReleasePolicyTests
             support[property] = new[] { capability };
             var path = Path.Combine(temp, "support.json");
             File.WriteAllText(path, JsonSerializer.Serialize(support));
-            var result = Run("pwsh", root, "-NoProfile", "-File", Path.Combine(root, "scripts", "repo", "Test-UpdaterCompatibility.ps1"), "-ReleaseVersion", "0.50.2", "-SupportPath", path);
+            var result = Run("pwsh", root, "-NoProfile", "-File", Path.Combine(root, "scripts", "repo", "release", "Test-UpdaterCompatibility.ps1"), "-ReleaseVersion", "0.50.2", "-SupportPath", path);
             result.Code.ShouldNotBe(0, result.Output);
         }
         finally { Directory.Delete(temp, true); }
@@ -111,7 +111,7 @@ public sealed class UpdaterReleasePolicyTests
         {
             var path = Path.Combine(temp, "declaration.json");
             File.WriteAllText(path, original);
-            var result = Run("pwsh", root, "-NoProfile", "-File", Path.Combine(root, "scripts", "repo", "Test-UpdaterCompatibility.ps1"), "-ReleaseVersion", "0.50.2", support ? "-SupportPath" : "-ContractPath", path);
+            var result = Run("pwsh", root, "-NoProfile", "-File", Path.Combine(root, "scripts", "repo", "release", "Test-UpdaterCompatibility.ps1"), "-ReleaseVersion", "0.50.2", support ? "-SupportPath" : "-ContractPath", path);
             result.Code.ShouldNotBe(0, result.Output);
         }
         finally { Directory.Delete(temp, true); }

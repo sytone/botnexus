@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ReleaseVersion,
-    [string]$ContractPath = (Join-Path $PSScriptRoot '../../updater-compatibility.json'),
-    [string]$SupportPath = (Join-Path $PSScriptRoot '../../src/gateway/BotNexus.Cli/updater-support.json')
+    [string]$ContractPath = (Join-Path $PSScriptRoot '../../../updater-compatibility.json'),
+    [string]$SupportPath = (Join-Path $PSScriptRoot '../../../src/gateway/BotNexus.Cli/updater-support.json')
 )
 $ErrorActionPreference = 'Stop'
 function Read-Declaration([string]$Path, [string[]]$Properties, [string[]]$CapabilityProperties, [switch]$Support) {
