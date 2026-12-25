@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 using System.Text;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Services;
@@ -32,8 +31,9 @@ internal static class CliApp
                 return 1;
             }
 
-            if (parseResult.Tokens.Any(token => token.Type == TokenType.Option
-                    && token.Value is "--help" or "-h" or "-?" or "/?")
+            // This bare parse has no help option registered, so a help flag arrives as an
+            // argument token; the invocation pipeline would still honour it and print text.
+            if (parseResult.Tokens.Any(token => token.Value is "--help" or "-h" or "-?" or "/?")
                 || !jsonCommands.Contains(parseResult.CommandResult.Command))
             {
                 await Console.Error.WriteLineAsync("JSON output is not supported for this command.");
