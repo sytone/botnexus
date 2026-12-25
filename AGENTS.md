@@ -6,31 +6,22 @@ BotNexus runs on **Windows and Linux**. All code, tests, scripts, and documentat
 
 ## Validation
 
-The authoritative repository gate is remote by default (#2158):
+[Running tests](docs/development/running-tests.md) is the only guide to which tests to run and
+where to run them, and `scripts/repo/test/Invoke-Tests.ps1` is the only test entry point. Do not
+restate that guidance elsewhere; link to it.
+
+Required validation is the PR's GitHub Actions run. Commit on the feature branch, push to start or
+retry CI, then use `gh pr checks <number> --watch`. Work is not ready, merged or complete until the
+current head's required checks pass; record run links and numeric results. A prior revision's
+success, missing checks, cancelled runs or unexpectedly skipped required checks are not passing
+evidence. Never weaken workflows, assertions, coverage thresholds or result contracts.
+
+Documentation-only changes (`*.md`, `docs/**`) are validated by the documentation build:
 
 ```powershell
-scripts/repo/Validate-PreCommit.ps1
+npm ci          # first time only
+npm run docs:build
 ```
-
-With nothing configured this runs **remote** Azure Container Apps validation. Set
-`BOTNEXUS_VALIDATION_MODE` to `local` or `remote` to override; resolution checks process, user,
-then machine environment so user/machine settings work in spawned processes.
-
-**Local validation is opt-in and must not be run on a host with a live gateway.** It spawns real
-gateway processes; when their parent dies the children survive, and because every gateway opens
-the shared cron store they claim scheduled jobs belonging to the live gateway and fail them. On
-2026-08-06 three such orphans - two of them 30+ hours old - starved the live gateway until the
-portal would not load. Choose it deliberately when remote infrastructure is genuinely unavailable,
-and say so:
-
-```powershell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Validate-PreCommit.ps1
-```
-
-`-LocalFallback` remains a backward-compatible alias for local mode. The lower-level scripts remain focused diagnostic tools, not substitutes for the strict gate.
-
-**Stage → validate → commit.** Stage the exact snapshot you intend to commit, then run the strict gate, then commit. A successful run emits a content-addressed validation receipt keyed to the staged Git tree hash plus the validation-policy and toolchain identities. The pre-commit hook reuses that receipt to skip redundant build/test only when the exact staged content still matches; any missing, malformed, failed, stale, expired, or mismatched receipt fails closed and reruns validation. See `docs/development/validation-receipts.md`.
 
 ## Documentation Standards
 
@@ -39,6 +30,24 @@ When writing or reviewing documentation, follow the shared
 evidence, and review boundaries. Use [Documentation grooming](docs/development/documentation-grooming.md)
 for the existing checks. Apply the standard incrementally; it does not override document ownership,
 repository protections, or merge authorization.
+
+## Durable Knowledge and Context Placement
+
+Maintained files (instructions, skills, docs, code comments) hold guidance that stays true until
+the code changes. Point-in-time context goes stale and misleads later readers and agents.
+
+- Put temporary evidence - review findings, CI run links, validation results, rollout status,
+  incident timelines, dated measurements and investigation history - in the issue or PR, not in
+  maintained files.
+- State the durable rule and its reason, not the story of when it was learned. Write "orphaned test
+  gateways can claim the live gateway's jobs", not "on 2026-08-06 three orphans starved the gateway".
+- Do not add "Last Updated" stamps, "as of" dates, "currently" or "recently" qualifiers, or
+  "added in #N" provenance. Git history and the linked PR already record that.
+- Reference an issue only while it tracks open work the reader must know about (a quarantine,
+  a pending cutover, a frozen baseline). Remove the reference when the issue closes.
+- Keep durable provenance only when a claim cannot be reassessed without it, such as the source
+  commit and method for a measured audit, and keep it beside that claim.
+- Illustrative dates in examples, fixtures and sample output are fine.
 
 ## Document Ownership
 
@@ -87,41 +96,24 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
    - Implement until the test passes
    - Never write implementation code to make a pre-existing test pass by deleting the test
 
-2. **Run authoritative validation before every push.** This is not optional:
+2. **Validate through the route in [Validation](#validation).** Run tests only through `scripts/repo/test/Invoke-Tests.ps1` as described in [Running tests](docs/development/running-tests.md).
 
-   ```shell
-   scripts/repo/Validate-PreCommit.ps1
-   ```
-
-   By default this invokes remote Azure Container Apps validation; a qualifying exact-content receipt then bypasses redundant remote validation. Set `BOTNEXUS_VALIDATION_MODE=local` to explicitly select globally serialized local strict validation instead. Remote validation runs the complete fail-closed non-browser core suite. Browser-emulated E2E is temporarily quarantined under #3601 and remains available only through explicit diagnostic modes until its reliability review and re-entry criteria are satisfied.
-
-   The lower-level `test-impacted.ps1 -DryRun` remains useful to preview impacted projects during diagnosis, but it is not an additional pre-push requirement after a qualifying remote receipt.
-
-3. **Zero failures required.** If any test fails, diagnose and fix the issue before proceeding. Do not commit code with failing tests.
+3. **Zero failures required before readiness or completion.** Development commits may contain unvalidated work or an intentionally failing tests-first case. Mark that evidence honestly. If validation fails, fix the problem in another commit and validate again. Never weaken or skip assertions to obtain success.
 
 4. **Do not skip or disable tests** to make the suite pass. If a test is failing, the production code or the test itself must be fixed — not removed.
 
-5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook - commit-time local validation is banned, and `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard (#1602). `--no-verify` therefore skips that guard, not a test gate. Run `scripts/repo/Validate-PreCommit.ps1` for the final candidate instead.
+5. **Do not use `--no-verify`** for code changes. There is deliberately no pre-commit hook; `scripts/repo/install-hooks.ps1` activates only the `pre-push` `core.bare` guard, and `--no-verify` skips that guard.
 
-6. **Local `dotnet build` is permitted and expected; local test execution is not.** Compile the projects you changed before spending a remote gate - `dotnet build` starts no test host and no gateway process, so it cannot leak, and it catches in about a second the compile errors that otherwise cost a full remote run. Never run `dotnet test`, `test-impacted.ps1`, or `Validate-PreCommit.ps1 -LocalFallback` on a host with a live gateway: a test host boots real gateway processes that survive their parent, claim scheduled jobs from the shared cron store, and starve the live gateway - that is the orphan-process leak #2158 exists to close. All ordinary test execution is remote and authoritative: `scripts/repo/Invoke-AzureBuildTest.ps1 -Mode core -WorktreePath <worktree>`. Browser-emulated E2E is excluded from ordinary validation while #3601 is reviewed; `-Mode full` and `-Mode playwright` are explicit diagnostics, not required gates or passing evidence for the quarantine. If the remote infrastructure is genuinely unavailable, `Validate-PreCommit.ps1 -ValidationMode local` (or the `-LocalFallback` alias) is the sole supported local gate; state that fallback explicitly whenever you use it.
+6. **Documentation-only changes** are validated by `npm run docs:build` (see [Validation](#validation)). A change that touches docs **and** code is a code change.
 
-7. **Documentation-only changes do not run the test gate.** If a change touches nothing but `*.md`, `docs/**`, or `mkdocs.yml`, the required validation is the documentation build, not the ~12-minute remote test suite:
+7. **If you introduce new behaviour**, add corresponding tests first (see rule 1).
 
-   ```powershell
-   npm ci          # first time only
-   npm run docs:build
-   ```
-
-   This is the same command `deploy-docs.yml` runs, it completes in about 20 seconds, and it is a real gate rather than a renderer - a broken relative link fails it with `[vitepress] N dead link(s) found.` and exit 1. CI agrees: `ci-build-test.yml` lists `docs/**` and `**/*.md` under `paths-ignore`, so a docs-only PR does not trigger the test workflow at all. Running the remote gate on such a change proves nothing about the diff and costs a container run. If a change touches docs **and** code, it is a code change - run the remote gate.
-
-8. **If you introduce new behaviour**, add corresponding tests first (see rule 1).
-
-9. **If you delete a class or service**, you MUST rewrite its tests for the replacement — not delete them.
+8. **If you delete a class or service**, you MUST rewrite its tests for the replacement — not delete them.
    - Old class deleted → old test file deleted AND new test file created for the replacement
    - Tests are never net-deleted; they are migrated
    - A refactor that reduces test coverage is a regression
 
-10. **Component tests (bUnit) are mandatory** for all Blazor components. Every `.razor` component must have a corresponding test covering:
+9. **Component tests (bUnit) are mandatory** for all Blazor components. Every `.razor` component must have a corresponding test covering:
    - Rendering in default/empty state
    - Rendering with data
    - User interactions (clicks, input)
@@ -138,34 +130,31 @@ All test warnings will be treated as test failures once warnings-as-errors is en
 
 ## Git Workflow
 
-**All file modifications and commits must happen in a dedicated worktree, never directly on `main`.** This is mandatory for all agents and developers. Local `main` must remain clean and aligned to `origin/main`.
+**Agents must make repository modifications and commits in a dedicated worktree by default. An agent may work directly on `main` only when a human explicitly directs it for that task.** Keep local `main` clean and aligned to `origin/main` except while carrying out that explicitly authorized work.
 
 ### Pre-Push Checklist
 
-Before every `git push` on a PR branch:
-
-1. `scripts/repo/Validate-PreCommit.ps1` passes in the selected mode, or remote mode finds a qualifying exact-content strict Azure receipt.
-2. Do not rerun build/tests when a qualifying remote receipt applies.
-3. Record the chosen validation mode and strict gate evidence.
-4. No `--no-verify` used on commits containing code changes.
+Before every `git push` on a PR branch, commit a clean candidate and keep validation pending until
+the current head's required PR checks pass (see [Validation](#validation)). Do not use `--no-verify`
+on commits containing code changes.
 
 ### Worktree Policy
 
-- **Every task requires a dedicated worktree.** Create one at the start of work:
+- **Every agent task requires a dedicated worktree unless a human explicitly directs the agent to work on `main` for that task.** Otherwise, create one at the start of work:
   ```bash
   git worktree add ../botnexus-wt-N -b <type>/N-<short-slug>
   cd ../botnexus-wt-N
   ```
 
-- **Local `main` must always be clean.** After a worktree is merged and the PR closes,
+- **Local `main` must remain clean except while carrying out a human-authorized main-branch task.** After a worktree is merged and the PR closes,
   remove the worktree through the hardened helper - never with a raw `git worktree remove`:
   ```powershell
-  pwsh -NoProfile -File scripts/repo/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-N -DeleteBranch
+  pwsh -NoProfile -File scripts/repo/worktree/Remove-Worktree.ps1 -WorktreePath ../botnexus-wt-N -DeleteBranch
   cd ../botnexus; git checkout main; git pull origin main
   ```
-  Use the hardened helper `scripts/repo/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded (issue #2104). Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
+  Use the hardened helper `scripts/repo/worktree/Remove-Worktree.ps1`: it retries boundedly, returns a structured `locked` outcome when Windows file locks hold the directory, and never deletes the branch unless removal succeeded. Never chain `git worktree remove ...` straight into `git branch -d/-D ...` - on a failed removal that orphans the directory and strands the commits.
 
-- **If you find local changes on `main`:** Move them to a worktree immediately before continuing work:
+- **If you find local changes on `main` outside an explicitly authorized main-branch task:** Move them to a worktree immediately before continuing work:
   1. `git worktree add ../botnexus-recover -b <type>/<recovery-slug>`
   2. Cherry-pick or push the changes to the worktree
   3. `git reset --hard origin/main` on the main repo
@@ -204,20 +193,10 @@ docs(agents): add conventional commit rules for PRs
 chore(deps): bump Microsoft.Extensions.* to 10.0.1
 ```
 
-## Build and test validation
+## Build
 
-Use the selected strict repository gate for normal candidate validation:
-
-```shell
-scripts/repo/Validate-PreCommit.ps1
-```
-
-A hand-run `dotnet build` is encouraged before validating - it is the cheapest way to catch a compile error, and it never starts a test host. It is not itself a validation gate. Remote is the default (#2158); select local explicitly only when the remote infrastructure is unavailable:
-
-```shell
-$env:BOTNEXUS_VALIDATION_MODE = 'local'
-scripts/repo/Validate-PreCommit.ps1
-```
+Run `dotnet build` as needed; compilation needs no environment isolation. Test runs follow
+[Running tests](docs/development/running-tests.md).
 
 ### Build Warnings
 
@@ -254,7 +233,7 @@ Common properties and package versions are centralized — **do not duplicate th
 - **Own the limit.** A max length belongs on the value object as a `public const`, and validators derive from it (`ConversationInputValidator.MaxTitleLength = ConversationTitle.MaxLength`). Restating the number in a second place is how the REST error message and the domain invariant become merely coincidentally equal.
 - **Use them in non-boundary code; convert at the boundary.** Controllers, DTOs, SQLite column reads and channel wire formats legitimately carry primitives - that is what a boundary is. Convert once on the way in, and pass the typed value everywhere below. The wire representation is unchanged either way: a Vogen `string` value object serialises as a bare JSON string.
 - **New value objects are pinned by `DomainArchitectureTests`** (`tests/architecture/BotNexus.Architecture.Tests/`). Add the Vogen-attribute and no-implicit-conversion assertions there when introducing one.
-- **The convention is ENFORCED, not merely documented (#3099).** `PrimitiveIdParameterFenceArchitectureTests` (`tests/architecture/BotNexus.Architecture.Tests/PrimitiveIdParameterFenceArchitectureTests.cs`) fails the validation gate when a new `string agentId`, `string conversationId` or `string sessionId` **parameter** is declared in non-boundary code, and its message names the value object to use instead. That class's doc comment carries the authoritative definition of "boundary" — controllers and their request/response DTOs, SQLite column reads, channel wire formats, CLI argument binding — so read it there rather than inferring it from the exemption list. The pre-existing population is frozen in `PrimitiveIdParameterBaseline.baseline`, which is **shrink-only**: adding a violation fails, and so does leaving a count high after fixing a site. When you convert a site, lower or delete its baseline line in the same change. The residual sweep of the frozen population is tracked by #3147.
+- **The convention is ENFORCED, not merely documented.** `PrimitiveIdParameterFenceArchitectureTests` (`tests/architecture/BotNexus.Architecture.Tests/PrimitiveIdParameterFenceArchitectureTests.cs`) fails the validation gate when a new `string agentId`, `string conversationId` or `string sessionId` **parameter** is declared in non-boundary code, and its message names the value object to use instead. That class's doc comment carries the authoritative definition of "boundary" — controllers and their request/response DTOs, SQLite column reads, channel wire formats, CLI argument binding — so read it there rather than inferring it from the exemption list. The pre-existing population is frozen in `PrimitiveIdParameterBaseline.baseline`, which is **shrink-only**: adding a violation fails, and so does leaving a count high after fixing a site. When you convert a site, lower or delete its baseline line in the same change. The residual sweep of the frozen population is tracked by #3147.
 
 ```csharp
 // GOOD - the swap below is a compile error
@@ -424,7 +403,7 @@ ALWAYS commit after a related set of changes, do not wait until the end of the s
 ```
 feat(cli): add serve command with gateway and probe subcommands
 fix(gateway): prevent duplicate session writes on concurrent requests
-refactor(scripts): simplify start-gateway.ps1 to delegate to CLI
+refactor(scripts): delegate gateway startup to the CLI
 docs(planning): archive completed provider-routing spec
 test(domain): add missing edge case for session expiry
 ```
@@ -435,7 +414,7 @@ The target contract is SQLite-first: `config.sqlite` is the live configuration a
 
 Before approving configuration-related changes, inspect the actual read/write path in **C#, executable scripts (including shell, PowerShell and Python), tests, and operator documentation**. Require ordinary startup, gateway/CLI commands, REST/Portal, agent tools and helpers to use the central home-rooted provider and canonical writer. Do not introduce a direct `config.json` read, file-existence gate, filename-shaped configuration identity, caller-selected backend switch, or JSON-first instruction merely because current fixtures or a generated projection contain the file. A `config.json` mention is not automatically a defect: migration, explicit import/export/rollback, projection generation, and isolated fixtures are legitimate when bounded and labelled. For a new configuration consumer, test SQLite-only operation with the projection absent, corrupt, and conflicting; ensure scripts and launch helpers receive the same scrutiny as C#.
 
-The first-stage architecture ratchet (#4603) scans production C# only. It is not evidence that non-C# helpers or documentation follow the authority contract. See #4134's `scripts/gateway-restart.sh` for the direct-JSON restart-address failure shape. File a concrete issue or blocking PR finding when a new leak is found; do not treat a green C# gate as clearance for other languages.
+The first-stage architecture ratchet scans production C# only. It is not evidence that non-C# helpers or documentation follow the authority contract. A helper script that reads the restart address straight from `config.json` is the failure shape to look for. File a concrete issue or blocking PR finding when a new leak is found; do not treat a green C# gate as clearance for other languages.
 
 Use the BotNexus CLI/API to manage live configuration; do not hand-edit a generated JSON projection. For a source checkout the CLI is invoked with:
 

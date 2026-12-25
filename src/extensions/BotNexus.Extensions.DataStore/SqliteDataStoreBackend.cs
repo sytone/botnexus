@@ -339,8 +339,10 @@ internal sealed class SqliteDataStoreBackend : IDataStoreBackend
     {
         if (_connection is not null) return _connection;
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_dbPath)!);
-        _connection = new SqliteConnection($"Data Source={_dbPath}");
+        var connectionString = $"Data Source={_dbPath}";
+        if (!SqliteDataSource.IsInMemory(connectionString))
+            Directory.CreateDirectory(Path.GetDirectoryName(_dbPath)!);
+        _connection = new SqliteConnection(connectionString);
         // busy_timeout MUST be set before WAL negotiation and on every open. The shared factory's
         // StateChange handler re-applies busy_timeout on every open (#1450, #1541); attaching it
         // before OpenAsync guarantees it runs before the WAL negotiation below.

@@ -17,7 +17,7 @@ public sealed class UserSendsMessageAgentRepliesScenario
         // Arrange — boot the world with default options (streaming on, like a real
         // SignalR / Telegram channel).
         await using var world = await VirtualWorld.StartAsync();
-        _ = await world.GivenAgentAsync("scenario-agent", systemPrompt: "You are a scenario test agent.");
+        _ = await world.GivenAgentAsync("scenario-agent", systemContext: "You are a scenario test agent.");
 
         // Act — drive an inbound through the virtual channel just like a real channel.
         await world.WhenSendsAsync(fromUser: "amy", toAgent: "scenario-agent", content: "hello");

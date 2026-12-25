@@ -4,7 +4,7 @@ An agent cannot self-detect that its prose is shaped by its own model family, be
 simply what "clear" looks like from inside its own context. Left alone, an agent editing `AGENTS.md`
 writes rules that are true only for itself into the file every model reads.
 
-Two pieces address that, introduced by issue #2436 under epic #2431:
+Two pieces address that:
 
 - the **`model-awareness` prompt section**, which tells the agent its instructions were *resolved*
   for it rather than written universally, and
@@ -47,8 +47,8 @@ Its default rung tells every agent that:
 - variant files are named `<stem>.<suffix>.<ext>`, and a name the grammar rejects is silently never
   read.
 
-The section is itself declared with `[PromptVariant]` and resolved through the startup-frozen
-`PromptVariantRegistry`. That is not merely symmetry: a warning about family-shaped prose that could
+The section is itself declared with `[ContextVariant]` and resolved through the startup-frozen
+`ContextVariantRegistry`. That is not merely symmetry: a warning about family-shaped prose that could
 not itself be worded differently per family would be asserting something it does not practise. The
 Claude rung, for example, adds the specific failure mode that produced this epic — layered rationale
 and long motivating preamble read as plain good writing from inside a Claude context.
@@ -65,7 +65,7 @@ through `ModelFamilyVersion`, the single version parser in the tree, so a releas
 mistaken for a version. An id that carries no parseable version is reported as such rather than
 defaulted to zero.
 
-**Declared provider capabilities** — the `ProviderCapabilities` record from issue #2432, as
+**Declared provider capabilities** — the `ProviderCapabilities` record, as
 *declared* by the provider rather than probed. This is where the capability contract becomes
 actionable: an agent can learn that its transport frames streamed deltas with CRLF, or that no
 leaked-tool-call recovery applies, before relying on the behaviour instead of after reading a
@@ -95,7 +95,7 @@ Before editing `AGENTS.md`, `SOUL.md` or `WORLD.md`, call `model_profile` and as
 section poses: *is this rule true for every model, or only for the one I am running on?*
 
 - True for everyone → edit the base file.
-- True only for your family → prefer an attribute-level `[PromptVariant]` overlay, which can reword
+- True only for your family → prefer an attribute-level `[ContextVariant]` overlay, which can reword
   or drop a single rule by id while everything else stays anchored to one source of truth.
 - Only when a whole document genuinely cannot be shared → add a file variant. See
   [Model-Specific Instruction Files](/features/model-specific-instruction-files) for the grammar and

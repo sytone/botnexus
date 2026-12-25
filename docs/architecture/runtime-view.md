@@ -1,6 +1,5 @@
 # BotNexus Runtime View
 
-**Status:** Second slice — runtime view (partially addresses #220)
 **Scope:** Key runtime scenarios expressed as [Mermaid](https://mermaid.js.org/)
 sequence diagrams. These expand arc42 §6 (Runtime View) from the
 [overview](README.md) and stay grounded in the real container set from the

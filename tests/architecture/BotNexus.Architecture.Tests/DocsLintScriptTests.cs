@@ -5,7 +5,7 @@ using Shouldly;
 namespace BotNexus.Architecture.Tests;
 
 /// <summary>
-/// Non-vacuity and behaviour tests for <c>scripts/repo/docs-lint.ps1</c> (issue #2865).
+/// Non-vacuity and behaviour tests for <c>scripts/repo/docs/docs-lint.ps1</c> (issue #2865).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -114,7 +114,7 @@ public sealed class DocsLintScriptTests : ArchitectureTest, IDisposable
         var repo = NewFixtureRepo();
         WriteDoc(repo, "external.md", "# External\n\n```\nhttp://localhost:18790\n```\n");
         File.WriteAllText(
-            Path.Combine(repo, "scripts", "repo", "docs-lint-allow.json"),
+            Path.Combine(repo, "scripts", "repo", "docs", "docs-lint-allow.json"),
             "{ \"ports\": [\"18790\"], \"keys\": [] }");
 
         var result = RunLint(repo, "literal-drift");
@@ -281,7 +281,7 @@ public sealed class DocsLintScriptTests : ArchitectureTest, IDisposable
     {
         // The gate is only wireable into CI if the tree it guards currently passes.
         var repoRoot = Repository.Root;
-        var result = RunLintAt(repoRoot, Path.Combine(repoRoot, "scripts", "repo", "docs-lint.ps1"),
+        var result = RunLintAt(repoRoot, Path.Combine(repoRoot, "scripts", "repo", "docs", "docs-lint.ps1"),
             "literal-drift,intra-page-contradiction,legacy-marker", asJson: false);
 
         result.ExitCode.ShouldBe(0,
@@ -302,7 +302,7 @@ public sealed class DocsLintScriptTests : ArchitectureTest, IDisposable
         var repo = Path.Combine(_root, "repo-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Path.Combine(repo, "docs"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
-        Directory.CreateDirectory(Path.Combine(repo, "scripts", "repo"));
+        Directory.CreateDirectory(Path.Combine(repo, "scripts", "repo", "docs"));
 
         File.WriteAllText(
             Path.Combine(repo, "src", "GatewayBindAddress.cs"),
@@ -313,8 +313,8 @@ public sealed class DocsLintScriptTests : ArchitectureTest, IDisposable
         foreach (var name in new[] { "docs-lint.ps1", "docs-lint-facts.json", "docs-lint-allow.json" })
         {
             File.Copy(
-                Path.Combine(realRoot, "scripts", "repo", name),
-                Path.Combine(repo, "scripts", "repo", name),
+                Path.Combine(realRoot, "scripts", "repo", "docs", name),
+                Path.Combine(repo, "scripts", "repo", "docs", name),
                 overwrite: true);
         }
 
@@ -332,7 +332,7 @@ public sealed class DocsLintScriptTests : ArchitectureTest, IDisposable
         => File.WriteAllText(Path.Combine(repo, "docs", relativeName), content);
 
     private static LintRun RunLint(string repo, string rules, bool asJson = false)
-        => RunLintAt(repo, Path.Combine(repo, "scripts", "repo", "docs-lint.ps1"), rules, asJson);
+        => RunLintAt(repo, Path.Combine(repo, "scripts", "repo", "docs", "docs-lint.ps1"), rules, asJson);
 
     private static LintRun RunLintAt(string repoRoot, string scriptPath, string rules, bool asJson)
         => RunLintAtAsync(repoRoot, scriptPath, rules, asJson).GetAwaiter().GetResult();

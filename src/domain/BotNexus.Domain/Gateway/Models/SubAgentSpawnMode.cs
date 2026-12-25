@@ -11,7 +11,7 @@ namespace BotNexus.Gateway.Abstractions.Models;
 ///
 /// <para>This type was introduced as part of the Phase 5 / F-6 typed-discriminator
 /// refactor that replaced the bag of optional <c>TargetAgentId</c> /
-/// <c>SystemPromptOverride</c> / etc. fields on <see cref="SubAgentSpawnRequest"/>
+/// <c>SystemContextOverride</c> / etc. fields on <see cref="SubAgentSpawnRequest"/>
 /// with an explicit one-of. See GitHub issue #562.</para>
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "mode")]

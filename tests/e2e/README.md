@@ -1,7 +1,7 @@
 # Channel end-to-end tests (`tests/e2e/`)
 
 This category gives each channel a real, deterministic end-to-end home
-(issue #1962, epic #1958). It has four sub-areas:
+(epic #1958). It has four sub-areas:
 
 | Project | Kind | What it does |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ the portal channel once the CI portal harness lands.
 
 ## CI
 
-The existing Playwright suite under `tests/integration/BotNexus.Integration.E2E.Tests`
+The existing Playwright suite under `tests/browser/BotNexus.Integration.E2E.Tests`
 never ran in CI (the `full-tests` job excludes `BotNexus.Integration.` and installs no
 browser). A new **non-blocking** job (`e2e-portal-playwright`, `continue-on-error: true`)
 in `.github/workflows/ci-build-test.yml` installs chromium and runs the `tests/e2e/`

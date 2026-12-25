@@ -45,7 +45,7 @@ public sealed class MarkdownAgentMemory : IAgentMemory
     }
 
     /// <inheritdoc />
-    public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryPromptRequest request, CancellationToken ct = default)
+    public Task<AgentMemoryContext> GetPromptContextAsync(AgentMemoryContextRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var workspacePath = ResolveWorkspaceDirectory(_workspaceManager.GetWorkspacePath(request.AgentId));
@@ -235,7 +235,7 @@ public sealed class MarkdownAgentMemory : IAgentMemory
     /// context, rather than at the caller. Enforcing it at the provider means every consumer of
     /// <see cref="IAgentMemory"/> gets the bound the contract advertises, and a future second
     /// caller cannot silently opt out of it by forgetting to trim. The trimming order and the
-    /// disclosure rule are documented on <see cref="MemoryPromptBudget"/>.
+    /// disclosure rule are documented on <see cref="MemoryContextBudget"/>.
     /// </remarks>
     private async Task<AgentMemoryContext> LoadDailyMemoryContextAsync(
         string workspacePath,
@@ -334,7 +334,7 @@ public sealed class MarkdownAgentMemory : IAgentMemory
 
         // Rough token estimate: ~4 chars per token, computed by the budget helper so the reported
         // count and the enforced cap are expressed in identical units.
-        var budgeted = MemoryPromptBudget.Apply(eligible, maxTokenBudget);
+        var budgeted = MemoryContextBudget.Apply(eligible, maxTokenBudget);
 
         if (budgeted.WasTrimmed)
         {

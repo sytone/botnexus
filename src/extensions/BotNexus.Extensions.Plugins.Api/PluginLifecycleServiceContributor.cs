@@ -1,3 +1,4 @@
+using BotNexus.Skills;
 using System.IO.Abstractions;
 using BotNexus.Extensions.Plugins.Cron;
 using BotNexus.Extensions.Plugins.Security;
@@ -20,6 +21,8 @@ public sealed class PluginLifecycleServiceContributor : IServiceContributor
     /// <inheritdoc />
     public void ConfigureServices(IServiceCollection services)
     {
+        services.TryAddSingleton<MarketplaceRegistryService>(serviceProvider =>
+            new MarketplaceRegistryService(serviceProvider.GetRequiredService<PlatformConfigWriter>()));
         services.TryAddSingleton<PluginStateStore>(serviceProvider =>
         {
             var home = serviceProvider.GetRequiredService<BotNexusHome>();

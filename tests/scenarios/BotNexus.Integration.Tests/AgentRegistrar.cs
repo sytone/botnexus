@@ -34,7 +34,7 @@ public static class AgentRegistrar
             modelId = agent.Model,
             apiProvider = agent.Provider,
             isolationStrategy = "in-process",
-            systemPrompt = agent.SystemPrompt,
+            systemContext = agent.SystemContext,
             extensionConfig = extensionConfig ?? new Dictionary<string, object>()
         };
 

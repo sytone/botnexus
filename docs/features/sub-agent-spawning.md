@@ -2,8 +2,6 @@
 
 For agents and developers delegating bounded tasks and retrieving their results.
 
-**Status:** Describes the tool-result completion contract introduced for [#4793](https://github.com/sytone/botnexus/issues/4793). An installed gateway must include this change to use awaited spawning and explicit joining.
-
 ---
 
 ## Table of Contents
@@ -153,7 +151,7 @@ Spawns a child session and, by default, awaits its terminal result.
 | `model` | string | No | parent's model | LLM model override (e.g., `gpt-4.1`, `claude-sonnet-4.5`) |
 | `apiProvider` | string | No | parent's provider | API provider override for the sub-agent run |
 | `tools` | string[] | No | parent's tools minus sub-agent management tools | Explicit tool allowlist; see Tool Scoping below |
-| `systemPrompt` | string | No | parent's system prompt | Override system prompt instructions |
+| `systemContext` | string | No | parent's system prompt | Override system prompt instructions |
 | `archetype` | string | No | `general` | Behavioural role profile. One of `researcher`, `coder`, `planner`, `reviewer`, `writer`, `general`. Narrows the sub-agent's tool set to the role unless `tools` is supplied. See [Built-in Agent Archetypes](/features/built-in-agents) |
 | `targetAgentId` | string | No | - | Run the sub-agent as an already-registered named agent, using that agent's descriptor verbatim ("mirror" mode) instead of cloning the parent |
 | `maxTurns` | integer | No | `30` | Maximum conversation turns before auto-stop |
@@ -176,18 +174,18 @@ Use `grantedWritePaths` when the sub-agent must produce files in a specific dire
 example a git worktree) — it is narrower than `shareWorkspace`, which hands over the whole
 parent workspace. Handing a write-capable sub-agent only `grantedPaths` logs a warning at
 spawn time, because every `write`/`edit` outside its own workspace would otherwise be
-refused mid-run (#2650).
+refused mid-run.
 
 #### Embody vs mirror: `targetAgentId` is exclusive
 
 A spawn is either **embody** (a role, optionally customised) or **mirror** (an existing named
 agent, verbatim) - never both. Supplying `targetAgentId` together with any embody-only
-**descriptor** field (`model`, `apiProvider`, `tools`, `systemPrompt`, `archetype`) is rejected
+**descriptor** field (`model`, `apiProvider`, `tools`, `systemContext`, `archetype`) is rejected
 with an error naming only the conflicting fields actually supplied. Mirror mode is strict
 pass-through of the target's descriptor; only `task` differs from that agent's normal operation.
 Reserved archetype ids are never valid `targetAgentId` values.
 
-`name` is **not** a descriptor field and is accepted in mirror mode (#3570): it labels the *run*
+`name` is **not** a descriptor field and is accepted in mirror mode: it labels the *run*
 (titling the child conversation and coming back on the run's `name`), exactly like the
 run-scoped `maxTurns` and `timeoutSeconds`, and changes nothing about the mirrored agent.
 
@@ -212,7 +210,7 @@ With explicit `background: true`, the response is admission information. Illustr
 }
 ```
 
-**On a spawn failure (#2633):** a spawn that fails for a configuration reason — most commonly
+**On a spawn failure:** a spawn that fails for a configuration reason — most commonly
 the descriptor naming a `model` that is not registered for its `apiProvider` — is returned to the
 calling agent as a tool error rather than escaping as a host fault:
 
@@ -237,7 +235,7 @@ executor can unwind the turn.
     "name": "research-compaction",
     "model": "gpt-4.1",
     "tools": ["read", "web_search", "web_fetch", "grep", "glob"],
-    "systemPrompt": "You are a thorough research assistant. Be comprehensive and cite all sources.",
+    "systemContext": "You are a thorough research assistant. Be comprehensive and cite all sources.",
     "maxTurns": 20,
     "timeoutSeconds": 300
   }
@@ -376,7 +374,7 @@ produce more reliable handoffs than one large task with a larger turn or timeout
 #### Clamp disclosure on the tool result
 
 When a ceiling actually reduces the request, the `spawn_subagent` result carries a `budgetClamp` object in both default and background modes so the
-calling agent can re-scope the delegated task against the budget it really has (issue #2789). The field is
+calling agent can re-scope the delegated task against the budget it really has. The field is
 emitted **only** when something was clamped - its presence is the signal, so a result without it needs no
 interpretation.
 

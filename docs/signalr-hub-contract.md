@@ -15,7 +15,7 @@ effect for the lifetime of the connection:
 
 | Parameter | Values | Default | Purpose |
 |---|---|---|---|
-| `client` | `mobile`, `desktop` (any string; normalized to lowercase, trimmed) | `desktop` | Distinguishes the client surface (#1737). The gateway stamps the resolved value onto `InboundMessage.Metadata["clientKind"]` for every message this connection sends, so agents and the dispatch pipeline can tell a mobile client from a desktop one. A blank or absent value normalizes to `desktop`, so existing desktop clients that send nothing keep working. |
+| `client` | `mobile`, `desktop` (any string; normalized to lowercase, trimmed) | `desktop` | Distinguishes the client surface. The gateway stamps the resolved value onto `InboundMessage.Metadata["clientKind"]` for every message this connection sends, so agents and the dispatch pipeline can tell a mobile client from a desktop one. A blank or absent value normalizes to `desktop`, so existing desktop clients that send nothing keep working. |
 | `clientVersion` | any string | `unknown` | Client build/version hint, recorded in the connect-time log line for diagnostics. |
 
 Append them to the hub URL, e.g. `…/hub/gateway?client=mobile&clientVersion=1.4.2`. The mobile
@@ -33,23 +33,23 @@ responds directly (most stream their results back as server events instead).
 | Method | Purpose |
 |---|---|
 | `SubscribeAll()` → `SubscribeAllResult` | Subscribe to all agent/session groups. Call after connecting and on every reconnect. |
-| `SubscribeAgents(agentIds)` | Join the per-agent notification groups for the agents this connection renders, so it receives `ConversationChanged` for those agents and no others (#2541). A **separate verb** from `SubscribeAll` on purpose: the conversation groups `SubscribeAll` joins are derived from *existing* sessions, so they can never cover a conversation that has not been created yet - and `created` is one of the change types the event carries. The agent is the smallest scope that can name a not-yet-existing conversation. Idempotent (rejoining a group is a no-op), so the reconnect and rebuild paths may call it on every dial. Blank entries are ignored. |
+| `SubscribeAgents(agentIds)` | Join the per-agent notification groups for the agents this connection renders, so it receives `ConversationChanged` for those agents and no others. A **separate verb** from `SubscribeAll` on purpose: the conversation groups `SubscribeAll` joins are derived from *existing* sessions, so they can never cover a conversation that has not been created yet - and `created` is one of the change types the event carries. The agent is the smallest scope that can name a not-yet-existing conversation. Idempotent (rejoining a group is a no-op), so the reconnect and rebuild paths may call it on every dial. Blank entries are ignored. |
 | `GetAgents()` → `AgentDescriptor[]` | List the agents registered on this gateway. |
 | `GetAgentStatus(agentId, sessionId)` → `AgentInstance?` | Read the instance for the resolved agent/session, or null when no instance exists. This method returns synchronously and requires read scope. |
 | `SendMessage(agentId, channelType, content, conversationId?)` → `SendMessageResult` | Send a text message to an agent, optionally targeting a specific conversation. |
 | `SendMessageWithMedia(agentId, channelType, content, contentParts, conversationId?)` → `SendMessageResult` | Send a message with attached media (`MediaContentPartDto[]`), optionally targeting a specific conversation. |
-| `SubmitCanvasPrompt(agentId, channelType, content, conversationId)` → `SendMessageResult` | Submit an instruction composed by a canvas (#2449). A **separate verb** from `SendMessage` on purpose: the provenance kind (`MessageKind.CanvasSubmission`) is stamped by the **server** from the transport surface the call arrived on, so it cannot be forged by a caller-supplied field. `conversationId` is **required** — a canvas is attached to one conversation and may target only that conversation. |
+| `SubmitCanvasPrompt(agentId, channelType, content, conversationId)` → `SendMessageResult` | Submit an instruction composed by a canvas. A **separate verb** from `SendMessage` on purpose: the provenance kind (`MessageKind.CanvasSubmission`) is stamped by the **server** from the transport surface the call arrived on, so it cannot be forged by a caller-supplied field. `conversationId` is **required** — a canvas is attached to one conversation and may target only that conversation. |
 
 ### Steering a running agent
 
 | Method | Purpose |
 |---|---|
 | `Steer(agentId, sessionId, content, conversationId)` → `SendMessageResult` | Queue a message to be applied at the next turn boundary of the running session. The conversation argument position is required, although its value may be null. |
-| `SteerWithMedia(agentId, sessionId, content, contentParts, conversationId)` → `SendMessageResult` | Steer overload carrying draft attachments (#2484). The conversation argument position is required, although its value may be null. |
+| `SteerWithMedia(agentId, sessionId, content, contentParts, conversationId)` → `SendMessageResult` | Steer overload carrying draft attachments. The conversation argument position is required, although its value may be null. |
 | `InterruptAndSteer(agentId, sessionId, message)` → `bool` | Abort the in-flight step and steer immediately (the portal **Redirect** control). |
-| `InterruptAndSteerWithMedia(agentId, sessionId, message, contentParts)` → `bool` | Redirect overload carrying draft attachments (#2484). |
+| `InterruptAndSteerWithMedia(agentId, sessionId, message, contentParts)` → `bool` | Redirect overload carrying draft attachments. |
 | `FollowUp(agentId, sessionId, content)` | Queue a message to be delivered after the whole run loop completes. |
-| `FollowUpWithMedia(agentId, sessionId, content, contentParts)` | Follow-up overload carrying draft attachments (#2484). The composed message round-trips through the agent's pending-message queue (#2458) when a run is in flight, and is dispatched as content parts when the agent is idle — so attachments survive both branches. |
+| `FollowUpWithMedia(agentId, sessionId, content, contentParts)` | Follow-up overload carrying draft attachments. The composed message round-trips through the agent's pending-message queue when a run is in flight, and is dispatched as content parts when the agent is idle — so attachments survive both branches. |
 | `Abort(agentId, sessionId)` | Stop the entire run loop immediately (the portal **Stop** control). |
 
 ### Session management
@@ -61,7 +61,7 @@ responds directly (most stream their results back as server events instead).
 | `RespondToAskUser(conversationId, requestId, freeFormText, selectedValues, cancelled)` | Submit the user's answer to an outstanding `ask_user` prompt (pairs with the `UserInputRequired` event). |
 | `Ping()` → `long` | Lightweight liveness probe: a no-op server round-trip returning the server's current UTC tick count. Clients use a short-timeout `Ping` to verify the transport is actually alive end-to-end rather than a zombie socket (iOS silently recycles background WebSockets, leaving the client reporting `Connected` on a dead socket). |
 
-> **Durable `ask_user` prompts (#1488).** A pending `ask_user` prompt is persisted on the
+> **Durable `ask_user` prompts.** A pending `ask_user` prompt is persisted on the
 > conversation row, so a reloaded tab, a newly-opened window, or a mobile client that missed the
 > live `UserInputRequired` event can rehydrate it. Clients fetch it with
 > `GET /api/agents/{agentId}/conversations/{conversationId}/pending-ask-user`, which returns the
@@ -71,7 +71,7 @@ responds directly (most stream their results back as server events instead).
 > explicit terminal state -- the user answers, the user cancels, or an optional caller-supplied
 > reminder-style limit elapses.
 
-> **Durable resumable checkpoint (#2047).** A pending `ask_user` prompt is a durable, resumable
+> **Durable resumable checkpoint.** A pending `ask_user` prompt is a durable, resumable
 > checkpoint with **no hard timeout by default**. It survives graceful and unclean gateway restarts,
 > page reloads, conversation switches, and newly-opened clients, and stays pending until the user
 > answers or cancels. `RespondToAskUser` resolves through the durable checkpoint even when the
@@ -121,6 +121,12 @@ Events the server pushes to subscribed clients. Defined by the typed
 | `MessageEnd(evt)` | The agent finished producing a message. |
 | `Error(evt)` | An error occurred (also used to surface a steer that could not be applied). |
 | `UserInputRequired(evt)` | The agent called `ask_user`; the client must collect input and reply with `RespondToAskUser`. |
+
+Gateway processing failures after session resolution, including cold-handle restoration
+failures before `RunStarted`, use the conversation-scoped `Error` event. They are not
+`ContentDelta` text. The payload identifies the agent, conversation and session, so clients
+can show the error and clear that conversation's streaming state even if no agent run began.
+No synthetic `RunStarted` or `RunEnded` is needed for a failed startup.
 
 ### Sub-agents
 

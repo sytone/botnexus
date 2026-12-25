@@ -11,7 +11,7 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// carrying a <c>system</c>/<c>developer</c> role. Declaring which shape a provider uses is what
 /// lets a caller answer the question without sending a request and reading the 400.
 /// </remarks>
-public enum SystemPromptPlacement
+public enum SystemContextPlacement
 {
     /// <summary>
     /// The system prompt is the first entry of the ordinary message list, carrying a
@@ -59,12 +59,12 @@ public enum SystemPromptPlacement
 /// three transports, so all three declare it rather than betting on which one served the capture.
 /// A provider that does not declare it gets its assistant text left exactly as the model wrote it.
 /// </param>
-/// <param name="SystemPromptPlacement">
-/// How this provider transmits the system prompt. See <see cref="Registry.SystemPromptPlacement"/>.
+/// <param name="SystemContextPlacement">
+/// How this provider transmits the system prompt. See <see cref="Registry.SystemContextPlacement"/>.
 /// </param>
 public sealed record ProviderCapabilities(
     bool RecoversLeakedToolCallMarkup = false,
-    SystemPromptPlacement SystemPromptPlacement = SystemPromptPlacement.FirstMessage)
+    SystemContextPlacement SystemContextPlacement = SystemContextPlacement.FirstMessage)
 {
     /// <summary>
     /// The capabilities assumed for a provider that declares nothing -- an out-of-tree extension

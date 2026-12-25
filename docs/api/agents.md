@@ -46,10 +46,9 @@ Source: `src/gateway/BotNexus.Gateway.Api/Controllers/AgentsController.cs`.
 `includeDisabled` is an additional boolean query parameter, defaulting to `false`. Set it to `true` for administration; it does not grant runtime admission. The Agents management page opts in, while runtime pickers use the enabled-only default.
 
 Returns `200 OK` with an array of `AgentListItem` - a **lean list projection**, not the full
-`AgentDescriptor` (#2755). The domain model was previously serialised directly, putting 36
-properties per agent on the portal's cold-boot path where consumers read at most seven, and
-broadcasting `systemPrompt` / `fileAccess` / `toolPolicy` / `extensionConfig` on a call that is
-unauthenticated by default. Clients needing the full shape use `GET /api/agents/{agentId}`.
+`AgentDescriptor`. Serialising the domain model directly would put every descriptor property on the
+portal's cold-boot path where consumers read at most seven, and would broadcast `systemContext` /
+`fileAccess` / `toolPolicy` / `extensionConfig` on a call that is unauthenticated by default. Clients needing the full shape use `GET /api/agents/{agentId}`.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -215,7 +214,7 @@ diagnostics. Both preconditions return `404 Not Found` with a plain-text reason:
 the session is actually bound to (after the conversation > agent override stack), and
 `usagePercent` is computed against it. When the window cannot be resolved - for example the
 handle exposes no model binding - both fields are `null` rather than a placeholder value, so a
-consumer can tell "unknown" apart from a real number (#3091).
+consumer can tell "unknown" apart from a real number.
 
 ```json
 {
@@ -225,16 +224,20 @@ consumer can tell "unknown" apart from a real number (#3091).
   "contextWindowTokens": 200000,
   "usagePercent": 12.2,
   "sections": {
-    "systemPrompt": { "tokens": 4120, "chars": 16480 },
+    "systemContext": { "tokens": 4120, "chars": 16480 },
     "toolDefinitions": { "tokens": 8600, "toolCount": 42 },
     "conversationHistory": { "tokens": 11590, "entryCount": 87 }
   }
 }
 ```
 
-### `GET /api/agents/{agentId}/sessions/{sessionId}/context/system-prompt`
+### `GET /api/agents/{agentId}/sessions/{sessionId}/context/system-context`
 
-`200 OK` with `{ "systemPrompt": "...", "chars": 16480, "estimatedTokens": 4120 }`.
+`200 OK` with `{ "systemContext": "...", "chars": 16480, "estimatedTokens": 4120 }`.
+
+The former `/context/system-prompt` route remains an alias. Responses also include
+`systemPrompt` as a transitional alias of `systemContext`. The context summary likewise
+includes both section names; they describe the same context and must not be summed.
 
 ### `GET /api/agents/{agentId}/sessions/{sessionId}/context/tools`
 

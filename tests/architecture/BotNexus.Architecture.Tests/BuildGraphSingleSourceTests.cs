@@ -30,14 +30,14 @@ public class BuildGraphSingleSourceTests : ArchitectureTest
         // switch AND that the fixture actually supplies a per-run directory for it, so neither
         // half can be dropped while the other keeps the test green.
         var pack = File.ReadAllText(Repository.Path(
-            "tests", "integration", "BotNexus.Integration.E2E.Tests", "E2ECliPack.cs"));
+            "tests", "browser", "BotNexus.Integration.E2E.Tests", "E2ECliPack.cs"));
 
         // Asserted via Assert rather than Shouldly: this project's local ShouldlyShim shadows the
         // string overloads, so a two-argument ShouldContain binds to the LINQ predicate overload.
         Assert.Contains("/p:ArtifactsPath=", pack);
 
         var fixture = File.ReadAllText(Repository.Path(
-            "tests", "integration", "BotNexus.Integration.E2E.Tests", "NewUserExperienceFixture.cs"));
+            "tests", "browser", "BotNexus.Integration.E2E.Tests", "NewUserExperienceFixture.cs"));
 
         Assert.Contains("packArtifactsDir", fixture);
     }

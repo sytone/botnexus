@@ -25,7 +25,7 @@ public sealed class VirtualWorldOptions
     /// Default system prompt baked into agents created via <see cref="VirtualWorld.GivenAgentAsync"/>
     /// when the caller does not pass one explicitly.
     /// </summary>
-    public string DefaultSystemPrompt { get; init; } = "You are a helpful scenario test agent.";
+    public string DefaultSystemContext { get; init; } = "You are a helpful scenario test agent.";
 
     /// <summary>
     /// Minimum log level emitted by the in-process gateway. Default is <see cref="Microsoft.Extensions.Logging.LogLevel.Warning"/>

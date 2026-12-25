@@ -17,71 +17,32 @@ public sealed class SqliteToolStore(
     IFileSystem? fileSystem = null,
     ILogger<SqliteToolStore>? logger = null) : IToolStore
 {
-    private readonly string _dbPath = dbPath;
-    private readonly SqliteWalMaintenance _walMaintenance = new(fileSystem);
-    private readonly string _connectionString = $"Data Source={dbPath};Mode=ReadWriteCreate";
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
-    private readonly ILogger<SqliteToolStore> _logger = logger ?? NullLogger<SqliteToolStore>.Instance;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private bool _initialized;
-
     /// <summary>The schema version this build of the tool store understands.</summary>
     public const int CurrentSchemaVersion = 1;
 
-    private static readonly SqliteSchemaMigration[] Migrations = [];
+    private readonly SqliteStoreDatabase _db = new(dbPath, """
+        CREATE TABLE IF NOT EXISTS tools (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            icon TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            sandbox_enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tools_sort_order
+        ON tools(sort_order);
+        """, CurrentSchemaVersion, [], fileSystem);
+    private readonly ILogger<SqliteToolStore> _logger = logger ?? NullLogger<SqliteToolStore>.Instance;
 
     /// <inheritdoc />
-    public async Task InitializeAsync(CancellationToken ct = default)
-    {
-        if (_initialized)
-            return;
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_initialized)
-                return;
-
-            _fileSystem.Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-
-            await _walMaintenance.ApplyJournalModeAsync(connection, _dbPath, cancellationToken: ct).ConfigureAwait(false);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS tools (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    url TEXT NOT NULL,
-                    icon TEXT NOT NULL DEFAULT '',
-                    sort_order INTEGER NOT NULL DEFAULT 0,
-                    sandbox_enabled INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_tools_sort_order
-                ON tools(sort_order);
-                """;
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-            connection.Apply( CurrentSchemaVersion, Migrations);
-
-            _initialized = true;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
+    public Task InitializeAsync(CancellationToken ct = default) => _db.InitializeAsync(ct);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ToolDefinition>> ListAsync(CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, name, url, icon, sort_order, sandbox_enabled, created_at
@@ -100,10 +61,7 @@ public sealed class SqliteToolStore(
     /// <inheritdoc />
     public async Task<ToolDefinition?> GetAsync(ToolId id, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, name, url, icon, sort_order, sandbox_enabled, created_at
@@ -122,18 +80,14 @@ public sealed class SqliteToolStore(
     public async Task<ToolDefinition> CreateAsync(ToolDefinition tool, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(tool);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
         var created = tool with
         {
             CreatedAt = tool.CreatedAt == default ? DateTimeOffset.UtcNow : tool.CreatedAt
         };
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO tools (id, name, url, icon, sort_order, sandbox_enabled, created_at)
@@ -143,24 +97,16 @@ public sealed class SqliteToolStore(
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Created tool '{ToolId}' ({Name}).", created.Id.Value, created.Name);
             return created;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<ToolDefinition> UpdateAsync(ToolDefinition tool, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(tool);
-        await InitializeAsync(ct).ConfigureAwait(false);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        return await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO tools (id, name, url, icon, sort_order, sandbox_enabled, created_at)
@@ -177,37 +123,21 @@ public sealed class SqliteToolStore(
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Updated tool '{ToolId}' ({Name}).", tool.Id.Value, tool.Name);
             return tool;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task DeleteAsync(ToolId id, CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _db.WriteAsync(async (connection, _) =>
         {
-            await using var connection = CreateConnection();
-            await connection.OpenAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM tools WHERE id = $id";
             command.Parameters.AddWithValue("$id", id.Value);
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             _logger.LogInformation("Deleted tool '{ToolId}'.", id.Value);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
-
-    private SqliteConnection CreateConnection()
-        => SqliteConnectionFactory.Create(_connectionString);
 
     private static void BindTool(SqliteCommand command, ToolDefinition tool)
     {

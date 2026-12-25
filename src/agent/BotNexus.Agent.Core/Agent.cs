@@ -41,6 +41,45 @@ public sealed class Agent
     private TaskCompletionSource? _activeRun;
     private AgentStatus _status = AgentStatus.Idle;
     private bool _skipInitialSteeringPollForNextRun;
+    private TaskCompletionSource? _maintenance;
+    private bool _admissionClosed;
+
+    /// <summary>
+    /// Reserves an idle agent against all run admission until disposal. Returns null when busy
+    /// or permanently closed. Disposal is idempotent and wakes queued producers; no model is run.
+    /// </summary>
+    public IDisposable? TryReserveMaintenance()
+    {
+        lock (_lifecycleLock)
+        {
+            if (_admissionClosed || _status != AgentStatus.Idle || _maintenance is not null)
+                return null;
+            _maintenance = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return new MaintenanceReservation(this, _maintenance);
+        }
+    }
+
+    /// <summary>
+    /// Permanently refuses new runs before host teardown begins. Existing runs must still be
+    /// aborted and awaited separately. A held maintenance reservation remains valid until released.
+    /// </summary>
+    public void CloseAdmission()
+    {
+        lock (_lifecycleLock) _admissionClosed = true;
+    }
+
+    private sealed class MaintenanceReservation(Agent owner, TaskCompletionSource completion) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (owner._lifecycleLock)
+            {
+                if (!ReferenceEquals(owner._maintenance, completion)) return;
+                owner._maintenance = null;
+                completion.TrySetResult();
+            }
+        }
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Agent"/> class.
@@ -61,6 +100,7 @@ public sealed class Agent
                 "MaxRetryDelayMs must be greater than zero when set.");
         }
 
+        AgentLoopConfig.ValidateToolResultBudget(options.MaxToolResults);
         _options = options;
         _providerMessageTransformer = options.ProviderMessageTransformer ?? DefaultProviderMessageTransformer.TransformAsync;
         _agentContextTransformer = options.AgentContextTransformer ?? IdentityAgentContextTransformer;
@@ -69,7 +109,7 @@ public sealed class Agent
         _state = new AgentState
         {
 
-            SystemPrompt = initial?.SystemPrompt,
+            SystemContext = initial?.SystemContext,
             Model = initial?.Model ?? options.Model,
             ThinkingLevel = initial?.ThinkingLevel,
             Tools = initial?.Tools ?? [],
@@ -147,7 +187,7 @@ public sealed class Agent
         {
             lock (_lifecycleLock)
             {
-                return _status != AgentStatus.Idle;
+                return _admissionClosed || _maintenance is not null || _status != AgentStatus.Idle;
             }
         }
     }
@@ -541,14 +581,18 @@ public sealed class Agent
     /// </remarks>
     public void Reset()
     {
-        ClearAllQueues();
-
-        lock (_stateLock)
+        lock (_lifecycleLock)
         {
-            _state.Messages = [];
-            _state.SetErrorMessage(null);
-            _state.SetStreamingMessage(null);
-            _state.SetPendingToolCalls([]);
+            if (_maintenance is not null)
+                throw new InvalidOperationException("Agent is reserved for maintenance.");
+            ClearAllQueues();
+            lock (_stateLock)
+            {
+                _state.Messages = [];
+                _state.SetErrorMessage(null);
+                _state.SetStreamingMessage(null);
+                _state.SetPendingToolCalls([]);
+            }
         }
     }
 
@@ -568,14 +612,15 @@ public sealed class Agent
             {
                 lock (_lifecycleLock)
                 {
-                    if (_status != AgentStatus.Idle)
+                    ObjectDisposedException.ThrowIf(_admissionClosed, this);
+                    if (_status != AgentStatus.Idle || _maintenance is not null)
                     {
                         if (!waitForAvailability)
                         {
                             throw new InvalidOperationException("Agent is already running.");
                         }
 
-                        priorRun = _activeRun?.Task;
+                        priorRun = _maintenance?.Task ?? _activeRun?.Task;
                     }
                     else
                     {
@@ -660,7 +705,25 @@ public sealed class Agent
 
             var messages = await runner(
                     BuildContextSnapshot(),
-                    BuildLoopConfig() with { AgentRunId = agentRunId, GuardEvidenceObserver = guards => observedGuards = guards },
+                    BuildLoopConfig() with
+                    {
+                        AgentRunId = agentRunId,
+                        GuardEvidenceObserver = guards => observedGuards = guards,
+                        TrustedHistoryApplied = count =>
+                        {
+                            lock (_stateLock)
+                                _state.RunStartIndex = count;
+                        },
+                        PreparedContextApplied = prepared =>
+                        {
+                            lock (_stateLock)
+                            {
+                                _state.SystemContext = prepared.SystemContext;
+                                _state.Messages = prepared.Messages.ToArray();
+                                _state.Tools = prepared.Tools;
+                            }
+                        }
+                    },
                     @event => EmitRunEventAsync(@event, linkedCts.Token),
                     linkedCts.Token)
                 .ConfigureAwait(false);
@@ -771,7 +834,7 @@ public sealed class Agent
         lock (_stateLock)
         {
             return new AgentContext(
-                _state.SystemPrompt,
+                _state.SystemContext,
                 _state.Messages.ToList(),
                 _state.Tools.ToList());
         }
@@ -828,7 +891,29 @@ public sealed class Agent
             CredentialInvalidationService: _options.CredentialInvalidationService,
             RecoveryCoordinator: _options.RecoveryCoordinator,
             RecoveryAdmissionTimeout: _options.RecoveryAdmissionTimeout,
-            ToolProgressPolicy: _options.ToolProgressPolicy);
+            ToolProgressPolicy: _options.ToolProgressPolicy,
+            MaxToolResults: _options.MaxToolResults,
+            ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
+            ToolCapacityObserver: _options.ToolCapacityObserver,
+            PromptContextProvider: BuildPromptContextProvider())
+        { ProviderExecutionPreparer = _options.ProviderExecutionPreparer, TrustedContextCompactionService = _options.TrustedContextCompactionService };
+    }
+
+    private Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? BuildPromptContextProvider()
+    {
+        var provider = _options.PromptContextProvider;
+        if (provider is null)
+            return null;
+        return async (boundary, cancellationToken) =>
+        {
+            var refreshed = await provider(boundary, cancellationToken).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _state.SystemContext = refreshed.SystemContext;
+                _state.Tools = refreshed.Tools;
+            }
+            return refreshed;
+        };
     }
 
     private Func<CancellationToken, Task<AgentContext?>>? BuildContextCompactionService()
@@ -848,7 +933,7 @@ public sealed class Agent
 
             lock (_stateLock)
             {
-                _state.SystemPrompt = refreshed.SystemPrompt;
+                _state.SystemContext = refreshed.SystemContext;
                 _state.Messages = refreshed.Messages;
                 _state.Tools = refreshed.Tools;
             }

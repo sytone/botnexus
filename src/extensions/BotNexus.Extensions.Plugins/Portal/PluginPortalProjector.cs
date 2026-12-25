@@ -1,3 +1,4 @@
+using BotNexus.Domain.Plugins;
 using BotNexus.Extensions.Plugins.Lifecycle;
 
 namespace BotNexus.Extensions.Plugins.Portal;
@@ -66,6 +67,9 @@ public sealed class PluginPortalProjector
         return new PluginPortalRow
         {
             Name = plugin.Name,
+            SkillsOnly = plugin.SkillsOnly,
+            SkippedComponents = PluginComponentPolicy.Normalize(plugin.SkippedComponents),
+            Warnings = plugin.Warnings,
             Source = plugin.Source,
             Reference = plugin.Reference,
             ResolvedVersion = plugin.ResolvedVersion,

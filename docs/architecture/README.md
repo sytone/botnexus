@@ -11,9 +11,8 @@ Use this guide to understand how BotNexus components work together and why the s
 
 The Architecture sidebar also groups the existing runtime, prompt, session and memory explanations under **Runtime and data flows**. Some keep a `development/` URL to preserve old links. To configure or use those capabilities, follow the [user feature guide](../user-guide/capabilities.md) instead. The [documentation map](../development/documentation-map.md) records the full audience split.
 
-The existing overview below uses a shortened form of arc42, a template for describing software architecture. Its status and deferred sections describe that overview's scope, not a promise that planned work is available. Existing architecture pages are being reviewed incrementally against the [documentation standards](../development/documentation-standards.md).
+The existing overview below uses a shortened form of arc42, a template for describing software architecture. Its scope and deferred sections describe that overview's coverage, not a promise that planned work is available. Existing architecture pages are being reviewed incrementally against the [documentation standards](../development/documentation-standards.md).
 
-**Status:** First slice — architecture-docs foundation (partially addresses #220)
 **Scope:** A pragmatic, arc42-inspired overview of the BotNexus platform, grounded in
 the real `src/` layout. This document is intentionally concise. Deeper, per-component
 arc42 sections, C4 diagram images, and additional ADRs are tracked as follow-ups
@@ -87,7 +86,7 @@ interactions, executes tools, and manages persistent sessions across multiple ch
 
 - **External systems**: LLM provider APIs (Anthropic, OpenAI, GitHub Copilot,
   GitHub Models, OpenAI-compatible endpoints), messaging channels, and MCP servers.
-- **Out of scope for this slice**: detailed sequence diagrams for every flow and full
+- **Out of scope for this overview**: detailed sequence diagrams for every flow and full
   C4 diagram imagery.
 
 ---
@@ -205,14 +204,14 @@ Architectural decisions are captured as ADRs. Start with the
 
 ---
 
-## Deferred / follow-ups (not in this slice)
+## Deferred / follow-ups
 
 - **Level 3 (component) C4 views** — per-container component decompositions.
 - **Detailed per-component arc42 sections** (one page per building block).
 - **Additional ADRs** capturing remaining decisions (DDD/domain purity, Vogen adoption,
   streaming-first design).
 
-> This slice added the [C4 System Context + Container diagrams](c4-diagrams.md), the
+> Already covered: the [C4 System Context + Container diagrams](c4-diagrams.md), the
 > [runtime view](runtime-view.md) with three sequence diagrams, and ADRs
 > [0001 (SQLite persistence)](adr/0001-use-sqlite-for-persistence.md) and
 > [0002 (channel-centric routing)](adr/0002-channel-centric-routing.md).

@@ -19,7 +19,7 @@ internal static class CopilotCompletionsRequestBuilder
 {
     internal static JsonObject Build(
         LlmModel model,
-        string? systemPrompt,
+        string? systemContext,
         IReadOnlyList<Message> messages,
         IReadOnlyList<Tool>? tools,
         StreamOptions? options,
@@ -87,7 +87,7 @@ internal static class CopilotCompletionsRequestBuilder
         if (options is CopilotCompletionsOptions { ToolChoice: not null } tcOptions)
             payload["tool_choice"] = tcOptions.ToolChoice;
 
-        payload["messages"] = convertMessages(systemPrompt, model, messages, compat);
+        payload["messages"] = convertMessages(systemContext, model, messages, compat);
 
         if (tools is { Count: > 0 } && compat.SupportsTools != false)
         {
@@ -123,6 +123,16 @@ internal static class CopilotCompletionsRequestBuilder
         }
 
         MaybeAddOpenRouterAnthropicCacheControl(model, payload);
+
+        if (options?.ToolChoiceMode == BotNexus.Agent.Providers.Core.ToolChoice.None)
+        {
+            payload.Remove("tools");
+            payload.Remove("tool_stream");
+            if (compat.SupportsTools != false)
+                payload["tool_choice"] = "none";
+            else
+                payload.Remove("tool_choice");
+        }
 
         return payload;
     }
