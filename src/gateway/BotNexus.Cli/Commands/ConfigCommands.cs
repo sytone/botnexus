@@ -206,7 +206,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         {
             if (asJson)
             {
-                CliOutput.WriteJson(new { status = "preview", applied = false });
+                CliOutput.EmitJson(new { status = "preview", applied = false });
                 return 0;
             }
             AnsiConsole.WriteLine("Reconciliation: preview");
@@ -226,7 +226,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             }
             if (asJson)
             {
-                CliOutput.WriteJson(new { status = "applied", applied = true });
+                CliOutput.EmitJson(new { status = "applied", applied = true });
                 return 0;
             }
             AnsiConsole.WriteLine("Reconciliation: applied");
@@ -275,7 +275,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         if (asJson)
         {
             var compared = report.Status is ConfigStoreParityStatus.Clean or ConfigStoreParityStatus.Drift;
-            CliOutput.WriteJson(new
+            CliOutput.EmitJson(new
             {
                 status,
                 sql = report.SqlBackend.ToString().ToLowerInvariant(),
@@ -343,7 +343,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             var count = await ConfigStoreBootstrap.CountEntriesAsync(storePath, fileSystem, cancellationToken);
             if (asJson)
             {
-                CliOutput.WriteJson(new { enabled = true, path = storePath, entries = count, restartRequired = true });
+                CliOutput.EmitJson(new { enabled = true, path = storePath, entries = count, restartRequired = true });
                 return 0;
             }
             AnsiConsole.MarkupLine($"[green]Configuration store enabled.[/] [dim]{CliText.SafeDisplay(storePath)}[/]");
@@ -372,7 +372,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
             if (asJson)
             {
-                CliOutput.WriteJson(new { enabled = count is not null, path = storePath, entries = count });
+                CliOutput.EmitJson(new { enabled = count is not null, path = storePath, entries = count });
                 return 0;
             }
             if (count is null)
@@ -409,7 +409,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         if (!fileSystem.File.Exists(storePath))
         {
             if (asJson)
-                CliOutput.WriteJson(new { enabled = false, changed = false });
+                CliOutput.EmitJson(new { enabled = false, changed = false });
             else
                 AnsiConsole.MarkupLine("[yellow]Configuration store is not enabled.[/] Nothing to do.");
             return 0;
@@ -423,7 +423,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             fileSystem.File.Delete(storePath);
             if (asJson)
             {
-                CliOutput.WriteJson(new { enabled = false, changed = true });
+                CliOutput.EmitJson(new { enabled = false, changed = true });
                 return 0;
             }
             AnsiConsole.MarkupLine("[green]Configuration store disabled.[/] config.json serves configuration from the next start.");
@@ -482,7 +482,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
         if (asJson)
         {
-            CliOutput.WriteJson(inspections.Select(inspection => new
+            CliOutput.EmitJson(inspections.Select(inspection => new
             {
                 inspection.Backup.Id,
                 inspection.Backup.Timestamp,
@@ -559,7 +559,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
         if (asJson)
         {
-            CliOutput.WriteJson(new { id, result.Restored, result.DryRun, verdict = VerdictName(result.Verdict) });
+            CliOutput.EmitJson(new { id, result.Restored, result.DryRun, verdict = VerdictName(result.Verdict) });
             return 0;
         }
 
@@ -611,7 +611,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
         if (asJson)
         {
-            CliOutput.WriteJson(value);
+            CliOutput.EmitJson(value);
             return 0;
         }
 
@@ -677,7 +677,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
         if (asJson)
         {
-            CliOutput.WriteJson(new { key = keyPath, backends = saveCode.Backends });
+            CliOutput.EmitJson(new { key = keyPath, backends = saveCode.Backends });
             return 0;
         }
 
@@ -743,7 +743,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
 
         if (asJson)
         {
-            CliOutput.WriteJson(new { path = resolvedPath });
+            CliOutput.EmitJson(new { path = resolvedPath });
             return Task.FromResult(0);
         }
 

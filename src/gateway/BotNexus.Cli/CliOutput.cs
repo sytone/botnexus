@@ -15,7 +15,7 @@ internal static class CliOutput
     internal static bool IsJson(InvocationContext context, Option<string>? option)
         => option is not null && context.ParseResult.GetValueForOption(option) == "json";
 
-    internal static void WriteJson<T>(T value)
+    internal static void EmitJson<T>(T value)
         => Console.Out.WriteLine(JsonSerializer.Serialize(value, JsonOptions));
 
     internal static IAnsiConsole Diagnostics(bool asJson)
