@@ -1,9 +1,10 @@
 using System.IO.Abstractions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using BotNexus.Gateway.Configuration.Tests;
 using BotNexus.Gateway.Configuration.Writers;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>Save outcomes must carry their own warnings, not consult mutable latest-save state.</summary>
 public sealed class SaveWarningOwnershipTests : IDisposable

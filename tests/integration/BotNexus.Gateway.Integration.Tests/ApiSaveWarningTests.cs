@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Gateway.Integration.Tests;
 
 /// <summary>Exercises request-owned save diagnostics through controllers and real SQLite authority.</summary>
 public sealed class ApiSaveWarningTests : IDisposable

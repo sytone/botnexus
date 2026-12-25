@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration.Store;
 using NSubstitute;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>Bootstrap cleanup cannot change the outcome of publishing a verified authority.</summary>
 public sealed class BootstrapCleanupTests : IDisposable

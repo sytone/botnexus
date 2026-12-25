@@ -4,7 +4,7 @@ using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 using Microsoft.Extensions.Configuration;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>Production-boundary regressions for the mandatory SQLite authority contract.</summary>
 public sealed class MandatorySqliteAuthorityTests : IDisposable

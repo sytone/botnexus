@@ -7,7 +7,7 @@ using BotNexus.Cli.Services;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Data.Sqlite;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 /// <summary>Exercises the generated offline handlers without ambient stores or physical workspace access.</summary>
 public sealed class SubAgentCommandCleanupSafetyTests

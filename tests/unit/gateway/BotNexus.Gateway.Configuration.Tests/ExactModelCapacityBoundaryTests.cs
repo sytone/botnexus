@@ -31,25 +31,14 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
         JsonNode.DeepEquals(root, rehydrated).ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void JsonOptionsMonitor_PreservesExactIdsAndUnequalValues(bool physical)
+    [Fact]
+    public void JsonOptionsMonitor_PreservesExactIdsAndUnequalValues()
     {
         var path = Path.Combine(_directory, "config.json");
-        IOptionsMonitor<PlatformConfig> monitor;
-        if (physical)
-        {
-            File.WriteAllText(path, Document(Map));
-            monitor = PlatformConfigurationSources.BuildMonitor(path);
-        }
-        else
-        {
-            var fs = new MockFileSystem();
-            fs.AddFile(path, new MockFileData(Document(Map)));
-            monitor = PlatformConfigurationSources.BuildMonitor(path, fs,
-                authorityFactory: new TestConfigAuthorityFactory());
-        }
+        var fs = new MockFileSystem();
+        fs.AddFile(path, new MockFileData(Document(Map)));
+        var monitor = PlatformConfigurationSources.BuildMonitor(path, fs,
+            authorityFactory: new TestConfigAuthorityFactory());
         AssertExact(monitor.CurrentValue);
     }
 

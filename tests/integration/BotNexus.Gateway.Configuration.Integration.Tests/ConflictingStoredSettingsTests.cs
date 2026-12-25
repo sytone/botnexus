@@ -6,7 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>Stored leaves cannot also be ancestors, even when their JSON value is an object or null.</summary>
 public sealed class ConflictingStoredSettingsTests : IDisposable

@@ -13,7 +13,7 @@ using Microsoft.Extensions.Primitives;
 using Moq;
 using Xunit;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Gateway.Integration.Tests;
 
 /// <summary>
 /// Tests-first contract for optional revision checks on authored agent edits. These tests use

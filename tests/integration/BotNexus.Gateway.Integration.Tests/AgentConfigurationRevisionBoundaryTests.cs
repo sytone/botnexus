@@ -7,7 +7,7 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
 using Xunit;
 
-namespace BotNexus.Gateway.Tests;
+namespace BotNexus.Gateway.Integration.Tests;
 
 /// <summary>Revision checks belong after lock acquisition and before any edit callback or output work.</summary>
 public sealed class AgentConfigurationRevisionBoundaryTests

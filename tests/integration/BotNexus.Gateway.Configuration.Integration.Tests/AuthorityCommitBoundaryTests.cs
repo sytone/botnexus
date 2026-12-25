@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration.Store;
 using BotNexus.Gateway.Configuration.Writers;
 
-namespace BotNexus.Gateway.Configuration.Tests;
+namespace BotNexus.Gateway.Configuration.Integration.Tests;
 
 /// <summary>Deterministic commit/cancellation boundaries, not timing-based projection tests.</summary>
 public sealed class AuthorityCommitBoundaryTests : IDisposable

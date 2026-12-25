@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration;
 
-namespace BotNexus.Cli.Tests;
+namespace BotNexus.Cli.Integration.Tests;
 
 /// <summary>
 /// Pins the shared default/custom root contract using initialized canonical configuration authority.

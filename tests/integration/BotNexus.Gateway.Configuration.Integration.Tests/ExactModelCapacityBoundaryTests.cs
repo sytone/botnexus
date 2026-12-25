@@ -16,6 +16,14 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
     public ExactModelCapacityBoundaryTests() => Directory.CreateDirectory(_directory);
 
     [Fact]
+    public void SqliteOptionsMonitor_ImportedLegacyJsonPreservesExactIdsAndUnequalValues()
+    {
+        var path = Path.Combine(_directory, "config.json");
+        File.WriteAllText(path, ExactModelCapacityFixture.Document(ExactModelCapacityFixture.Map));
+        ExactModelCapacityFixture.AssertExact(PlatformConfigurationSources.BuildMonitor(path).CurrentValue);
+    }
+
+    [Fact]
     public async Task SqliteOptionsMonitor_StoreMapWinsOverStaleJson()
     {
         var path = Path.Combine(_directory, "config.json");
