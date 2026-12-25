@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Moq" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\BotNexus.Testing\InMemorySqliteDatabase.cs" Link="Shared\InMemorySqliteDatabase.cs" />
+    <Using Include="BotNexus.Testing" />
+    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Telemetry\BotNexus.Gateway.Telemetry.csproj" />
+    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Conversations\BotNexus.Gateway.Conversations.csproj" />
+    <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Sessions\BotNexus.Gateway.Sessions.csproj" />
+  </ItemGroup>
+
+</Project>

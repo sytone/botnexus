@@ -1,6 +1,6 @@
-# Skills Extension
+# Core skills
 
-The Skills extension provides the runtime infrastructure for loading, managing, and injecting skill knowledge into agent prompts. It powers the `skills` tool that agents use to discover and activate domain-specific knowledge packages.
+Skills are a core platform capability for loading, managing, and injecting skill knowledge into agent prompts. The `skills` tool lets agents discover and activate domain-specific knowledge packages.
 
 ## What It Does
 
@@ -13,7 +13,79 @@ The Skills extension provides the runtime infrastructure for loading, managing, 
 
 ## Enabling
 
-The Skills extension is built-in and enabled by default. No explicit configuration is required.
+Skills are enabled by default, independently of extension loading. No extension installation or manifest is required. Existing explicit opt-outs are preserved during upgrades.
+
+The Portal's Skills navigation is also part of core and no longer depends on the loaded-extension
+list. Disabling skills for an agent removes its skill tools and prompt context, not the operator's
+Skills administration page.
+
+Core skills use the platform's configured home: shared skills and prompts live under
+`BOTNEXUS_HOME`, agent skills follow the platform agent directory, and usage telemetry follows
+`BOTNEXUS_DATA_DIR` when configured. Without overrides, existing home-relative paths are unchanged.
+
+Every agent, including agents created through `create_agent`, can read, create, and edit skills
+in both of these locations by default:
+
+- **Shared skills:** the `skills` directory under the configured platform home, visible to all
+  agents. Use `scope: shared` when creating a shared skill.
+- **Agent-local skills:** the `skills` directory under that agent's platform directory, visible
+  to that agent. Use `scope: agent` when creating a private skill.
+
+`allowSkillCreation`, `allowSkillDeletion`, and `allowSharedSkillManagement` default to `true`.
+An omitted permission inherits the agent-default value; an explicit named-agent value overrides
+it. These permission gates are enforced only when `protectionsEnabled` is `true`. By default,
+agents can manage shared and personal skills even if an older world configured write restrictions.
+Operating-system permissions still apply.
+
+Existing and newly created agents also receive access to these two roots through their normal
+file tools. You do not need to add the skills directories to `allowedReadPaths` or
+`allowedWritePaths`, even when you already use custom file allowlists. The runtime adds only the
+shared skills root and that agent's own skills root, not the whole platform home or another
+agent's private directories. Explicit file `deniedPaths` still take precedence. With protections
+enabled, disabling skill creation prevents implicit write access. Linked skill roots also receive
+their physical read/write grants when links are permitted. These defaults take effect when the deployed
+gateway creates the agent's next session; existing agent configurations need no manual edits.
+
+To disable skills for inheriting agents:
+
+```shell
+botnexus config set agents.defaults.skills.enabled false
+```
+
+For one agent, use `agents.my-agent.skills.enabled`. An explicit agent value overrides the
+default; an omitted `enabled` inherits it even when the agent has other skills settings.
+
+### Upgrading from the Skills extension
+
+On the first gateway startup after deploying this version, BotNexus automatically moves
+`agents.defaults.extensions.botnexus-skills` to `agents.defaults.skills` and
+`agents.<id>.extensions.botnexus-skills` to `agents.<id>.skills`. Older
+`gateway.extensions.defaults` settings are normalized first.
+
+- All authored properties move, including unknown settings, allow/deny lists, limits, trust
+  posture, write restrictions, and scoped security acknowledgements.
+- Skill protections now default to **off**, including in upgraded worlds. Old policy values
+  remain stored but are inactive until you explicitly set `protectionsEnabled: true`.
+  No configuration rewrite is needed to receive the new default.
+- Existing native properties win on conflicts, including explicit nulls. Missing native
+  properties are filled from the old block.
+- Explicitly disabled Skills manifests and disabled extension-loader settings preserve an
+  opt-out. Native explicit values still win.
+- Consumed extension settings are removed. Stale `botnexus-skills` manifests are ignored,
+  preventing duplicate tools, hooks, and endpoints.
+- The upgrade uses the canonical configuration writer and its normal lock, transaction, and
+  backup policies. SQLite remains authoritative when populated; an absent JSON projection
+  stays absent. Repeated startup does not repeat the migration.
+
+Malformed or ambiguous legacy settings stop the upgrade without changing configuration.
+Correct the reported settings and restart. Inspect migrated settings with
+`botnexus config get agents.defaults.skills`, then start a new agent session and ask it to
+list its skills.
+
+Before deploying, retain an operator backup of the authoritative configuration for rollback.
+An older platform does not understand native `skills` settings: restoring the older binaries
+alone is insufficient. Restore the matching pre-upgrade configuration through the supported
+configuration restore workflow as well; do not hand-edit a generated JSON projection.
 
 Skills are discovered from, in increasing order of precedence:
 
@@ -57,8 +129,8 @@ Only plugins recorded in `installed-plugins.json` contribute skills. A directory
 the plugin root by hand was never installed, has no removal manifest and no known provenance,
 so it is ignored rather than surfaced into agent context.
 
-Plugin skills go through exactly the same validation, security scan and trust verification as
-every other skill. Under `TrustMode: Enforce` a plugin skill whose `trust.json` catalog does
+Plugin skills use the same opt-in protections as every other skill. With protections enabled,
+under `TrustMode: Enforce` a plugin skill whose `trust.json` catalog does
 not match its content on disk is skipped and the refusal logged; under `Warn` it is loaded and
 the violation logged. See [plugin architecture](../architecture/plugins.md).
 
@@ -130,16 +202,16 @@ edit/patch/delete/write_file/remove_file the existing skill is matched across al
 #### Managing shared (all-agent) skills
 
 By default `skill_manage` can write shared skills in the global `~/.botnexus/skills/`
-directory, which is visible to every agent. Set `AllowSharedSkillManagement` to `false` at
+directory, which is visible to every agent. With `protectionsEnabled: true`, set `AllowSharedSkillManagement` to `false` at
 agent-default scope to make shared skills read-only for inheriting agents, or at named-agent
 scope to opt out one agent. Deleting a shared skill (or removing a supporting file from one)
 additionally requires `AllowSkillDeletion`.
-Symlink, path-traversal, size, and security scans apply to shared skills exactly as they do
-to agent and workspace skills.
+Symlink, path-traversal, size, and security scans are disabled by default for all three scopes.
+Enabling protections applies these checks consistently to shared, agent, and workspace skills.
 
 ## Prompt Integration
 
-Skills integrate with the prompt pipeline through the `SkillPromptHookHandler`:
+Skills integrate with the prompt pipeline through the `SkillContextHookHandler`:
 
 1. **Auto-loaded skills** — Skills marked in agent config are injected into every prompt
 2. **On-demand skills** — Skills loaded via the `skills` tool are added to the current session context
@@ -147,11 +219,47 @@ Skills integrate with the prompt pipeline through the `SkillPromptHookHandler`:
 
 ## Configuration
 
+### Opt into skill protections
+
+`protectionsEnabled` defaults to `false` for new and existing worlds after updating. With this
+setting off, automatic security scanning and rollback, trust enforcement, allow/deny lists,
+skill budgets, management permission gates, and skill filesystem boundary checks are inactive.
+Symlinked skill directories and parents are allowed without another setting.
+
+**Security tradeoff:** skill tools can follow links outside a skill directory and accept
+unscanned scripts. Only install skills from sources you trust. This setting does not disable
+gateway authentication, operating-system permissions, or the ordinary file tools' separate
+access policy. Skills still require valid names and frontmatter; `enabled: false` still turns
+off the agent's skill tools and prompt integration.
+
+**CLI:** Open a terminal under the account that runs BotNexus. To enable protections for agents
+that inherit the world default, and for the shared Skills file browser:
+
+```shell
+botnexus config set agents.defaults.skills.protectionsEnabled true
+botnexus config get agents.defaults.skills
+```
+
+To turn them off again:
+
+```shell
+botnexus config set agents.defaults.skills.protectionsEnabled false
+```
+
+For one agent, use `agents.my-agent.skills.protectionsEnabled` instead. An explicit named-agent
+value overrides the default; partial agent settings inherit it. The shared Skills file browser
+uses only the world default. Start a new agent session after changing agent policy.
+
+Existing restrictions and acknowledgements are retained, not deleted or reset. They become
+active again when protections are enabled. Review them before opting in; linked roots also
+need `allowSymlinkedSkills: true` in protected mode, as described below.
+
 ### Allow skills linked from another repository
 
+Linked skills work by default while protections are off. When `protectionsEnabled` is `true`,
 `allowSymlinkedSkills` defaults to `false`: a skill directory or parent directory that is a
-symbolic link (or Windows junction) is rejected. Enable it when you keep skills in a separate
-repository and link its folders into one of the skill locations above.
+symbolic link (or Windows junction) is rejected. In protected mode, enable it when you keep
+skills in a separate repository and link its folders into one of the skill locations above.
 
 Only enable this for repositories you trust. Updates in the linked repository become available
 without copying files, and permitted `skill_manage` edits change that repository's working files,
@@ -162,20 +270,20 @@ permissions still apply.
 that inherit the default:
 
 ```shell
-botnexus config set agents.defaults.extensions.botnexus-skills.allowSymlinkedSkills true
+botnexus config set agents.defaults.skills.allowSymlinkedSkills true
 ```
 
 Disable them again:
 
 ```shell
-botnexus config set agents.defaults.extensions.botnexus-skills.allowSymlinkedSkills false
+botnexus config set agents.defaults.skills.allowSymlinkedSkills false
 ```
 
 For one existing agent, replace `my-agent` with its ID:
 
 ```shell
-botnexus config set agents.my-agent.extensions.botnexus-skills.allowSymlinkedSkills true
-botnexus config get agents.my-agent.extensions.botnexus-skills.allowSymlinkedSkills
+botnexus config set agents.my-agent.skills.allowSymlinkedSkills true
+botnexus config get agents.my-agent.skills.allowSymlinkedSkills
 ```
 
 Use the same agent-specific `config set` command with `false` to disable linked skills for
@@ -188,11 +296,11 @@ support files. Load output reports the resolved repository directory as **Path**
 files use that same physical boundary. The link's skill-folder name must still match the
 `name` in `SKILL.md`.
 
-This setting authorizes the linked **root**, not arbitrary file access. Child links must still
+With protections enabled, this setting authorizes the linked **root**, not arbitrary file access. Child links must still
 resolve inside that physical skill directory. Escaping child links, link cycles, security-scan
 findings, and configured trust checks are not bypassed. Deleting a skill installed as a directory
 link removes that link, not its repository target. The Portal file browser retains its separate
-shared-directory boundary; this agent setting does not expand it.
+shared-directory boundary when the world default enables protections; this agent setting does not expand it.
 
 ### Agent-Level Skill Configuration
 
@@ -202,7 +310,7 @@ Agents can auto-load specific skills via their configuration:
 {
   "agents": {
     "my-agent": {
-      "skills": ["github", "teams", "calendar"]
+      "skills": { "autoLoad": ["github", "teams", "calendar"] }
     }
   }
 }
@@ -212,24 +320,24 @@ Auto-loaded skills are always available without the agent needing to call `skill
 
 ### skill_manage gates
 
-These flags live in the agent extension config under `botnexus-skills`:
+These flags live under `agents.defaults.skills` or `agents.<id>.skills`.
+The permission gates apply only with `protectionsEnabled: true`:
 
 | Setting | Default | Effect |
 |---------|---------|--------|
+| `ProtectionsEnabled` | `false` | Opt into skill scanning, trust, permissions, limits, and filesystem boundary checks. |
 | `AllowSkillCreation` | `true` | Enables `skill_manage` (create/edit/patch/write_file). |
 | `AllowSkillDeletion` | `true` | Allows `delete` and `remove_file`. |
 | `AllowSharedSkillManagement` | `true` | Allows writing to the global all-agent skills dir via `scope: shared`. Set `false` to make shared skills read-only. |
 
 Key names bind **case-insensitively**, so `allowSharedSkillManagement` and `AllowSharedSkillManagement`
-are equivalent — write whichever matches the rest of your config file's style. Before #3495 the
-extension bound case-sensitively, so a camelCase key silently bound to nothing and the property kept
-its default; if you are upgrading from a build that predates that fix, a shared-scope gate you
-thought was open may only now start working.
+are equivalent — write whichever matches the rest of your config file's style.
 
 ## Security scanning and scoped acknowledgements
 
-Every skill directory is scanned at discovery time by `SkillSecurityScanner`. A skill with **any
-critical finding is skipped** — it never reaches any agent. That is the right default, but many
+With `protectionsEnabled: true`, every skill directory is scanned at discovery time by
+`SkillSecurityScanner`. A skill with **any unacknowledged
+critical finding is skipped**. Automatic scanning is off by default because many
 legitimate skills exist precisely to shell out (`child_process`) or to read `process.env` in order
 to authenticate an HTTP call, and both of those are critical rules (`dangerous-exec`,
 `env-harvesting`).
@@ -249,11 +357,11 @@ the log line alone is actionable:
 ### Acknowledging a reviewed finding
 
 An operator who has read the flagged code and accepts it records an acknowledgement in the agent's
-`botnexus-skills` extension config. Each entry clears **exactly one** finding:
+`skills.securityAcknowledgements` settings at default or named-agent scope. Each entry clears **exactly one** finding:
 
 ```json
 {
-  "botnexus-skills": {
+  "skills": {
     "securityAcknowledgements": [
       {
         "skill": "teamnexus",
@@ -275,7 +383,8 @@ An operator who has read the flagged code and accepts it records an acknowledgem
 | `sha256` | no | Hex SHA-256 of the reviewed file content. When present, the acknowledgement stops applying the moment the file changes. |
 | `reason` | no | Operator justification. Carried for audit; never matched on. |
 
-**This is not a "disable scanning" switch, by design:**
+**An acknowledgement is not a "disable scanning" switch:** use `protectionsEnabled: false`
+to disable automatic checks. When protections are on:
 
 - It is scoped to one `skill + ruleId + file` triple. An acknowledgement for `dangerous-exec` in
   one file says nothing about `dangerous-exec` in another file, or about any other rule.
@@ -303,7 +412,7 @@ skills/
 
 ## Usage Telemetry
 
-The Skills extension records per-skill usage counters (view, use, and patch counts, plus `last_used_at`, `created_by`, and a `pinned` flag) in a SQLite store as skills are loaded, viewed, and edited at runtime. This telemetry is exposed read-only via the skills API:
+Core skills record per-skill usage counters (view, use, and patch counts, plus `last_used_at`, `created_by`, and a `pinned` flag) in a SQLite store as skills are loaded, viewed, and edited at runtime. This telemetry is exposed read-only via the skills API:
 
 | Endpoint | Returns |
 |----------|---------|
@@ -316,4 +425,4 @@ The telemetry surface is passive — it never changes skill discovery, loading, 
 
 - [Skills Guide](/skills) — comprehensive guide to writing and using skills
 - [Extension Development](../extension-development.md) — building custom extensions
-- [Prompt Pipeline](../development/prompt-pipeline.md) — how skills integrate with the prompt system
+- [Prompt Pipeline](../development/context-pipeline.md) — how skills integrate with the prompt system

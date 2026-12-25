@@ -270,29 +270,29 @@ See the MCP page for failure, timeout and transport details.
 
 ## Adding a Prompt Section
 
-[`IPromptSection`](../../src/gateway/BotNexus.Gateway.Prompts/IPromptSection.cs) belongs to
-`BotNexus.Gateway.Prompts`. It exposes `Order`, `ShouldInclude(context)` and
+[`IContextSection`](../../src/gateway/BotNexus.Gateway.Context/IContextSection.cs) belongs to
+`BotNexus.Gateway.Context`. It exposes `Order`, `ShouldInclude(context)` and
 `Build(context)`, plus optional `SectionId` and `XmlTag`. This is the seam for a
-composer that owns a `PromptPipeline`; constructing a separate pipeline does not
+composer that owns a `ContextPipeline`; constructing a separate pipeline does not
 register anything into the gateway's system prompt.
 
 For a dynamically loaded extension, implement
-[`IPromptContributor`](../../src/gateway/BotNexus.Gateway.Prompts/IPromptContributor.cs)
+[`IContextContributor`](../../src/gateway/BotNexus.Gateway.Context/IContextContributor.cs)
 and register it in host DI. The current production collection path is
-`WorkspaceContextBuilder` -> `SystemPromptParams.PromptContributors` ->
-`PromptPipeline.AddContributors`.
+`WorkspaceContextBuilder` -> `SystemContextParams.ContextContributors` ->
+`ContextPipeline.AddContributors`.
 
 | Member | Meaning |
 |---|---|
-| `Target` | `PromptSection?`; only null targets render as standalone blocks today. |
+| `Target` | `ContextSectionKind?`; only null targets render as standalone blocks today. |
 | `Priority` | Sort key alongside the composer's section keys, not a fixed 100-600 range. |
 | `ShouldInclude(context)` | Decide whether the contributor participates. |
-| `GetContribution(context)` | Return `PromptContribution` with `Lines`, optional `SectionHeading` and optional overriding `Order`. |
+| `GetContribution(context)` | Return `ContextContribution` with `Lines`, optional `SectionHeading` and optional overriding `Order`. |
 
-The [pipeline](../../src/gateway/BotNexus.Gateway.Prompts/PromptPipeline.cs) orders included
+The [pipeline](../../src/gateway/BotNexus.Gateway.Context/ContextPipeline.cs) orders included
 sections/contributions and emits their lines. Do not claim that a non-null target is
 rendered or that DI resolves arbitrary sections into a pipeline automatically.
-See [Prompt Pipeline](../development/prompt-pipeline.md) for composition context.
+See [Prompt Pipeline](../development/context-pipeline.md) for composition context.
 
 ## Summary
 
@@ -303,7 +303,7 @@ See [Prompt Pipeline](../development/prompt-pipeline.md) for composition context
 | Provider | `IApiProvider`, API/model registries | [Providers](../providers/openai-compatible.md) |
 | Hook | `IHookHandler<TEvent, TResult>` | [Agent Execution](../development/agent-execution.md) |
 | MCP server | External server plus `botnexus-mcp` configuration | [MCP](../extensions/mcp.md) |
-| Prompt | `IPromptSection` for composers; `IPromptContributor` for extensions | [Prompt Pipeline](../development/prompt-pipeline.md) |
+| Prompt | `IContextSection` for composers; `IContextContributor` for extensions | [Prompt Pipeline](../development/context-pipeline.md) |
 | Session store | `ISessionStore` | [Session Stores](../development/session-stores.md) |
 | Execution isolation | `IIsolationStrategy` | [Architecture Overview](overview.md) |
 

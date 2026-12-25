@@ -88,7 +88,9 @@ public sealed class SqliteWalMaintenance
     /// <c>PRAGMA journal_mode = WAL</c>.
     /// </summary>
     /// <param name="connection">An open SQLite connection to the target database.</param>
-    /// <param name="databasePath">The on-disk path of the database file, used for network detection.</param>
+    /// <param name="databasePath">The on-disk path of the database file, used for network detection.
+    /// Ignored for an in-memory database (<see cref="SqliteDataSource.IsInMemory"/>), which keeps its
+    /// <c>memory</c> journal and reports it as applied.</param>
     /// <param name="walAutocheckpoint">Page threshold for <c>wal_autocheckpoint</c> when WAL engages.</param>
     /// <param name="journalSizeLimitBytes">Byte cap for <c>journal_size_limit</c> when WAL engages.
     /// Defaults to <see cref="DefaultJournalSizeLimitBytes"/> (64 MiB). Pass
@@ -106,6 +108,13 @@ public sealed class SqliteWalMaintenance
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        if (SqliteDataSource.IsInMemory(connection.ConnectionString))
+        {
+            // No file means no journal choice: SQLite keeps an in-memory database in "memory" mode.
+            var (_, memoryMode) = await QueryEffectiveJournalModeAsync(connection, cancellationToken).ConfigureAwait(false);
+            return new JournalModeResult("memory", memoryMode, IsNetworkPath: false, WalAutocheckpoint: null);
+        }
+
         ArgumentException.ThrowIfNullOrEmpty(databasePath);
         if (walAutocheckpoint < 0)
         {

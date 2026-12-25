@@ -88,7 +88,7 @@ public sealed class LiveContextCostFenceArchitectureTests : ArchitectureTest
             // own budget. Named explicitly so the exemption is a decision, not an oversight.
             "SkillResolver.cs",
             "SkillsCommandContributor.cs",
-            "MemoryPromptBudget.cs",
+            "MemoryContextBudget.cs",
             "MemoryDreamingCronAction.cs"
         };
 

@@ -29,7 +29,7 @@ public sealed class MicrosoftFoundryResponsesProvider : IApiProvider, IProviderH
 {
     private static readonly ProviderCapabilities ProviderCapabilities = new(
         RecoversLeakedToolCallMarkup: false,
-        SystemPromptPlacement: SystemPromptPlacement.FirstMessage);
+        SystemContextPlacement: SystemContextPlacement.FirstMessage);
     private readonly FrozenDictionary<string, Instance> _instances;
     private readonly ILogger<MicrosoftFoundryResponsesProvider> _logger;
     private readonly ISecretRedactor? _secretRedactor;

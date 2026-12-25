@@ -65,7 +65,7 @@ public sealed class SurrogateSafeTruncationArchitectureTests : ArchitectureTest
             "TruncateId: conversation/session ids are generated ASCII (prefix + hex), never user text.",
         [Path.Combine("gateway", "BotNexus.Gateway", "Streaming", "StreamingSessionHelper.cs")] =
             "Already rune-aware: retainedChars is computed by walking Runes within a byte budget.",
-        [Path.Combine("extensions", "BotNexus.Extensions.Skills", "Security", "SkillTrustVerifier.cs")] =
+        [Path.Combine("gateway", "BotNexus.Skills", "Security", "SkillTrustVerifier.cs")] =
             "Hash prefixes: entry.Sha256[..12] slices generated lowercase hex, never user text (#2924).",
         [Path.Combine("domain", "BotNexus.Domain.Wire", "TextualMimeType.cs")] =
             "DecodeBounded slices a ReadOnlySpan<byte> before UTF-8 decoding, not a UTF-16 string, so no surrogate exists to split (#3171).",

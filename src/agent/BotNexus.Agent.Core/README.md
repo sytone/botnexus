@@ -29,7 +29,7 @@ using BotNexus.Agent.Providers.Core;
 // Create agent configuration
 var options = new AgentOptions(
     InitialState: new AgentInitialState(
-        SystemPrompt: "You are a helpful assistant.",
+        SystemContext: "You are a helpful assistant.",
         Model: new LlmModel("claude-3-5-sonnet", "anthropic"),
         Tools: [],
         Messages: []
@@ -246,7 +246,7 @@ The `Agent.State` property exposes mutable runtime state:
 public class AgentState
 {
     // Configuration (can be mutated mid-run)
-    public string? SystemPrompt { get; set; }
+    public string? SystemContext { get; set; }
     public LlmModel Model { get; set; }
     public ThinkingLevel? ThinkingLevel { get; set; }
     public IReadOnlyList<IAgentTool> Tools { get; set; }
@@ -267,7 +267,7 @@ public class AgentState
 agent.State.Tools = [..agent.State.Tools, myNewTool];
 
 // Update system prompt
-agent.State.SystemPrompt = "New system instruction";
+agent.State.SystemContext = "New system instruction";
 
 // Modify model
 agent.State.Model = new LlmModel("gpt-4", "openai");
@@ -337,7 +337,7 @@ var result = await agent.PromptAsync(messages);
 Access mutable runtime state:
 
 ```csharp
-agent.State.SystemPrompt = "New prompt";
+agent.State.SystemContext = "New prompt";
 agent.State.Tools = myTools;
 agent.State.Messages = []; // Clear timeline
 ```
@@ -637,7 +637,7 @@ var loopConfig = new AgentLoopConfig(
 
 // Build context
 var context = new AgentContext(
-    SystemPrompt: agent.State.SystemPrompt,
+    SystemContext: agent.State.SystemContext,
     Messages: agent.State.Messages,
     Tools: agent.State.Tools
 );

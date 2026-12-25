@@ -8,7 +8,7 @@ This page is for BotNexus release maintainers and developers who consume release
 
 1. captures the immutable source commit selected when the workflow starts;
 2. generates the canonical Markdown notes with `git-cliff`;
-3. passes those notes to `scripts/repo/New-ReleaseHistoryManifest.ps1`;
+3. passes those notes to `scripts/repo/release/New-ReleaseHistoryManifest.ps1`;
 4. commits `docs/public/releases/release-history.json` with the version bump, changelog, and release page.
 
 The producer does not scrape rendered documentation or reconstruct entries from a later `main` branch. The `commit` field identifies the source revision used to generate that release. The release commit itself is created afterward and therefore has a different commit ID.

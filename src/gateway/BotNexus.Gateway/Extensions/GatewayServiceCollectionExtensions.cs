@@ -187,6 +187,7 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, AgentSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, ConversationSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, SessionSearchContributor>());
+         services.AddSingleton(BotNexus.Gateway.Context.ContextSectionRegistry.Shared);
          services.AddSingleton<IContextBuilder, WorkspaceContextBuilder>();
          services.AddSingleton<IAgentRegistry, DefaultAgentRegistry>();
          // #3569: the backstop workspace sweep must consult a lifecycle authority before deleting.
@@ -335,6 +336,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IConversationResetService, DefaultConversationResetService>();
         services.AddSingleton<IMediaPipeline, MediaPipeline>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ICommandContributor, BuiltInCommandContributor>());
+        BotNexus.Skills.SkillsServiceCollectionExtensions.AddBotNexusSkills(services);
         services.TryAddSingleton<CommandRegistry>();
         services.AddSingleton<IActivityBroadcaster, InMemoryActivityBroadcaster>();
         // Feature flags (#1931 rollout safety): AddFeatureManagement binds onto the same
@@ -364,7 +366,7 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetRequiredService<DefaultToolPolicyProvider>(),
                 sp.GetRequiredService<ILogger<ToolPolicyHookHandler>>(),
                 sp.GetService<ISecurityEventSink>()));
-        services.AddSingleton<AgentsMdPromptHookHandler>();
+        services.AddSingleton<AgentsMdContextHookHandler>();
         // #2727: operator-supplied redaction patterns are compiled here, at startup. Compile()
         // throws on a malformed/all-matching pattern, which surfaces as a startup failure naming the
         // offending entry rather than an exception on the transcript-writing path later. The
@@ -575,8 +577,8 @@ public static class GatewayServiceCollectionExtensions
         // from reloadOnChange on the file provider and the store's reload token.
         services.AddOptions<PlatformConfig>().Bind(configuration);
         services.TryAddSingleton(configuration);
-        services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(sp =>
-            new PlatformConfigPostConfigure(sp.GetRequiredService<IConfiguration>(), resolvedConfigPath));
+        services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(
+            new PlatformConfigPostConfigure(configuration, resolvedConfigPath));
         // Explicit factory: the validator has a second, internal constructor used only by
         // tests, so resolve the logger deliberately rather than relying on constructor
         // selection. Without the logger the #3037 unknown-property warning would be silent.
@@ -822,9 +824,9 @@ public static class GatewayServiceCollectionExtensions
     {
         try
         {
-            var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
-            if (!string.IsNullOrWhiteSpace(dataSource))
+            if (!SqliteDataSource.IsInMemory(connectionString))
             {
+                var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
                 serviceProvider.GetRequiredService<ISqliteDatabaseRegistry>().Register(dataSource);
             }
         }

@@ -6,7 +6,6 @@ ai-policy: collaborative
 
 # Channel Binding
 
-**Last Updated:** 2026-06  
 **Status:** Canonical reference for how channels bind to conversations
 
 This page documents how channel adapters identify *where a message came from* and how the gateway turns that identity into a `Conversation` row. It's the answer to "I'm writing a new channel — what address should I emit and where does that address end up?"
@@ -168,11 +167,11 @@ Use this checklist:
 - **Re-using a `ChannelAddress` across `ChannelType`s.** A Telegram chat id `12345` and a SignalR connection token that happens to also be `12345` are different bindings because their `ChannelType` differs. They will never collide. But you should still make addresses self-describing in logs.
 - **Hardcoding a fake `RequestedSessionId`.** This bypasses the router entirely. Don't.
 - **Mutating `session.ChannelType` or `session.SessionType` from the channel.** Owned by `GatewayHost.ProcessAsync`. Channels just emit inbounds with the right `ChannelType` on the message itself; the gateway propagates it to the session row.
-- **Joining a SignalR group by session id.** Past tense — the SignalR adapter now groups by conversation id (#682) so streams survive session compaction. New adapters should follow the same pattern.
+- **Joining a SignalR group by session id.** Past tense — the SignalR adapter now groups by conversation id so streams survive session compaction. New adapters should follow the same pattern.
 
 ---
 
-## Agent-id-shaped addresses (#1681, #2530)
+## Agent-id-shaped addresses
 
 A `ChannelAddress` equal to the conversation's `AgentId` is **rejected at binding-persistence time**
 for every channel type except an explicit allow-list. `DefaultConversationRouter.ShouldPersistBinding`

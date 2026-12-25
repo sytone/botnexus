@@ -2064,6 +2064,14 @@ public sealed class ExtensionLoaderConfig
 /// <summary>Agent definition in platform config.</summary>
 public sealed class AgentDefinitionConfig
 {
+    /// <summary>
+    /// Core skills settings. Raw JSON retains omitted permissions, explicit nulls and future
+    /// properties across upgrades; the skills resolver binds the effective runtime policy.
+    /// </summary>
+    [Display(Name = "Skills", Description = "Core skill loading and management policy.", GroupName = "Skills")]
+    [ConfigField(Widget = ConfigFieldWidget.Text, Group = "skills", Order = 0)]
+    public JsonElement? Skills { get; set; }
+
     /// <summary>Optional positive compaction trigger ceiling in tokens; null inherits the enclosing scope. Not model capacity.</summary>
     [Range(1, int.MaxValue)]
     [Display(Name = "Compaction token ceiling", Description = "Optional positive compaction trigger ceiling, not model capacity. Null inherits.")]
@@ -2318,11 +2326,11 @@ public sealed class AgentDefinitionConfig
 
     /// <summary>
     /// Extension-specific configuration keyed by extension ID.
-    /// Each extension reads its own section (e.g., "botnexus-skills", "botnexus-exec").
+    /// Each extension reads its own section (e.g., "botnexus-mcp", "botnexus-exec").
     /// </summary>
     [Display(
         Name = "Extensions",
-        Description = "Extension-specific configuration keyed by extension ID. Each extension reads its own section (e.g., \"botnexus-skills\", \"botnexus-exec\").",
+        Description = "Extension-specific configuration keyed by extension ID. Each extension reads its own section (e.g., \"botnexus-mcp\", \"botnexus-exec\").",
         GroupName = "Agent",
         Order = 29)]
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "agent", Order = 29)]

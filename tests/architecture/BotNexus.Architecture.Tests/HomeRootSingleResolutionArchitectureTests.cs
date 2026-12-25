@@ -43,7 +43,7 @@ public sealed class HomeRootSingleResolutionArchitectureTests : ArchitectureTest
         "CronOptionsPromptTemplateResolver.cs",
         "PluginsEndpointContributor.cs",
         "SkillManagerToolContributor.cs",
-        "SkillPromptHookHandler.cs",
+        "SkillContextHookHandler.cs",
         "SkillsEndpointContributor.cs",
         "SkillsServiceContributor.cs",
         "SkillsToolContributor.cs",

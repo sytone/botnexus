@@ -443,9 +443,9 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     // #2136: apply the archetype/customisation tool restriction and any system-prompt
                     // override onto the parent clone. A null toolIds means "inherit the parent's tools".
                     ToolIds = toolIds is { Count: > 0 } ? toolIds : baseDescriptor.ToolIds,
-                    SystemPrompt = string.IsNullOrWhiteSpace(plan.SystemPromptOverride)
-                        ? baseDescriptor.SystemPrompt
-                        : plan.SystemPromptOverride,
+                    SystemContext = string.IsNullOrWhiteSpace(plan.SystemContextOverride)
+                        ? baseDescriptor.SystemContext
+                        : plan.SystemContextOverride,
                     // #2647: the authoritative state the child dispatches against. Sourced from the single
                     // resolution above - the same values the SubAgentInfo record reports.
                     ModelId = effectiveModel ?? baseDescriptor.ModelId,
@@ -843,7 +843,7 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     ModelOverride: embody.Customizations.ModelOverride,
                     ApiProviderOverride: embody.Customizations.ApiProviderOverride,
                     ToolIds: resolvedToolIds,
-                    SystemPromptOverride: embody.Customizations.SystemPromptOverride);
+                    SystemContextOverride: embody.Customizations.SystemContextOverride);
 
             case Mirror mirror:
                 // Mirror is strict pass-through of the target's descriptor. The archetype slot in
@@ -861,7 +861,7 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     ModelOverride: null,
                     ApiProviderOverride: null,
                     ToolIds: null,
-                    SystemPromptOverride: null);
+                    SystemContextOverride: null);
 
             default:
                 throw new InvalidOperationException(

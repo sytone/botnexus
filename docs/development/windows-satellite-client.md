@@ -20,7 +20,7 @@ dotnet build tools/BotNexus.Satellite.Client.Windows/BotNexus.Satellite.Client.W
 dotnet run --project tools/BotNexus.Satellite.Client.Windows/BotNexus.Satellite.Client.Windows.csproj
 ```
 
-The Windows project opts into Windows targeting so Linux CI can compile it. Linux cannot run its tray UI. The portable core and transport tests run in the normal remote CORE gate. The client projects are included in the root build graph, but not in the gateway deployment graph.
+The Windows project opts into Windows targeting so Linux CI can compile it. Linux cannot run its tray UI. The portable core and transport tests run in the normal core suite. The client projects are included in the root build graph, but not in the gateway deployment graph.
 
 On first start, **Settings** opens. Enter the gateway origin, such as `https://gateway.example`, and the local satellite identifier. The identifier selects a local credential profile; it is not sent to the gateway as an authorization claim. The API key determines the server-side satellite identity.
 

@@ -23,10 +23,6 @@ thread is a prompt-injection surface.
 Removing the payload at write time is strictly better than relying on every
 downstream reader to filter it correctly, forever.
 
-The trigger was concrete: on 2026-08-16 an unrelated account posted a promotional
-AI-generated comment on an open issue. It was the only non-bot comment in the
-last 100 issue comments on the repository.
-
 ## The control has two halves — and one of them expires
 
 **GitHub Actions cannot prevent a comment.** The comment is created first; only

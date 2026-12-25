@@ -424,8 +424,7 @@ for the full current interface rather than a stale partial copy.
 Earlier versions used `JoinSession(agentId, sessionId)` followed by `Prompt(content)`
 and described session-keyed group delivery. That explains older examples and why
 conversation-keyed delivery replaced session-keyed subscriptions: compaction can
-change the active session while the user is still viewing the same conversation
-(#682).
+change the active session while the user is still viewing the same conversation.
 
 **Current `GatewayHub` exposes neither `JoinSession` nor `Prompt`.** These are
 historical names, not deprecated-but-working compatibility APIs. Migrate clients
@@ -435,7 +434,7 @@ shown [above](#_2-sending-a-message). Pass the intended conversation ID, or expl
 use `null` for binding-based routing. The surviving group alias does not restore
 the removed hub methods.
 
-Session mutation moved out of the hub into worker processing (#721); retain that
+Session mutation is owned by worker processing, not the hub; retain that
 ownership distinction when comparing older hub code or diagnosing the short
 resolution-versus-processing consistency window.
 

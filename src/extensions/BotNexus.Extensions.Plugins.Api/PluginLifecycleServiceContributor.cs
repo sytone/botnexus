@@ -1,3 +1,4 @@
+using BotNexus.Skills;
 using System.IO.Abstractions;
 using BotNexus.Extensions.Plugins.Cron;
 using BotNexus.Extensions.Plugins.Lifecycle;

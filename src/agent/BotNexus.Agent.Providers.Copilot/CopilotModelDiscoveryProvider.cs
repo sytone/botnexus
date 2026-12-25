@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Copilot.Discovery;
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -16,13 +17,8 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     /// <inheritdoc/>
     public string ProviderKey { get; }
 
-    private static readonly IReadOnlyDictionary<string, string> CopilotHeaders = new Dictionary<string, string>
-    {
-        ["User-Agent"] = "GitHubCopilotChat/0.35.0",
-        ["Editor-Version"] = "vscode/1.107.0",
-        ["Editor-Plugin-Version"] = "copilot-chat/0.35.0",
-        ["Copilot-Integration-Id"] = "vscode-chat"
-    };
+    private static readonly IReadOnlyDictionary<string, string> CopilotHeaders =
+        CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion);
 
     private static readonly OpenAICompletionsCompat CopilotCompletionsCompat = new()
     {
@@ -76,19 +72,12 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             return null;
         }
 
-        // #2006: the resolved endpoint originates from the peer-controlled endpoints.api advertised
-        // during token exchange. Re-validate it against the https-only host allowlist here - where a
-        // logger is available - before it is used to fetch models or stamped onto LlmModel.BaseUrl.
-        // On mismatch, warn and fall back to the default individual host rather than routing the
-        // bearer token to an attacker-chosen host.
+        // Metadata is account/endpoint-bound. Never substitute another host or a legacy catalogue.
         if (!CopilotEndpointAllowlist.IsAllowedApiEndpoint(endpoint))
-        {
-            _logger.LogWarning(
-                "Copilot advertised API endpoint failed host allowlist validation; falling back to the default individual host.");
-            endpoint = DefaultCopilotBaseUrl;
-        }
+            throw new InvalidOperationException("Copilot metadata endpoint is unsupported.");
 
-        var response = await _discoveryClient.GetModelsAsync(endpoint, sessionToken, cancellationToken).ConfigureAwait(false);
+        var metadata = await _discoveryClient.GetMetadataAsync(endpoint, sessionToken, cancellationToken).ConfigureAwait(false);
+        var response = metadata.Models;
 
         if (response.Data is null || response.Data.Count == 0)
         {
@@ -96,7 +85,24 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             return null;
         }
 
-        return ProjectModels(response, endpoint, ProviderKey);
+        return ProjectModels(metadata, endpoint, ProviderKey);
+    }
+
+    /// <summary>
+    /// Projects a metadata observation: the ordinary models plus, when the account's Standard auto
+    /// tier is enabled and at least one concrete model is invokable, the synthetic Fusion Standard
+    /// selection. Fusion is only offered alongside concrete models it can resolve to.
+    /// </summary>
+    public static IReadOnlyList<LlmModel> ProjectModels(
+        CopilotMetadataResponse metadata,
+        string? baseUrl,
+        string providerKey = "github-copilot")
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        var models = ProjectModels(metadata.Models, baseUrl, providerKey);
+        if (!metadata.StandardTierEligible || models.Count == 0)
+            return models;
+        return [.. models, Fusion.CopilotFusionProvider.CreateStandardModel(providerKey, models[0].BaseUrl, models)];
     }
 
     /// <summary>
@@ -165,14 +171,19 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         var vendor = info.Vendor ?? string.Empty;
 
         var api = ResolveAdvertisedApiFormat(info.SupportedEndpoints)
-            ?? (info.SupportedEndpoints is { Count: > 0 }
+            ?? (info.SupportedEndpoints is not null
                 ? null
                 : ResolveApiFormatFromName(id, family, vendor));
         if (api is null)
             return null;
 
-        var reasoning = IsReasoningModel(id, family);
-        var supportsExtraHigh = SupportsExtraHighThinking(id, family);
+        var advertisedEffort = info.Capabilities?.Supports?.ReasoningEffort;
+        var reasoning = advertisedEffort is null
+            ? IsReasoningModel(id, family)
+            : advertisedEffort.Any(static effort => effort is "low" or "medium" or "high" or "xhigh" or "max");
+        var supportsExtraHigh = advertisedEffort is null
+            ? SupportsExtraHighThinking(id, family)
+            : advertisedEffort.Any(static effort => effort is "xhigh" or "max");
         var input = ResolveInputModalities(info);
         var (contextWindow, maxTokens) = ResolveLimits(info);
         var extendedContext = ResolveExtendedContext(info, id);
@@ -193,7 +204,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             SupportsExtendedContextWindow: extendedContext,
             Headers: CopilotHeaders,
             Compat: compat);
-        CopilotResolvedModelDescriptors.Set(model, info.SupportedEndpoints);
+        CopilotResolvedModelDescriptors.Set(model, info.SupportedEndpoints, info.Capabilities?.Supports);
         return model;
     }
 
@@ -216,7 +227,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         // An advertised endpoint list is authoritative in both directions. If Copilot names only
         // contracts BotNexus cannot invoke, the model is not projected as invokable; guessing from
         // its name would make diagnostics promise a route the provider did not advertise.
-        if (supportedEndpoints is { Count: > 0 })
+        if (supportedEndpoints is not null)
             return ResolveAdvertisedApiFormat(supportedEndpoints);
 
         return ResolveApiFormatFromName(id, family, vendor);

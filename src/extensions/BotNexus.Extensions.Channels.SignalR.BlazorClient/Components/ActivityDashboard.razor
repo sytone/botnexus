@@ -90,9 +90,8 @@
                 aria-label="Filter by recency"
                 value="@_filter.Recency"
                 @onchange="OnRecencyFilterChanged">
-            <option value="@ActivityRecencyWindow.Last24Hours">Last 24 hours</option>
             <option value="@ActivityRecencyWindow.Any">Any time</option>
-            <option value="@ActivityRecencyWindow.Today">Today</option>
+            <option value="@ActivityRecencyWindow.Today">Today (last 24 hours)</option>
             <option value="@ActivityRecencyWindow.Week">Last 7 days</option>
             <option value="@ActivityRecencyWindow.Month">Last 30 days</option>
         </select>
@@ -272,7 +271,7 @@
     // later evolution (see #1888). Kept as a field so a future enhancement can make it configurable.
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
 
-    private static ActivityDashboardFilter DefaultFilter => new(Recency: ActivityRecencyWindow.Last24Hours);
+    private static ActivityDashboardFilter DefaultFilter => new(Recency: ActivityRecencyWindow.Today);
     private ActivityDashboardFilter _filter = DefaultFilter;
 
     // #3421: resolved optionally rather than @inject'ed so a host that has not registered the cron
@@ -307,8 +306,7 @@
             var now = DateTimeOffset.UtcNow;
             DateTimeOffset? cutoff = filter.Recency switch
             {
-                ActivityRecencyWindow.Last24Hours => now.AddHours(-24),
-                ActivityRecencyWindow.Today => new DateTimeOffset(now.ToLocalTime().Date),
+                ActivityRecencyWindow.Today => now.AddHours(-24),
                 ActivityRecencyWindow.Week => now.AddDays(-7),
                 ActivityRecencyWindow.Month => now.AddDays(-30),
                 _ => null

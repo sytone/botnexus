@@ -7,6 +7,7 @@ using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Domain.Primitives;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -15,14 +16,6 @@ namespace BotNexus.Gateway.Sessions;
 
 public sealed class LlmSessionCompactor : ISessionCompactor
 {
-    private static readonly string[] DefaultSummaryModelIds =
-    [
-        "gpt-4.1-mini",
-        "gpt-5-mini",
-        "claude-haiku-4.5",
-        "gpt-4.1"
-    ];
-
     private readonly LlmClient _llmClient;
     private readonly ILogger<LlmSessionCompactor> _logger;
     private readonly ISecretRedactor? _redactor;
@@ -1125,8 +1118,8 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     {
         var candidates = BuildCandidateModels(options.SummarizationModel, options.SummarizationProvider);
 
-        var context = new Context(
-            SystemPrompt: null,
+        var context = new ProviderContext(
+            SystemContext: null,
             Messages:
             [
                 new UserMessage(new UserMessageContent(summaryPrompt), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
@@ -1203,7 +1196,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     /// </summary>
     private async Task<(string Result, bool TransientFailure)> TryCallModelAsync(
         LlmModel model,
-        Context context,
+        ProviderContext context,
         CompactionOptions options,
         SessionId? sessionId,
         CancellationToken cancellationToken)
@@ -1347,15 +1340,13 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         }
 
         // 1. Primary: the explicitly requested/aux model (throws if a requested model is unregistered,
-        //    preserving existing behaviour), otherwise the default waterfall's first hit.
+        //    preserving existing behaviour), otherwise the first eligible discovered/registered model.
         Add(ResolveModel(requestedModelId, preferredProvider));
 
-        // 2. Fallbacks: the remaining default summary models (cheap, broadly available), in order.
-        foreach (var modelId in DefaultSummaryModelIds)
+        // 2. Fallbacks: all remaining eligible models from the effective runtime registry.
+        foreach (var model in EnumerateFallbackModels(preferredProvider))
         {
-            if (!string.IsNullOrWhiteSpace(preferredProvider))
-                Add(_llmClient.Models.GetModel(preferredProvider, modelId));
-            Add(FindModel(modelId));
+            Add(model);
         }
 
         return candidates;
@@ -1383,32 +1374,49 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             throw new InvalidOperationException($"Summarization model '{requestedModelId}' is not registered.");
         }
 
-        foreach (var modelId in DefaultSummaryModelIds)
+        if (!string.IsNullOrWhiteSpace(preferredProvider))
         {
-            // Prefer the configured provider
-            if (!string.IsNullOrWhiteSpace(preferredProvider))
-            {
-                var providerMatch = _llmClient.Models.GetModel(preferredProvider, modelId);
-                if (providerMatch is not null)
-                    return providerMatch;
-            }
-
-            var preferred = FindModel(modelId);
-            if (preferred is not null)
-            {
-                return preferred;
-            }
+            var providerFirst = _llmClient.Models
+                .GetModels(preferredProvider)
+                .FirstOrDefault(CanSummarizeWithModel);
+            if (providerFirst is not null)
+                return providerFirst;
         }
 
         var fallback = _llmClient.Models
             .GetProviders()
             .OrderBy(provider => provider, StringComparer.Ordinal)
             .SelectMany(provider => _llmClient.Models.GetModels(provider))
+            .Where(CanSummarizeWithModel)
             .FirstOrDefault();
 
         return fallback
                ?? throw new InvalidOperationException("No models are registered for session compaction.");
     }
+
+    private IEnumerable<LlmModel> EnumerateFallbackModels(string? preferredProvider)
+    {
+        if (!string.IsNullOrWhiteSpace(preferredProvider))
+        {
+            foreach (var model in _llmClient.Models.GetModels(preferredProvider))
+                if (CanSummarizeWithModel(model))
+                    yield return model;
+        }
+
+        foreach (var provider in _llmClient.Models.GetProviders().OrderBy(provider => provider, StringComparer.Ordinal))
+        {
+            foreach (var model in _llmClient.Models.GetModels(provider))
+            {
+                if (CanSummarizeWithModel(model))
+                    yield return model;
+            }
+        }
+    }
+
+    private static bool CanSummarizeWithModel(LlmModel model) =>
+        model.MaxTokens > 0 &&
+        !string.IsNullOrWhiteSpace(model.Api) &&
+        model.Input.Any(input => string.Equals(input, "text", StringComparison.OrdinalIgnoreCase));
 
     private LlmModel? FindModel(string modelId)
     {

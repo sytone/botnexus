@@ -92,7 +92,6 @@ addressed recipients, producing-speaker provenance, and desktop/mobile participa
 None of those outcomes is implied by this store or by participant metadata alone.
 
 Implementation and acceptance tracking: [collaboration parent #5044](https://github.com/sytone/botnexus/issues/5044),
-[admission foundation #5045](https://github.com/sytone/botnexus/issues/5045),
 [bilateral runtime #5048](https://github.com/sytone/botnexus/issues/5048),
 [group routing #5046](https://github.com/sytone/botnexus/issues/5046), and
 [shared-thread UI #5047](https://github.com/sytone/botnexus/issues/5047).

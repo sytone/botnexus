@@ -311,13 +311,13 @@ public sealed class DefaultAgentSupervisor : IAgentSupervisor, IAgentHandleInspe
         var handle = await strategy.CreateAsync(descriptor, context, cancellationToken);
 
         // Stamp the last rendered system prompt on the session so the debug inspector
-        // can surface it. InProcessAgentHandle exposes RenderedSystemPrompt as an
+        // can surface it. InProcessAgentHandle exposes RenderedSystemContext as an
         // internal property; other strategies don't render prompts client-side.
         if (existingSession is not null && handle is InProcessAgentHandle inProcess
-            && inProcess.RenderedSystemPrompt is { Length: > 0 })
+            && inProcess.RenderedSystemContext is { Length: > 0 })
         {
-            existingSession.LastRenderedSystemPrompt = inProcess.RenderedSystemPrompt;
-            existingSession.LastRenderedSystemPromptAt = DateTimeOffset.UtcNow;
+            existingSession.LastRenderedSystemContext = inProcess.RenderedSystemContext;
+            existingSession.LastRenderedSystemContextAt = DateTimeOffset.UtcNow;
         }
 
         var instance = new AgentInstance

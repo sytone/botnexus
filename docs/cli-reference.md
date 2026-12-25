@@ -332,7 +332,7 @@ botnexus validate [OPTIONS]
 |---|---|
 | `--remote` | Validate using the running gateway `/api/config/validate` endpoint instead of local files. |
 | `--gateway-url <URL>` | Override the gateway base URL for remote validation (default: `http://localhost:5005`). |
-| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway |
 | `--verbose` | Show detailed validation output. |
 
 ### Examples
@@ -363,7 +363,7 @@ botnexus validate --remote --gateway-url http://api.example.com:8080 --token $en
 
 > The credential configured for the local gateway is never sent to a URL supplied on the command
 > line. A non-loopback `--gateway-url` without `--token` is refused rather than contacted
-> unauthenticated (issue #2747).
+> unauthenticated.
 
 ---
 
@@ -392,7 +392,7 @@ botnexus init [OPTIONS]
 | `--listen-all-interfaces` | Bind the gateway to every network interface (`http://0.0.0.0:5005`) instead of loopback. |
 | `--verbose` | Show the full default configuration in JSON format. |
 
-> **Loopback by default (issue #2798).** A fresh `init` writes `gateway.listenUrl` as `http://localhost:5005`,
+> **Loopback by default.** A fresh `init` writes `gateway.listenUrl` as `http://localhost:5005`,
 > so the portal UI, the SignalR hub, the agent REST API and the gateway admin endpoints are reachable only
 > from the machine the gateway runs on. Binding every interface is an explicit operator decision: pass
 > `--listen-all-interfaces` to have `init` emit `http://0.0.0.0:5005` instead. An existing wildcard bind is
@@ -669,7 +669,7 @@ botnexus agent wizard
 
 ## agent export
 
-Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs.
+Export a configured agent as a versioned, redacted `agentTemplate/v1` JSON template that is safe to share. The template contains only descriptor fields (`displayName`, `description`, `emoji`, `modelId`, `apiProvider`, `systemPrompt`, `toolIds`, `thinking`, `contextWindow`) and **never** includes secret values such as API keys, tokens, or PEMs. The v1 template retains `systemPrompt` as a legacy wire name; the owned descriptor member is `SystemContext`.
 
 Instead of secrets, the template carries a `requiredSecrets` manifest enumerating the provider credential keys the importing environment must supply (for example the provider's `apiKey`).
 
@@ -739,7 +739,7 @@ botnexus agent import <FILE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--id <ID>` | Target agent id. Defaults to the `--set id=` override, then the template file name (`<id>.agent.json` -> `<id>`). |
-| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemPrompt`, `thinking`, `contextWindow`. |
+| `--set <KEY=VALUE>` | Override a descriptor field before the agent is materialized. Repeatable. Supported keys: `id`, `displayName`, `description`, `emoji`, `model`, `provider`, `systemContext`, `thinking`, `contextWindow`. `systemPrompt` remains a legacy alias. |
 | `--overwrite` | Replace an existing agent with the resolved id. Without this flag an id collision is refused (no silent overwrite). |
 | `--target <DIR>` | BotNexus home directory. Defaults to `~/.botnexus`. |
 | `--verbose` | Show the schema and applied-override count after import. |
@@ -837,7 +837,7 @@ These options apply to every `conversation` subcommand:
 | `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway. |
 | `--format <FORMAT>` | `table` | Output format: `table` or `json`. |
 
-> **Credentials are never sent to a remote host implicitly (issue #2747).** The CLI's ambient credential is
+> **Credentials are never sent to a remote host implicitly.** The CLI's ambient credential is
 > attached only when the target is loopback. Point `--url` at any non-loopback host and the command is refused
 > unless you supply `--token` explicitly, so a local gateway secret cannot leak to an overridden URL.
 
@@ -1930,7 +1930,7 @@ botnexus provider copilot test --model gpt-5-mini --prompt "Respond with the sin
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--model <ID>` | `gpt-5-mini` | Copilot model id to round-trip |
+| `--model <ID>` | first invokable discovered model | Copilot model id to round-trip |
 | `--prompt <TEXT>` | `Respond with the single word: ok.` | Prompt to send |
 
 See [GitHub Copilot Provider](providers/github-copilot.md) for full setup and configuration details.
@@ -2018,6 +2018,14 @@ botnexus prompt [COMMAND] [OPTIONS]
 - `render` — Render a template to stdout (substitute parameters)
 - `run` — Render and execute a template against the gateway
 - `create samples` — Copy bundled sample templates into `~/.botnexus/prompts/`
+
+### Audit agent instructions
+
+Use `audit-agent-autonomy` to find duplicated rules, needless waits, and conflicting instructions. The audit starts read-only. It separates problems in instruction files from limits imposed by tools, permissions, or scheduling. It proposes exact edits and waits for approval before changing one file at a time.
+
+1. Run `botnexus prompt create samples` to copy the bundled templates into your BotNexus home. The command replaces existing files with the same sample names. Back up any customized samples first, or use `--target` with a separate home folder to preview the files.
+2. Run `botnexus prompt render audit-agent-autonomy` to preview the prompt without sending it to an agent. Rendering needs an initialized home and an agent. For a separate home, run `botnexus init --target <DIR>` there first and use the same `--target` with both prompt commands. Pass `--agent <ID>` if the home has no default agent.
+3. Paste the rendered prompt into a conversation with the agent you want to audit. In the Portal, you can instead select `audit-agent-autonomy` in the chat prompt picker when the template is installed in that gateway's home. Review the proposed diff before approving any edit.
 
 ### prompt create samples
 
@@ -2185,12 +2193,12 @@ botnexus prompt run <TEMPLATE> [OPTIONS]
 | Option | Description |
 |---|---|
 | `--param <KEY=VALUE>` | Template parameter as `key=value`. Repeat for multiple values. |
-| `--agent <ID>` | Target agent ID. Falls back to `gateway.defaultAgentId` if not specified. Supplying the flag with a blank value is an error (issue #3739). |
-| `--session <ID>` | Optional session ID for conversation continuity. If omitted, a new session is created. Supplying the flag with a blank value is an error (issue #3739). |
+| `--agent <ID>` | Target agent ID. Falls back to `gateway.defaultAgentId` if not specified. Supplying the flag with a blank value is an error. |
+| `--session <ID>` | Optional session ID for conversation continuity. If omitted, a new session is created. Supplying the flag with a blank value is an error. |
 | `--config <PATH>` | Explicit path to `config.json`. Defaults to `~/.botnexus/config.json`. |
 | `--target <DIR>` | BotNexus home directory (config, workspace, extensions). Defaults to `~/.botnexus/`. |
 | `--gateway-url <URL>` | Override gateway URL. Defaults to `gateway.listenUrl` from config (or `http://localhost:5005`). |
-| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | Gateway API credential. Required when `--gateway-url` is not the local gateway |
 | `--verbose` | Show rendering and execution details. |
 
 ### Examples
@@ -2241,8 +2249,7 @@ botnexus prompt run daily-standup --gateway-url http://production.example.com:50
 ```
 
 > As with every gateway-facing command, the ambient local credential is attached only for a
-> loopback target. An overridden, non-loopback `--gateway-url` requires an explicit `--token`
-> (issue #2747).
+> loopback target. An overridden, non-loopback `--gateway-url` requires an explicit `--token`.
 
 **Verbose execution:**
 
@@ -2397,7 +2404,7 @@ Current checks are:
 |---|---|---|
 | Legacy gateway extensions | `legacy-gateway-extensions` | Loader settings still use `gateway.extensions.path`/`enabled`, or shared agent defaults still use `gateway.extensions.defaults`. The fix moves them to `gateway.extensionLoader` and `agents.defaults.extensions` without overwriting canonical values. |
 | Extensions block | `extensions-block` | The `gateway.extensionLoader` block is absent or has extensions disabled. |
-| Skills agent default | `skills-world-default` | The Skills extension has no shared agent default in `agents.defaults.extensions`. |
+| Skills agent default | `skills-world-default` | Core skills have no explicit shared agent settings under `agents.defaults.skills`. |
 | Cron configuration | `cron-enabled` | The cron scheduler block is absent from config. |
 | Memory agent default | `memory-agent-default` | The `agents.defaults.memory` block is absent, so memory indexing is not enabled by default. |
 | Compaction model | `compaction-model` | `gateway.compaction.summarizationModel` names an expensive reasoning model, which may fail or waste tokens on a summarization call. |
@@ -2543,8 +2550,6 @@ botnexus locations delete docs
 ## update
 
 Resolve a source release, check out its immutable commit, build, deploy extensions, and restart the BotNexus gateway. The default target is the highest stable `v<semver>` tag. Run without a subcommand to apply the update; use `check` to compare source and on-disk deployment identity with the same resolved target without applying it. This does not update the packaged `BotNexus.Cli` dotnet tool.
-
-**Source status:** The deployment-identity and build-diagnostic behavior below describes the candidate implementation for [#5055](https://github.com/sytone/botnexus/issues/5055), not a verified named release.
 
 ### Usage
 
@@ -2735,7 +2740,7 @@ Each subcommand takes a `--url <URL>` option pointing at the running gateway (de
 > as the ID, which is why a config-declared job can have a readable ID such as `morning-briefing`.
 > Run `botnexus cron list` and copy the value from its **ID** column.
 
-As with every gateway-facing command, the ambient credential is attached only for a loopback `--url`. An overridden, non-loopback `--url` requires an explicit `--token` (issue #2747).
+As with every gateway-facing command, the ambient credential is attached only for a loopback `--url`. An overridden, non-loopback `--url` requires an explicit `--token`.
 
 ### Examples
 
@@ -3043,7 +3048,7 @@ These options apply to every `debug gateway` subcommand:
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--url <URL>` | `http://localhost:5005` | Gateway base URL |
-| `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway (issue #2747). |
+| `--token <CREDENTIAL>` | (ambient) | Gateway API credential. Required when `--url` is not the local gateway |
 | `--format` | `table` | Output format: `table` or `json` |
 
 **Per-subcommand options:**
@@ -3169,7 +3174,7 @@ botnexus config set gateway.listenUrl http://localhost:8080
 botnexus validate
 
 # Restart gateway (required for port changes)
-.\scripts\start-gateway.ps1 -Port 8080
+botnexus gateway restart
 ```
 
 **Manage multiple agents:**

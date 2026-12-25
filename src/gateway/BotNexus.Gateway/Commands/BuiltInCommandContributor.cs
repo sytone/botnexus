@@ -370,7 +370,7 @@ internal sealed partial class BuiltInCommandContributor(
         sb.AppendLine();
         sb.AppendLine($"{"Section",-28} {"~Tokens",9}  {"Chars",9}  {(contextWindowTokens is > 0 ? "%" : "n/a"),6}");
         sb.AppendLine(separator);
-        sb.AppendLine($"{"System instructions",-28} {Fmt(diag.SystemPromptTokens),9}  {Fmt(diag.SystemPromptChars),9}  {Pct(diag.SystemPromptTokens, contextWindowTokens),6}");
+        sb.AppendLine($"{"System instructions",-28} {Fmt(diag.SystemContextTokens),9}  {Fmt(diag.SystemContextChars),9}  {Pct(diag.SystemContextTokens, contextWindowTokens),6}");
         sb.AppendLine($"{"Tool definitions",-28} {Fmt(diag.ToolDefinitionTokens),9}  {Fmt(diag.ToolDefinitionChars),9}  {Pct(diag.ToolDefinitionTokens, contextWindowTokens),6}");
         sb.AppendLine($"{"User/Assistant messages",-28} {Fmt(diag.UserAssistantTokens),9}  {Fmt(diag.UserAssistantChars),9}  {Pct(diag.UserAssistantTokens, contextWindowTokens),6}");
         sb.AppendLine($"{"Tool results",-28} {Fmt(diag.ToolResultTokens),9}  {Fmt(diag.ToolResultChars),9}  {Pct(diag.ToolResultTokens, contextWindowTokens),6}");

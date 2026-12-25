@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace BotNexus.Architecture.Tests;
 
 /// <summary>
-/// Runs the same standalone Git fixtures and workflow contract in the remote core suite.
+/// Runs the same standalone Git fixtures and workflow contract in the core suite.
 /// No gateway or network is needed; the standalone script is also usable for focused TDD.
 /// </summary>
 public sealed class DocsSiteWorkflowArchitectureTests : ArchitectureTest
