@@ -270,7 +270,10 @@ it deletes any recorded file or receipt. `RemoveAsync` is the asynchronous entry
 Mutations remain serialized by the lifecycle manager.
 
 The adapter passes `manifest.McpServers` unchanged, including `null` for convention discovery.
-No declaration is a successful no-op. Server names remain plugin-scoped, and teardown selects
+The registrar receives the installed
+plugin store, so activation passes the same installed-identity admission as any other plugin MCP
+registration. A skills-only plugin keeps its MCP content inactive: activation is a successful
+no-op, not a failure. No declaration is a successful no-op. Server names remain plugin-scoped, and teardown selects
 only that scope. Trust is evaluated before startup through the existing `PluginTrustGate` and
 content catalog verifier. Composition defaults to the existing Disabled posture; an injected
 gate or evaluator can select Warn or Enforce. Enforce refusal is an activation failure, never a
@@ -283,7 +286,7 @@ before retirement, removes candidate files, restores the old receipt/content, an
 last known good declaration. User-owned files outside the recorded set are preserved. Cleanup
 uses a fresh 30-second cancellation budget rather than the cancelled request token. A failed
 compensation is explicitly reported as failure: potentially active content retains its recovery
-receipt, and a failed update retains a recovery snapshot whose location is in the failure detail.
+receipt, and a failed update retains a recovery snapshot whose location is recorded only in local logs.
 There is no crash-atomic transaction across processes, files and the state document.
 
 The registrar records attempted ownership before each startup await and drops ownership only
