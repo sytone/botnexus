@@ -2,6 +2,7 @@ using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
+using BotNexus.Gateway.Configuration.Tests;
 using BotNexus.Gateway.Configuration.Writers;
 
 namespace BotNexus.Gateway.Configuration.Integration.Tests;
@@ -128,7 +129,8 @@ public sealed class WriterPristineDocumentFromStoreTests : IDisposable
     public async Task WriteWithNoFileAndNoStore_StillStartsFromAnEmptyDocument()
     {
         var recorder = new RecordingWriter();
-        var writer = new PlatformConfigWriter(_configPath, _fileSystem, backup: null, writer: recorder);
+        var writer = new PlatformConfigWriter(_configPath, _fileSystem, backup: null, writer: recorder,
+            pristineStore: new TestConfigStore(new JsonObject()));
 
         await writer.MutateAsync(
             root => root["gateway"] = new JsonObject { ["listenUrl"] = "http://localhost:6000" },

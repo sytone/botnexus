@@ -82,19 +82,20 @@ public sealed partial class PlatformConfigWriter
     /// lock ordering; stale previews fail before writes. Backend I/O failures propagate and may leave
     /// partial persistence: there is no cross-store atomicity guarantee. This is not an ordinary edit.
     /// </summary>
-    public Task<IReadOnlyList<string>> ApplyReconciliationAsync(
+    public async Task<IReadOnlyList<string>> ApplyReconciliationAsync(
         ConfigReconciliationPreview preview, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
         if (!preview.CanApply || !SameReconciliationPath(_configPath, preview.ConfigPath))
-            return Task.FromResult<IReadOnlyList<string>>(["Reconciliation refused: preview is unsafe or belongs to another configuration."]);
+            return ["Reconciliation refused: preview is unsafe or belongs to another configuration."];
         var storePath = Path.Combine(Path.GetDirectoryName(preview.ConfigPath) ?? string.Empty, ConfigStoreBootstrap.StoreFileName);
         if (Backends.Count != 2 || !Backends.Any(backend => backend.Name == "sqlite" && backend.WinsOnRead
                 && SameReconciliationPath(backend.Location, storePath))
             || !Backends.Any(backend => backend.Name == "json" && SameReconciliationPath(backend.Location, preview.ConfigPath)))
-            return Task.FromResult<IReadOnlyList<string>>(["Reconciliation refused: canonical SQL and compatibility writers are required."]);
-        return MutateCoreAsync(_ => Task.FromResult<string?>(null), "before-store-reconciliation",
+            return ["Reconciliation refused: canonical SQL and compatibility writers are required."];
+        var result = await MutateCoreAsync(_ => Task.FromResult<string?>(null), "before-store-reconciliation",
             validateCandidate: true, namedSections: null, ct, reconciliation: preview);
+        return result.Errors;
     }
 
     private static bool SameReconciliationPath(string left, string right) => string.Equals(

@@ -16,6 +16,14 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
     public ExactModelCapacityBoundaryTests() => Directory.CreateDirectory(_directory);
 
     [Fact]
+    public void SqliteOptionsMonitor_ImportedLegacyJsonPreservesExactIdsAndUnequalValues()
+    {
+        var path = Path.Combine(_directory, "config.json");
+        File.WriteAllText(path, ExactModelCapacityFixture.Document(ExactModelCapacityFixture.Map));
+        ExactModelCapacityFixture.AssertExact(PlatformConfigurationSources.BuildMonitor(path).CurrentValue);
+    }
+
+    [Fact]
     public async Task SqliteOptionsMonitor_StoreMapWinsOverStaleJson()
     {
         var path = Path.Combine(_directory, "config.json");
@@ -26,7 +34,7 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
     }
 
     [Fact]
-    public async Task SqliteOptionsMonitor_AbsentStoreMapInheritsJsonMap()
+    public async Task SqliteOptionsMonitor_AbsentStoreMapDoesNotResurrectJsonMap()
     {
         var path = Path.Combine(_directory, "config.json");
         File.WriteAllText(path, ExactModelCapacityFixture.Document(ExactModelCapacityFixture.Map));
@@ -34,7 +42,7 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
         await ConfigStoreBootstrap.PopulateAsync(storePath,
             JsonNode.Parse("""{"providers":{"custom":{"chat":{"defaultModel":"other"}}}}""").ShouldBeOfType<JsonObject>());
         var config = PlatformConfigurationSources.BuildMonitor(path).CurrentValue;
-        ExactModelCapacityFixture.AssertExact(config);
+        ExactModelCapacityFixture.Capacities(config).ShouldBeEmpty();
         config.Providers.ShouldNotBeNull()["custom"].Chat.ShouldNotBeNull().DefaultModel.ShouldBe("other");
     }
 

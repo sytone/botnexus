@@ -10,8 +10,8 @@ namespace BotNexus.Architecture.Tests;
 public sealed class ConfigurationAuthorityFenceArchitectureTests : ArchitectureTest
 {
     private const string BaselineFileName = "ConfigurationAuthorityBaseline.baseline";
-    private const int ExpectedBaselineEntryCount = 87;
-    private const int ExpectedBaselineOccurrenceCount = 207;
+    private const int ExpectedBaselineEntryCount = 85;
+    private const int ExpectedBaselineOccurrenceCount = 200;
 
     private static readonly Rule[] Rules =
     [
