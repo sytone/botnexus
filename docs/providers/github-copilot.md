@@ -122,6 +122,23 @@ At the start of each run, BotNexus asks Copilot's router (`POST /auto`, the `bal
 
 BotNexus identifies itself to Copilot with the same client headers as the GitHub Copilot app: `Copilot-Integration-Id: copilot-developer-app`, `Editor-Version: github/autopilot/<version>`, the app's `copilot/<version>` user agent, and `Copilot-Harness-Id`/`Copilot-Harness-Version`. The identity is fixed in `CopilotClientPolicy` and cannot be configured.
 
+### Conversation recovery after reconnecting
+
+If Copilot rejects a Responses request with a `bad_request` error whose message is `input item ID
+does not belong to this connection`, BotNexus retries once over SSE without the saved provider item
+IDs. Other failures, such as rate limits that mention the same text, are reported unchanged. This
+recovery applies only before the current response produces text, reasoning or tool-call output, and
+only while the run's prepared provider binding is still live.
+
+The retry preserves conversation text and completed tool calls and results, including their
+call/result links. It retains encrypted reasoning but omits reasoning items that require
+server-side identity. Item IDs are removed after any payload customization hook runs, so a hook
+cannot reintroduce them. Your saved conversation is not modified, and completed tools are not
+executed again. The provider logs the recovery attempt.
+
+If the retry also fails, BotNexus reports the error rather than retrying indefinitely. If output
+has already begun, it retains that output and reports the failure without replaying the request.
+
 ### Messages stream completion
 
 A Messages response completes only when the stream includes `message_stop`. If the connection ends before that event, BotNexus reports `Copilot streaming error: stream ended before message_stop.` instead of successful completion, even if a stop reason has already arrived. Text already received and the response ID are retained; an unfinished text block does not receive a synthetic end event.

@@ -85,6 +85,13 @@ public sealed class CopilotResponsesProvider : IApiProvider
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
+        var output = new LlmStream();
+        _ = Task.Run(() => StreamWithItemIdentityRecoveryAsync(output, model, context, options, capture));
+        return output;
+    }
+
+    private LlmStream StreamAttempt(LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
+    {
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
             : CopilotResponsesTransportPreference.Auto;
@@ -97,6 +104,69 @@ public sealed class CopilotResponsesProvider : IApiProvider
         // producer from starting and leave consumers waiting forever for a terminal event.
         _ = Task.Run(() => StreamWebSocketWithSafeFallbackAsync(output, model, context, options, capture));
         return output;
+    }
+
+    private async Task StreamWithItemIdentityRecoveryAsync(
+        LlmStream output, LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
+    {
+        var semanticOutput = false;
+        // Events before the first semantic output (notably the StartEvent an empty text delta opens)
+        // are held back so an abandoned attempt never leaks a second StartEvent into the turn.
+        var uncommitted = new List<AssistantMessageEvent>();
+        try
+        {
+            var recover = false;
+            await foreach (var evt in StreamAttempt(model, context, options, capture))
+            {
+                semanticOutput |= IsSemantic(evt);
+                if (!semanticOutput && evt is ErrorEvent { Reason: StopReason.Error } error &&
+                    error.Error.Content.Count == 0 && IsItemIdentityRejection(error.Error.ErrorMessage))
+                {
+                    recover = true;
+                    continue;
+                }
+
+                if (!semanticOutput && evt is not (DoneEvent or ErrorEvent))
+                {
+                    uncommitted.Add(evt);
+                    continue;
+                }
+
+                foreach (var held in uncommitted)
+                    output.Push(held);
+                uncommitted.Clear();
+                output.Push(evt);
+            }
+
+            if (!recover)
+            {
+                foreach (var held in uncommitted)
+                    output.Push(held);
+                return;
+            }
+
+            (options?.CancellationToken ?? CancellationToken.None).ThrowIfCancellationRequested();
+            // The retry is a new send: fail closed if the prepared binding or its run ended while the
+            // first attempt was in flight, rather than sending without the binding's routing header.
+            BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+            _logger.LogWarning(
+                "Copilot Responses rejected connection-scoped item identities for {Model}; "
+                + "retrying once over SSE without replayed item identities",
+                model.Id);
+            // Only the wire representation changes. The saved conversation and tool call/result
+            // correlations remain intact, and this direct SSE attempt cannot recurse into recovery.
+            await ForwardAsync(StreamSse(model, context, WithoutItemIdentities(options), capture),
+                output, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            ResponsesStreamEngine.EmitAborted(output, Api, model);
+        }
+        catch (Exception ex)
+        {
+            // Preserve typed provider failures for the agent loop's existing recovery policy.
+            output.EndFaulted(ex);
+        }
     }
 
     /// <inheritdoc />
@@ -387,12 +457,86 @@ public sealed class CopilotResponsesProvider : IApiProvider
     }
 
     private LlmStream StreamSse(LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
-        => ResponsesStreamEngine.StreamAsync(BuildProfile(_logger, _secretRedactor, capture), _httpClient, _logger, model, context, options);
+        => ResponsesStreamEngine.StreamAsync(BuildProfile(_logger, _secretRedactor, capture),
+            _httpClient, _logger, model, context, options);
 
-    private static ResponsesTransportProfile BuildProfile(ILogger logger, ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
+    private const string ItemIdentityRejection = "input item ID does not belong to this connection";
+
+    // Recovery keys off the structured failure, not a phrase anywhere in a diagnostic: in-band errors
+    // are formatted "<code>: <message>" by the parser, and HTTP failures carry "HTTP <status>: <body>".
+    // An unrelated failure (for example a 429 whose body echoes the phrase) must surface unchanged.
+    private static bool IsItemIdentityRejection(string? errorMessage)
+    {
+        if (errorMessage is null)
+            return false;
+        if (errorMessage.StartsWith("bad_request: ", StringComparison.Ordinal))
+            return errorMessage.Contains(ItemIdentityRejection, StringComparison.OrdinalIgnoreCase);
+
+        const string httpPrefix = "HTTP 400: ";
+        if (!errorMessage.StartsWith(httpPrefix, StringComparison.Ordinal))
+            return false;
+        try
+        {
+            using var document = JsonDocument.Parse(errorMessage[httpPrefix.Length..]);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
+                && code.GetString() == "bad_request"
+                && error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                && message.GetString()?.Contains(ItemIdentityRejection, StringComparison.OrdinalIgnoreCase) == true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // Item identities are stripped from the FINAL payload, after the caller's OnPayload hook, so a
+    // hook that reinstates or replaces saved input items cannot put stale identities back on the wire.
+    private static StreamOptions WithoutItemIdentities(StreamOptions? options)
+    {
+        var onPayload = options?.OnPayload;
+        Func<object, LlmModel, Task<object?>> reset = async (payload, payloadModel) =>
+        {
+            var final = (onPayload is null ? null : await onPayload(payload, payloadModel).ConfigureAwait(false)) as JsonObject
+                ?? (JsonObject)payload;
+            ResetItemIdentities(final);
+            return final;
+        };
+        return options is null ? new StreamOptions { OnPayload = reset } : options with { OnPayload = reset };
+    }
+
+    // Removes replayed connection-scoped item identities so Copilot accepts saved history on a new
+    // connection. Text, encrypted reasoning and tool call/result correlations are kept; unsigned
+    // reasoning is dropped because it is only replayable through its server-side identity.
+    private static void ResetItemIdentities(JsonObject payload)
+    {
+        if (payload["input"] is not JsonArray input)
+            return;
+
+        for (var index = input.Count - 1; index >= 0; index--)
+        {
+            if (input[index] is not JsonObject item)
+                continue;
+
+            if (item["type"] is JsonValue type && type.TryGetValue<string>(out var typeName) && typeName == "reasoning" &&
+                !(item["encrypted_content"] is JsonValue encrypted && encrypted.TryGetValue<string>(out var content) &&
+                  !string.IsNullOrWhiteSpace(content)))
+            {
+                input.RemoveAt(index);
+                continue;
+            }
+
+            item.Remove("id");
+        }
+    }
+
+    private static ResponsesTransportProfile BuildProfile(
+        ILogger logger, ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
         Api: "github-copilot-responses",
         ActivityName: "provider.copilot-responses.stream",
-        BuildPayload: static (model, systemContext, messages, tools, options) =>
+        BuildPayload: (model, systemContext, messages, tools, options) =>
             CopilotResponsesRequestBuilder.Build(model, systemContext, messages, tools, options,
                 ResponsesMessageConverter.ConvertMessages, ResponsesMessageConverter.ConvertTools),
         Parse: (stream, reader, model, options, api, emitError, ct) =>
