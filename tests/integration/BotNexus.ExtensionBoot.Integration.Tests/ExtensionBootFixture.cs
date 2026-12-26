@@ -287,13 +287,19 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
 
             try
             {
-                var ps = await ProcessRunner.RunAsync(
-                    "ps", "-eo pid,ppid,stat,etime,time,pcpu,rss,wchan:32,args --sort=-pcpu",
+                // Full command lines only for the launcher's own tree; other processes on a
+                // shared runner are listed by executable name so their arguments (which may
+                // carry other jobs' secrets) never reach test results or artifacts.
+                var tree = await ProcessRunner.RunAsync(
+                    "ps", "-eo pid,ppid,stat,etime,time,pcpu,rss,wchan:32,args",
                     timeout: TimeSpan.FromSeconds(15));
                 report.AppendLine("Launcher process tree (pid ppid stat etime time %cpu rss wchan args):");
-                report.AppendLine(DescendantRows(ps.StdOut, process.ProcessId));
+                report.AppendLine(DescendantRows(tree.StdOut, process.ProcessId));
+                var busiest = await ProcessRunner.RunAsync(
+                    "ps", "-eo pid,ppid,stat,etime,time,pcpu,rss,wchan:32,comm --sort=-pcpu",
+                    timeout: TimeSpan.FromSeconds(15));
                 report.AppendLine("Busiest processes on the host:");
-                report.AppendLine(string.Join(Environment.NewLine, ps.StdOut.Split('\n').Take(16)));
+                report.AppendLine(string.Join(Environment.NewLine, busiest.StdOut.Split('\n').Take(16)));
             }
             catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
