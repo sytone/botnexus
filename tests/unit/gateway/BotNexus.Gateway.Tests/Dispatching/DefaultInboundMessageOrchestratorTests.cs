@@ -20,6 +20,12 @@ public sealed class DefaultInboundMessageOrchestratorTests
 {
     private static readonly IReadOnlyList<DispatchResult> EmptyDispatches = Array.Empty<DispatchResult>();
 
+    // Diagnostic deadline only. Every awaited signal here is raised by a queue worker resumed on the
+    // thread pool, and the defects these tests pin (a shared worker, a lost hand-off) never raise it
+    // at all, so the bound exists purely to turn that hang into a readable failure. It is not a
+    // latency budget: a CPU-contended runner can take several seconds to schedule the workers.
+    private static readonly TimeSpan SignalDeadline = TimeSpan.FromSeconds(30);
+
     [Fact]
     public async Task AcceptAsync_NullMessage_Throws()
     {
@@ -181,7 +187,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
         var secondTask = orchestrator.AcceptAsync(CreateMessage("addr-B"));
 
         // Both should reach "started" without either gate being released.
-        await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(SignalDeadline);
 
         firstGate.SetResult(true);
         secondGate.SetResult(true);
@@ -269,7 +275,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
         // Now release the processor and verify it completed successfully, proving
         // the inner work was NOT cancelled by the caller.
         releaseProcessor.SetResult(true);
-        await processorFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await processorFinished.Task.WaitAsync(SignalDeadline);
     }
 
     [Fact]
@@ -302,13 +308,13 @@ public sealed class DefaultInboundMessageOrchestratorTests
             });
 
         var accept = orchestrator.AcceptAsync(CreateMessage("addr-deadline"), control);
-        await actualStart.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var observedToken = await processorStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await actualStart.Task.WaitAsync(SignalDeadline);
+        var observedToken = await processorStarted.Task.WaitAsync(SignalDeadline);
 
         observedToken.ShouldBe(execution.Token);
         execution.Cancel();
         await Should.ThrowAsync<OperationCanceledException>(
-            async () => await accept.WaitAsync(TimeSpan.FromSeconds(5)));
+            async () => await accept.WaitAsync(SignalDeadline));
     }
 
     [Fact]
@@ -342,7 +348,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
         await using var orchestrator = new DefaultInboundMessageOrchestrator(
             processor, NullLogger<DefaultInboundMessageOrchestrator>.Instance);
         var first = orchestrator.AcceptAsync(CreateMessage("addr-queued"));
-        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstStarted.Task.WaitAsync(SignalDeadline);
         var control = new InboundExecutionControl(
             CancellationToken.None,
             () =>
@@ -356,8 +362,8 @@ public sealed class DefaultInboundMessageOrchestratorTests
             "actual start must not be reported while the message is behind another turn");
 
         firstGate.TrySetResult();
-        await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+        await secondStarted.Task.WaitAsync(SignalDeadline);
+        await Task.WhenAll(first, second).WaitAsync(SignalDeadline);
     }
 
     [Fact]
@@ -390,7 +396,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
         await using var orchestrator = new DefaultInboundMessageOrchestrator(
             processor, NullLogger<DefaultInboundMessageOrchestrator>.Instance);
         var first = orchestrator.AcceptAsync(CreateMessage("addr-expired"));
-        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstStarted.Task.WaitAsync(SignalDeadline);
         using var execution = new CancellationTokenSource();
         var actualStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = orchestrator.AcceptAsync(
@@ -405,9 +411,9 @@ public sealed class DefaultInboundMessageOrchestratorTests
 
         execution.Cancel();
         await Should.ThrowAsync<OperationCanceledException>(
-            async () => await second.WaitAsync(TimeSpan.FromSeconds(5)));
+            async () => await second.WaitAsync(SignalDeadline));
         firstGate.TrySetResult();
-        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        await first.WaitAsync(SignalDeadline);
 
         await TestAwait.EventuallyAsync(
             () => Volatile.Read(ref invocation) == 1,
@@ -567,7 +573,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
             {
                 orchestrator.Post(first).ShouldBeTrue();
             }
-            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await firstStarted.Task.WaitAsync(SignalDeadline);
 
             // Queue the successor while the first processor is held, not after its failure.
             if (usePostAsync)
@@ -579,14 +585,14 @@ public sealed class DefaultInboundMessageOrchestratorTests
                 orchestrator.Post(following).ShouldBeTrue();
             }
             releaseFailure.TrySetResult();
-            await followingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await followingStarted.Task.WaitAsync(SignalDeadline);
         }
         finally
         {
             releaseFailure.TrySetResult();
             // Processor entry/finally is not queue completion. Await the actual worker drain
             // before asserting exact send/call counts or the absence of cancellation feedback.
-            await orchestrator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await orchestrator.DisposeAsync().AsTask().WaitAsync(SignalDeadline);
         }
 
         processed.ToArray().ShouldBe(new[] { first, following },
@@ -696,8 +702,8 @@ public sealed class DefaultInboundMessageOrchestratorTests
         try
         {
             var accepted = orchestrator.AcceptAsync(first, admission.Token);
-            var feedbackToken = await sendStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await deadlineStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var feedbackToken = await sendStarted.Task.WaitAsync(SignalDeadline);
+            await deadlineStarted.Task.WaitAsync(SignalDeadline);
             feedbackToken.CanBeCanceled.ShouldBeTrue();
             feedbackToken.ShouldNotBe(admission.Token);
             orchestrator.Post(following).ShouldBeTrue();
@@ -710,10 +716,10 @@ public sealed class DefaultInboundMessageOrchestratorTests
                 send.TrySetException(lateFailure);
 
             var actual = await Should.ThrowAsync<IOException>(
-                async () => await accepted.WaitAsync(TimeSpan.FromSeconds(5)));
+                async () => await accepted.WaitAsync(SignalDeadline));
             actual.ShouldBeSameAs(original);
-            await followingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await orchestrator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await followingStarted.Task.WaitAsync(SignalDeadline);
+            await orchestrator.DisposeAsync().AsTask().WaitAsync(SignalDeadline);
             processed.ToArray().ShouldBe(new[] { first, following });
             if (timeout)
             {
@@ -721,14 +727,14 @@ public sealed class DefaultInboundMessageOrchestratorTests
                 send.TrySetException(lateFailure);
             }
             // Logging the exact underlying fault is an explicit observation boundary, not GC timing.
-            (await logger.SendFault.Task.WaitAsync(TimeSpan.FromSeconds(5))).ShouldBeSameAs(lateFailure);
+            (await logger.SendFault.Task.WaitAsync(SignalDeadline)).ShouldBeSameAs(lateFailure);
             await adapter.Received(1).SendAsync(Arg.Any<OutboundMessage>(), Arg.Any<CancellationToken>());
         }
         finally
         {
             deadline.TrySetResult();
             send.TrySetResult();
-            await orchestrator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await orchestrator.DisposeAsync().AsTask().WaitAsync(SignalDeadline);
         }
     }
 
@@ -798,29 +804,29 @@ public sealed class DefaultInboundMessageOrchestratorTests
         try
         {
             var accepted = orchestrator.AcceptAsync(first);
-            var token = await registered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var token = await registered.Task.WaitAsync(SignalDeadline);
             token.IsCancellationRequested.ShouldBeFalse();
             orchestrator.Post(following).ShouldBeTrue();
             accepted.IsCompleted.ShouldBeFalse();
             deadline.TrySetResult();
-            await callbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await callbackEntered.Task.WaitAsync(SignalDeadline);
             token.IsCancellationRequested.ShouldBeTrue();
             var actual = await Should.ThrowAsync<IOException>(
-                async () => await accepted.WaitAsync(TimeSpan.FromSeconds(5)));
+                async () => await accepted.WaitAsync(SignalDeadline));
             actual.ShouldBeSameAs(original);
-            await followingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await orchestrator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await followingStarted.Task.WaitAsync(SignalDeadline);
+            await orchestrator.DisposeAsync().AsTask().WaitAsync(SignalDeadline);
             callbackFinished.Task.IsCompleted.ShouldBeFalse();
             trailingCallback.Task.IsCompleted.ShouldBeFalse();
             send.Task.IsCompleted.ShouldBeFalse("the hard deadline does not terminate the send");
             processed.ToArray().ShouldBe(new[] { first, following });
 
             releaseCallback.Set();
-            await callbackFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await trailingCallback.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await callbackFinished.Task.WaitAsync(SignalDeadline);
+            await trailingCallback.Task.WaitAsync(SignalDeadline);
             if (callbackThrows)
             {
-                var fault = await logger.SendFault.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var fault = await logger.SendFault.Task.WaitAsync(SignalDeadline);
                 fault.ShouldBeOfType<AggregateException>().InnerExceptions.ShouldContain(callbackFailure);
             }
             send.TrySetResult();
@@ -831,7 +837,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
             releaseCallback.Set();
             deadline.TrySetResult();
             send.TrySetResult();
-            await orchestrator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await orchestrator.DisposeAsync().AsTask().WaitAsync(SignalDeadline);
             // Dispose registrations only after callbacks have returned; this also drains a
             // surviving callback if an assertion above failed, without blocking the FIFO worker.
             foreach (var registration in registrations)
@@ -871,13 +877,13 @@ public sealed class DefaultInboundMessageOrchestratorTests
         {
             (await orchestrator.PostAsync(CreateMessage("cancelled-admission"), admission.Token))
                 .ShouldBe(InboundDispatchStatus.Accepted);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await started.Task.WaitAsync(SignalDeadline);
             admission.Cancel();
         }
         finally
         {
             release.TrySetResult();
-            await orchestrator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await orchestrator.DisposeAsync().AsTask().WaitAsync(SignalDeadline);
         }
         var feedbackToken = tokens.ShouldHaveSingleItem();
         feedbackToken.CanBeCanceled.ShouldBeTrue();
@@ -958,7 +964,7 @@ public sealed class DefaultInboundMessageOrchestratorTests
         first.ShouldBeTrue();
 
         // 2. Wait until worker has consumed the first item (buffer now empty, worker in ProcessAsync)
-        await processorStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await processorStarted.Task.WaitAsync(SignalDeadline);
 
         // 3. Second Post fills the buffer again
         var second = orchestrator.Post(CreateMessage("addr-full"));
