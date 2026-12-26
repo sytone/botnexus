@@ -170,10 +170,16 @@ public sealed class TrailguideRefreshSafetyTests
         try
         {
             entered.Wait(TimeSpan.FromSeconds(5)).ShouldBeTrue();
-            var secondHome = new BotNexusHome(fixture.FileSystem, fixture.Root, fixture.Root);
+            // This test asserts mutual exclusion, not the production 1 s queue bound (that bound
+            // has its own test). Give the queued caller a wait that outlasts the holder's remaining
+            // publications, which can exceed one second of disk I/O on a contended CI runner.
+            var secondHome = new BotNexusHome(fixture.FileSystem, fixture.Root, fixture.Root)
+            {
+                TrailguideCoordinationTimeout = TimeSpan.FromSeconds(30)
+            };
             var second = Task.Run(() => secondHome.GetAgentDirectory("nexus-trailguide"));
             release.Set();
-            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(60));
             maximum.ShouldBe(1);
         }
         finally
@@ -246,6 +252,7 @@ public sealed class TrailguideRefreshSafetyTests
             contention.Reason.ShouldBe(TrailguideRefreshFailureReason.CoordinationTimeout);
             contention.InnerException.ShouldBeNull();
             contention.Message.ShouldContain("coordination");
+            contention.Message.ShouldContain("exceeded 1000ms", customMessage: "the production queue bound stays one second");
             error.Message.ShouldNotContain("5 attempts");
             File.ReadAllText(soul).ShouldBe("complete old soul");
         }

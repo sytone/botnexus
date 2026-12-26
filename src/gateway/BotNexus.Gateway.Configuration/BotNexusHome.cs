@@ -164,6 +164,14 @@ public sealed class BotNexusHome : IVerifiedHome
     // and other processes that do not participate in this coordination.
     private static readonly object[] TrailguideWorkspaceLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
 
+    /// <summary>
+    /// Bound on the whole in-process queue wait for the Trailguide workspace before a caller gives up
+    /// with <see cref="TrailguideRefreshFailureReason.CoordinationTimeout"/>. The production value is
+    /// one second. Tests that assert mutual exclusion, rather than the bound, raise it so the queued
+    /// caller's wait does not race the holder's remaining disk I/O on a contended runner.
+    /// </summary>
+    internal TimeSpan TrailguideCoordinationTimeout { get; init; } = TimeSpan.FromMilliseconds(1000);
+
     private readonly IFileSystem _fileSystem;
     private readonly string? _worldId;
     private readonly ILogger _logger;
@@ -353,8 +361,8 @@ public sealed class BotNexusHome : IVerifiedHome
             var coordination = TrailguideWorkspaceLocks[stripe];
             // Bound the entire queue wait, not one timeout per caller ahead of us.
             // Publication has its own bounded sharing/lock retries once admitted.
-            if (!Monitor.TryEnter(coordination, millisecondsTimeout: 1000))
-                throw TrailguideRefreshException.CoordinationTimeout(agentDirectory);
+            if (!Monitor.TryEnter(coordination, TrailguideCoordinationTimeout))
+                throw TrailguideRefreshException.CoordinationTimeout(agentDirectory, TrailguideCoordinationTimeout);
 
             try
             {
