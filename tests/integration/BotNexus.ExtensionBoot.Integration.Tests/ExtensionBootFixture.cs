@@ -303,7 +303,8 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
             }
             catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
-                report.AppendLine($"ps failed: {ex.Message}");
+                // Type only: ProcessRunner's timeout message embeds the partial host-wide args output.
+                report.AppendLine($"ps failed: {ex.GetType().Name}");
             }
         }
 
