@@ -146,18 +146,21 @@ public sealed class ExtensionProjectBuildServiceTests
         string fixtureName, string requiredDependency)
     {
         using var fixture = ExtensionBuildFixture.Create(fixtureName);
+        // One budget for both builds, below CORE's 10-minute blame-hang timeout with cleanup
+        // headroom, so a wedged build fails this test instead of getting the host killed.
+        using var budget = new CancellationTokenSource(BuildBudget);
         if (fixtureName == "BinaryReference")
-            await BuildBinaryReferencePrerequisiteAsync(fixture.BotNexusRepoRoot);
+            await BuildBinaryReferencePrerequisiteAsync(fixture.BotNexusRepoRoot, budget.Token);
 
         var liveDeployment = Path.Combine(fixture.Root, "live deployment");
         Directory.CreateDirectory(liveDeployment);
         var sentinel = Path.Combine(liveDeployment, "sentinel.txt");
         await File.WriteAllTextAsync(sentinel, "unchanged");
         var service = new ExtensionProjectBuildService(
-            new DotNetExtensionProjectBuildRunner(verbose: false), () => fixture.Root, _ => { });
+            new DotNetExtensionProjectBuildRunner(verbose: false, timeout: BuildBudget), () => fixture.Root, _ => { });
 
         var result = await service.BuildAsync(
-            fixture.ProjectPath, fixture.StagingDirectory, fixture.BotNexusRepoRoot, CancellationToken.None);
+            fixture.ProjectPath, fixture.StagingDirectory, fixture.BotNexusRepoRoot, budget.Token);
 
         result.ExitCode.ShouldBe(0);
         File.Exists(Path.Combine(fixture.StagingDirectory, $"Contract.{fixtureName}.dll")).ShouldBeTrue();
@@ -166,7 +169,22 @@ public sealed class ExtensionProjectBuildServiceTests
         Directory.GetFiles(liveDeployment).ShouldBe([sentinel]);
     }
 
-    private static async Task BuildBinaryReferencePrerequisiteAsync(string repoRoot)
+    [Fact]
+    public async Task DotNetRunner_KillsBuildAndReportsTimeoutWhenDeadlineElapses()
+    {
+        using var fixture = ExtensionBuildFixture.Create("SourceReference");
+        var runner = new DotNetExtensionProjectBuildRunner(verbose: false, timeout: TimeSpan.FromMilliseconds(1));
+        var invocation = new ExtensionProjectBuildInvocation(
+            Path.GetFullPath(fixture.ProjectPath), fixture.BotNexusRepoRoot, Path.GetFullPath(fixture.StagingDirectory));
+
+        var exception = await Should.ThrowAsync<TimeoutException>(() => runner.RunAsync(invocation, CancellationToken.None));
+
+        exception.Message.ShouldContain(invocation.ProjectPath);
+    }
+
+    private static readonly TimeSpan BuildBudget = TimeSpan.FromMinutes(7);
+
+    private static async Task BuildBinaryReferencePrerequisiteAsync(string repoRoot, CancellationToken cancellationToken)
     {
         var project = Path.Combine(repoRoot, "src", "domain", "BotNexus.Domain", "BotNexus.Domain.csproj");
         var startInfo = new ProcessStartInfo("dotnet")
@@ -176,16 +194,12 @@ public sealed class ExtensionProjectBuildServiceTests
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (var argument in new[] { "build", project, "-c", "Release", "--nologo", "--tl:off" })
+        foreach (var argument in new[] { "build", project, "-c", "Release", "--nologo", "--tl:off", "--disable-build-servers" })
             startInfo.ArgumentList.Add(argument);
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Could not start binary-reference prerequisite build.");
-        var standardOutput = process.StandardOutput.ReadToEndAsync();
-        var standardError = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = await standardOutput + await standardError;
-        process.ExitCode.ShouldBe(0, output);
+        // The streamer bounds exit and both output pipes, and kills the tree on cancellation.
+        var exitCode = await BuildOutputStreamer.RunProcessAsync(startInfo, verbose: false, cancellationToken);
+        exitCode.ShouldBe(0, $"binary-reference prerequisite build of {project}");
     }
 
     private sealed class RecordingExtensionBuildRunner(Action? onRun = null) : IExtensionProjectBuildRunner
