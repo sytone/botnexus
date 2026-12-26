@@ -16,6 +16,7 @@ internal static class TcpReadinessProbe
         TimeSpan timeout,
         int initialDelayMs = 50,
         int maxDelayMs = 1000,
+        Func<bool>? stopWhen = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
@@ -28,6 +29,10 @@ internal static class TcpReadinessProbe
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // Lets the caller abandon the wait as soon as the process that should bind the
+            // port has died, instead of spending the whole budget on a port nobody will open.
+            if (stopWhen?.Invoke() == true)
+                return false;
             try
             {
                 using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);

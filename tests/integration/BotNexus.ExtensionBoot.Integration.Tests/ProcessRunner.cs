@@ -152,9 +152,6 @@ public static class ProcessRunner
         public bool HasExited => _process.HasExited;
         public int ExitCode => _process.HasExited ? _process.ExitCode : -1;
 
-        /// <summary>Completes when the process exits, so readiness waits can stop early on a crashed launcher.</summary>
-        public Task WaitForExitAsync(CancellationToken cancellationToken) => _process.WaitForExitAsync(cancellationToken);
-
         public string SnapshotStdOut() { lock (_stdOut) return _stdOut.ToString(); }
         public string SnapshotStdErr() { lock (_stdErr) return _stdErr.ToString(); }
         public string SnapshotCombined() => $"{SnapshotStdOut()}{Environment.NewLine}{SnapshotStdErr()}";

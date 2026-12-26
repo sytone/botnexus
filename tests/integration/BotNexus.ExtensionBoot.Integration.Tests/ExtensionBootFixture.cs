@@ -214,25 +214,10 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
         // while the failure message claimed the full timeout.
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var uri = new Uri(baseUrl);
-        using var launcherExited = new CancellationTokenSource();
-        using var stopWatchingExit = new CancellationTokenSource();
-        var exitWatch = process.WaitForExitAsync(stopWatchingExit.Token)
-            .ContinueWith(task => { if (task.IsCompletedSuccessfully) launcherExited.Cancel(); }, TaskScheduler.Default);
-        bool tcpReady;
-        try
-        {
-            tcpReady = await TcpReadinessProbe.WaitForTcpReadyAsync(
-                uri.Host, uri.Port, timeout, cancellationToken: launcherExited.Token);
-        }
-        catch (OperationCanceledException) when (launcherExited.IsCancellationRequested)
-        {
-            tcpReady = false;
-        }
-        finally
-        {
-            stopWatchingExit.Cancel();
-            await exitWatch;
-        }
+        // Poll HasExited rather than awaiting exit: the gateway child inherits the launcher's
+        // redirected pipes, so an exit wait would also block on output EOF.
+        var tcpReady = await TcpReadinessProbe.WaitForTcpReadyAsync(
+            uri.Host, uri.Port, timeout, stopWhen: () => process.HasExited);
         if (process.HasExited)
             return new(false, $"launcher exited with code {process.ExitCode} after {clock.Elapsed.TotalSeconds:F1}s");
         if (!tcpReady)
