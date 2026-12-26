@@ -159,10 +159,11 @@ public sealed class BotNexusHome : IVerifiedHome
         "MEMORY.md"
     ];
 
-    // Fixed stripes avoid retaining one lock forever for every home path. All instances in this
-    // process coordinate first creation and refresh; sibling publication also protects readers
-    // and other processes that do not participate in this coordination.
-    private static readonly object[] TrailguideWorkspaceLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+    // Fixed stripes avoid retaining one lock forever for every agent directory. All instances in
+    // this process coordinate first creation, scaffolding and Trailguide refresh through them;
+    // Trailguide sibling publication also protects readers and other processes that do not
+    // participate in this coordination.
+    private static readonly object[] AgentDirectoryLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
 
     /// <summary>
     /// Bound on the whole in-process queue wait for the Trailguide workspace before a caller gives up
@@ -354,11 +355,9 @@ public sealed class BotNexusHome : IVerifiedHome
 
         var normalizedName = agentName.Trim();
         var agentDirectory = Path.Combine(AgentsPath, normalizedName);
+        var coordination = GetAgentDirectoryLock(agentDirectory);
         if (string.Equals(normalizedName, "nexus-trailguide", StringComparison.OrdinalIgnoreCase))
         {
-            var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-            var stripe = (uint)comparer.GetHashCode(_fileSystem.Path.GetFullPath(agentDirectory)) % (uint)TrailguideWorkspaceLocks.Length;
-            var coordination = TrailguideWorkspaceLocks[stripe];
             // Bound the entire queue wait, not one timeout per caller ahead of us.
             // Publication has its own bounded sharing/lock retries once admitted.
             if (!Monitor.TryEnter(coordination, TrailguideCoordinationTimeout))
@@ -381,15 +380,30 @@ public sealed class BotNexusHome : IVerifiedHome
         }
 
         Initialize();
-        var isFirstCreation = !_fileSystem.Directory.Exists(agentDirectory);
-        _fileSystem.Directory.CreateDirectory(agentDirectory);
 
-        if (isFirstCreation)
-            ScaffoldAgentWorkspace(agentDirectory);
-        else
-            MigrateLegacyWorkspace(agentDirectory);
+        // Concurrent first turns for one agent (one per new conversation) all reach this point.
+        // Without the lock each saw "first creation" and wrote the same scaffold files at once,
+        // which fails with a sharing violation on Windows, and a caller that saw the directory
+        // mid-scaffold returned before the workspace was complete.
+        lock (coordination)
+        {
+            var isFirstCreation = !_fileSystem.Directory.Exists(agentDirectory);
+            _fileSystem.Directory.CreateDirectory(agentDirectory);
+
+            if (isFirstCreation)
+                ScaffoldAgentWorkspace(agentDirectory);
+            else
+                MigrateLegacyWorkspace(agentDirectory);
+        }
 
         return agentDirectory;
+    }
+
+    private object GetAgentDirectoryLock(string agentDirectory)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var stripe = (uint)comparer.GetHashCode(_fileSystem.Path.GetFullPath(agentDirectory)) % (uint)AgentDirectoryLocks.Length;
+        return AgentDirectoryLocks[stripe];
     }
 
     private void ScaffoldAgentWorkspace(string agentDirectory)
