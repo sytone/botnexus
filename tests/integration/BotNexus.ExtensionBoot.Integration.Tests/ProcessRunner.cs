@@ -109,8 +109,11 @@ public static class ProcessRunner
         var process = new Process { StartInfo = psi };
         var stdOut = new StringBuilder();
         var stdErr = new StringBuilder();
-        process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (stdOut) stdOut.AppendLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (stdErr) stdErr.AppendLine(e.Data); };
+        // Stamp each line with its offset from launch so a slow or silent phase is visible in
+        // failure output instead of collapsing into one undated block.
+        var clock = Stopwatch.StartNew();
+        process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (stdOut) stdOut.AppendLine($"[+{clock.Elapsed.TotalSeconds:F1}s] {e.Data}"); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (stdErr) stdErr.AppendLine($"[+{clock.Elapsed.TotalSeconds:F1}s] {e.Data}"); };
 
         if (!process.Start())
             throw new InvalidOperationException($"Failed to start '{fileName}'.");

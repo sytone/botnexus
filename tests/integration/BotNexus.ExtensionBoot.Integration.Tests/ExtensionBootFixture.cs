@@ -30,6 +30,7 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
 {
     private static readonly TimeSpan SolutionBuildTimeout = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan GatewayReadyTimeout = TimeSpan.FromMinutes(3);
+    private const string ReleasePrebuiltVariable = "BOTNEXUS_TEST_RELEASE_PREBUILT";
 
     public string RepoRoot { get; private set; } = string.Empty;
     public string SandboxRoot { get; private set; } = string.Empty;
@@ -83,17 +84,32 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
             //     over Debug. A Debug prebuild would either fail outright or deploy through a
             //     different resolution path than production takes, which is precisely the path
             //     this gate exists to exercise (#2220). Narrow the SET, never the CONFIGURATION.
-            Log.Add("[build] dotnet build src/dirs.proj -c Release (prebuild, deployment closure)");
-            var build = await ProcessRunner.RunAsync(
-                "dotnet",
-                "build src/dirs.proj --configuration Release --nologo --tl:off /nodeReuse:false /p:UseSharedCompilation=false",
-                workingDirectory: RepoRoot,
-                environment: new Dictionary<string, string?> { ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0" },
-                timeout: SolutionBuildTimeout);
-            if (build.ExitCode != 0)
+            //
+            //     CI builds this exact closure in Release before the test phase and then sets
+            //     ReleasePrebuiltVariable. Rebuilding here is not a no-op (the SignalR Blazor
+            //     publish targets rerun every time), so it would only add CPU contention and
+            //     rewrite bin/Release while sibling test assemblies copy from it. The
+            //     configuration and set are unchanged; only the duplicate build is skipped.
+            if (string.Equals(Environment.GetEnvironmentVariable(ReleasePrebuiltVariable), "true", StringComparison.OrdinalIgnoreCase))
             {
-                Error = $"Solution prebuild exit {build.ExitCode}.\n{build.Combined}";
-                return;
+                Log.Add($"[build] skipped: {ReleasePrebuiltVariable}=true (runner prebuilt src/dirs.proj in Release)");
+            }
+            else
+            {
+                Log.Add("[build] dotnet build src/dirs.proj -c Release (prebuild, deployment closure)");
+                var buildClock = System.Diagnostics.Stopwatch.StartNew();
+                var build = await ProcessRunner.RunAsync(
+                    "dotnet",
+                    "build src/dirs.proj --configuration Release --nologo --tl:off /nodeReuse:false /p:UseSharedCompilation=false",
+                    workingDirectory: RepoRoot,
+                    environment: new Dictionary<string, string?> { ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0" },
+                    timeout: SolutionBuildTimeout);
+                Log.Add($"[build] exit {build.ExitCode} after {buildClock.Elapsed.TotalSeconds:F1}s");
+                if (build.ExitCode != 0)
+                {
+                    Error = $"Solution prebuild exit {build.ExitCode}.\n{build.Combined}";
+                    return;
+                }
             }
 
             var cliDll = Path.Combine(
@@ -124,11 +140,13 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
             BotNexus.Integration.Testing.SandboxProcessGuard.RecordSandboxGateway(SandboxRoot, _gateway.ProcessId);
 
             // 4 - wait for /health.
-            var ready = await WaitForGatewayReadyAsync(GatewayBaseUrl, GatewayReadyTimeout, _gateway);
-            if (!ready)
+            var readiness = await WaitForGatewayReadyAsync(GatewayBaseUrl, GatewayReadyTimeout, _gateway);
+            Log.Add($"[gateway] {readiness.Detail}");
+            if (!readiness.Ready)
             {
-                Error = $"Gateway did not become ready within {GatewayReadyTimeout} on {GatewayBaseUrl}.\n" +
-                        $"StdOut:\n{_gateway.SnapshotStdOut()}\nStdErr:\n{_gateway.SnapshotStdErr()}";
+                Error = $"Gateway did not become ready on {GatewayBaseUrl}: {readiness.Detail}\n" +
+                        $"StdOut:\n{_gateway.SnapshotStdOut()}\nStdErr:\n{_gateway.SnapshotStdErr()}\n" +
+                        await DescribeFailureStateAsync(_gateway);
                 return;
             }
 
@@ -185,33 +203,133 @@ public sealed class ExtensionBootFixture : IAsyncLifetime
         finally { listener.Stop(); }
     }
 
-    private static async Task<bool> WaitForGatewayReadyAsync(
+    private readonly record struct Readiness(bool Ready, string Detail);
+
+    private static async Task<Readiness> WaitForGatewayReadyAsync(
         string baseUrl, TimeSpan timeout, ProcessRunner.BackgroundProcess process)
     {
+        // TCP and /health share ONE deadline. The launcher deploys the full extension set
+        // (hundreds of MB) before it starts the gateway, so most of the budget can go to
+        // the TCP phase on a loaded host; splitting it in half silently gave that phase 90s
+        // while the failure message claimed the full timeout.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var uri = new Uri(baseUrl);
-        var tcpReady = await TcpReadinessProbe.WaitForTcpReadyAsync(uri.Host, uri.Port, timeout / 2);
-        if (!tcpReady || process.HasExited)
-            return false;
+        // Poll HasExited rather than awaiting exit: the gateway child inherits the launcher's
+        // redirected pipes, so an exit wait would also block on output EOF.
+        var tcpReady = await TcpReadinessProbe.WaitForTcpReadyAsync(
+            uri.Host, uri.Port, timeout, stopWhen: () => process.HasExited);
+        if (process.HasExited)
+            return new(false, $"launcher exited with code {process.ExitCode} after {clock.Elapsed.TotalSeconds:F1}s");
+        if (!tcpReady)
+            return new(false, $"port {uri.Port} accepted no TCP connection within {timeout} (launcher still running)");
+        var tcpSeconds = clock.Elapsed.TotalSeconds;
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-        var deadline = DateTime.UtcNow + (timeout / 2);
-        while (DateTime.UtcNow < deadline)
+        var last = "no response";
+        while (clock.Elapsed < timeout)
         {
             if (process.HasExited)
-                return false;
+                return new(false, $"launcher exited with code {process.ExitCode} after {clock.Elapsed.TotalSeconds:F1}s");
             try
             {
                 var resp = await http.GetAsync($"{baseUrl}/health");
                 if (resp.StatusCode == HttpStatusCode.OK)
-                    return true;
+                    return new(true, $"TCP ready after {tcpSeconds:F1}s, /health 200 after {clock.Elapsed.TotalSeconds:F1}s");
+                last = $"HTTP {(int)resp.StatusCode}";
             }
-            catch
+            catch (Exception ex)
             {
                 // Gateway not up yet; retry until deadline.
+                last = $"{ex.GetType().Name}: {ex.Message}";
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250));
         }
-        return false;
+        return new(false, $"TCP ready after {tcpSeconds:F1}s but /health was not 200 within {timeout} (last: {last})");
+    }
+
+    /// <summary>
+    /// Captures what the launcher was doing when readiness failed, so a silent stall can be
+    /// told apart from a slow extension deploy, a wedged child or a starved host.
+    /// </summary>
+    private async Task<string> DescribeFailureStateAsync(ProcessRunner.BackgroundProcess process)
+    {
+        var report = new StringBuilder();
+        report.AppendLine($"Launcher PID {process.ProcessId}, exited={process.HasExited}, exit code={process.ExitCode}");
+
+        try
+        {
+            var extensions = Path.Combine(Home, "extensions");
+            if (Directory.Exists(extensions))
+            {
+                var files = Directory.GetFiles(extensions, "*", SearchOption.AllDirectories);
+                var bytes = files.Sum(file => new FileInfo(file).Length);
+                var entries = Directory.GetDirectories(extensions).Select(Path.GetFileName);
+                report.AppendLine($"Deployed extensions: {files.Length} files, {bytes / (1024 * 1024)} MB; entries: {string.Join(", ", entries)}");
+            }
+            else
+            {
+                report.AppendLine($"Deployed extensions: {extensions} does not exist");
+            }
+            report.AppendLine($"Home contents: {string.Join(", ", Directory.GetFileSystemEntries(Home).Select(Path.GetFileName))}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            report.AppendLine($"Sandbox listing failed: {ex.Message}");
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (var file in new[] { "/proc/loadavg", "/proc/pressure/cpu", "/proc/pressure/io", "/proc/pressure/memory" })
+            {
+                try { report.AppendLine($"{file}: {File.ReadAllText(file).Trim().Replace('\n', ' ')}"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+
+            try
+            {
+                // Full command lines only for the launcher's own tree; other processes on a
+                // shared runner are listed by executable name so their arguments (which may
+                // carry other jobs' secrets) never reach test results or artifacts.
+                var tree = await ProcessRunner.RunAsync(
+                    "ps", "-eo pid,ppid,stat,etime,time,pcpu,rss,wchan:32,args",
+                    timeout: TimeSpan.FromSeconds(15));
+                report.AppendLine("Launcher process tree (pid ppid stat etime time %cpu rss wchan args):");
+                report.AppendLine(DescendantRows(tree.StdOut, process.ProcessId));
+                var busiest = await ProcessRunner.RunAsync(
+                    "ps", "-eo pid,ppid,stat,etime,time,pcpu,rss,wchan:32,comm --sort=-pcpu",
+                    timeout: TimeSpan.FromSeconds(15));
+                report.AppendLine("Busiest processes on the host:");
+                report.AppendLine(string.Join(Environment.NewLine, busiest.StdOut.Split('\n').Take(16)));
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Type only: ProcessRunner's timeout message embeds the partial host-wide args output.
+                report.AppendLine($"ps failed: {ex.GetType().Name}");
+            }
+        }
+
+        return report.ToString();
+    }
+
+    private static string DescendantRows(string psOutput, int rootPid)
+    {
+        var rows = psOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Skip(1)
+            .Select(line => (Line: line, Fields: line.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries)))
+            .Where(row => row.Fields.Length >= 2 && int.TryParse(row.Fields[0], out _) && int.TryParse(row.Fields[1], out _))
+            .Select(row => (row.Line, Pid: int.Parse(row.Fields[0]), Parent: int.Parse(row.Fields[1])))
+            .ToList();
+        var tree = new HashSet<int> { rootPid };
+        bool grew;
+        do
+        {
+            grew = false;
+            foreach (var row in rows)
+                if (tree.Contains(row.Parent) && tree.Add(row.Pid))
+                    grew = true;
+        } while (grew);
+        var matched = rows.Where(row => tree.Contains(row.Pid)).Select(row => row.Line).ToList();
+        return matched.Count == 0 ? "(none - launcher not found in ps output)" : string.Join(Environment.NewLine, matched);
     }
 }
 

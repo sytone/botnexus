@@ -87,6 +87,17 @@ jobs:
       - name: Build
         run: dotnet build dirs.proj --no-restore
 
+      - name: Prebuild Release deployment closure
+        # ExtensionBootFixture and other integration fixtures build src/dirs.proj in Release inside
+        # the test host. Building it here makes those fixture builds incremental no-ops, so a cold
+        # Release build can no longer outlast the 10-minute blame-hang timeout or race other
+        # fixtures over the same bin/Release and obj trees. BOTNEXUS_TEST_RELEASE_PREBUILT is
+        # exported only after this build succeeds; ExtensionBootFixture then skips its own
+        # rebuild, whose Blazor publish targets are never a no-op.
+        run: |
+          dotnet build src/dirs.proj -c Release --no-restore --disable-build-servers
+          echo "BOTNEXUS_TEST_RELEASE_PREBUILT=true" >> "$GITHUB_ENV"
+
       - name: Provision file watcher capacity
         # Configuration integration fixtures need more than Linux's
         # 128 per-user inotify instances. This changes runner capacity, not test scope.
@@ -141,6 +152,12 @@ jobs:
 
       - name: Build
         run: dotnet build dirs.proj --no-restore
+
+      - name: Prebuild Release deployment closure
+        # Same reason as the PR job: keep in-test-host Release fixture builds incremental.
+        run: |
+          dotnet build src/dirs.proj -c Release --no-restore --disable-build-servers
+          echo "BOTNEXUS_TEST_RELEASE_PREBUILT=true" >> "$GITHUB_ENV"
 
       - name: Provision file watcher capacity
         # Match the PR job for the same CORE test scope.
