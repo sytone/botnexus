@@ -170,10 +170,16 @@ public sealed class TrailguideRefreshSafetyTests
         try
         {
             entered.Wait(TimeSpan.FromSeconds(5)).ShouldBeTrue();
-            var secondHome = new BotNexusHome(fixture.FileSystem, fixture.Root, fixture.Root);
+            // This test asserts mutual exclusion, not the production 1 s queue bound (that bound
+            // has its own test). Give the queued caller a wait that outlasts the holder's remaining
+            // publications, which can exceed one second of disk I/O on a contended CI runner.
+            var secondHome = new BotNexusHome(fixture.FileSystem, fixture.Root, fixture.Root)
+            {
+                TrailguideCoordinationTimeout = TimeSpan.FromSeconds(30)
+            };
             var second = Task.Run(() => secondHome.GetAgentDirectory("nexus-trailguide"));
             release.Set();
-            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(60));
             maximum.ShouldBe(1);
         }
         finally
@@ -186,6 +192,62 @@ public sealed class TrailguideRefreshSafetyTests
         fixture.Home.GetAgentDirectory("nexus-trailguide");
         File.ReadAllText(custom).ShouldBe("custom overlay");
         fixture.AssertNoTemps();
+    }
+
+    [Fact]
+    public async Task GetAgentDirectory_ConcurrentFirstCreationOfOrdinaryAgentReturnsOnlyCompleteWorkspace()
+    {
+        using var fixture = new Fixture();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var held = 0;
+        fixture.FileSystem.BeforeWrite = _ =>
+        {
+            if (Interlocked.Exchange(ref held, 1) != 0)
+                return;
+            entered.Set();
+            release.Wait();
+        };
+        var workspace = Path.Combine(fixture.Root, "agents", "ordinary", "workspace");
+        var first = Task.Run(() => fixture.Home.GetAgentDirectory("ordinary"));
+        string[]? secondView = null;
+        Exception? secondError = null;
+        var secondHome = new BotNexusHome(fixture.FileSystem, fixture.Root, fixture.Root);
+        // A dedicated thread so its blocked state is observable: the second caller must either wait
+        // for the first caller's scaffold or, if it is not coordinated, return early.
+        var second = new Thread(() =>
+        {
+            try
+            {
+                secondHome.GetAgentDirectory("ordinary");
+                secondView = Directory.GetFiles(workspace).Select(file => Path.GetRelativePath(workspace, file)).Order().ToArray();
+            }
+            catch (Exception error)
+            {
+                secondError = error;
+            }
+        });
+        try
+        {
+            entered.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue("the first caller should start scaffolding");
+            second.Start();
+            await TestAwait.EventuallyAsync(
+                () => !second.IsAlive || second.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin),
+                "the second caller to return or block behind the first caller's scaffold");
+        }
+        finally
+        {
+            release.Set();
+            await first.WaitAsync(TimeSpan.FromSeconds(30));
+            second.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue("the second caller should finish once the first releases");
+        }
+
+        secondError.ShouldBeNull();
+        var completeWorkspace = Directory.GetFiles(workspace).Select(file => Path.GetRelativePath(workspace, file)).Order().ToArray();
+        completeWorkspace.ShouldContain("IDENTITY.md");
+        secondView.ShouldBe(
+            completeWorkspace,
+            "a concurrent caller must not observe a partially scaffolded workspace");
     }
 
     [Fact]
@@ -246,6 +308,7 @@ public sealed class TrailguideRefreshSafetyTests
             contention.Reason.ShouldBe(TrailguideRefreshFailureReason.CoordinationTimeout);
             contention.InnerException.ShouldBeNull();
             contention.Message.ShouldContain("coordination");
+            contention.Message.ShouldContain("exceeded 1000ms", customMessage: "the production queue bound stays one second");
             error.Message.ShouldNotContain("5 attempts");
             File.ReadAllText(soul).ShouldBe("complete old soul");
         }
@@ -312,12 +375,14 @@ public sealed class TrailguideRefreshSafetyTests
         public ObservedFileSystem() => _file = new ObservedFile(this);
         public override IFile File => _file;
         public Action<string, string>? BeforeMove { get; set; }
+        public Action<string>? BeforeWrite { get; set; }
         public bool RejectWrites { get; set; }
         private sealed class ObservedFile(ObservedFileSystem owner) : FileWrapper(owner)
         {
             public override void WriteAllText(string path, string? contents)
             {
                 if (owner.RejectWrites) throw new InvalidOperationException("unchanged refresh attempted a write");
+                owner.BeforeWrite?.Invoke(path);
                 base.WriteAllText(path, contents);
             }
             public override void Replace(string source, string destination, string? destinationBackupFileName)

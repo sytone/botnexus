@@ -698,8 +698,16 @@ public sealed class CronSchedulerTickStarvationTests
         {
             if (_runStamped && BlockFreshReadAfterRunStart == jobId)
             {
-                FreshReadEntered.TrySetResult();
-                await Task.Delay(Timeout.Infinite, ct);
+                // Released INLINE by the cancelling thread from a callback registered on `ct` after the
+                // scheduler linked its run source to it. Token callbacks run newest-first, so the
+                // scheduler resumes before that linked source has been flagged - the exact window a
+                // contended thread pool opened intermittently in CI. Pinning it makes the race certain.
+                var blocked = new TaskCompletionSource();
+                using (ct.Register(() => blocked.TrySetCanceled(ct)))
+                {
+                    FreshReadEntered.TrySetResult();
+                    await blocked.Task;
+                }
             }
 
             return await inner.GetAsync(jobId, ct);
