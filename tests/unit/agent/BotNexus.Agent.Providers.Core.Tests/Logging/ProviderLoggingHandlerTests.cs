@@ -195,6 +195,22 @@ public class ProviderLoggingHandlerTests
         Assert.DoesNotContain("sk-ant-zzzzzz999999", responseLog.msg);
     }
 
+    [Theory]
+    [InlineData("https://api.individual.githubcopilot.com/model/fusion")]
+    [InlineData("https://api.individual.githubcopilot.com/auto")]
+    public async Task FusionRoutingResponse_BodyIsNeverLogged(string url)
+    {
+        var inner = new BodyHandler("{\"session\":{\"token\":\"fusion-secret\"}}");
+        var (handler, logs) = CreateHandler(inner: inner);
+        var invoker = new HttpMessageInvoker(handler);
+
+        await invoker.SendAsync(MakeRequest(url: url), CancellationToken.None);
+
+        var responseLog = logs.First(l => l.msg.Contains("response"));
+        responseLog.msg.ShouldNotContain("fusion-secret");
+        responseLog.msg.ShouldContain("Routing response body suppressed");
+    }
+
     // ----- token usage extraction (issue #453) -----
 
     [Fact]

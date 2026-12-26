@@ -12,17 +12,11 @@ GitHub CLI (`gh`) is not required. Its authenticated state is not a BotNexus cre
 
 ## Configuration
 
-Set the provider on your agent in `config.json`:
+Set the provider and model for an existing agent:
 
-```json
-{
-  "agents": {
-    "my-agent": {
-      "provider": "github-copilot",
-      "model": "claude-sonnet-4"
-    }
-  }
-}
+```bash
+botnexus config set agents.my-agent.provider github-copilot
+botnexus config set agents.my-agent.model claude-sonnet-4
 ```
 
 `provider` names the model-registry provider instance. `model` is the registered model ID, not an API name. These are platform configuration keys; tool and template contracts can separately use `apiProvider` and `modelId`.
@@ -101,22 +95,33 @@ For Responses models, discovery also records the endpoints advertised for each m
 
 Transport selection is capability-driven and has no user-facing configuration setting.
 
-### Fusion Standard (automatic model selection)
+### Fusion (automatic model selection)
 
-When your account's Copilot **Standard** auto tier is enabled, discovery also registers a synthetic model, `copilot-fusion-standard`. Select it like any other model:
+Copilot Fusion lets Copilot choose the concrete model for each run. Discovery registers one synthetic model for each Fusion tier that your account has enabled in the Copilot tier picker:
 
-```json
-{ "agents": { "my-agent": { "provider": "github-copilot", "model": "copilot-fusion-standard" } } }
+| Model | Copilot tier | Router |
+|---|---|---|
+| `copilot-fusion-standard` | Standard (`balance`) | `POST /auto` |
+| `copilot-fusion-high` | High (`hydrafusion`) | `POST /model/fusion` |
+| `copilot-fusion-max` | Max (`hydrafusion-max`) | `POST /model/fusion` |
+
+Select one for an existing agent like any other model:
+
+```bash
+botnexus config set agents.my-agent.provider github-copilot
+botnexus config set agents.my-agent.model copilot-fusion-high
 ```
 
-At the start of each run, BotNexus asks Copilot's router (`POST /auto`, the `balance` tier) to choose a concrete model for the latest user message. It then runs the turn on that model through its normal Messages, Responses or Completions path, attaching the routing session token Copilot returned.
+At the start of each run, BotNexus asks Copilot to route the latest user message. Standard asks the `/auto` router for a model. High and Max ask the `/model/fusion` planner for an execution plan. BotNexus then runs the turn on the chosen model through its normal Messages, Responses or Completions path. Each request carries the session token Copilot returned, and for High and Max also the plan step's role (`X-Copilot-Fusion-Call-Role`).
 
-- **Registered models only.** The router's choice must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
+- **Registered models only.** The chosen model must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
 - **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
+- **Image compatibility.** Each inference checks the current context against the chosen model. If an image appears later in the run and the model cannot accept it, the run stops rather than dropping the image.
+- **Single-step plans only.** High and Max run plans with one `generation` step. A plan with several steps or another role stops the run with a preparation error rather than running only part of it.
 - **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
-- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`). Enterprise (GHE) hosts are not supported yet ([#4789](https://github.com/sytone/botnexus/issues/4789)).
+- **Not supported yet:** multi-step hydrafusion plans, and Enterprise (GHE) hosts ([#4789](https://github.com/sytone/botnexus/issues/4789)).
 
-`botnexus provider copilot models` lists only concrete models; Fusion Standard appears in the gateway's model registry.
+`botnexus provider copilot models` lists only concrete models; the Fusion models appear in the gateway's model registry.
 
 ### Client identity
 
