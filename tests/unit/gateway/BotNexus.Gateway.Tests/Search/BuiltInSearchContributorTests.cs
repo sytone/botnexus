@@ -133,6 +133,32 @@ public sealed class BuiltInSearchContributorTests
     }
 
     [Fact]
+    public async Task FileContributor_SkipsGeneratedTreesAndReturnsTheFirstMatchesInWalkOrder()
+    {
+        const string workspace = "/agents/alpha/workspace";
+        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [$"{workspace}/node_modules/pkg/needle.js"] = new("needle"),
+            [$"{workspace}/.cache/needle.txt"] = new("needle"),
+            [$"{workspace}/src/__pycache__/needle.pyc"] = new("needle"),
+            [$"{workspace}/src/b.txt"] = new("needle b"),
+            [$"{workspace}/src/A.txt"] = new("needle a"),
+            [$"{workspace}/zz.txt"] = new("needle z")
+        }, workspace);
+        var registry = Substitute.For<IAgentRegistry>();
+        registry.GetAll().Returns([Descriptor("alpha")]);
+        var workspaces = Substitute.For<IAgentWorkspaceManager>();
+        workspaces.GetWorkspacePath("alpha").Returns(workspace);
+        var contributor = new FileSearchContributor(registry, workspaces, fileSystem);
+
+        var all = await contributor.SearchAsync(new SearchRequest("needle", 10));
+        var capped = await contributor.SearchAsync(new SearchRequest("needle", 2));
+
+        all.Select(result => result.Title).ShouldBe(["src/A.txt", "src/b.txt", "zz.txt"]);
+        capped.Select(result => result.Title).ShouldBe(["src/A.txt", "src/b.txt"]);
+    }
+
+    [Fact]
     public void GatewayRegistration_ExposesBuiltInsThroughSharedContributorContract()
     {
         var services = new ServiceCollection();

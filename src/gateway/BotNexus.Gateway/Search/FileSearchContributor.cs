@@ -4,6 +4,7 @@ using BotNexus.Domain.Text;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Gateway.Security;
+using BotNexus.Tools.Utils;
 
 namespace BotNexus.Gateway.Search;
 
@@ -57,27 +58,16 @@ public sealed class FileSearchContributor(
                 continue;
             }
 
-            IEnumerable<string> files;
-            try
-            {
-                files = fileSystem.Directory.EnumerateFiles(
-                    agent.WorkspacePath,
-                    "*",
-                    SearchOption.AllDirectories);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
+            // The shared walker prunes generated and dependency trees during descent and yields in a
+            // deterministic order, so the search stops listing as soon as it has MaxResults matches
+            // instead of enumerating and sorting every workspace first.
+            var files = WorkspaceTreeWalker
+                .Enumerate(fileSystem, agent.WorkspacePath, cancellationToken: cancellationToken)
+                .Select(entry => entry.FullPath);
 
-            foreach (var file in files.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            foreach (var file in files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (results.Count >= request.MaxResults)
-                {
-                    return results;
-                }
-
                 if (IsGitMetadata(file, agent.WorkspacePath)
                     || agent.Validator.ValidateAndResolve(file, Abstractions.Security.FileAccessMode.Read) is null)
                 {
@@ -98,6 +88,10 @@ public sealed class FileSearchContributor(
                     Target: $"/files/{Uri.EscapeDataString(agent.AgentId)}/{EscapePath(relativePath)}",
                     Timestamp: fileSystem.File.GetLastWriteTimeUtc(file),
                     ProvenanceTrust: SearchProvenanceTrust.Untrusted));
+                if (results.Count >= request.MaxResults)
+                {
+                    return results;
+                }
             }
         }
 
