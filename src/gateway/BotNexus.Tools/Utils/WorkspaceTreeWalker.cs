@@ -218,7 +218,7 @@ public static class WorkspaceTreeWalker
         {
             cancellationToken.ThrowIfCancellationRequested();
             var rootDirectory = fileSystem.DirectoryInfo.New(root);
-            stack.Push((List(rootDirectory, cancellationToken), 1, ResolveDirectory(rootDirectory) ?? root));
+            stack.Push((List(rootDirectory, cancellationToken), 1, ResolveAncestors(fileSystem, ResolveDirectory(rootDirectory) ?? root)));
 
             while (stack.Count > 0)
             {
@@ -256,7 +256,7 @@ public static class WorkspaceTreeWalker
                 }
 
                 var resolved = IsLink(child)
-                    ? ResolveDirectory((IDirectoryInfo)child)
+                    ? ResolveDirectory((IDirectoryInfo)child) is { } target ? ResolveAncestors(fileSystem, target) : null
                     : fileSystem.Path.Combine(resolvedParent, child.Name);
                 if (resolved is null || stack.Any(frame => SameOrAncestor(fileSystem, resolved, frame.ResolvedPath)))
                 {
@@ -338,6 +338,58 @@ public static class WorkspaceTreeWalker
             return null;
         }
     }
+
+    // Cycle identities must be fully resolved paths, or a root reached through an ancestor link (a
+    // junction, a symlinked home, macOS /var) never matches a link inside it that leads back to its
+    // real location, and the whole tree is walked again. Resolving the root and each link target once
+    // is enough: a plain child's identity is its resolved parent's plus its name. Resolution is best
+    // effort; a segment that cannot be inspected leaves the rest of the path as it is, and a chain of
+    // more than MaxLinkHops links is treated as already resolved.
+    private static string ResolveAncestors(IFileSystem fileSystem, string path)
+    {
+        var current = fileSystem.Path.GetFullPath(path);
+        for (var hop = 0; hop < MaxLinkHops; hop++)
+        {
+            var pathRoot = fileSystem.Path.GetPathRoot(current);
+            if (string.IsNullOrEmpty(pathRoot))
+            {
+                return current;
+            }
+
+            var segments = current[pathRoot.Length..].Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
+            var prefix = pathRoot;
+            string? redirected = null;
+            for (var index = 0; index < segments.Length && redirected is null; index++)
+            {
+                prefix = fileSystem.Path.Combine(prefix, segments[index]);
+                IFileSystemInfo? target;
+                try
+                {
+                    target = fileSystem.Directory.ResolveLinkTarget(prefix, returnFinalTarget: true);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    return current;
+                }
+
+                if (target is not null)
+                {
+                    redirected = fileSystem.Path.Combine([target.FullName, .. segments[(index + 1)..]]);
+                }
+            }
+
+            if (redirected is null)
+            {
+                return current;
+            }
+
+            current = fileSystem.Path.GetFullPath(redirected);
+        }
+
+        return current;
+    }
+
+    private const int MaxLinkHops = 40;
 
     // A target that is a directory already on the descent path, or an ancestor of one, would re-enter it.
     private static bool SameOrAncestor(IFileSystem fileSystem, string candidate, string onPath)

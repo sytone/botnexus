@@ -445,9 +445,12 @@ while descending rather than filtering a whole-tree walk afterwards:
 - Gitignore checks send paths to `git check-ignore --stdin -z` in growing batches, draining git's
   output while writing and bounding each exchange by a deadline. `-z` keeps names with non-ASCII or
   special characters unquoted so they match. GlobTool sizes batches by the matches still needed;
-  GrepTool's cap counts lines rather than files, so it uses the growing batches alone.
+  GrepTool's cap counts lines rather than files, so it uses the growing batches alone. Each
+  candidate's links are resolved once per check, and git is not started for a workspace that is not
+  on disk.
 - Directory links are followed unless they lead back to a directory already being walked, including
-  a link to a drive or file system root. Other reparse points, such as cloud-file placeholders, are
+  a link to a drive or file system root. Cycles are judged on fully resolved paths, so a loop is
+  still caught when the workspace itself is reached through a linked ancestor. Other reparse points, such as cloud-file placeholders, are
   walked as ordinary directories.
 
 ### GlobTool specifics
