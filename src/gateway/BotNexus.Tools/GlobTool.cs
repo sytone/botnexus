@@ -162,7 +162,7 @@ public sealed class GlobTool : IAgentTool
         // The walk below is synchronous file system work; never run it on the caller's thread.
         await Task.Yield();
 
-        var (walkRoot, walkPattern, maxDepth) = PlanWalk(baseDirectory, WorkspaceTreeWalker.NormalizeDirectoryPattern(pattern));
+        var (walkRoot, walkPattern, maxDepth) = PlanWalk(baseDirectory, pattern.NormalizeDirectoryPattern());
         var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
         matcher.AddInclude(walkPattern);
         var candidates = WorkspaceTreeWalker.Enumerate(

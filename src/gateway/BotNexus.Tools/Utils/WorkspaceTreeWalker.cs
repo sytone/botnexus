@@ -113,7 +113,7 @@ public static class WorkspaceTreeWalker
             return static _ => false;
         }
 
-        var segments = NormalizeDirectoryPattern(globPattern).Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
+        var segments = globPattern.NormalizeDirectoryPattern().Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
         var directorySegments = segments
             .Take(segments.Length - 1)
             .Select(segment => segment == "**" ? null : SegmentPattern.For(segment))
@@ -135,7 +135,7 @@ public static class WorkspaceTreeWalker
     /// it as, so planning a walk and matching agree.
     /// </summary>
     /// <param name="globPattern">The caller's glob pattern.</param>
-    public static string NormalizeDirectoryPattern(string globPattern)
+    public static string NormalizeDirectoryPattern(this string globPattern)
     {
         ArgumentNullException.ThrowIfNull(globPattern);
         return globPattern.Length > 0 && globPattern[^1] is '/' or '\\' ? globPattern + "**" : globPattern;
