@@ -39,8 +39,9 @@ public sealed record WorkspaceTreeWalkOptions
 
     /// <summary>
     /// Lets a caller that explicitly asked for a pruned directory (for example a glob of
-    /// <c>.github/**</c>) descend into it. Receives the directory name; <see langword="null"/> means
-    /// pruned directories are never descended.
+    /// <c>.github/**</c>) descend into it. Receives the directory's path relative to the walk root,
+    /// with the platform separator, so an exemption can be tied to where the directory sits;
+    /// <see langword="null"/> means pruned directories are never descended.
     /// </summary>
     public Func<string, bool>? DescendIntoPrunedDirectory { get; init; }
 }
@@ -91,14 +92,18 @@ public static class WorkspaceTreeWalker
     }
 
     /// <summary>
-    /// Builds the pruning exemption for a glob pattern: a pruned directory is entered only when a
-    /// non-final pattern segment that contains at least one literal character matches its name.
+    /// Builds the pruning exemption for a glob pattern: a pruned directory is entered only when the
+    /// pattern's directory segments can reach its relative path and the segment that lands on the
+    /// pruned directory itself contains at least one literal character.
     /// </summary>
     /// <remarks>
     /// The literal-character rule is what keeps generic patterns cheap. <c>.github/**</c>,
     /// <c>.*/**</c> and <c>src/node_modules/**/*.js</c> name the directory and so enter it, while
     /// <c>**/*</c> and <c>*/*.yml</c> only match a pruned directory by accident of a wildcard and so
-    /// do not. The final segment is excluded because it names files, not directories to walk.
+    /// do not. Matching the whole relative path, not just the name, means
+    /// <c>src/node_modules/**/*.js</c> enters <c>src/node_modules</c> but never <c>lib/node_modules</c>.
+    /// The final segment names files, so it is excluded, except that a trailing separator
+    /// (<c>.github/</c>) means everything beneath, as it does for the glob matcher.
     /// </remarks>
     /// <param name="globPattern">Glob pattern relative to the walk root; <see langword="null"/> or blank exempts nothing.</param>
     public static Func<string, bool> DirectoriesNamedByPattern(string? globPattern)
@@ -108,19 +113,70 @@ public static class WorkspaceTreeWalker
             return static _ => false;
         }
 
-        var segments = globPattern.Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
-        var naming = segments
+        var segments = NormalizeDirectoryPattern(globPattern).Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
+        var directorySegments = segments
             .Take(segments.Length - 1)
-            .Where(segment => segment.Any(character => character is not '*' and not '?'))
-            .Select(segment => new Regex(
+            .Select(segment => segment == "**" ? null : SegmentPattern.For(segment))
+            .ToArray();
+        if (!directorySegments.Any(segment => segment?.HasLiteral == true))
+        {
+            return static _ => false;
+        }
+
+        return relativePath => CanReach(
+            directorySegments,
+            relativePath.Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries),
+            patternIndex: 0,
+            pathIndex: 0);
+    }
+
+    /// <summary>
+    /// Expands a directory-suffixed glob (<c>docs/</c>) to the <c>docs/**</c> the glob matcher treats
+    /// it as, so planning a walk and matching agree.
+    /// </summary>
+    /// <param name="globPattern">The caller's glob pattern.</param>
+    public static string NormalizeDirectoryPattern(string globPattern)
+    {
+        ArgumentNullException.ThrowIfNull(globPattern);
+        return globPattern.Length > 0 && globPattern[^1] is '/' or '\\' ? globPattern + "**" : globPattern;
+    }
+
+    // Whether the directory segments from patternIndex can consume the path from pathIndex, with the
+    // path's last segment (the pruned directory) matched by a segment that names it literally.
+    // A null segment is "**": it absorbs any number of leading path segments but never the pruned
+    // directory itself.
+    private static bool CanReach(SegmentPattern?[] pattern, string[] path, int patternIndex, int pathIndex)
+    {
+        if (pathIndex == path.Length)
+        {
+            return true;
+        }
+
+        if (patternIndex == pattern.Length)
+        {
+            return false;
+        }
+
+        if (pattern[patternIndex] is not { } segment)
+        {
+            return CanReach(pattern, path, patternIndex + 1, pathIndex)
+                || (pathIndex < path.Length - 1 && CanReach(pattern, path, patternIndex, pathIndex + 1));
+        }
+
+        var isPrunedDirectory = pathIndex == path.Length - 1;
+        return segment.Regex.IsMatch(path[pathIndex])
+            && (!isPrunedDirectory || segment.HasLiteral)
+            && CanReach(pattern, path, patternIndex + 1, pathIndex + 1);
+    }
+
+    private sealed record SegmentPattern(Regex Regex, bool HasLiteral)
+    {
+        public static SegmentPattern For(string segment) => new(
+            new Regex(
                 "^" + Regex.Escape(segment).Replace(@"\*", ".*", StringComparison.Ordinal).Replace(@"\?", ".", StringComparison.Ordinal) + "$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                TimeSpan.FromSeconds(1)))
-            .ToArray();
-
-        return naming.Length == 0
-            ? static _ => false
-            : name => naming.Any(regex => regex.IsMatch(name));
+                TimeSpan.FromSeconds(1)),
+            segment.Any(character => character is not '*' and not '?'));
     }
 
     private static IEnumerable<WorkspaceTreeEntry> Walk(
@@ -135,7 +191,7 @@ public static class WorkspaceTreeWalker
         {
             cancellationToken.ThrowIfCancellationRequested();
             var rootDirectory = fileSystem.DirectoryInfo.New(root);
-            stack.Push((List(rootDirectory), 1, ResolveDirectory(rootDirectory) ?? root));
+            stack.Push((List(rootDirectory, cancellationToken), 1, ResolveDirectory(rootDirectory) ?? root));
 
             while (stack.Count > 0)
             {
@@ -167,7 +223,7 @@ public static class WorkspaceTreeWalker
                     yield return entry;
                 }
 
-                if (!ShouldDescend(child.Name, depth, options))
+                if (!ShouldDescend(entry, options))
                 {
                     continue;
                 }
@@ -181,7 +237,7 @@ public static class WorkspaceTreeWalker
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                stack.Push((List(fileSystem.DirectoryInfo.New(child.FullName)), depth + 1, resolved));
+                stack.Push((List(fileSystem.DirectoryInfo.New(child.FullName), cancellationToken), depth + 1, resolved));
             }
         }
         finally
@@ -193,18 +249,27 @@ public static class WorkspaceTreeWalker
         }
     }
 
-    private static bool ShouldDescend(string name, int depth, WorkspaceTreeWalkOptions options)
-        => (options.MaxDepth is not { } maxDepth || depth < maxDepth)
-            && (!GeneratedTreePolicy.IsPruned(name) || options.DescendIntoPrunedDirectory?.Invoke(name) == true);
+    private static bool ShouldDescend(WorkspaceTreeEntry directory, WorkspaceTreeWalkOptions options)
+        => (options.MaxDepth is not { } maxDepth || directory.Depth < maxDepth)
+            && (!GeneratedTreePolicy.IsPruned(directory.Name)
+                || options.DescendIntoPrunedDirectory?.Invoke(directory.RelativePath) == true);
 
     // Listing always goes through IFileSystem.DirectoryInfo.New so tests can observe exactly which
-    // directories a walk opened.
-    private static IEnumerator<IFileSystemInfo> List(IDirectoryInfo directory)
+    // directories a walk opened. One directory can hold a huge number of entries, so cancellation is
+    // observed per entry rather than only once the whole listing has been read and sorted.
+    private static IEnumerator<IFileSystemInfo> List(IDirectoryInfo directory, CancellationToken cancellationToken)
     {
         try
         {
-            return directory
-                .EnumerateFileSystemInfos()
+            var children = new List<IFileSystemInfo>();
+            foreach (var child in directory.EnumerateFileSystemInfos())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                children.Add(child);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return children
                 .OrderBy(info => info.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(info => info.Name, StringComparer.Ordinal)
                 .ToList()
@@ -216,11 +281,14 @@ public static class WorkspaceTreeWalker
         }
     }
 
+    // Only symbolic links and junctions report a target. Other reparse points, such as cloud-file
+    // placeholders, are ordinary directories to walk; a link whose target cannot be read is treated as
+    // a link that cannot be resolved, so it is not walked.
     private static bool IsLink(IFileSystemInfo info)
     {
         try
         {
-            return info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint);
+            return info.LinkTarget is not null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -252,7 +320,12 @@ public static class WorkspaceTreeWalker
             : StringComparison.Ordinal;
         var trimmedCandidate = fileSystem.Path.TrimEndingDirectorySeparator(candidate);
         var trimmedPath = fileSystem.Path.TrimEndingDirectorySeparator(onPath);
+
+        // A file system root keeps its separator ("/" or "C:\"), so add one only where it is missing.
+        var candidatePrefix = trimmedCandidate.Length > 0 && trimmedCandidate[^1] is '/' or '\\'
+            ? trimmedCandidate
+            : trimmedCandidate + fileSystem.Path.DirectorySeparatorChar;
         return string.Equals(trimmedCandidate, trimmedPath, comparison)
-            || trimmedPath.StartsWith(trimmedCandidate + fileSystem.Path.DirectorySeparatorChar, comparison);
+            || trimmedPath.StartsWith(candidatePrefix, comparison);
     }
 }

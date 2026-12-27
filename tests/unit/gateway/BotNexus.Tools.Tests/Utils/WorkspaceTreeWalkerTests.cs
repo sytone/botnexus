@@ -1,5 +1,7 @@
+using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Tools.Utils;
+using NSubstitute;
 
 namespace BotNexus.Tools.Tests.Utils;
 
@@ -119,6 +121,69 @@ public sealed class WorkspaceTreeWalkerTests
     }
 
     [Fact]
+    public void Enumerate_DirectoryLinkToTheFileSystemRoot_IsNotFollowed()
+    {
+        var fileSystem = FileSystem("real/file.txt");
+        var fileSystemRoot = Path.GetPathRoot(Root) ?? throw new InvalidOperationException("Root has no path root.");
+        fileSystem.Directory.CreateSymbolicLink(At("real", "everything"), fileSystemRoot);
+
+        var entries = RelativePaths(WorkspaceTreeWalker.Enumerate(
+            fileSystem, Root, new WorkspaceTreeWalkOptions { IncludeDirectories = true }));
+
+        entries.ShouldBe(["real", "real/everything", "real/file.txt"]);
+        fileSystem.OpenedAnyUnder(At("real", "everything")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Enumerate_ReparsePointDirectoryWithoutALinkTarget_IsWalkedLikeAnOrdinaryDirectory()
+    {
+        // Cloud-file placeholders and similar non-link reparse points carry the attribute but no target.
+        var fileSystem = FileSystem("cloud/synced.txt");
+        fileSystem.File.SetAttributes(At("cloud"), FileAttributes.Directory | FileAttributes.ReparsePoint);
+
+        var entries = RelativePaths(WorkspaceTreeWalker.Enumerate(fileSystem, Root));
+
+        entries.ShouldBe(["cloud/synced.txt"]);
+    }
+
+    [Fact]
+    public void Enumerate_WhenCancelledWhileListingOneDirectory_StopsPullingItsEntries()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var pulled = 0;
+        IEnumerable<IFileSystemInfo> HugeListing()
+        {
+            for (var index = 0; index < 10_000; index++)
+            {
+                pulled++;
+                if (index == 0)
+                {
+                    cancellation.Cancel();
+                }
+
+                var file = Substitute.For<IFileSystemInfo>();
+                file.Name.Returns($"{index:D5}.txt");
+                yield return file;
+            }
+        }
+
+        var directory = Substitute.For<IDirectoryInfo>();
+        directory.LinkTarget.Returns((string?)null);
+        directory.FullName.Returns(Root);
+        directory.EnumerateFileSystemInfos().Returns(_ => HugeListing());
+        var fileSystem = new MockFileSystem();
+        var directoryInfo = Substitute.For<IDirectoryInfoFactory>();
+        directoryInfo.New(Arg.Any<string>()).Returns(directory);
+        var walked = Substitute.For<IFileSystem>();
+        walked.Path.Returns(fileSystem.Path);
+        walked.DirectoryInfo.Returns(directoryInfo);
+
+        Should.Throw<OperationCanceledException>(
+            () => WorkspaceTreeWalker.Enumerate(walked, Root, cancellationToken: cancellation.Token).ToList());
+        pulled.ShouldBeLessThanOrEqualTo(2);
+    }
+
+    [Fact]
     public void Enumerate_OrdersEachDirectoryCaseInsensitivelyInPreOrder()
     {
         var fileSystem = FileSystem("b.txt", "A/z.txt", "A/a.txt", "c/x.txt");
@@ -130,18 +195,25 @@ public sealed class WorkspaceTreeWalkerTests
 
     [Theory]
     [InlineData(".github/**", ".github", true)]
+    [InlineData(".github/", ".github", true)]
     [InlineData(".github/workflows/*.yml", ".github", true)]
-    [InlineData("src/node_modules/**/*.js", "node_modules", true)]
+    [InlineData("src/node_modules/**/*.js", "src/node_modules", true)]
+    [InlineData("src/node_modules/**/*.js", "lib/node_modules", false)]
+    [InlineData("src/node_modules/**/*.js", "node_modules", false)]
+    [InlineData("**/.github/*.yml", "a/b/.github", true)]
     [InlineData(".*/**", ".vscode", true)]
     [InlineData("node_*/**", "node_modules", true)]
     [InlineData("**/*", ".github", false)]
     [InlineData("*/*.yml", ".github", false)]
     [InlineData("**/.env", ".env", false)]
-    [InlineData("src/**/*.cs", "node_modules", false)]
+    [InlineData("src/**/*.cs", "src/node_modules", false)]
+    [InlineData(".github/**", "docs/.github", false)]
     [InlineData(null, ".github", false)]
-    public void DirectoriesNamedByPattern_DescendsOnlyIntoDirectoriesThePatternNames(
-        string? pattern, string directoryName, bool expected)
+    public void DirectoriesNamedByPattern_DescendsOnlyIntoDirectoriesThePatternNamesAtThatPosition(
+        string? pattern, string relativeDirectory, bool expected)
     {
-        WorkspaceTreeWalker.DirectoriesNamedByPattern(pattern)(directoryName).ShouldBe(expected);
+        var relative = relativeDirectory.Replace('/', Path.DirectorySeparatorChar);
+
+        WorkspaceTreeWalker.DirectoriesNamedByPattern(pattern)(relative).ShouldBe(expected);
     }
 }
