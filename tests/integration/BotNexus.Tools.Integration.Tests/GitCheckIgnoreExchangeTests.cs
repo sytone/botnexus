@@ -107,6 +107,29 @@ public sealed class GitCheckIgnoreExchangeTests : IAsyncLifetime
         pulled.ShouldBeLessThanOrEqualTo(budget + 128);
     }
 
+    [SkippableFact]
+    public async Task FilterGitIgnoredAsync_NameContainingABackslash_IsComparedVerbatim()
+    {
+        // A backslash is an ordinary file-name character only off Windows; there it is the separator.
+        Skip.If(OperatingSystem.IsWindows(), "Windows file names cannot contain a backslash.");
+        await File.WriteAllTextAsync(Path.Combine(_repository, ".gitignore"), "ignored/\n*.secret\n");
+        var backslashed = Path.Combine(_repository, "dir\\name.secret");
+        var traversalShaped = Path.Combine(_repository, "..\\escape.secret");
+        var kept = Path.Combine(_repository, "dir\\name.txt");
+
+        var results = await Task.Run(async () =>
+        {
+            var collected = new List<string>();
+            await foreach (var path in PathUtils.FilterGitIgnoredAsync([backslashed, traversalShaped, kept], _repository))
+            {
+                collected.Add(path);
+            }
+
+            return collected;
+        }).WaitAsync(HangGuard);
+
+        results.ShouldBe([kept]);
+    }
     [Fact]
     public async Task GetGitIgnoredPathsAsync_WhenCallerHasCancelled_Throws()
     {

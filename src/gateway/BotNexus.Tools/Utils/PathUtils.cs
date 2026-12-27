@@ -382,18 +382,14 @@ public static class PathUtils
             return new GitIgnoreCheck(ignored, ignoredInputs, GitAnswered: false);
         }
 
-        // -z replies are NUL-terminated and never quoted, so each entry is exactly a path that was sent.
+        // -z replies are NUL-terminated and never quoted: git echoes each path exactly as it was sent,
+        // so compare verbatim. Rewriting the reply would corrupt names that legitimately contain a
+        // backslash off Windows, exposing an ignored file or turning "..\x" into a traversal.
         foreach (var entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
-            var relative = entry.Replace('\\', '/');
-            if (relativeToAbsolute.TryGetValue(relative, out var absolute))
+            if (relativeToAbsolute.TryGetValue(entry, out var absolute))
             {
                 ignored.Add(absolute);
-            }
-            else
-            {
-                var resolvedIgnored = ResolvePath(relative, workingDirectory, fs);
-                ignored.Add(resolvedIgnored);
             }
         }
 
