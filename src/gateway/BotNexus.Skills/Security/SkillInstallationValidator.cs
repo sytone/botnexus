@@ -21,8 +21,13 @@ internal static class SkillInstallationValidator
         return resolved;
     }
 
-    internal static IReadOnlyList<string> CollectFiles(string root, IFileSystem fileSystem, bool protectionsEnabled = true)
+    internal static IReadOnlyList<string> CollectFiles(
+        string root, IFileSystem fileSystem, bool protectionsEnabled = true,
+        Func<string, bool>? includeEntry = null, CancellationToken cancellationToken = default)
     {
+        if (protectionsEnabled && includeEntry is not null)
+            throw new ArgumentException("Protected installation validation cannot exclude entries.", nameof(includeEntry));
+        cancellationToken.ThrowIfCancellationRequested();
         // Protected collection requires an explicitly authorized, resolved root.
         if (protectionsEnabled)
             EnsureOrdinaryPath(root, fileSystem);
@@ -36,6 +41,7 @@ internal static class SkillInstallationValidator
 
         while (pending.TryPop(out var frame))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (frame.Exit)
             {
                 ancestors.Remove(frame.Path);
@@ -57,10 +63,13 @@ internal static class SkillInstallationValidator
             // Protected enumeration reaches only directories whose canonical boundary was checked.
             foreach (var canonicalEntry in fileSystem.Directory.EnumerateFileSystemEntries(directory))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (protectionsEnabled && ++entries > MaxEntries)
                     throw new InvalidDataException($"Skill installation exceeds the {MaxEntries} entry validation limit.");
 
                 var entry = fileSystem.Path.Combine(frame.Path, fileSystem.Path.GetFileName(canonicalEntry));
+                if (includeEntry is not null && !includeEntry(entry))
+                    continue;
                 var resolved = protectionsEnabled ? ResolveContainedPath(entry, allowedRoot, fileSystem) : entry;
                 var attributes = fileSystem.File.GetAttributes(resolved);
                 if ((attributes & FileAttributes.Directory) != 0)

@@ -27,6 +27,7 @@ public sealed class Agent
     private readonly ProviderMessageTransformer _providerMessageTransformer;
     private readonly AgentState _state;
     private readonly AgentContextTransformer _agentContextTransformer;
+    private readonly ToolStartupDispatcher _toolStartupDispatcher = new(4);
     // Pending input and run/state synchronization.
     private readonly PendingMessageQueue _steeringQueue;
     private readonly PendingMessageQueue _followUpQueue;
@@ -896,7 +897,11 @@ public sealed class Agent
             ProviderRequestContextProvider: _options.ProviderRequestContextProvider,
             ToolCapacityObserver: _options.ToolCapacityObserver,
             PromptContextProvider: BuildPromptContextProvider())
-        { ProviderExecutionPreparer = _options.ProviderExecutionPreparer, TrustedContextCompactionService = _options.TrustedContextCompactionService };
+        {
+            ProviderExecutionPreparer = _options.ProviderExecutionPreparer,
+            TrustedContextCompactionService = _options.TrustedContextCompactionService,
+            ToolStartupDispatcher = _toolStartupDispatcher
+        };
     }
 
     private Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? BuildPromptContextProvider()
