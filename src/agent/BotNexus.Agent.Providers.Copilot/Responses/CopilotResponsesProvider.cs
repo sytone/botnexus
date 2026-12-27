@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
@@ -32,6 +33,11 @@ public sealed class CopilotResponsesProvider : IApiProvider
     /// (#2881). Null is a deliberate no-op so no existing construction site breaks.
     /// </summary>
     private readonly ISecretRedactor? _secretRedactor;
+
+    // Sessions whose saved history Copilot rejected for connection-scoped item identities. Later
+    // requests in such a session strip identities up front instead of paying a rejected round trip
+    // on every turn and tool round. Process-local: after a restart a session recovers once more.
+    private readonly ConcurrentDictionary<string, byte> _staleIdentitySessions = new(StringComparer.Ordinal);
 
     /// <summary>Creates the Copilot Responses provider with the production WebSocket adapter.</summary>
     public CopilotResponsesProvider(
@@ -110,41 +116,51 @@ public sealed class CopilotResponsesProvider : IApiProvider
         LlmStream output, LlmModel model, Context context, StreamOptions? options, CopilotHeaderCapture capture)
     {
         var semanticOutput = false;
-        // Events before the first semantic output (notably the StartEvent an empty text delta opens)
-        // are held back so an abandoned attempt never leaks a second StartEvent into the turn.
-        var uncommitted = new List<AssistantMessageEvent>();
+        // Only the StartEvent is held before the first semantic output, so an abandoned attempt never
+        // leaks a second StartEvent into the turn. Warnings are position-neutral and pass straight
+        // through: nothing accumulates however many non-semantic events the first attempt produces.
+        StartEvent? heldStart = null;
+        var sessionId = options?.SessionId;
+        var identitiesStripped = !string.IsNullOrEmpty(sessionId) && _staleIdentitySessions.ContainsKey(sessionId);
         try
         {
             var recover = false;
-            await foreach (var evt in StreamAttempt(model, context, options, capture))
+            if (identitiesStripped)
+                _logger.LogDebug("Copilot Responses session previously rejected item identities; sending {Model} request without them", model.Id);
+            await foreach (var evt in StreamAttempt(model, context, identitiesStripped ? WithoutItemIdentities(options) : options, capture))
             {
                 semanticOutput |= IsSemantic(evt);
-                if (!semanticOutput && evt is ErrorEvent { Reason: StopReason.Error } error &&
+                // A request already sent without identities would be resent unchanged, so its rejection
+                // is terminal rather than another recovery.
+                if (!identitiesStripped && !semanticOutput && evt is ErrorEvent { Reason: StopReason.Error } error &&
                     error.Error.Content.Count == 0 && IsItemIdentityRejection(error.Error.ErrorMessage))
                 {
                     recover = true;
                     continue;
                 }
 
-                if (!semanticOutput && evt is not (DoneEvent or ErrorEvent))
+                if (!semanticOutput && evt is StartEvent start)
                 {
-                    uncommitted.Add(evt);
+                    heldStart = start;
                     continue;
                 }
 
-                foreach (var held in uncommitted)
-                    output.Push(held);
-                uncommitted.Clear();
+                if (heldStart is not null && evt is not WarningEvent)
+                {
+                    output.Push(heldStart);
+                    heldStart = null;
+                }
                 output.Push(evt);
             }
 
             if (!recover)
             {
-                foreach (var held in uncommitted)
-                    output.Push(held);
+                if (heldStart is not null)
+                    output.Push(heldStart);
                 return;
             }
 
+            RememberStaleIdentities(sessionId);
             (options?.CancellationToken ?? CancellationToken.None).ThrowIfCancellationRequested();
             // The retry is a new send: fail closed if the prepared binding or its run ended while the
             // first attempt was in flight, rather than sending without the binding's routing header.
@@ -461,6 +477,19 @@ public sealed class CopilotResponsesProvider : IApiProvider
             _httpClient, _logger, model, context, options);
 
     private const string ItemIdentityRejection = "input item ID does not belong to this connection";
+
+    // Bounds the stale-session set. Clearing on overflow is safe: an evicted session that still carries
+    // rejected identities pays at most one more rejected round trip before it is remembered again.
+    private const int MaxStaleIdentitySessions = 4096;
+
+    private void RememberStaleIdentities(string? sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+            return;
+        if (_staleIdentitySessions.Count >= MaxStaleIdentitySessions)
+            _staleIdentitySessions.Clear();
+        _staleIdentitySessions.TryAdd(sessionId, 0);
+    }
 
     // Recovery keys off the structured failure, not a phrase anywhere in a diagnostic: in-band errors
     // are formatted "<code>: <message>" by the parser, and HTTP failures carry "HTTP <status>: <body>".

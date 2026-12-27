@@ -139,6 +139,14 @@ executed again. The provider logs the recovery attempt.
 If the retry also fails, BotNexus reports the error rather than retrying indefinitely. If output
 has already begun, it retains that output and reports the failure without replaying the request.
 
+After a rejection, the gateway remembers the session and sends its later requests without the saved
+item IDs from the start, so each turn and tool round does not repeat the failed attempt. If such a
+request is still rejected, BotNexus reports the error instead of retrying. The gateway forgets
+remembered sessions when it restarts; each affected session then recovers once more.
+
+A Fusion-routed request or retry never goes out without its routing session token: if the run ends
+before it is sent, it fails instead.
+
 ### Messages stream completion
 
 A Messages response completes only when the stream includes `message_stop`. If the connection ends before that event, BotNexus reports `Copilot streaming error: stream ended before message_stop.` instead of successful completion, even if a stop reason has already arrived. Text already received and the response ID are retained; an unfinished text block does not receive a synthetic end event.
