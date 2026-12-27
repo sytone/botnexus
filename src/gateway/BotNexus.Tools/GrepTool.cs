@@ -217,24 +217,26 @@ public sealed class GrepTool : IAgentTool
         var hadRegexTimeout = false;
         var matchCount = 0;
 
-        var candidateFiles = EnumerateCandidateFiles(targetPath, include)
-            .Where(file => !IsInsideGitDirectory(file, _workingDirectory))
-            .Where(file => _validator?.CanRead(file) ?? true)
-            .ToList();
-        var ignoredFiles = PathUtils.GetGitIgnoredPaths(candidateFiles, _workingDirectory, _fileSystem);
+        // The walk below is synchronous file system work; never run it on the caller's thread.
+        await Task.Yield();
 
-        foreach (var file in candidateFiles)
+        var candidateFiles = EnumerateCandidateFiles(targetPath, include, cancellationToken)
+            .Where(file => !IsInsideGitDirectory(file, _workingDirectory))
+            .Where(file => _validator?.CanRead(file) ?? true);
+
+        await foreach (var file in PathUtils.FilterGitIgnoredAsync(candidateFiles, _workingDirectory, _fileSystem, cancellationToken)
+                           .ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (ignoredFiles.Contains(file) || IsBinaryFile(file))
+            if (await IsBinaryFileAsync(file, cancellationToken).ConfigureAwait(false))
             {
                 continue;
             }
 
             try
             {
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                await using var stream = _fileSystem.File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var reader = new StreamReader(stream);
                 var allLines = new List<string>();
                 while (true)
@@ -418,11 +420,21 @@ public sealed class GrepTool : IAgentTool
             : Path.Combine(requestedRoot, relative);
     }
 
-    private IEnumerable<string> EnumerateCandidateFiles(string targetPath, string? include)
+    // Walks a directory target through the shared pruning walker, so generated and dependency trees are
+    // never listed unless the request names them: an explicit path into one is the walk root, which is
+    // never pruned, and an include glob such as ".github/**" exempts the directories it names.
+    private IEnumerable<string> EnumerateCandidateFiles(string targetPath, string? include, CancellationToken cancellationToken)
     {
+        Matcher? includeMatcher = null;
+        if (!string.IsNullOrWhiteSpace(include))
+        {
+            includeMatcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+            includeMatcher.AddInclude(include);
+        }
+
         if (_fileSystem.File.Exists(targetPath))
         {
-            if (MatchesIncludePattern(Path.GetFileName(targetPath), include))
+            if (includeMatcher is null || includeMatcher.Match(Path.GetFileName(targetPath)).HasMatches)
             {
                 yield return targetPath;
             }
@@ -430,49 +442,33 @@ public sealed class GrepTool : IAgentTool
             yield break;
         }
 
-        foreach (var file in _fileSystem.Directory.EnumerateFiles(targetPath, "*", SearchOption.AllDirectories))
+        var options = new WorkspaceTreeWalkOptions
         {
-            var relativeFromTarget = Path.GetRelativePath(targetPath, file);
-            if (MatchesIncludePattern(relativeFromTarget, include))
+            DescendIntoPrunedDirectory = WorkspaceTreeWalker.DirectoriesNamedByPattern(include)
+        };
+        foreach (var entry in WorkspaceTreeWalker.Enumerate(_fileSystem, targetPath, options, cancellationToken))
+        {
+            if (includeMatcher is null || includeMatcher.Match(entry.RelativePath).HasMatches)
             {
-                yield return file;
+                yield return entry.FullPath;
             }
         }
     }
 
-    private static bool MatchesIncludePattern(string relativePath, string? include)
-    {
-        if (string.IsNullOrWhiteSpace(include))
-        {
-            return true;
-        }
-
-        var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
-        matcher.AddInclude(include);
-        return matcher.Match(relativePath).HasMatches;
-    }
-
-    private static bool IsBinaryFile(string filePath)
+    private async Task<bool> IsBinaryFileAsync(string filePath, CancellationToken cancellationToken)
     {
         try
         {
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            await using var stream = _fileSystem.File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             var buffer = new byte[Math.Min(BinaryProbeBytes, (int)Math.Min(stream.Length, BinaryProbeBytes))];
-            var bytesRead = stream.Read(buffer, 0, buffer.Length);
-            for (var index = 0; index < bytesRead; index++)
-            {
-                if (buffer[index] == 0)
-                {
-                    return true;
-                }
-            }
+            var bytesRead = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            return buffer.AsSpan(0, bytesRead).Contains((byte)0);
         }
-        catch
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // An unreadable file is treated as binary so it is skipped rather than failing the search.
             return true;
         }
-
-        return false;
     }
 
     private static bool IsInsideGitDirectory(string fullPath, string root)

@@ -245,7 +245,7 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
 
         if (_fileSystem.Directory.Exists(resolvedPath))
         {
-            var listing = ListDirectory(resolvedPath, _fileSystem);
+            var listing = ListDirectory(resolvedPath, _fileSystem, cancellationToken);
             return new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, listing)]);
         }
 
@@ -439,31 +439,27 @@ public sealed class ReadTool : IAgentTool, IContextReplacementAwareTool
         return false;
     }
 
-    private static string ListDirectory(string fullPath, IFileSystem fileSystem)
+    // Lists two levels through the shared pruning walker, so the depth bound limits what is read rather
+    // than filtering a whole-tree walk. Generated and dependency directories (.git, node_modules, ...)
+    // are shown so the agent knows they exist, but their contents are not listed.
+    private static string ListDirectory(string fullPath, IFileSystem fileSystem, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(fullPath);
-        var entries = fileSystem.Directory
-            .EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
-            .Where(path => GetDepth(root, path) <= 2)
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .Select(path =>
-            {
-                var relative = Path.GetRelativePath(root, path);
-                return fileSystem.Directory.Exists(path) ? $"{relative}{Path.DirectorySeparatorChar}" : relative;
-            })
+        var entries = WorkspaceTreeWalker
+            .Enumerate(
+                fileSystem,
+                root,
+                new WorkspaceTreeWalkOptions { MaxDepth = 2, IncludeDirectories = true },
+                cancellationToken)
+            .OrderBy(entry => entry.FullPath, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => entry.IsDirectory
+                ? $"{entry.RelativePath}{Path.DirectorySeparatorChar}"
+                : entry.RelativePath)
             .ToList();
 
         return entries.Count == 0
             ? $"Directory '{root}' is empty (within depth 2)."
             : string.Join(Environment.NewLine, entries);
-    }
-
-    private static int GetDepth(string root, string candidate)
-    {
-        var relative = Path.GetRelativePath(root, candidate);
-        return relative.Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-            StringSplitOptions.RemoveEmptyEntries).Length;
     }
 
     private static string ConvertToString(object? value, string argumentName)

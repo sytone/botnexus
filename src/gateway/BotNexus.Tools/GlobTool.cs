@@ -15,17 +15,22 @@ namespace BotNexus.Tools;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The matcher only returns filesystem paths under the configured working directory. Each candidate is
-/// additionally checked via <see cref="PathUtils.GetGitIgnoredPaths(IEnumerable{string}, string, IFileSystem)"/> to keep ignored artifacts
+/// The walk goes through <see cref="WorkspaceTreeWalker"/>: it starts at the pattern's literal leading
+/// directories, prunes generated and dependency trees (dot-directories, <c>node_modules</c>, Python caches)
+/// unless the pattern names them (<c>.github/**</c>), and stops one match past the result cap. Matches
+/// are then checked via <see cref="PathUtils.FilterGitIgnoredAsync"/> to keep ignored artifacts
 /// (build output, local secrets, generated files) out of model-visible results.
 /// </para>
 /// <para>
-/// Returned paths are normalized as working-directory-relative paths for stable downstream tool chaining.
+/// Returned paths are normalized as working-directory-relative paths for stable downstream tool chaining,
+/// and the capped result is sorted for output. When the cap is hit the tool says more matches exist rather
+/// than counting them, because counting would mean walking the whole tree.
 /// </para>
 /// </remarks>
 public sealed class GlobTool : IAgentTool
 {
     private const int MaxResults = 1000;
+    private static readonly char[] GlobMetacharacters = ['*', '?', '[', '{'];
     private readonly string _workingDirectory;
     private readonly IPathValidator? _validator;
     private readonly IFileSystem _fileSystem;
@@ -112,7 +117,7 @@ public sealed class GlobTool : IAgentTool
     }
 
     /// <inheritdoc />
-    public Task<AgentToolResult> ExecuteAsync(
+    public async Task<AgentToolResult> ExecuteAsync(
         string toolCallId,
         IReadOnlyDictionary<string, object?> arguments,
         CancellationToken cancellationToken = default,
@@ -128,8 +133,8 @@ public sealed class GlobTool : IAgentTool
         var baseDirectory = _validator?.ValidateAndResolve(rawPath, FileAccessMode.Read);
         if (_validator is not null && baseDirectory is null)
         {
-            return Task.FromResult(new AgentToolResult(
-                [new AgentToolContent(AgentToolContentType.Text, $"Access denied: path '{rawPath}' is not permitted for read")]));
+            return new AgentToolResult(
+                [new AgentToolContent(AgentToolContentType.Text, $"Access denied: path '{rawPath}' is not permitted for read")]);
         }
 
         baseDirectory ??= PathUtils.ResolvePath(rawPath, _workingDirectory, _fileSystem);
@@ -146,42 +151,87 @@ public sealed class GlobTool : IAgentTool
             throw new DirectoryNotFoundException($"Base directory '{baseDirectory}' does not exist.");
         }
 
-        var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
-        matcher.AddInclude(pattern);
+        // The walk below is synchronous file system work; never run it on the caller's thread.
+        await Task.Yield();
 
-        // Matcher.GetResultsInFullPath requires real directory paths;
-        // post-filter through IFileSystem for consistency.
-        var allMatches = matcher.GetResultsInFullPath(baseDirectory)
-            .Where(path => _fileSystem.File.Exists(path))
-            .Select(path => Path.GetFullPath(path))
-            .Where(path => _validator?.CanRead(path) ?? true)
-            .ToList();
-        var ignoredPaths = PathUtils.GetGitIgnoredPaths(allMatches, _workingDirectory);
-        var matches = allMatches
-            .Where(path => !ignoredPaths.Contains(path))
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .Select(path => PathUtils.GetRelativePath(path, _workingDirectory))
-            .ToList();
+        var (walkRoot, walkPattern, maxDepth) = PlanWalk(baseDirectory, pattern);
+        var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+        matcher.AddInclude(walkPattern);
+        var candidates = WorkspaceTreeWalker.Enumerate(
+                _fileSystem,
+                walkRoot,
+                new WorkspaceTreeWalkOptions
+                {
+                    MaxDepth = maxDepth,
+                    DescendIntoPrunedDirectory = WorkspaceTreeWalker.DirectoriesNamedByPattern(pattern)
+                },
+                cancellationToken)
+            .Where(entry => matcher.Match(entry.RelativePath.Replace('\\', '/')).HasMatches)
+            .Select(entry => Path.GetFullPath(entry.FullPath))
+            .Where(path => _validator?.CanRead(path) ?? true);
+
+        // One past the cap is enough to know more matches exist; the walk stops there.
+        var matches = new List<string>();
+        await foreach (var path in PathUtils.FilterGitIgnoredAsync(candidates, _workingDirectory, cancellationToken: cancellationToken)
+                           .ConfigureAwait(false))
+        {
+            matches.Add(path);
+            if (matches.Count > MaxResults)
+            {
+                break;
+            }
+        }
 
         if (matches.Count == 0)
         {
-            return Task.FromResult(new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, "No matches.")]));
+            return new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, "No matches.")]);
         }
 
         var builder = new StringBuilder();
-        var displayedMatches = matches.Take(MaxResults).ToList();
-        foreach (var match in displayedMatches)
+        foreach (var match in matches
+                     .Take(MaxResults)
+                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                     .Select(path => PathUtils.GetRelativePath(path, _workingDirectory)))
         {
             builder.AppendLine(match);
         }
 
         if (matches.Count > MaxResults)
         {
-            builder.AppendLine($"[Showing first {MaxResults} of {matches.Count} matches]");
+            builder.AppendLine($"[Showing first {MaxResults} matches; more matches exist]");
         }
 
-        return Task.FromResult(new AgentToolResult(
-            [new AgentToolContent(AgentToolContentType.Text, builder.ToString().TrimEnd())]));
+        return new AgentToolResult(
+            [new AgentToolContent(AgentToolContentType.Text, builder.ToString().TrimEnd())]);
+    }
+
+    // Starts the walk at the pattern's literal leading directories ("docs/**/*.md" walks docs/ only)
+    // and, when the rest has no "**", bounds the depth to the rest's segment count, so a narrow
+    // pattern never lists the whole tree. Falls back to the base directory with the full pattern
+    // when that literal directory is not found exactly, because the match is case-insensitive.
+    private (string Root, string Pattern, int? MaxDepth) PlanWalk(string baseDirectory, string pattern)
+    {
+        var segments = pattern.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        var literalCount = segments
+            .Take(segments.Length - 1)
+            .TakeWhile(segment => segment.IndexOfAny(GlobMetacharacters) < 0)
+            .Count();
+        var root = baseDirectory;
+        var rest = segments;
+        if (literalCount > 0)
+        {
+            var candidateRoot = Path.GetFullPath(Path.Combine([baseDirectory, .. segments[..literalCount]]));
+            if (_fileSystem.Directory.Exists(candidateRoot))
+            {
+                root = candidateRoot;
+                rest = segments[literalCount..];
+            }
+        }
+
+        var maxDepth = rest.Any(segment => segment.Contains("**", StringComparison.Ordinal))
+            ? (int?)null
+            : rest.Length;
+        return (root, string.Join('/', rest), maxDepth);
     }
 
     private static string ReadRequiredString(IReadOnlyDictionary<string, object?> arguments, string key)
