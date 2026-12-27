@@ -142,6 +142,22 @@ public sealed class FileToolWalkTests
         output.ShouldBe(Path.Combine("docs", "readme.md"));
         fileSystem.OpenedAnyUnder(At("src")).ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task Glob_LiteralPrefixThatIsALinkToAnAncestor_IsNotWalked()
+    {
+        var fileSystem = Workspace(("src/app.cs", "x"));
+        var fileSystemRoot = Path.GetPathRoot(Root) ?? throw new InvalidOperationException("Root has no path root.");
+        // MockFileSystem has no entry for "/" on Linux, and resolving a link to it then fails inside the mock.
+        fileSystem.AddDirectory(fileSystemRoot);
+        fileSystem.Directory.CreateSymbolicLink(At("root-link"), fileSystemRoot);
+
+        var output = Text(await RunAsync(new GlobTool(Root, fileSystem), default, ("pattern", "root-link/**/*.cs")));
+
+        output.ShouldBe("No matches.");
+        fileSystem.OpenedAnyUnder(At("root-link")).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task Glob_DirectorySuffixedPattern_MatchesEverythingBeneathIt()
     {

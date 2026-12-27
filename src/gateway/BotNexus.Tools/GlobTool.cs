@@ -235,7 +235,9 @@ public sealed class GlobTool : IAgentTool
     // When no directory matches a literal segment at all, nothing can match and the plan is null, so
     // a pattern such as "missing/**/*.cs" lists nothing rather than every other subtree. ".." is
     // rejected and "." segments are normalized away before planning, so a pattern can never relocate
-    // the walk outside the base directory.
+    // the walk outside the base directory. A directory link is never promoted to the walk root: the
+    // walker's cycle guard only applies to links it meets while descending, so "root-link/**" with
+    // root-link -> / would otherwise walk the whole file system.
     private (string Root, string Pattern, int? MaxDepth)? PlanWalk(
         string baseDirectory, string pattern, CancellationToken cancellationToken)
     {
@@ -271,20 +273,20 @@ public sealed class GlobTool : IAgentTool
     }
 
     // Counts (up to two) the child directories named like the segment, returning the path only for a
-    // single match. A listing failure reports "unknown" (-1) so the plan keeps that level in the
-    // pattern rather than concluding nothing matches.
+    // single match that is not a link. A listing failure reports "unknown" (-1) so the plan keeps that
+    // level in the pattern rather than concluding nothing matches.
     private (int Count, string? Path) MatchingChildDirectories(string parent, string name, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var matches = new List<string>(2);
+            var matches = new List<IDirectoryInfo>(2);
             foreach (var directory in _fileSystem.DirectoryInfo.New(parent).EnumerateDirectories())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (string.Equals(directory.Name, name, StringComparison.OrdinalIgnoreCase))
                 {
-                    matches.Add(directory.FullName);
+                    matches.Add(directory);
                     if (matches.Count == 2)
                     {
                         break;
@@ -292,7 +294,9 @@ public sealed class GlobTool : IAgentTool
                 }
             }
 
-            return matches.Count == 1 ? (1, Path.GetFullPath(matches[0])) : (matches.Count, null);
+            return matches.Count == 1 && matches[0].LinkTarget is null
+                ? (1, Path.GetFullPath(matches[0].FullName))
+                : (matches.Count, null);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

@@ -457,7 +457,8 @@ while descending rather than filtering a whole-tree walk afterwards:
 
 - Starts walking at the pattern's literal leading directories (`docs/**/*.md` walks `docs/` only)
   when exactly one directory matches each one case-insensitively, and answers `No matches.`
-  without walking when no directory matches one.
+  without walking when no directory matches one. A directory link in the prefix is not promoted to
+  the walk root, so the walker's cycle guard still decides whether to follow it.
 - Rejects patterns with `..` segments; pass a different base directory as the `path` argument.
 - Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
 - Sorts the capped result for output. When more than 1,000 files match, it reports
