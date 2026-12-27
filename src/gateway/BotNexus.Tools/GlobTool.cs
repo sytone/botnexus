@@ -190,6 +190,7 @@ public sealed class GlobTool : IAgentTool
         await foreach (var path in PathUtils.FilterGitIgnoredAsync(
                                candidates,
                                _workingDirectory,
+                               _fileSystem,
                                remainingResults: () => MaxResults + 1 - matches.Count,
                                cancellationToken: cancellationToken)
                            .ConfigureAwait(false))

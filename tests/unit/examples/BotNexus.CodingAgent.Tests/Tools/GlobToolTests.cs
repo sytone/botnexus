@@ -50,7 +50,8 @@ public sealed class GlobToolTests : IDisposable
     [Fact]
     public async Task ExecuteAsync_WhenResultsExceedLimit_ShowsTruncationNotice()
     {
-        var root = Path.GetFullPath(_tempDirectory);
+        // An in-memory workspace that is not on disk, so no git process is started to check .gitignore.
+        var root = Path.GetFullPath(_tempDirectory + "-in-memory");
         var files = Enumerable.Range(0, 1005).ToDictionary(
             index => Path.Combine(root, "many", $"{index}.txt"),
             _ => new MockFileData("x"));

@@ -204,7 +204,8 @@ public static class PathUtils
     /// ignored paths do (#5276). The whole exchange runs under <see cref="GitCheckIgnoreTimeout"/> and
     /// the caller's token, and the git process tree is killed when either fires. A git failure, a
     /// missing git, a non-repository workspace or the deadline all mean "nothing is ignored", matching
-    /// the behaviour callers have always relied on; only the caller's cancellation is rethrown.
+    /// the behaviour callers have always relied on; only the caller's cancellation is rethrown. A
+    /// workspace that is not on the physical disk means the same, without starting git at all.
     /// </para>
     /// </remarks>
     /// <param name="paths">Candidate file paths (absolute) to check; blank entries are skipped.</param>
@@ -280,7 +281,7 @@ public static class PathUtils
                 {
                     // The caller may cancel between advances while a large batch is still being handed out.
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!check.Ignored.Contains(NormalizePath(candidate, workingDirectory, fs)))
+                    if (!check.IgnoredInputs.Contains(candidate))
                     {
                         yield return candidate;
                     }
@@ -311,9 +312,14 @@ public static class PathUtils
             ? batchSize
             : Math.Min(batchSize, Math.Max(FirstGitIgnoreBatchSize, remainingResults()));
 
-    // Ignored is the matched subset; GitAnswered is false when git could not answer at all, so a
-    // streaming caller can stop asking.
-    private readonly record struct GitIgnoreCheck(HashSet<string> Ignored, bool GitAnswered);
+    // Ignored is the matched subset as resolved absolute paths; IgnoredInputs is the same answer keyed
+    // by the caller's original strings, so a streaming caller never resolves a path a second time.
+    // GitAnswered is false when git could not answer at all, so a streaming caller can stop asking.
+    private readonly record struct GitIgnoreCheck(HashSet<string> Ignored, HashSet<string> IgnoredInputs, bool GitAnswered);
+
+    // git runs against the physical disk, so a workspace that is not there (an in-memory test file
+    // system, or a deleted directory) can only make it fail; skip starting it.
+    private static readonly IFileSystem PhysicalFileSystem = new FileSystem();
 
     private static async Task<GitIgnoreCheck> CheckGitIgnoredAsync(
         IEnumerable<string?> paths,
@@ -329,6 +335,7 @@ public static class PathUtils
         // Partition paths: workspace paths get the full ResolvePath containment check;
         // out-of-workspace paths are normalized only (their repo's .gitignore doesn't live here).
         var workspacePaths = new List<string>();
+        var workspaceInputs = new List<(string Input, string Normalized)>();
         foreach (var path in paths)
         {
             // Normalizing can touch the file system per path, and the git deadline has not started yet.
@@ -342,15 +349,22 @@ public static class PathUtils
             if (IsUnderRoot(normalized, root))
             {
                 workspacePaths.Add(normalized);
+                workspaceInputs.Add((path, normalized));
             }
             // Out-of-workspace paths are never git-ignored by THIS workspace's .gitignore.
         }
 
         var ignored = new HashSet<string>(PathComparer);
+        var ignoredInputs = new HashSet<string>(StringComparer.Ordinal);
         workspacePaths = workspacePaths.Distinct(PathComparer).ToList();
         if (workspacePaths.Count == 0)
         {
-            return new GitIgnoreCheck(ignored, GitAnswered: true);
+            return new GitIgnoreCheck(ignored, ignoredInputs, GitAnswered: true);
+        }
+
+        if (!PhysicalFileSystem.Directory.Exists(workingDirectory))
+        {
+            return new GitIgnoreCheck(ignored, ignoredInputs, GitAnswered: false);
         }
 
         var relativeToAbsolute = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -365,7 +379,7 @@ public static class PathUtils
             .ConfigureAwait(false);
         if (output is null)
         {
-            return new GitIgnoreCheck(ignored, GitAnswered: false);
+            return new GitIgnoreCheck(ignored, ignoredInputs, GitAnswered: false);
         }
 
         // -z replies are NUL-terminated and never quoted, so each entry is exactly a path that was sent.
@@ -383,7 +397,15 @@ public static class PathUtils
             }
         }
 
-        return new GitIgnoreCheck(ignored, GitAnswered: true);
+        foreach (var (input, normalized) in workspaceInputs)
+        {
+            if (ignored.Contains(normalized))
+            {
+                ignoredInputs.Add(input);
+            }
+        }
+
+        return new GitIgnoreCheck(ignored, ignoredInputs, GitAnswered: true);
     }
 
     // Returns git's standard output, or null when git could not answer (failed to start, not a
