@@ -107,7 +107,15 @@ public sealed class ExtensionLifecycleReconciler
                 .Where(project => File.Exists(Path.Combine(Path.GetDirectoryName(project)!, "botnexus-extension.json"))),
             async (_, project, staging, ct) =>
             {
-                var result = await buildService.BuildAsync(project, staging, repoRoot, ct).ConfigureAwait(false);
+                ExtensionProjectBuildResult result;
+                try
+                {
+                    result = await buildService.BuildAsync(project, staging, repoRoot, ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException ex)
+                {
+                    return ExtensionBuildOutcome.Failed("build-timeout", ex.Message);
+                }
                 return result.ExitCode == 0
                     ? ExtensionBuildOutcome.Success()
                     : ExtensionBuildOutcome.Failed("build-failed", $"dotnet build exited with code {result.ExitCode} for '{project}'.");

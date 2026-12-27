@@ -39,7 +39,8 @@ public sealed record SkillDefinition
     /// <summary>
     /// Support files bundled with the skill (references/, templates/, scripts/, assets/),
     /// discovered so they can be surfaced as load-on-demand context without injecting the
-    /// entire skill directory into the model prompt. Empty when the skill has no support files.
+    /// entire skill directory into the model prompt. Empty when navigation was not requested or
+    /// no support files remain after excluding generated dependency and metadata directories.
     /// </summary>
     public IReadOnlyList<SkillLinkedFile> LinkedFiles { get; init; } = [];
 }

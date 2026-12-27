@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using BotNexus.Agent.Core.ExtensionPoints.ToolExecution;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Agent.Providers.Core.Models;
@@ -100,6 +101,7 @@ public sealed class AskUserTool(
         CancellationToken cancellationToken = default,
         AgentToolUpdateCallback? onUpdate = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (conversationId is null)
             throw new InvalidOperationException("ask_user requires an active conversation context.");
 
@@ -115,7 +117,18 @@ public sealed class AskUserTool(
             : null;
         var allowMultiple = ReadBool(arguments, "allow_multiple") ?? inputType == AskUserInputType.MultipleChoice;
         var allowFreeForm = inputType is AskUserInputType.FreeForm or AskUserInputType.ChoiceOrFreeForm;
-        var registration = responseRegistry.Register(conversationId.Value, timeout);
+        // Make live registration atomic with invalidation, including cancellation during startup.
+        var liveCancellation = new LiveRequestCancellation(responseRegistry);
+        using var cancellationRegistration = ToolExecutionScope.RegisterCancellation(liveCancellation, cancellationToken);
+        (string RequestId, Task<AskUserResponse> Task) registration;
+        lock (liveCancellation.Gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            registration = responseRegistry.Register(conversationId.Value, timeout);
+            liveCancellation.RequestId = registration.RequestId;
+            if (cancellationToken.IsCancellationRequested)
+                liveCancellation.Cancel();
+        }
 
         var request = new AskUserRequest
         {
@@ -145,6 +158,7 @@ public sealed class AskUserTool(
             // Persist before exposing UserInputRequired. Once a channel can observe the event it
             // must also be able to hydrate the same pending prompt from the durable store.
             await PersistPendingPromptAsync(request, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             onUpdate?.Invoke(new AgentToolResult(Array.Empty<AgentToolContent>(), request));
 
@@ -188,6 +202,21 @@ public sealed class AskUserTool(
                 // CancellationToken.None because the caller's token may already be cancelled and the
                 // clear must still run.
                 await ClearPendingPromptAsync(conversationId.Value, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private sealed class LiveRequestCancellation(IAskUserResponseRegistry registry) : IToolExecutionCancellation
+    {
+        internal object Gate { get; } = new();
+        internal string? RequestId { get; set; }
+
+        public void Cancel()
+        {
+            lock (Gate)
+            {
+                if (RequestId is not null)
+                    registry.Cancel(RequestId);
             }
         }
     }

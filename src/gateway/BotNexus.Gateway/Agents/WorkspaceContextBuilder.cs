@@ -28,6 +28,11 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
     private static readonly string[] DefaultContextFiles =
         ["AGENTS.md", "SOUL.md", "TOOLS.md", "BOOTSTRAP.md", "IDENTITY.md", UserFileName, MemoryFileName];
 
+    // Striped by bootstrap path and process-wide because every live handle of an agent builds its
+    // prompt with its own builder session; see LoadContextFilesAsync for the race this closes.
+    private static readonly SemaphoreSlim[] BootstrapConsumptionGates =
+        [.. Enumerable.Range(0, 32).Select(static _ => new SemaphoreSlim(1, 1))];
+
     /// <summary>
     /// The workspace files that belong to the agent's owner alone and must never reach a
     /// conversation with non-owner participants (issue #2846). <c>MEMORY.md</c> is the agent's
@@ -576,27 +581,57 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
 
             var filePath = Path.GetFullPath(Path.Combine(workspacePath, resolvedPromptFile));
             if (!IsPathUnderWorkspace(workspacePath, filePath)
-                || pathValidator.ValidateAndResolve(filePath, FileAccessMode.Read) is null
-                || !fileSystem.File.Exists(filePath))
+                || pathValidator.ValidateAndResolve(filePath, FileAccessMode.Read) is null)
             {
                 continue;
             }
 
-            var content = await ReadPromptTextAsync(fileSystem, filePath, fileCache, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(content))
-                contextFiles.Add(new ContextFile(resolvedPromptFile, content.Trim()));
-
             // Keyed on the BASE name so BOOTSTRAP.gpt.md is consumed-on-read like the file it
             // varies. A bootstrap variant that survived first read would re-run its one-shot
             // instructions on every turn.
-            if (ContextFileVariants.GetBaseFileName(Path.GetFileName(resolvedPromptFile))
-                .Equals(BootstrapFileName, StringComparison.OrdinalIgnoreCase)
-                && consumeBootstrap
-                && pathValidator.ValidateAndResolve(filePath, FileAccessMode.Write) is not null)
+            var isBootstrap = ContextFileVariants.GetBaseFileName(Path.GetFileName(resolvedPromptFile))
+                .Equals(BootstrapFileName, StringComparison.OrdinalIgnoreCase);
+            if (!isBootstrap)
             {
-                DeleteBootstrapFile(fileSystem, filePath);
-                if (fileCache is not null && !string.IsNullOrWhiteSpace(content))
-                    fileCache.Bootstrap = new ContextFile(resolvedPromptFile, content.Trim());
+                if (!fileSystem.File.Exists(filePath))
+                    continue;
+
+                AddContextFile(await ReadPromptTextAsync(fileSystem, filePath, fileCache, cancellationToken));
+                continue;
+            }
+
+            // Concurrent first turns of one agent (different conversations) all read the same
+            // one-shot bootstrap file, and the first of them deletes it. Without serialisation a
+            // reader that passed the existence check could open the file while it was being
+            // deleted and fail the whole turn (FileNotFound, or access denied on a Windows
+            // delete-pending file). Checking, reading and consuming under one per-path gate makes
+            // every reader see either the complete file or no file.
+            var gate = BootstrapConsumptionGates[(int)((uint)StringComparer.OrdinalIgnoreCase.GetHashCode(filePath) % (uint)BootstrapConsumptionGates.Length)];
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (!fileSystem.File.Exists(filePath))
+                    continue;
+
+                var content = await ReadPromptTextAsync(fileSystem, filePath, fileCache, cancellationToken).ConfigureAwait(false);
+                AddContextFile(content);
+
+                if (consumeBootstrap && pathValidator.ValidateAndResolve(filePath, FileAccessMode.Write) is not null)
+                {
+                    DeleteBootstrapFile(fileSystem, filePath);
+                    if (fileCache is not null && !string.IsNullOrWhiteSpace(content))
+                        fileCache.Bootstrap = new ContextFile(resolvedPromptFile, content.Trim());
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+
+            void AddContextFile(string content)
+            {
+                if (!string.IsNullOrWhiteSpace(content))
+                    contextFiles.Add(new ContextFile(resolvedPromptFile, content.Trim()));
             }
         }
 

@@ -23,8 +23,8 @@ public sealed class TrailguideRefreshException : IOException
         Reason = TrailguideRefreshFailureReason.PublicationContention;
     }
 
-    private TrailguideRefreshException(string workspace)
-        : base($"Trailguide refresh coordination wait for '{workspace}' exceeded 1000ms. This caller did not start a refresh; try again later.")
+    private TrailguideRefreshException(string workspace, TimeSpan wait)
+        : base($"Trailguide refresh coordination wait for '{workspace}' exceeded {(long)wait.TotalMilliseconds}ms. This caller did not start a refresh; try again later.")
     {
         Reason = TrailguideRefreshFailureReason.CoordinationTimeout;
     }
@@ -32,7 +32,7 @@ public sealed class TrailguideRefreshException : IOException
     /// <summary>The contention boundary that prevented this refresh from completing.</summary>
     public TrailguideRefreshFailureReason Reason { get; }
 
-    internal static TrailguideRefreshException CoordinationTimeout(string workspace) => new(workspace);
+    internal static TrailguideRefreshException CoordinationTimeout(string workspace, TimeSpan wait) => new(workspace, wait);
 }
 
 /// <summary>Publishes a complete sibling instead of truncating a managed workspace file in place.</summary>

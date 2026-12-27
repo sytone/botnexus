@@ -455,16 +455,16 @@ public class ToolExecutorTests
         var tool = new RecordingTool("echo", delayMs: 20);
         var context = new AgentContext(null, [], [tool]);
         var assistant = CreateAssistantMessage(("t1", "echo", "first"), ("t2", "echo", "second"));
-        var events = new List<AgentEvent>();
+        var events = new System.Collections.Concurrent.ConcurrentQueue<AgentEvent>();
         var config = TestHelpers.CreateTestConfig(toolExecutionMode: ToolExecutionMode.Parallel);
 
         _ = await ToolExecutor.ExecuteAsync(context, assistant, config, evt =>
         {
-            events.Add(evt);
+            events.Enqueue(evt);
             return Task.CompletedTask;
         }, CancellationToken.None);
 
-        AssertMatchingToolEventOrder(events);
+        AssertMatchingToolEventOrder(events.ToArray());
     }
 
     private static void AssertMatchingToolEventOrder(IReadOnlyList<AgentEvent> events)

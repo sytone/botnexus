@@ -64,7 +64,10 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
         var result = await manager.ExecuteAsync("create-private-skill", new Dictionary<string, object?>
         {
-            ["action"] = "create", ["name"] = "hello-world", ["scope"] = "agent", ["content"] = content
+            ["action"] = "create",
+            ["name"] = "hello-world",
+            ["scope"] = "agent",
+            ["content"] = content
         });
 
         var text = string.Join("", result.Content.Select(c => c.Value));
@@ -119,8 +122,10 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
         var result = await manager.ExecuteAsync("write-private-script", new Dictionary<string, object?>
         {
-            ["action"] = "write_file", ["name"] = "sample",
-            ["filePath"] = "scripts/demo.js", ["content"] = "eval('demo');"
+            ["action"] = "write_file",
+            ["name"] = "sample",
+            ["filePath"] = "scripts/demo.js",
+            ["content"] = "eval('demo');"
         });
 
         var text = string.Join("", result.Content.Select(c => c.Value));
@@ -307,7 +312,10 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
         var result = await manager.ExecuteAsync("linked-management", new Dictionary<string, object?>
         {
-            ["action"] = "patch", ["name"] = "sample", ["oldText"] = "SAFE BODY", ["newText"] = "REVIEW IN PR"
+            ["action"] = "patch",
+            ["name"] = "sample",
+            ["oldText"] = "SAFE BODY",
+            ["newText"] = "REVIEW IN PR"
         });
 
         string.Join("", result.Content.Select(c => c.Value)).ShouldNotContain("Error:");
@@ -324,7 +332,8 @@ public sealed class SkillReadBoundaryTests : IDisposable
 
         var result = await manager.ExecuteAsync("linked-delete", new Dictionary<string, object?>
         {
-            ["action"] = "delete", ["name"] = "sample"
+            ["action"] = "delete",
+            ["name"] = "sample"
         });
 
         string.Join("", result.Content.Select(c => c.Value)).ShouldNotContain("Error:");
@@ -345,6 +354,20 @@ public sealed class SkillReadBoundaryTests : IDisposable
     {
         Directory.CreateSymbolicLink(Path.Combine(Skill, "references", "external"), Outside());
         Discover().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(".python_packages")]
+    [InlineData("node_modules")]
+    public async Task Tool_DependencyExcludedFromNavigation_StillValidatesItsBoundary(string directory)
+    {
+        Directory.CreateDirectory(Path.Combine(Skill, "scripts"));
+        Directory.CreateSymbolicLink(Path.Combine(Skill, "scripts", directory), Outside());
+        var tool = Tool();
+
+        (await Execute(tool, "list")).ShouldNotContain("sample");
+        (await Execute(tool, "load")).ShouldContain("not found");
+        (await Execute(tool, "view_file", "references/safe.md")).ShouldContain("not found");
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Agents;
 using BotNexus.Gateway.Contracts.Memory;
 using NSubstitute;
+using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 
 namespace BotNexus.Gateway.Tests;
@@ -774,6 +775,72 @@ public sealed class WorkspaceContextBuilderTests
         finally
         {
             _fileSystem.Directory.Delete(Path.GetDirectoryName(workspacePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BuildSystemContextAsync_ConcurrentFirstTurnsConsumeBootstrapExactlyOnce()
+    {
+        var fileSystem = new HeldBootstrapReadFileSystem();
+        var workspacePath = Path.Combine(Path.GetTempPath(), "botnexus-bootstrap-race", Guid.NewGuid().ToString("N"), "workspace");
+        fileSystem.Directory.CreateDirectory(workspacePath);
+        fileSystem.File.WriteAllText(Path.Combine(workspacePath, "SOUL.md"), "SOUL");
+        var bootstrapPath = Path.Combine(workspacePath, "BOOTSTRAP.md");
+        fileSystem.File.WriteAllText(bootstrapPath, "FIRST_RUN_BOOTSTRAP");
+        fileSystem.BootstrapPath = bootstrapPath;
+        var builder = new WorkspaceContextBuilder(new StubWorkspaceManager(workspacePath), fileSystem);
+        var descriptor = new AgentDescriptor
+        {
+            AgentId = BotNexus.Domain.Primitives.AgentId.From("bootstrap-race"),
+            DisplayName = "Bootstrap race",
+            ModelId = "test-model",
+            ApiProvider = "test-provider",
+        };
+
+        // The first turn holds its bootstrap read open. The second turn runs on this thread until
+        // it first yields: before the gate it would pass its own existence check and consume the
+        // file underneath the first reader; with the gate it waits for the first turn's consumption.
+        var first = Task.Run(() => builder.BuildSystemContextAsync(descriptor));
+        await fileSystem.FirstBootstrapReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var second = builder.BuildSystemContextAsync(descriptor);
+        fileSystem.ReleaseFirstBootstrapRead.TrySetResult();
+
+        var results = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(30));
+
+        results.Count(static prompt => prompt.Contains("FIRST_RUN_BOOTSTRAP", StringComparison.Ordinal)).ShouldBe(1);
+        results.ShouldAllBe(static prompt => prompt.Contains("SOUL", StringComparison.Ordinal));
+        fileSystem.File.Exists(bootstrapPath).ShouldBeFalse();
+    }
+
+    private sealed class HeldBootstrapReadFileSystem : MockFileSystem
+    {
+        private readonly IFile _file;
+
+        public HeldBootstrapReadFileSystem() => _file = new HeldFile(this);
+
+        public override IFile File => _file;
+
+        public string BootstrapPath { get; set; } = string.Empty;
+
+        public TaskCompletionSource FirstBootstrapReadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseFirstBootstrapRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private int _bootstrapReads;
+
+        private sealed class HeldFile(HeldBootstrapReadFileSystem owner) : MockFile(owner)
+        {
+            public override async Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default)
+            {
+                if (string.Equals(path, owner.BootstrapPath, StringComparison.OrdinalIgnoreCase)
+                    && Interlocked.Increment(ref owner._bootstrapReads) == 1)
+                {
+                    owner.FirstBootstrapReadEntered.TrySetResult();
+                    await owner.ReleaseFirstBootstrapRead.Task.WaitAsync(cancellationToken);
+                }
+
+                return base.ReadAllText(path);
+            }
         }
     }
 

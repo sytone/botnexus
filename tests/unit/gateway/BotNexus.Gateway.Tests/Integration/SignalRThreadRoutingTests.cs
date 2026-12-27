@@ -50,7 +50,7 @@ public sealed class SignalRThreadRoutingTests : IAsyncDisposable
         {
             services.UseRecordingDispatcher(dispatcher);
         });
-        using var cts = CreateTimeout();
+        using var cts = CreateTimeout(factory);
         await RegisterAgentAsync(factory, cts.Token);
 
         // Create two distinct conversations for the same agent
@@ -105,7 +105,7 @@ public sealed class SignalRThreadRoutingTests : IAsyncDisposable
         {
             services.UseRecordingDispatcher(dispatcher);
         });
-        using var cts = CreateTimeout();
+        using var cts = CreateTimeout(factory);
         await RegisterAgentAsync(factory, cts.Token);
 
         await using var connection = await CreateStartedConnection(factory, cts.Token);
@@ -131,7 +131,7 @@ public sealed class SignalRThreadRoutingTests : IAsyncDisposable
         {
             services.UseRecordingDispatcher(dispatcher);
         });
-        using var cts = CreateTimeout();
+        using var cts = CreateTimeout(factory);
         await RegisterAgentAsync(factory, cts.Token);
 
         using var client = factory.CreateClient();
@@ -246,8 +246,14 @@ public sealed class SignalRThreadRoutingTests : IAsyncDisposable
         response.StatusCode.ShouldBeOneOf(HttpStatusCode.Created, HttpStatusCode.Conflict);
     }
 
-    private static CancellationTokenSource CreateTimeout()
-        => new(TimeSpan.FromSeconds(20));
+    // Boots the in-memory gateway BEFORE the hang guard starts. A cold host boot on a CPU-contended
+    // runner varies by more than the guard itself, and it is not what these tests exercise, so the
+    // guard bounds only the routing operations. It matches the hub fixture's own start bound.
+    private static CancellationTokenSource CreateTimeout(WebApplicationFactory<Program> factory)
+    {
+        _ = factory.Server;
+        return new CancellationTokenSource(HubFixtureGuard.DefaultStartTimeout);
+    }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 

@@ -182,6 +182,8 @@ public record AgentLoopConfig(
     ToolCapacityObserver? ToolCapacityObserver = null,
     Func<ContextRefreshBoundary, CancellationToken, Task<AgentSystemContext>>? PromptContextProvider = null)
 {
+    internal ToolStartupDispatcher ToolStartupDispatcher { get; init; } = new(4);
+
     /// <summary>Optional authoritative pre-generation preparation. Null leaves static providers unchanged.</summary>
     public ProviderExecutionPreparer? ProviderExecutionPreparer { get; init; }
 

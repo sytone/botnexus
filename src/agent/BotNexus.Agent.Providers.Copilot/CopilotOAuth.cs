@@ -40,6 +40,15 @@ public static class CopilotOAuth
     /// </summary>
     public static readonly long MaxValidExpiresAt = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
+    /// <summary>
+    /// Environment variable that redirects the device-code and access-token requests of
+    /// <see cref="LoginAsync"/> to a loopback stand-in for <c>https://github.com</c>. It exists so
+    /// packaged-CLI tests can drive the real device-code prompt without depending on github.com,
+    /// whose availability and rate limits are outside the test's control. Only loopback hosts are
+    /// honoured, so the variable cannot route a user's OAuth flow to a remote host.
+    /// </summary>
+    public const string OAuthBaseUrlOverrideVariable = "BOTNEXUS_COPILOT_OAUTH_BASE_URL";
+
     private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
@@ -58,8 +67,11 @@ public static class CopilotOAuth
         Action<string>? onProgress = null,
         CancellationToken ct = default)
     {
+        var (deviceCodeUrl, accessTokenUrl) = ResolveOAuthEndpoints(
+            Environment.GetEnvironmentVariable(OAuthBaseUrlOverrideVariable));
+
         // Step 1: Request device code
-        using var codeResponse = await PostFormAsync(DeviceCodeUrl, new Dictionary<string, string>
+        using var codeResponse = await PostFormAsync(deviceCodeUrl, new Dictionary<string, string>
         {
             ["client_id"] = ClientId,
             ["scope"] = "read:user"
@@ -93,7 +105,7 @@ public static class CopilotOAuth
             await Task.Delay(TimeSpan.FromSeconds(pollInterval), ct);
             onProgress?.Invoke("Waiting for authorization...");
 
-            using var tokenResponse = await PostFormAsync(AccessTokenUrl, new Dictionary<string, string>
+            using var tokenResponse = await PostFormAsync(accessTokenUrl, new Dictionary<string, string>
             {
                 ["client_id"] = ClientId,
                 ["device_code"] = deviceCode,
@@ -231,6 +243,29 @@ public static class CopilotOAuth
         }
 
         return (token, expiresAt, apiEndpoint);
+    }
+
+    /// <summary>
+    /// Chooses the device-code and access-token endpoints for <see cref="LoginAsync"/>. A blank
+    /// <paramref name="overrideBaseUrl"/> keeps the production github.com endpoints. A non-blank
+    /// value must be an absolute http(s) loopback URI; anything else throws rather than silently
+    /// falling back, so a misconfigured test never reaches the real endpoint by accident.
+    /// </summary>
+    internal static (string DeviceCodeUrl, string AccessTokenUrl) ResolveOAuthEndpoints(string? overrideBaseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(overrideBaseUrl))
+            return (DeviceCodeUrl, AccessTokenUrl);
+
+        if (!Uri.TryCreate(overrideBaseUrl.Trim(), UriKind.Absolute, out var baseUri)
+            || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps)
+            || !baseUri.IsLoopback)
+        {
+            throw new InvalidOperationException(
+                $"{OAuthBaseUrlOverrideVariable} must be an absolute http(s) loopback URI.");
+        }
+
+        var root = baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        return ($"{root}/login/device/code", $"{root}/login/oauth/access_token");
     }
 
     private static Task<HttpResponseMessage> PostFormAsync(

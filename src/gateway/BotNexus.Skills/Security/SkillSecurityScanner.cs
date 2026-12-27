@@ -191,15 +191,26 @@ public static class SkillSecurityScanner
         }
     }
 
-    private static ScanSummary ScanValidatedDirectory(string dirPath, int maxFiles, int maxFileBytes, IFileSystem fs)
+    // Discovery already validated this complete inventory under its installation lease.
+    // Reuse it for source selection, not as an approval that survives the current request.
+    internal static ScanSummary ScanInstallation(
+        string dirPath, IReadOnlyList<string> installationFiles, IFileSystem fileSystem,
+        CancellationToken cancellationToken)
+        => ScanValidatedDirectory(dirPath, DefaultMaxFiles, DefaultMaxFileBytes, fileSystem,
+            installationFiles, cancellationToken);
+
+    private static ScanSummary ScanValidatedDirectory(
+        string dirPath, int maxFiles, int maxFileBytes, IFileSystem fs,
+        IReadOnlyList<string>? installationFiles = null, CancellationToken cancellationToken = default)
     {
-        var files = CollectScannableFiles(dirPath, maxFiles, fs);
+        var files = CollectScannableFiles(dirPath, maxFiles, fs, installationFiles);
         var allFindings = new List<ScanFinding>();
         int scannedFiles = 0;
         int critical = 0, warn = 0, info = 0;
 
         foreach (var file in files)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var resolvedFile = SkillInstallationValidator.ResolveContainedPath(file, dirPath, fs);
             var fileInfo = fs.FileInfo.New(resolvedFile);
             if (!fileInfo.Exists || fileInfo.Length > maxFileBytes)
@@ -465,7 +476,9 @@ public static class SkillSecurityScanner
         // the user, so a cut inside a cluster shows as a mangled glyph in the scan report.
         => GraphemeSafeTruncation.Truncate(evidence, EvidenceMaxLength, "…")!;
 
-    private static List<string> CollectScannableFiles(string dirPath, int maxFiles, IFileSystem fileSystem)
+    private static List<string> CollectScannableFiles(
+        string dirPath, int maxFiles, IFileSystem fileSystem,
+        IReadOnlyList<string>? installationFiles = null)
     {
         var files = new List<string>();
         if (!fileSystem.Directory.Exists(dirPath))
@@ -473,7 +486,7 @@ public static class SkillSecurityScanner
 
         // Validate the entire installation before reading any source, even files outside
         // the scan budget or excluded directories. The public API reports validation failures as critical.
-        var installationFiles = SkillInstallationValidator.CollectFiles(dirPath, fileSystem);
+        installationFiles ??= SkillInstallationValidator.CollectFiles(dirPath, fileSystem);
         foreach (var entry in installationFiles)
         {
             var parts = fileSystem.Path.GetRelativePath(dirPath, entry).Split(

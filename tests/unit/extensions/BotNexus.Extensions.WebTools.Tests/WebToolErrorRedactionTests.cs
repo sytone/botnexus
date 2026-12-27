@@ -237,8 +237,7 @@ public class WebToolErrorRedactionTests
     private static string ReadToolSource(string fileName)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        // A linked worktree's .git is a file, so accept either form.
-        while (dir is not null && !Path.Exists(Path.Combine(dir.FullName, ".git")))
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "extensions", "BotNexus.Extensions.WebTools")))
             dir = dir.Parent;
 
         dir.ShouldNotBeNull("Could not locate the repository root from the test output directory.");
