@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -836,6 +837,106 @@ public sealed class CopilotResponsesTransportTests
         var recoveryBody = handler.RequestBodies[1];
         recoveryBody.ShouldContain("hooked");
         recoveryBody.ShouldNotContain("msg_hook");
+    }
+
+    [Fact]
+    public async Task Stream_MalformedFrameBeforeSemanticOutput_ForwardsWarningWithoutWaitingForCommit()
+    {
+        using var server = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var client = new AnonymousPipeClientStream(PipeDirection.In, server.ClientSafePipeHandle);
+        var handler = new RecordingHandler(_ =>
+        {
+            var content = new StreamContent(client);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/event-stream");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        });
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance);
+        var stream = provider.Stream(MapModel(["/responses"]), BuildContext(), SseOptions());
+        await using var events = stream.GetAsyncEnumerator();
+
+        // Nothing semantic has arrived and the attempt has not committed, so a held-back warning would
+        // never reach the consumer here. Retaining every pre-output warning is unbounded memory growth.
+        await WriteAsync(server, "event: malformed\ndata: not-json\n\n");
+        (await events.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+        events.Current.ShouldBeOfType<WarningEvent>();
+
+        await WriteAsync(server, SsePayload(FixtureEvents()));
+        server.Dispose();
+        var remaining = new List<AssistantMessageEvent> { events.Current };
+        while (await events.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)))
+            remaining.Add(events.Current);
+        remaining.OfType<StartEvent>().ShouldHaveSingleItem();
+        remaining.OfType<DoneEvent>().ShouldHaveSingleItem();
+        AssistantMessageEventOrdering.Validate(remaining).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Stream_SessionAfterItemIdentityRecovery_StripsIdentitiesUpFrontOnLaterRequests()
+    {
+        var attempts = 0;
+        var handler = new RecordingHandler(_ => ++attempts == 1 ? SseResponse([StaleItemFailure()]) : SseResponse(FixtureEvents()));
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance);
+        var model = MapModel(["/responses"]);
+        var context = SavedIdentityContext(model);
+
+        (await provider.Stream(model, context, SseOptions() with { SessionId = "session-a" })
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10))).StopReason.ShouldNotBe(StopReason.Error);
+        handler.RequestCount.ShouldBe(2);
+
+        // The saved history still carries the rejected identities. A later turn in the same session
+        // must not pay another rejected round trip before recovering.
+        (await provider.Stream(model, context, SseOptions() with { SessionId = "session-a" })
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10))).StopReason.ShouldNotBe(StopReason.Error);
+        handler.RequestCount.ShouldBe(3);
+        InputItemIds(handler.RequestBodies[2]).ShouldBeEmpty();
+
+        (await provider.Stream(model, context, SseOptions() with { SessionId = "session-b" })
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10))).StopReason.ShouldNotBe(StopReason.Error);
+        handler.RequestCount.ShouldBe(4);
+        InputItemIds(handler.RequestBodies[3]).ShouldContain("msg_saved");
+    }
+
+    [Fact]
+    public async Task Stream_RejectionAfterIdentitiesAlreadyStripped_FailsWithoutAnotherRetry()
+    {
+        var handler = new RecordingHandler(_ => SseResponse([StaleItemFailure()]));
+        var provider = new CopilotResponsesProvider(new HttpClient(handler), NullLogger<CopilotResponsesProvider>.Instance);
+        var model = MapModel(["/responses"]);
+        var options = SseOptions() with { SessionId = "session-a" };
+
+        (await provider.Stream(model, SavedIdentityContext(model), options)
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10))).StopReason.ShouldBe(StopReason.Error);
+        handler.RequestCount.ShouldBe(2);
+
+        var result = await provider.Stream(model, SavedIdentityContext(model), options)
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.StopReason.ShouldBe(StopReason.Error);
+        result.ErrorMessage.ShouldNotBeNull().ShouldContain("input item ID");
+        handler.RequestCount.ShouldBe(3);
+    }
+
+    private static Context SavedIdentityContext(LlmModel model) => new("Be helpful.",
+    [
+        new UserMessage(new UserMessageContent("original question"), 1),
+        new AssistantMessage([new TextContent("saved answer", "msg_saved")],
+            model.Api, model.Provider, model.Id, Usage.Empty(), StopReason.Stop, null, null, 2),
+        new UserMessage(new UserMessageContent("continue"), 3)
+    ], []);
+
+    private static string[] InputItemIds(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("input").EnumerateArray()
+            .Where(item => item.TryGetProperty("id", out _))
+            .Select(item => item.GetProperty("id").GetString() ?? "")
+            .ToArray();
+    }
+
+    private static async Task WriteAsync(Stream stream, string text)
+    {
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(text));
+        await stream.FlushAsync();
     }
 
     private static string StaleItemFailure(string type = "error") => type == "response.failed"

@@ -223,6 +223,50 @@ public sealed class CopilotFusionProviderTests
         handler.SessionToken.ShouldBe(fusion ? SessionToken : null);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SessionHeader_BindingEndedBeforeSend_FailsClosedOnlyForFusionLease(bool fusion)
+    {
+        var model = Concrete with { Reasoning = false, ContextWindow = 4096, MaxTokens = 1024 };
+        IProviderExecutionLease lease = fusion
+            ? new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System)
+            : new PlainLease();
+        var resolution = new ProviderModelResolution(model, lease);
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        var options = new StreamOptions
+        {
+            MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation)
+        };
+
+        // The binding can end between the entry guard and the send (for example during an asynchronous
+        // payload hook). A Fusion-routed request must then fail rather than go out without its token.
+        invocation.Dispose();
+        using var request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/responses");
+        var headers = new Dictionary<string, string>();
+
+        if (fusion)
+        {
+            Should.Throw<ProviderPreparationException>(() => CopilotFusionSession.Apply(request, options));
+            Should.Throw<ProviderPreparationException>(() => CopilotFusionSession.Apply(headers, options));
+        }
+        else
+        {
+            CopilotFusionSession.Apply(request, options);
+            CopilotFusionSession.Apply(headers, options);
+        }
+
+        request.Headers.Contains(CopilotFusionSession.HeaderName).ShouldBeFalse();
+        headers.ShouldNotContainKey(CopilotFusionSession.HeaderName);
+    }
+
     private static CopilotFusionProvider CreateProvider(HttpClient http)
         => new(http, static (provider, id) => provider == Concrete.Provider && id == Concrete.Id ? Concrete
             : provider == Standard.Provider && id == Standard.Id ? Standard : null,
