@@ -422,12 +422,36 @@ These limits prevent the LLM context from being flooded with large tool outputs.
 
 - Supports `offset` (1-indexed start line) and `limit` (max lines) parameters.
 - Detects image files (PNG, JPEG, GIF, WebP) via magic bytes and returns base64-encoded data URIs.
-- Directory paths trigger recursive listing (max depth 2).
+- Directory paths trigger recursive listing (max depth 2). Generated and dependency directories
+  (dot-directories such as `.git`, `node_modules`, `__pycache__`, `__pypackages__`) are listed but
+  their contents are not.
+
+### Workspace walks (GlobTool, GrepTool, directory listing, Portal file search)
+
+All four walk through the shared `WorkspaceTreeWalker`, which prunes generated and dependency trees
+while descending rather than filtering a whole-tree walk afterwards:
+
+- Dot-directories (including `.git`), `node_modules`, `__pycache__` and `__pypackages__` are not
+  descended into.
+- An explicit path into a pruned directory (for example `path: node_modules/pkg`) still works,
+  because pruning applies below the requested root, not to the root itself.
+- A glob that names a pruned directory in a directory segment with at least one literal character,
+  such as `.github/**` or `src/node_modules/**/*.js`, still descends into it. Generic patterns such
+  as `**/*` do not.
+- Walks are lazy and cancellable: a capped search stops listing once it has enough results.
+- Directory links are followed unless they lead back to a directory already being walked.
+
+### GlobTool specifics
+
+- Starts walking at the pattern's literal leading directories (`docs/**/*.md` walks `docs/` only).
+- Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
+- Sorts the capped result for output. When more than 1,000 files match, it reports
+  `[Showing first 1000 matches; more matches exist]` instead of counting every match.
 
 ### GrepTool specifics
 
 - Excludes `.git/` directory.
-- Filters `.gitignore`'d files via `PathUtils.GetGitIgnoredPaths`.
+- Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
 - Skips binary files (null-byte detection in first 4 KB).
 - Continues silently on I/O errors.
 - Appends warnings for truncated results.
