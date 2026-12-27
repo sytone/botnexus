@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Abstractions;
+using System.Runtime.CompilerServices;
+using System.Text;
 using BotNexus.Domain.Paths;
 using BotNexus.Gateway.Abstractions.Security;
 
@@ -190,24 +193,134 @@ public static class PathUtils
     /// Returns the subset of <paramref name="paths"/> that are ignored by the workspace's <c>.gitignore</c>.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Paths are partitioned into workspace and out-of-workspace groups. Only workspace paths are checked
     /// against <c>git check-ignore</c>; out-of-workspace paths are silently excluded because this
     /// workspace's <c>.gitignore</c> does not govern files in other repositories.
+    /// </para>
+    /// <para>
+    /// The exchange with git drains standard output and error while the paths are still being written.
+    /// Writing every path first deadlocked once git's reply filled the pipe buffer, which a few thousand
+    /// ignored paths do (#5276). The whole exchange runs under <see cref="GitCheckIgnoreTimeout"/> and
+    /// the caller's token, and the git process tree is killed when either fires. A git failure, a
+    /// missing git, a non-repository workspace or the deadline all mean "nothing is ignored", matching
+    /// the behaviour callers have always relied on; only the caller's cancellation is rethrown.
+    /// </para>
     /// </remarks>
-    /// <param name="paths">Candidate file paths (absolute) to check.</param>
+    /// <param name="paths">Candidate file paths (absolute) to check; blank entries are skipped.</param>
     /// <param name="workingDirectory">The workspace root whose <c>.gitignore</c> rules apply.</param>
     /// <param name="fileSystem">Optional file system abstraction for testability.</param>
+    /// <param name="cancellationToken">Cancels the exchange and kills the git process.</param>
     /// <returns>A set of absolute paths from <paramref name="paths"/> that are git-ignored within the workspace.</returns>
-    public static HashSet<string> GetGitIgnoredPaths(IEnumerable<string> paths, string workingDirectory, IFileSystem? fileSystem = null)
+    public static async Task<HashSet<string>> GetGitIgnoredPathsAsync(
+        IEnumerable<string?> paths,
+        string workingDirectory,
+        IFileSystem? fileSystem = null,
+        CancellationToken cancellationToken = default)
+        => (await CheckGitIgnoredAsync(paths, workingDirectory, fileSystem, cancellationToken).ConfigureAwait(false)).Ignored;
+
+    /// <summary>
+    /// Streams <paramref name="candidates"/> in their original order, dropping the ones the workspace's
+    /// <c>.gitignore</c> ignores, so a caller with a result cap stops walking as soon as it has enough.
+    /// </summary>
+    /// <remarks>
+    /// Candidates are checked in batches that start small, so the first results arrive after one short
+    /// git exchange, and double up to a ceiling so a large walk does not spawn git per handful of files.
+    /// Once git reports that it cannot answer (not a repository, git missing, deadline) the remaining
+    /// candidates pass through unchecked rather than paying for a failing process per batch.
+    /// </remarks>
+    /// <param name="candidates">Absolute candidate paths, typically a lazy walk.</param>
+    /// <param name="workingDirectory">The workspace root whose <c>.gitignore</c> rules apply.</param>
+    /// <param name="fileSystem">Optional file system abstraction for testability.</param>
+    /// <param name="cancellationToken">Observed per candidate and passed to each git exchange.</param>
+    public static async IAsyncEnumerable<string> FilterGitIgnoredAsync(
+        IEnumerable<string> candidates,
+        string workingDirectory,
+        IFileSystem? fileSystem = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(candidates);
+        var fs = fileSystem ?? new FileSystem();
+        var batchSize = FirstGitIgnoreBatchSize;
+        var gitAnswers = true;
+        var batch = new List<string>(batchSize);
+        using var enumerator = candidates.GetEnumerator();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var more = enumerator.MoveNext();
+            if (more && !gitAnswers)
+            {
+                yield return enumerator.Current;
+                continue;
+            }
+
+            if (more)
+            {
+                batch.Add(enumerator.Current);
+                if (batch.Count < batchSize)
+                {
+                    continue;
+                }
+            }
+
+            if (batch.Count > 0)
+            {
+                var check = await CheckGitIgnoredAsync(batch, workingDirectory, fs, cancellationToken).ConfigureAwait(false);
+                gitAnswers = check.GitAnswered;
+                foreach (var candidate in batch)
+                {
+                    if (!check.Ignored.Contains(NormalizePath(candidate, workingDirectory, fs)))
+                    {
+                        yield return candidate;
+                    }
+                }
+
+                batch.Clear();
+                batchSize = Math.Min(batchSize * 2, MaxGitIgnoreBatchSize);
+            }
+
+            if (!more)
+            {
+                yield break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Bounds one <c>git check-ignore</c> exchange. Generous because a cold repository on a slow disk
+    /// can take seconds to load its index, yet finite so a wedged git can never hang a tool call.
+    /// </summary>
+    internal static readonly TimeSpan GitCheckIgnoreTimeout = TimeSpan.FromSeconds(30);
+
+    private const int FirstGitIgnoreBatchSize = 128;
+    private const int MaxGitIgnoreBatchSize = 4096;
+
+    // Ignored is the matched subset; GitAnswered is false when git could not answer at all, so a
+    // streaming caller can stop asking.
+    private readonly record struct GitIgnoreCheck(HashSet<string> Ignored, bool GitAnswered);
+
+    private static async Task<GitIgnoreCheck> CheckGitIgnoredAsync(
+        IEnumerable<string?> paths,
+        string workingDirectory,
+        IFileSystem? fileSystem,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        cancellationToken.ThrowIfCancellationRequested();
         var fs = fileSystem ?? new FileSystem();
         var root = Path.GetFullPath(workingDirectory);
 
         // Partition paths: workspace paths get the full ResolvePath containment check;
         // out-of-workspace paths are normalized only (their repo's .gitignore doesn't live here).
         var workspacePaths = new List<string>();
-        foreach (var path in paths.Where(static p => !string.IsNullOrWhiteSpace(p)))
+        foreach (var path in paths)
         {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
             var normalized = NormalizePath(path, workingDirectory, fs);
             if (IsUnderRoot(normalized, root))
             {
@@ -220,7 +333,7 @@ public static class PathUtils
         workspacePaths = workspacePaths.Distinct(PathComparer).ToList();
         if (workspacePaths.Count == 0)
         {
-            return ignored;
+            return new GitIgnoreCheck(ignored, GitAnswered: true);
         }
 
         var relativeToAbsolute = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -228,64 +341,14 @@ public static class PathUtils
         {
             var relative = GetRelativePath(path, workingDirectory)
                 .Replace(Path.DirectorySeparatorChar, '/');
-            if (!relativeToAbsolute.ContainsKey(relative))
-            {
-                relativeToAbsolute[relative] = path;
-            }
+            relativeToAbsolute.TryAdd(relative, path);
         }
 
-        var startInfo = new ProcessStartInfo
+        var output = await RunGitCheckIgnoreAsync(workingDirectory, relativeToAbsolute.Keys, cancellationToken)
+            .ConfigureAwait(false);
+        if (output is null)
         {
-            FileName = "git",
-            Arguments = $"-C \"{workingDirectory}\" check-ignore --stdin",
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        using var process = Process.Start(startInfo);
-        if (process is null)
-        {
-            return ignored;
-        }
-
-        try
-        {
-            foreach (var relative in relativeToAbsolute.Keys)
-            {
-                process.StandardInput.WriteLine(relative);
-            }
-
-            process.StandardInput.Close();
-        }
-        catch
-        {
-            return ignored;
-        }
-
-        string output;
-        try
-        {
-            output = process.StandardOutput.ReadToEnd();
-        }
-        catch
-        {
-            output = string.Empty;
-        }
-
-        if (!process.WaitForExit(5000) || process.ExitCode > 1)
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-            }
-
-            return ignored;
+            return new GitIgnoreCheck(ignored, GitAnswered: false);
         }
 
         foreach (var line in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
@@ -302,7 +365,121 @@ public static class PathUtils
             }
         }
 
-        return ignored;
+        return new GitIgnoreCheck(ignored, GitAnswered: true);
+    }
+
+    // Returns git's standard output, or null when git could not answer (failed to start, not a
+    // repository, crashed, or overran the deadline). Only the caller's own cancellation throws.
+    private static async Task<string?> RunGitCheckIgnoreAsync(
+        string workingDirectory,
+        IEnumerable<string> relativePaths,
+        CancellationToken cancellationToken)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "git",
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = utf8,
+            StandardOutputEncoding = utf8,
+            StandardErrorEncoding = utf8,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        startInfo.ArgumentList.Add("-C");
+        startInfo.ArgumentList.Add(workingDirectory);
+        startInfo.ArgumentList.Add("check-ignore");
+        startInfo.ArgumentList.Add("--stdin");
+
+        Process? started;
+        try
+        {
+            started = Process.Start(startInfo);
+        }
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or IOException)
+        {
+            return null;
+        }
+
+        if (started is null)
+        {
+            return null;
+        }
+
+        using var process = started;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(GitCheckIgnoreTimeout);
+
+        // A blocked pipe write does not observe a token on every platform, so the deadline and the
+        // caller's cancellation act by killing git, which breaks the pipe and unblocks every await.
+        using var killOnCancel = deadline.Token.Register(static state => KillQuietly((Process)state!), process);
+
+        // Start draining both output pipes before writing a single path: git answers while it reads.
+        var standardOutput = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var standardError = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        // git reads LF-terminated paths; a CRLF line would send "path\r", which git quotes and never matches.
+        process.StandardInput.NewLine = "\n";
+        try
+        {
+            try
+            {
+                foreach (var relative in relativePaths)
+                {
+                    await process.StandardInput.WriteLineAsync(relative.AsMemory(), deadline.Token).ConfigureAwait(false);
+                }
+
+                process.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+                // Git closed its input early (for example "not a git repository"); its exit code decides.
+            }
+
+            var output = await standardOutput.WaitAsync(deadline.Token).ConfigureAwait(false);
+            await standardError.WaitAsync(deadline.Token).ConfigureAwait(false);
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+            return process.ExitCode > 1 ? null : output;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            KillQuietly(process);
+            await ObserveQuietlyAsync(standardOutput, standardError).ConfigureAwait(false);
+        }
+    }
+
+    private static void KillQuietly(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            // Already exited or never fully started; nothing left to stop.
+        }
+    }
+
+    // A killed git leaves the drain tasks to finish with a broken pipe. Observe them, bounded, so no
+    // faulted task goes unobserved and no reader outlives the call by more than a moment.
+    private static async Task ObserveQuietlyAsync(params Task[] drains)
+    {
+        try
+        {
+            await Task.WhenAll(drains).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or TimeoutException or OperationCanceledException or InvalidOperationException)
+        {
+            // The drain outcome no longer matters once git has been stopped.
+        }
     }
 
     private static string NormalizeSegments(string path)
