@@ -438,9 +438,14 @@ while descending rather than filtering a whole-tree walk afterwards:
 - A glob that names a pruned directory at its position, through a directory segment with at least
   one literal character, still descends into it: `.github/**` opens the root `.github`, and
   `src/node_modules/**/*.js` opens `src/node_modules` but no other `node_modules`. Generic patterns
-  such as `**/*` do not. A trailing separator (`.github/`) means everything beneath that directory.
+  such as `**/*` (or `*.*`) do not. A trailing separator (`.github/`) means everything beneath that
+  directory, and `.` segments are ignored (`./.github/**` is `.github/**`).
 - Walks are lazy and cancellable, including within one large directory: a capped search stops
-  listing once it has enough results, and gitignore checks are batched by the results still needed.
+  listing once it has enough results.
+- Gitignore checks send paths to `git check-ignore --stdin -z` in growing batches, draining git's
+  output while writing and bounding each exchange by a deadline. `-z` keeps names with non-ASCII or
+  special characters unquoted so they match. GlobTool sizes batches by the matches still needed;
+  GrepTool's cap counts lines rather than files, so it uses the growing batches alone.
 - Directory links are followed unless they lead back to a directory already being walked, including
   a link to a drive or file system root. Other reparse points, such as cloud-file placeholders, are
   walked as ordinary directories.
@@ -448,7 +453,8 @@ while descending rather than filtering a whole-tree walk afterwards:
 ### GlobTool specifics
 
 - Starts walking at the pattern's literal leading directories (`docs/**/*.md` walks `docs/` only)
-  when exactly one directory matches each one case-insensitively.
+  when exactly one directory matches each one case-insensitively, and answers `No matches.`
+  without walking when no directory matches one.
 - Rejects patterns with `..` segments; pass a different base directory as the `path` argument.
 - Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
 - Sorts the capped result for output. When more than 1,000 files match, it reports

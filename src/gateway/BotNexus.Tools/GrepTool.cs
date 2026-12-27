@@ -67,7 +67,7 @@ public sealed class GrepTool : IAgentTool
     /// </remarks>
     public Tool Definition => new(
         Name,
-        "Search file contents using pattern matching. Returns matching lines with file paths and line numbers.",
+        "Search file contents using pattern matching. Returns matching lines with file paths and line numbers. Dot-directories (such as .git and .github), node_modules, __pycache__ and __pypackages__ are skipped unless the glob names them or the path argument points into one.",
         JsonDocument.Parse(GrepToolSchema.SchemaJson).RootElement.Clone());
 
     /// <summary>
@@ -224,14 +224,14 @@ public sealed class GrepTool : IAgentTool
             .Where(file => !IsInsideGitDirectory(file, _workingDirectory))
             .Where(file => _validator?.CanRead(file) ?? true);
 
-        // Budget the gitignore batches by the matches still wanted, so a capped search does not walk far
-        // past the file that fills it.
+        // No result budget here: the cap counts matching lines, not files, so it says nothing about how
+        // many more files are needed. The filter's batches start small, so a search that fills its cap
+        // early stops within the first one, and grow while matches are sparse to limit git processes.
         await foreach (var file in PathUtils.FilterGitIgnoredAsync(
                                candidateFiles,
                                _workingDirectory,
                                _fileSystem,
-                               remainingResults: () => maxResults - matchCount,
-                               cancellationToken)
+                               cancellationToken: cancellationToken)
                            .ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
