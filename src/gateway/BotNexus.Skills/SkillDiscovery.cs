@@ -1,3 +1,4 @@
+using BotNexus.Domain.Paths;
 using BotNexus.Skills.Security;
 using Microsoft.Extensions.Logging;
 using System.IO.Abstractions;
@@ -368,9 +369,7 @@ public static class SkillDiscovery
             StringSplitOptions.RemoveEmptyEntries);
         return parts.Length > 0
             && LinkedFileDirs.Contains(parts[0], StringComparer.OrdinalIgnoreCase)
-            && parts.Skip(1).All(name => ContentTrustCatalog.SkipHiddenAndVendorDirectories(name)
-                && !string.Equals(name, "__pycache__", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(name, "__pypackages__", StringComparison.OrdinalIgnoreCase));
+            && !parts.Skip(1).Any(GeneratedTreePolicy.IsPruned);
     }
 
     /// <summary>

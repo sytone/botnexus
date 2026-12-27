@@ -492,7 +492,7 @@ public static class SkillSecurityScanner
             var parts = fileSystem.Path.GetRelativePath(dirPath, entry).Split(
                 [fileSystem.Path.DirectorySeparatorChar, fileSystem.Path.AltDirectorySeparatorChar],
                 StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Any(name => name.StartsWith('.') || string.Equals(name, "node_modules", StringComparison.OrdinalIgnoreCase)))
+            if (!parts.All(ContentTrustCatalog.SkipHiddenAndVendorDirectories))
                 continue;
 
             if (IsScannable(entry))

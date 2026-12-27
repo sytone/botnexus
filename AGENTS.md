@@ -119,6 +119,8 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
    - User interactions (clicks, input)
    - Edge cases (loading, error, empty lists)
 
+10. **Keep tests fast.** Measure touched projects' per-test TRX durations before and after, and report them in the PR; see [Test time and efficiency](tests/AGENTS.md#test-time-and-efficiency).
+
 ### Test Warnings
 
 **Fix all compiler warnings in tests, including nullable and async warnings.** Do not use `#nullable disable`, `#pragma warning disable`, or null-forgiving operators (`!`) to silence warnings — fix the underlying code:
@@ -270,6 +272,11 @@ var configDir = "C:\\Users\\test\\.botnexus";
 var tempDir = "/tmp/botnexus-tests";
 var path = workspace + "\\" + filename;
 ```
+
+### Child Processes and Filesystem Walks
+
+- **Never write a child process's stdin to completion before draining its stdout and stderr.** Start both reads first, then write; a reply that fills the pipe buffer otherwise deadlocks both processes. Bound every process exchange with a deadline plus the caller's `CancellationToken`, and kill the process tree when either fires.
+- **Recursive filesystem walks prune during descent and stay lazy.** Use `WorkspaceTreeWalker` (`BotNexus.Tools.Utils`), which skips dot-directories, `node_modules`, `__pycache__` and `__pypackages__` before listing them, honours a max depth, observes cancellation, and lets callers stop at their result cap. Do not enumerate a whole tree and filter or sort it afterwards. Security validation that must see hidden and dependency trees is the deliberate exception.
 
 ### Shell Command Tests
 
