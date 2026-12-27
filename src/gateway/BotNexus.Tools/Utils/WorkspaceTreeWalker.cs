@@ -1,0 +1,258 @@
+using System.IO.Abstractions;
+using System.Text.RegularExpressions;
+using BotNexus.Domain.Paths;
+
+namespace BotNexus.Tools.Utils;
+
+/// <summary>
+/// One entry yielded by <see cref="WorkspaceTreeWalker.Enumerate"/>.
+/// </summary>
+/// <param name="FullPath">Absolute path of the entry as reached from the walk root.</param>
+/// <param name="RelativePath">Path relative to the walk root, using the platform separator.</param>
+/// <param name="Name">The entry's own name.</param>
+/// <param name="IsDirectory">Whether the entry is a directory (including a directory link).</param>
+/// <param name="Depth">1 for a direct child of the root, 2 for a grandchild, and so on.</param>
+public readonly record struct WorkspaceTreeEntry(
+    string FullPath,
+    string RelativePath,
+    string Name,
+    bool IsDirectory,
+    int Depth);
+
+/// <summary>
+/// Options for <see cref="WorkspaceTreeWalker.Enumerate"/>.
+/// </summary>
+public sealed record WorkspaceTreeWalkOptions
+{
+    /// <summary>
+    /// Deepest entry depth to yield, where direct children of the root are depth 1. Directories at
+    /// this depth are yielded but never listed, so a depth bound limits I/O rather than filtering it.
+    /// <see langword="null"/> means unbounded.
+    /// </summary>
+    public int? MaxDepth { get; init; }
+
+    /// <summary>
+    /// Whether directories are yielded as entries as well as files. Pruned and linked directories are
+    /// still yielded so a listing can show that they exist.
+    /// </summary>
+    public bool IncludeDirectories { get; init; }
+
+    /// <summary>
+    /// Lets a caller that explicitly asked for a pruned directory (for example a glob of
+    /// <c>.github/**</c>) descend into it. Receives the directory name; <see langword="null"/> means
+    /// pruned directories are never descended.
+    /// </summary>
+    public Func<string, bool>? DescendIntoPrunedDirectory { get; init; }
+}
+
+/// <summary>
+/// The shared, lazy workspace walker for navigation tools: glob, grep, the read tool's directory
+/// listing and Portal file search.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every caller used to enumerate the whole tree, including <c>.git</c> and <c>node_modules</c>,
+/// and only then filter or cap the result, so a capped search cost the entire workspace (#5277).
+/// This walker prunes during descent instead: directories named by
+/// <see cref="GeneratedTreePolicy.IsPruned"/> are listed but not entered, a depth bound stops
+/// descent, and because it is a lazy pre-order iterator a caller that stops at its result cap never
+/// lists the directories it did not reach.
+/// </para>
+/// <para>
+/// The walk root itself is never pruned, so an explicit request into <c>node_modules/pkg</c> still
+/// works. Children are ordered per directory, case-insensitively, which makes output deterministic
+/// across platforms without materialising the tree to sort it. Directory links are followed unless
+/// they point back at the root or at a directory already on the current descent path, which is the
+/// only way a walk can loop; listing failures in a subdirectory are skipped rather than failing the
+/// whole walk. Cancellation is checked before every directory listing and every yielded entry.
+/// </para>
+/// </remarks>
+public static class WorkspaceTreeWalker
+{
+    private static readonly char[] PatternSeparators = ['/', '\\'];
+
+    /// <summary>
+    /// Lazily walks <paramref name="root"/> in deterministic pre-order, pruning generated and
+    /// dependency trees during descent.
+    /// </summary>
+    /// <param name="fileSystem">File system to walk; all listing goes through <see cref="IFileSystem.DirectoryInfo"/>.</param>
+    /// <param name="root">Directory to walk. It is always listed, even when its own name is pruned.</param>
+    /// <param name="options">Depth, directory and pruning-exemption options; defaults to files only, unbounded.</param>
+    /// <param name="cancellationToken">Observed before each directory listing and each yielded entry.</param>
+    public static IEnumerable<WorkspaceTreeEntry> Enumerate(
+        IFileSystem fileSystem,
+        string root,
+        WorkspaceTreeWalkOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        return Walk(fileSystem, fileSystem.Path.GetFullPath(root), options ?? new WorkspaceTreeWalkOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Builds the pruning exemption for a glob pattern: a pruned directory is entered only when a
+    /// non-final pattern segment that contains at least one literal character matches its name.
+    /// </summary>
+    /// <remarks>
+    /// The literal-character rule is what keeps generic patterns cheap. <c>.github/**</c>,
+    /// <c>.*/**</c> and <c>src/node_modules/**/*.js</c> name the directory and so enter it, while
+    /// <c>**/*</c> and <c>*/*.yml</c> only match a pruned directory by accident of a wildcard and so
+    /// do not. The final segment is excluded because it names files, not directories to walk.
+    /// </remarks>
+    /// <param name="globPattern">Glob pattern relative to the walk root; <see langword="null"/> or blank exempts nothing.</param>
+    public static Func<string, bool> DirectoriesNamedByPattern(string? globPattern)
+    {
+        if (string.IsNullOrWhiteSpace(globPattern))
+        {
+            return static _ => false;
+        }
+
+        var segments = globPattern.Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
+        var naming = segments
+            .Take(segments.Length - 1)
+            .Where(segment => segment.Any(character => character is not '*' and not '?'))
+            .Select(segment => new Regex(
+                "^" + Regex.Escape(segment).Replace(@"\*", ".*", StringComparison.Ordinal).Replace(@"\?", ".", StringComparison.Ordinal) + "$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(1)))
+            .ToArray();
+
+        return naming.Length == 0
+            ? static _ => false
+            : name => naming.Any(regex => regex.IsMatch(name));
+    }
+
+    private static IEnumerable<WorkspaceTreeEntry> Walk(
+        IFileSystem fileSystem,
+        string root,
+        WorkspaceTreeWalkOptions options,
+        CancellationToken cancellationToken)
+    {
+        // Each frame is one directory being listed, with the resolved path used for cycle detection.
+        var stack = new Stack<(IEnumerator<IFileSystemInfo> Children, int Depth, string ResolvedPath)>();
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var rootDirectory = fileSystem.DirectoryInfo.New(root);
+            stack.Push((List(rootDirectory), 1, ResolveDirectory(rootDirectory) ?? root));
+
+            while (stack.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (children, depth, resolvedParent) = stack.Peek();
+                if (!children.MoveNext())
+                {
+                    children.Dispose();
+                    stack.Pop();
+                    continue;
+                }
+
+                var child = children.Current;
+                var entry = new WorkspaceTreeEntry(
+                    child.FullName,
+                    fileSystem.Path.GetRelativePath(root, child.FullName),
+                    child.Name,
+                    child is IDirectoryInfo,
+                    depth);
+
+                if (!entry.IsDirectory)
+                {
+                    yield return entry;
+                    continue;
+                }
+
+                if (options.IncludeDirectories)
+                {
+                    yield return entry;
+                }
+
+                if (!ShouldDescend(child.Name, depth, options))
+                {
+                    continue;
+                }
+
+                var resolved = IsLink(child)
+                    ? ResolveDirectory((IDirectoryInfo)child)
+                    : fileSystem.Path.Combine(resolvedParent, child.Name);
+                if (resolved is null || stack.Any(frame => SameOrAncestor(fileSystem, resolved, frame.ResolvedPath)))
+                {
+                    continue;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                stack.Push((List(fileSystem.DirectoryInfo.New(child.FullName)), depth + 1, resolved));
+            }
+        }
+        finally
+        {
+            while (stack.Count > 0)
+            {
+                stack.Pop().Children.Dispose();
+            }
+        }
+    }
+
+    private static bool ShouldDescend(string name, int depth, WorkspaceTreeWalkOptions options)
+        => (options.MaxDepth is not { } maxDepth || depth < maxDepth)
+            && (!GeneratedTreePolicy.IsPruned(name) || options.DescendIntoPrunedDirectory?.Invoke(name) == true);
+
+    // Listing always goes through IFileSystem.DirectoryInfo.New so tests can observe exactly which
+    // directories a walk opened.
+    private static IEnumerator<IFileSystemInfo> List(IDirectoryInfo directory)
+    {
+        try
+        {
+            return directory
+                .EnumerateFileSystemInfos()
+                .OrderBy(info => info.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(info => info.Name, StringComparer.Ordinal)
+                .ToList()
+                .GetEnumerator();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return Enumerable.Empty<IFileSystemInfo>().GetEnumerator();
+        }
+    }
+
+    private static bool IsLink(IFileSystemInfo info)
+    {
+        try
+        {
+            return info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    // A directory's identity for cycle detection is where its links finally lead. A link that cannot be
+    // resolved is treated as unwalkable rather than guessed at.
+    private static string? ResolveDirectory(IDirectoryInfo directory)
+    {
+        try
+        {
+            return IsLink(directory)
+                ? directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName
+                : directory.FullName;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // A target that is a directory already on the descent path, or an ancestor of one, would re-enter it.
+    private static bool SameOrAncestor(IFileSystem fileSystem, string candidate, string onPath)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var trimmedCandidate = fileSystem.Path.TrimEndingDirectorySeparator(candidate);
+        var trimmedPath = fileSystem.Path.TrimEndingDirectorySeparator(onPath);
+        return string.Equals(trimmedCandidate, trimmedPath, comparison)
+            || trimmedPath.StartsWith(trimmedCandidate + fileSystem.Path.DirectorySeparatorChar, comparison);
+    }
+}
