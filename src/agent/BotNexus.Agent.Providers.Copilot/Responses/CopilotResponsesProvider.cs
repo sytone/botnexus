@@ -120,8 +120,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
         // leaks a second StartEvent into the turn. Warnings are position-neutral and pass straight
         // through: nothing accumulates however many non-semantic events the first attempt produces.
         StartEvent? heldStart = null;
-        var sessionId = options?.SessionId;
-        var identitiesStripped = !string.IsNullOrEmpty(sessionId) && _staleIdentitySessions.ContainsKey(sessionId);
+        var identitiesStripped = !string.IsNullOrEmpty(options?.SessionId) && _staleIdentitySessions.ContainsKey(options.SessionId);
         try
         {
             var recover = false;
@@ -160,7 +159,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
                 return;
             }
 
-            RememberStaleIdentities(sessionId);
+            RememberStaleIdentities(options);
             (options?.CancellationToken ?? CancellationToken.None).ThrowIfCancellationRequested();
             // The retry is a new send: fail closed if the prepared binding or its run ended while the
             // first attempt was in flight, rather than sending without the binding's routing header.
@@ -482,13 +481,13 @@ public sealed class CopilotResponsesProvider : IApiProvider
     // rejected identities pays at most one more rejected round trip before it is remembered again.
     private const int MaxStaleIdentitySessions = 4096;
 
-    private void RememberStaleIdentities(string? sessionId)
+    private void RememberStaleIdentities(StreamOptions? options)
     {
-        if (string.IsNullOrEmpty(sessionId))
+        if (string.IsNullOrEmpty(options?.SessionId))
             return;
         if (_staleIdentitySessions.Count >= MaxStaleIdentitySessions)
             _staleIdentitySessions.Clear();
-        _staleIdentitySessions.TryAdd(sessionId, 0);
+        _staleIdentitySessions.TryAdd(options.SessionId, 0);
     }
 
     // Recovery keys off the structured failure, not a phrase anywhere in a diagnostic: in-band errors
