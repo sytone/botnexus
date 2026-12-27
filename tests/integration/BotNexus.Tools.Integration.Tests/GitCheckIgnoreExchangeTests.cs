@@ -62,6 +62,42 @@ public sealed class GitCheckIgnoreExchangeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FilterGitIgnoredAsync_WithAResultBudget_PullsOnlyOneSmallBatchPastIt()
+    {
+        const int budget = 200;
+        var pulled = 0;
+        IEnumerable<string> Candidates()
+        {
+            for (var index = 0; index < 2000; index++)
+            {
+                pulled++;
+                yield return Path.Combine(_repository, "kept", $"{index:D4}.txt");
+            }
+        }
+
+        var kept = await Task.Run(async () =>
+        {
+            var results = new List<string>();
+            await foreach (var path in PathUtils.FilterGitIgnoredAsync(
+                               Candidates(), _repository, remainingResults: () => budget - results.Count))
+            {
+                results.Add(path);
+                if (results.Count == budget)
+                {
+                    break;
+                }
+            }
+
+            return results;
+        }).WaitAsync(HangGuard);
+
+        kept.Count.ShouldBe(budget);
+        // Batches never exceed the remaining budget except up to the 128-path minimum batch, which
+        // keeps a run of ignored paths from costing one git process per path.
+        pulled.ShouldBeLessThanOrEqualTo(budget + 128);
+    }
+
+    [Fact]
     public async Task GetGitIgnoredPathsAsync_WhenCallerHasCancelled_Throws()
     {
         using var cancellation = new CancellationTokenSource();

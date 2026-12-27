@@ -226,17 +226,25 @@ public static class PathUtils
     /// <remarks>
     /// Candidates are checked in batches that start small, so the first results arrive after one short
     /// git exchange, and double up to a ceiling so a large walk does not spawn git per handful of files.
+    /// A caller with a result cap passes <paramref name="remainingResults"/> so a batch never reaches
+    /// further into the walk than the results it still needs, apart from a small minimum batch that
+    /// keeps a run of ignored paths from costing one git process per path.
     /// Once git reports that it cannot answer (not a repository, git missing, deadline) the remaining
     /// candidates pass through unchecked rather than paying for a failing process per batch.
     /// </remarks>
     /// <param name="candidates">Absolute candidate paths, typically a lazy walk.</param>
     /// <param name="workingDirectory">The workspace root whose <c>.gitignore</c> rules apply.</param>
     /// <param name="fileSystem">Optional file system abstraction for testability.</param>
+    /// <param name="remainingResults">
+    /// Read before each batch: how many more kept paths the caller can still use. <see langword="null"/>
+    /// means the caller consumes everything.
+    /// </param>
     /// <param name="cancellationToken">Observed per candidate and passed to each git exchange.</param>
     public static async IAsyncEnumerable<string> FilterGitIgnoredAsync(
         IEnumerable<string> candidates,
         string workingDirectory,
         IFileSystem? fileSystem = null,
+        Func<int>? remainingResults = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(candidates);
@@ -258,7 +266,7 @@ public static class PathUtils
             if (more)
             {
                 batch.Add(enumerator.Current);
-                if (batch.Count < batchSize)
+                if (batch.Count < BatchLimit(batchSize, remainingResults))
                 {
                     continue;
                 }
@@ -295,6 +303,11 @@ public static class PathUtils
 
     private const int FirstGitIgnoreBatchSize = 128;
     private const int MaxGitIgnoreBatchSize = 4096;
+
+    private static int BatchLimit(int batchSize, Func<int>? remainingResults)
+        => remainingResults is null
+            ? batchSize
+            : Math.Min(batchSize, Math.Max(FirstGitIgnoreBatchSize, remainingResults()));
 
     // Ignored is the matched subset; GitAnswered is false when git could not answer at all, so a
     // streaming caller can stop asking.
@@ -462,9 +475,11 @@ public static class PathUtils
                 process.Kill(entireProcessTree: true);
             }
         }
-        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or NotSupportedException)
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException)
         {
-            // Already exited or never fully started; nothing left to stop.
+            // Already exited or never fully started; nothing left to stop. Kill(true) reports a failure to
+            // stop part of the tree as AggregateException, which must not escape the deadline's timer
+            // callback or mask the exchange's own outcome.
         }
     }
 
