@@ -11,6 +11,7 @@ namespace BotNexus.Tools.Integration.Tests;
 public sealed class WorkspaceTreeWalkerPhysicalLinkTests : IDisposable
 {
     private readonly string _root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), $"botnexus-walker-links-{Guid.NewGuid():N}"));
+    private readonly List<string> _links = [];
 
     [Fact]
     public void Enumerate_RootReachedThroughAncestorLink_DetectsALinkBackToTheWorkspace()
@@ -29,10 +30,30 @@ public sealed class WorkspaceTreeWalkerPhysicalLinkTests : IDisposable
         files.ShouldBe(["a.txt"]);
     }
 
+    [Fact]
+    public void Enumerate_LinkWhoseTargetPassesThroughAnotherLink_IsRecognisedAsACycle()
+    {
+        var real = Path.Combine(_root, "real");
+        Directory.CreateDirectory(Path.Combine(real, "child"));
+        File.WriteAllText(Path.Combine(real, "child", "x.txt"), "x");
+        var alias = Path.Combine(_root, "alias");
+        CreateDirectoryLink(alias, real);
+        // The recorded target names the directory through "alias", so only resolving every component
+        // shows that it is real/child, the directory that contains the link.
+        CreateDirectoryLink(Path.Combine(real, "child", "loop"), Path.Combine(alias, "child"));
+
+        var files = WorkspaceTreeWalker.Enumerate(new FileSystem(), real)
+            .Select(entry => entry.RelativePath)
+            .ToList();
+
+        files.ShouldBe([Path.Combine("child", "x.txt")]);
+    }
+
     // Symbolic links need a privilege on Windows that a junction does not, and either is a link the
     // walker must recognise.
-    private static void CreateDirectoryLink(string linkPath, string targetPath)
+    private void CreateDirectoryLink(string linkPath, string targetPath)
     {
+        _links.Add(linkPath);
         try
         {
             Directory.CreateSymbolicLink(linkPath, targetPath);
@@ -70,7 +91,7 @@ public sealed class WorkspaceTreeWalkerPhysicalLinkTests : IDisposable
         }
 
         // Remove links first so deleting the tree never follows one.
-        foreach (var link in new[] { Path.Combine(_root, "ws-alias"), Path.Combine(_root, "ws", "real", "loop") })
+        foreach (var link in _links)
         {
             if (Directory.Exists(link))
             {
