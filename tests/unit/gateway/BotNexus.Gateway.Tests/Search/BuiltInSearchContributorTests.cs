@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
@@ -156,6 +157,53 @@ public sealed class BuiltInSearchContributorTests
 
         all.Select(result => result.Title).ShouldBe(["src/A.txt", "src/b.txt", "zz.txt"]);
         capped.Select(result => result.Title).ShouldBe(["src/A.txt", "src/b.txt"]);
+    }
+
+    [Fact]
+    public async Task FileContributor_SearchAsync_ReturnsItsTaskBeforeWalkingAnyWorkspace()
+    {
+        const string workspace = "/agents/alpha/workspace";
+        var mock = new MockFileSystem(new Dictionary<string, MockFileData>
+        {
+            [$"{workspace}/big.txt"] = new("needle")
+        }, workspace);
+        using var walkMayStart = new ManualResetEventSlim();
+        var directoryInfo = Substitute.For<IDirectoryInfoFactory>();
+        directoryInfo.New(Arg.Any<string>()).Returns(call =>
+        {
+            walkMayStart.Wait();
+            return mock.DirectoryInfo.New(call.Arg<string>());
+        });
+        var fileSystem = Substitute.For<IFileSystem>();
+        fileSystem.Directory.Returns(mock.Directory);
+        fileSystem.DirectoryInfo.Returns(directoryInfo);
+        fileSystem.File.Returns(mock.File);
+        fileSystem.FileInfo.Returns(mock.FileInfo);
+        fileSystem.Path.Returns(mock.Path);
+        var registry = Substitute.For<IAgentRegistry>();
+        registry.GetAll().Returns([Descriptor("alpha")]);
+        var workspaces = Substitute.For<IAgentWorkspaceManager>();
+        workspaces.GetWorkspacePath("alpha").Returns(workspace);
+        var contributor = new FileSearchContributor(registry, workspaces, fileSystem);
+
+        // The unified search installs its per-contributor timeout only once SearchAsync hands back
+        // a task, so the walk must not run synchronously inside the call.
+        var invocation = Task.Factory.StartNew(
+            () => contributor.SearchAsync(new SearchRequest("needle", 10)),
+            CancellationToken.None,
+            TaskCreationOptions.DenyChildAttach,
+            TaskScheduler.Default);
+        Task<IReadOnlyList<SearchResult>> search;
+        try
+        {
+            search = await invocation.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            walkMayStart.Set();
+        }
+
+        (await search).Select(result => result.Title).ShouldBe(["big.txt"]);
     }
 
     [Fact]

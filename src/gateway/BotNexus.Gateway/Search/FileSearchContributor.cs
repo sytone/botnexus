@@ -48,6 +48,10 @@ public sealed class FileSearchContributor(
             return [];
         }
 
+        // Walking and reading files is synchronous work until the first large-file read awaits; hand the
+        // task back first so the unified search can start other contributors and its timeout.
+        await Task.Yield();
+
         var results = new List<SearchResult>(request.MaxResults);
         foreach (var agent in SearchableAgents(request.Scope))
         {
