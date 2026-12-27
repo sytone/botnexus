@@ -89,6 +89,42 @@ public sealed class FileToolWalkTests
     }
 
     [Fact]
+    public async Task Glob_PatternWithParentSegments_NeverListsOutsideTheBaseDirectory()
+    {
+        var outside = Path.GetFullPath(Path.Combine(Root, "..", "file-tool-walk-private"));
+        var fileSystem = Workspace(("docs/readme.md", "x"));
+        fileSystem.AddFile(Path.Combine(outside, "secret.txt"), new MockFileData("x"));
+
+        var error = await Should.ThrowAsync<ArgumentException>(() => RunAsync(
+            new GlobTool(Root, fileSystem), default, ("pattern", "docs/../../file-tool-walk-private/*.txt")));
+
+        error.Message.ShouldContain("'..'");
+        fileSystem.OpenedAnyUnder(outside).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Glob_DirectorySuffixedPattern_MatchesEverythingBeneathIt()
+    {
+        var fileSystem = GeneratedTreeWorkspace();
+
+        var output = Text(await RunAsync(new GlobTool(Root, fileSystem), default, ("pattern", ".github/")));
+
+        output.ShouldBe(Path.Combine(".github", "workflows", "ci.yml"));
+    }
+
+    [Fact]
+    public async Task Glob_LiteralPrefixDifferingOnlyByCase_MatchesEveryCasing()
+    {
+        // Two directories on a case-sensitive file system, one on a case-insensitive one; the matcher
+        // is case-insensitive, so both files match either way.
+        var fileSystem = Workspace(("docs/a.md", "x"), ("DOCS/b.md", "x"));
+
+        var output = Text(await RunAsync(new GlobTool(Root, fileSystem), default, ("pattern", "docs/*.md")));
+
+        output.Split(Environment.NewLine).Select(Path.GetFileName).ShouldBe(["a.md", "b.md"]);
+    }
+
+    [Fact]
     public async Task Glob_WhenMatchesExceedCap_StopsWalkingAndSaysMoreExist()
     {
         var files = Enumerable.Range(0, 1001).Select(index => ($"a/{index:D4}.txt", "x"))
@@ -157,6 +193,31 @@ public sealed class FileToolWalkTests
             new GrepTool(Root, fileSystem), default, ("pattern", "needle"), ("glob", ".github/**")));
 
         output.ShouldBe($"{Path.Combine(".github", "workflows", "ci.yml")}:1: needle");
+    }
+
+    [Fact]
+    public async Task Grep_IncludeGlobWithDirectorySuffix_SearchesInsideIt()
+    {
+        var fileSystem = GeneratedTreeWorkspace();
+
+        var output = Text(await RunAsync(
+            new GrepTool(Root, fileSystem), default, ("pattern", "needle"), ("glob", ".github/")));
+
+        output.ShouldBe($"{Path.Combine(".github", "workflows", "ci.yml")}:1: needle");
+    }
+
+    [Fact]
+    public async Task Grep_IncludeNamingANestedPrunedDirectory_OpensOnlyThatCopy()
+    {
+        var fileSystem = Workspace(
+            ("src/node_modules/a/x.js", "needle"),
+            ("lib/node_modules/b/y.js", "needle"));
+
+        var output = Text(await RunAsync(
+            new GrepTool(Root, fileSystem), default, ("pattern", "needle"), ("glob", "src/node_modules/**/*.js")));
+
+        output.ShouldBe($"{Path.Combine("src", "node_modules", "a", "x.js")}:1: needle");
+        fileSystem.OpenedAnyUnder(At("lib", "node_modules")).ShouldBeFalse();
     }
 
     [Fact]

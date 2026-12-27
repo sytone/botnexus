@@ -127,6 +127,14 @@ public sealed class GlobTool : IAgentTool
 
         var pattern = arguments["pattern"]?.ToString()
                       ?? throw new ArgumentException("Missing required argument: pattern.");
+
+        // Patterns are matched relative to the base directory, so a ".." segment can only ever reach
+        // outside it. Reject it before any listing; the path argument is where a different base goes.
+        if (pattern.Split(['/', '\\']).Any(segment => segment == ".."))
+        {
+            throw new ArgumentException(
+                $"Glob pattern '{pattern}' must not contain '..' segments; pass the directory to search as the path argument.");
+        }
         var rawPath = arguments.TryGetValue("path", out var pathObj) && pathObj is not null
             ? pathObj.ToString()!
             : ".";
@@ -154,7 +162,7 @@ public sealed class GlobTool : IAgentTool
         // The walk below is synchronous file system work; never run it on the caller's thread.
         await Task.Yield();
 
-        var (walkRoot, walkPattern, maxDepth) = PlanWalk(baseDirectory, pattern);
+        var (walkRoot, walkPattern, maxDepth) = PlanWalk(baseDirectory, WorkspaceTreeWalker.NormalizeDirectoryPattern(pattern));
         var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
         matcher.AddInclude(walkPattern);
         var candidates = WorkspaceTreeWalker.Enumerate(
@@ -163,7 +171,7 @@ public sealed class GlobTool : IAgentTool
                 new WorkspaceTreeWalkOptions
                 {
                     MaxDepth = maxDepth,
-                    DescendIntoPrunedDirectory = WorkspaceTreeWalker.DirectoriesNamedByPattern(pattern)
+                    DescendIntoPrunedDirectory = WorkspaceTreeWalker.DirectoriesNamedByPattern(walkPattern)
                 },
                 cancellationToken)
             .Where(entry => matcher.Match(entry.RelativePath.Replace('\\', '/')).HasMatches)
@@ -172,7 +180,11 @@ public sealed class GlobTool : IAgentTool
 
         // One past the cap is enough to know more matches exist; the walk stops there.
         var matches = new List<string>();
-        await foreach (var path in PathUtils.FilterGitIgnoredAsync(candidates, _workingDirectory, cancellationToken: cancellationToken)
+        await foreach (var path in PathUtils.FilterGitIgnoredAsync(
+                               candidates,
+                               _workingDirectory,
+                               remainingResults: () => MaxResults + 1 - matches.Count,
+                               cancellationToken: cancellationToken)
                            .ConfigureAwait(false))
         {
             matches.Add(path);
@@ -207,31 +219,55 @@ public sealed class GlobTool : IAgentTool
 
     // Starts the walk at the pattern's literal leading directories ("docs/**/*.md" walks docs/ only)
     // and, when the rest has no "**", bounds the depth to the rest's segment count, so a narrow
-    // pattern never lists the whole tree. Falls back to the base directory with the full pattern
-    // when that literal directory is not found exactly, because the match is case-insensitive.
+    // pattern never lists the whole tree.
+    //
+    // A literal segment only moves the root when exactly one child directory matches it
+    // case-insensitively, as the matcher does; "docs" and "DOCS" can both exist on a case-sensitive
+    // file system, and the walk then keeps that level in the pattern instead of dropping a casing.
+    // A "." segment is never stripped: the matcher, not a moved root, decides what it means. ".." is
+    // rejected before planning, so a pattern can never relocate the walk outside the base directory.
     private (string Root, string Pattern, int? MaxDepth) PlanWalk(string baseDirectory, string pattern)
     {
         var segments = pattern.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(segment => segment == "."))
+        {
+            return (baseDirectory, pattern, null);
+        }
+
         var literalCount = segments
             .Take(segments.Length - 1)
             .TakeWhile(segment => segment.IndexOfAny(GlobMetacharacters) < 0)
             .Count();
         var root = baseDirectory;
-        var rest = segments;
-        if (literalCount > 0)
+        var consumed = 0;
+        while (consumed < literalCount && SingleChildDirectory(root, segments[consumed]) is { } child)
         {
-            var candidateRoot = Path.GetFullPath(Path.Combine([baseDirectory, .. segments[..literalCount]]));
-            if (_fileSystem.Directory.Exists(candidateRoot))
-            {
-                root = candidateRoot;
-                rest = segments[literalCount..];
-            }
+            root = child;
+            consumed++;
         }
 
+        var rest = segments[consumed..];
         var maxDepth = rest.Any(segment => segment.Contains("**", StringComparison.Ordinal))
             ? (int?)null
             : rest.Length;
         return (root, string.Join('/', rest), maxDepth);
+    }
+
+    private string? SingleChildDirectory(string parent, string name)
+    {
+        try
+        {
+            var matches = _fileSystem.Directory
+                .EnumerateDirectories(parent)
+                .Where(directory => string.Equals(_fileSystem.Path.GetFileName(directory), name, StringComparison.OrdinalIgnoreCase))
+                .Take(2)
+                .ToList();
+            return matches.Count == 1 ? Path.GetFullPath(matches[0]) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string ReadRequiredString(IReadOnlyDictionary<string, object?> arguments, string key)

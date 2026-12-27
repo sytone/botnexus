@@ -435,15 +435,21 @@ while descending rather than filtering a whole-tree walk afterwards:
   descended into.
 - An explicit path into a pruned directory (for example `path: node_modules/pkg`) still works,
   because pruning applies below the requested root, not to the root itself.
-- A glob that names a pruned directory in a directory segment with at least one literal character,
-  such as `.github/**` or `src/node_modules/**/*.js`, still descends into it. Generic patterns such
-  as `**/*` do not.
-- Walks are lazy and cancellable: a capped search stops listing once it has enough results.
-- Directory links are followed unless they lead back to a directory already being walked.
+- A glob that names a pruned directory at its position, through a directory segment with at least
+  one literal character, still descends into it: `.github/**` opens the root `.github`, and
+  `src/node_modules/**/*.js` opens `src/node_modules` but no other `node_modules`. Generic patterns
+  such as `**/*` do not. A trailing separator (`.github/`) means everything beneath that directory.
+- Walks are lazy and cancellable, including within one large directory: a capped search stops
+  listing once it has enough results, and gitignore checks are batched by the results still needed.
+- Directory links are followed unless they lead back to a directory already being walked, including
+  a link to a drive or file system root. Other reparse points, such as cloud-file placeholders, are
+  walked as ordinary directories.
 
 ### GlobTool specifics
 
-- Starts walking at the pattern's literal leading directories (`docs/**/*.md` walks `docs/` only).
+- Starts walking at the pattern's literal leading directories (`docs/**/*.md` walks `docs/` only)
+  when exactly one directory matches each one case-insensitively.
+- Rejects patterns with `..` segments; pass a different base directory as the `path` argument.
 - Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
 - Sorts the capped result for output. When more than 1,000 files match, it reports
   `[Showing first 1000 matches; more matches exist]` instead of counting every match.

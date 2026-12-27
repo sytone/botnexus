@@ -224,7 +224,14 @@ public sealed class GrepTool : IAgentTool
             .Where(file => !IsInsideGitDirectory(file, _workingDirectory))
             .Where(file => _validator?.CanRead(file) ?? true);
 
-        await foreach (var file in PathUtils.FilterGitIgnoredAsync(candidateFiles, _workingDirectory, _fileSystem, cancellationToken)
+        // Budget the gitignore batches by the matches still wanted, so a capped search does not walk far
+        // past the file that fills it.
+        await foreach (var file in PathUtils.FilterGitIgnoredAsync(
+                               candidateFiles,
+                               _workingDirectory,
+                               _fileSystem,
+                               remainingResults: () => maxResults - matchCount,
+                               cancellationToken)
                            .ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
