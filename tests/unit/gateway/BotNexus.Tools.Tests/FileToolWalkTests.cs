@@ -103,6 +103,46 @@ public sealed class FileToolWalkTests
     }
 
     [Fact]
+    public async Task Glob_LiteralPrefixThatNamesNoDirectory_ListsNothingBeneathTheBase()
+    {
+        var fileSystem = Workspace(("src/deep/app.cs", "x"));
+
+        var output = Text(await RunAsync(new GlobTool(Root, fileSystem), default, ("pattern", "missing/**/*.cs")));
+
+        output.ShouldBe("No matches.");
+        fileSystem.OpenedAnyUnder(At("src")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Glob_CancelledWhilePlanningALiteralPrefix_OpensNoDeeperLevel()
+    {
+        var fileSystem = Workspace(("a/b/c/doc.md", "x"));
+        using var cancellation = new CancellationTokenSource();
+        fileSystem.OnDirectoryOpened = path =>
+        {
+            if (string.Equals(Path.TrimEndingDirectorySeparator(path), Root, StringComparison.OrdinalIgnoreCase))
+            {
+                cancellation.Cancel();
+            }
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => RunAsync(new GlobTool(Root, fileSystem), cancellation.Token, ("pattern", "a/b/c/*.md")));
+
+        fileSystem.OpenedAnyUnder(At("a")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Glob_DotSegmentPrefix_IsBoundedLikeThePlainPrefix()
+    {
+        var fileSystem = Workspace(("docs/readme.md", "x"), ("src/other.md", "x"));
+
+        var output = Text(await RunAsync(new GlobTool(Root, fileSystem), default, ("pattern", "./docs/*.md")));
+
+        output.ShouldBe(Path.Combine("docs", "readme.md"));
+        fileSystem.OpenedAnyUnder(At("src")).ShouldBeFalse();
+    }
+    [Fact]
     public async Task Glob_DirectorySuffixedPattern_MatchesEverythingBeneathIt()
     {
         var fileSystem = GeneratedTreeWorkspace();

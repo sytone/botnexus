@@ -72,7 +72,7 @@ public sealed class GlobTool : IAgentTool
     /// <inheritdoc />
     public Tool Definition => new(
         Name,
-        "Find files by glob pattern with optional base path.",
+        "Find files by glob pattern with optional base path. Dot-directories (such as .git and .github), node_modules, __pycache__ and __pypackages__ are skipped unless the pattern names them (for example .github/**/*.yml) or the path argument points into one.",
         JsonDocument.Parse("""
             {
               "type": "object",
@@ -162,7 +162,14 @@ public sealed class GlobTool : IAgentTool
         // The walk below is synchronous file system work; never run it on the caller's thread.
         await Task.Yield();
 
-        var (walkRoot, walkPattern, maxDepth) = PlanWalk(baseDirectory, pattern.NormalizeDirectoryPattern());
+        var plan = PlanWalk(baseDirectory, pattern.NormalizeGlobPattern(), cancellationToken);
+        if (plan is not { } walkPlan)
+        {
+            return new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, "No matches.")]);
+        }
+
+        var (walkRoot, walkPattern, maxDepth) = walkPlan;
+
         var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
         matcher.AddInclude(walkPattern);
         var candidates = WorkspaceTreeWalker.Enumerate(
@@ -224,24 +231,33 @@ public sealed class GlobTool : IAgentTool
     // A literal segment only moves the root when exactly one child directory matches it
     // case-insensitively, as the matcher does; "docs" and "DOCS" can both exist on a case-sensitive
     // file system, and the walk then keeps that level in the pattern instead of dropping a casing.
-    // A "." segment is never stripped: the matcher, not a moved root, decides what it means. ".." is
-    // rejected before planning, so a pattern can never relocate the walk outside the base directory.
-    private (string Root, string Pattern, int? MaxDepth) PlanWalk(string baseDirectory, string pattern)
+    // When no directory matches a literal segment at all, nothing can match and the plan is null, so
+    // a pattern such as "missing/**/*.cs" lists nothing rather than every other subtree. ".." is
+    // rejected and "." segments are normalized away before planning, so a pattern can never relocate
+    // the walk outside the base directory.
+    private (string Root, string Pattern, int? MaxDepth)? PlanWalk(
+        string baseDirectory, string pattern, CancellationToken cancellationToken)
     {
         var segments = pattern.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Any(segment => segment == "."))
-        {
-            return (baseDirectory, pattern, null);
-        }
-
         var literalCount = segments
             .Take(segments.Length - 1)
             .TakeWhile(segment => segment.IndexOfAny(GlobMetacharacters) < 0)
             .Count();
         var root = baseDirectory;
         var consumed = 0;
-        while (consumed < literalCount && SingleChildDirectory(root, segments[consumed]) is { } child)
+        while (consumed < literalCount)
         {
+            var (count, child) = MatchingChildDirectories(root, segments[consumed], cancellationToken);
+            if (count == 0)
+            {
+                return null;
+            }
+
+            if (child is null)
+            {
+                break;
+            }
+
             root = child;
             consumed++;
         }
@@ -253,20 +269,33 @@ public sealed class GlobTool : IAgentTool
         return (root, string.Join('/', rest), maxDepth);
     }
 
-    private string? SingleChildDirectory(string parent, string name)
+    // Counts (up to two) the child directories named like the segment, returning the path only for a
+    // single match. A listing failure reports "unknown" (-1) so the plan keeps that level in the
+    // pattern rather than concluding nothing matches.
+    private (int Count, string? Path) MatchingChildDirectories(string parent, string name, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var matches = _fileSystem.Directory
-                .EnumerateDirectories(parent)
-                .Where(directory => string.Equals(_fileSystem.Path.GetFileName(directory), name, StringComparison.OrdinalIgnoreCase))
-                .Take(2)
-                .ToList();
-            return matches.Count == 1 ? Path.GetFullPath(matches[0]) : null;
+            var matches = new List<string>(2);
+            foreach (var directory in _fileSystem.DirectoryInfo.New(parent).EnumerateDirectories())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.Equals(directory.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(directory.FullName);
+                    if (matches.Count == 2)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            return matches.Count == 1 ? (1, Path.GetFullPath(matches[0])) : (matches.Count, null);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return (-1, null);
         }
     }
 

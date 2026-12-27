@@ -113,7 +113,7 @@ public static class WorkspaceTreeWalker
             return static _ => false;
         }
 
-        var segments = globPattern.NormalizeDirectoryPattern().Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
+        var segments = globPattern.NormalizeGlobPattern().Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
         var directorySegments = segments
             .Take(segments.Length - 1)
             .Select(segment => segment == "**" ? null : SegmentPattern.For(segment))
@@ -123,29 +123,40 @@ public static class WorkspaceTreeWalker
             return static _ => false;
         }
 
-        return relativePath => CanReach(
-            directorySegments,
-            relativePath.Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries),
-            patternIndex: 0,
-            pathIndex: 0);
+        return relativePath =>
+        {
+            var path = relativePath.Split(PatternSeparators, StringSplitOptions.RemoveEmptyEntries);
+            return CanReach(directorySegments, path, 0, 0, new bool?[directorySegments.Length + 1, path.Length + 1]);
+        };
     }
 
     /// <summary>
-    /// Expands a directory-suffixed glob (<c>docs/</c>) to the <c>docs/**</c> the glob matcher treats
-    /// it as, so planning a walk and matching agree.
+    /// Rewrites a glob into the form the glob matcher actually evaluates, so that planning a walk and
+    /// deciding which pruned directories to open agree with what will match: <c>.</c> segments are
+    /// dropped (<c>./docs/*.md</c> is <c>docs/*.md</c>) and a trailing separator means everything
+    /// beneath (<c>docs/</c> is <c>docs/**</c>).
     /// </summary>
     /// <param name="globPattern">The caller's glob pattern.</param>
-    public static string NormalizeDirectoryPattern(this string globPattern)
+    public static string NormalizeGlobPattern(this string globPattern)
     {
         ArgumentNullException.ThrowIfNull(globPattern);
-        return globPattern.Length > 0 && globPattern[^1] is '/' or '\\' ? globPattern + "**" : globPattern;
+        var directorySuffixed = globPattern.Length > 0 && globPattern[^1] is '/' or '\\';
+        var segments = globPattern.Split(PatternSeparators).Where(segment => segment != ".").ToList();
+        var normalized = string.Join('/', segments).TrimEnd('/');
+        if (directorySuffixed)
+        {
+            return normalized.Length == 0 ? "**" : normalized + "/**";
+        }
+
+        return normalized.Length == 0 ? globPattern : normalized;
     }
 
     // Whether the directory segments from patternIndex can consume the path from pathIndex, with the
     // path's last segment (the pruned directory) matched by a segment that names it literally.
     // A null segment is "**": it absorbs any number of leading path segments but never the pruned
-    // directory itself.
-    private static bool CanReach(SegmentPattern?[] pattern, string[] path, int patternIndex, int pathIndex)
+    // directory itself. Each (patternIndex, pathIndex) state is answered once, because repeated "**"
+    // segments otherwise revisit the same states exponentially often.
+    private static bool CanReach(SegmentPattern?[] pattern, string[] path, int patternIndex, int pathIndex, bool?[,] memo)
     {
         if (pathIndex == path.Length)
         {
@@ -157,26 +168,42 @@ public static class WorkspaceTreeWalker
             return false;
         }
 
-        if (pattern[patternIndex] is not { } segment)
+        if (memo[patternIndex, pathIndex] is { } known)
         {
-            return CanReach(pattern, path, patternIndex + 1, pathIndex)
-                || (pathIndex < path.Length - 1 && CanReach(pattern, path, patternIndex, pathIndex + 1));
+            return known;
         }
 
-        var isPrunedDirectory = pathIndex == path.Length - 1;
-        return segment.Regex.IsMatch(path[pathIndex])
-            && (!isPrunedDirectory || segment.HasLiteral)
-            && CanReach(pattern, path, patternIndex + 1, pathIndex + 1);
+        bool reachable;
+        if (pattern[patternIndex] is not { } segment)
+        {
+            reachable = CanReach(pattern, path, patternIndex + 1, pathIndex, memo)
+                || (pathIndex < path.Length - 1 && CanReach(pattern, path, patternIndex, pathIndex + 1, memo));
+        }
+        else
+        {
+            var isPrunedDirectory = pathIndex == path.Length - 1;
+            reachable = segment.Regex.IsMatch(path[pathIndex])
+                && (!isPrunedDirectory || segment.HasLiteral)
+                && CanReach(pattern, path, patternIndex + 1, pathIndex + 1, memo);
+        }
+
+        memo[patternIndex, pathIndex] = reachable;
+        return reachable;
     }
 
     private sealed record SegmentPattern(Regex Regex, bool HasLiteral)
     {
-        public static SegmentPattern For(string segment) => new(
-            new Regex(
-                "^" + Regex.Escape(segment).Replace(@"\*", ".*", StringComparison.Ordinal).Replace(@"\?", ".", StringComparison.Ordinal) + "$",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                TimeSpan.FromSeconds(1)),
-            segment.Any(character => character is not '*' and not '?'));
+        public static SegmentPattern For(string segment)
+        {
+            // The glob matcher reads "*.*" as "*", so its dot is not a literal that names a directory.
+            var effective = segment == "*.*" ? "*" : segment;
+            return new(
+                new Regex(
+                    "^" + Regex.Escape(effective).Replace(@"\*", ".*", StringComparison.Ordinal).Replace(@"\?", ".", StringComparison.Ordinal) + "$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(1)),
+                effective.Any(character => character is not '*' and not '?'));
+        }
     }
 
     private static IEnumerable<WorkspaceTreeEntry> Walk(

@@ -211,11 +211,28 @@ public sealed class WorkspaceTreeWalkerTests
     [InlineData("src/**/*.cs", "src/node_modules", false)]
     [InlineData(".github/**", "docs/.github", false)]
     [InlineData(null, ".github", false)]
+    [InlineData("./.github/**/*.yml", ".github", true)]
+    [InlineData("src/./node_modules/**", "src/node_modules", true)]
+    [InlineData("**/*.*/*", ".git", false)]
     public void DirectoriesNamedByPattern_DescendsOnlyIntoDirectoriesThePatternNamesAtThatPosition(
         string? pattern, string relativeDirectory, bool expected)
     {
         var relative = relativeDirectory.Replace('/', Path.DirectorySeparatorChar);
 
         WorkspaceTreeWalker.DirectoriesNamedByPattern(pattern)(relative).ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task DirectoriesNamedByPattern_WithManyGlobstars_AnswersWithoutExponentialBacktracking()
+    {
+        // Twelve "**" over a 40-deep path that never matches: unmemoized backtracking explores on the
+        // order of C(52, 12) states and never finishes, while the memoized check visits about 500.
+        var pattern = string.Concat(Enumerable.Repeat("**/a/", 12)) + "b/node_modules/**";
+        var relative = string.Join(Path.DirectorySeparatorChar, Enumerable.Repeat("a", 40).Append("node_modules"));
+        var descends = WorkspaceTreeWalker.DirectoriesNamedByPattern(pattern);
+
+        var answer = await Task.Run(() => descends(relative)).WaitAsync(TimeSpan.FromSeconds(30));
+
+        answer.ShouldBeFalse();
     }
 }
