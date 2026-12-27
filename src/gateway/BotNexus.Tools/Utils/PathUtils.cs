@@ -278,6 +278,8 @@ public static class PathUtils
                 gitAnswers = check.GitAnswered;
                 foreach (var candidate in batch)
                 {
+                    // The caller may cancel between advances while a large batch is still being handed out.
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (!check.Ignored.Contains(NormalizePath(candidate, workingDirectory, fs)))
                     {
                         yield return candidate;
@@ -329,6 +331,8 @@ public static class PathUtils
         var workspacePaths = new List<string>();
         foreach (var path in paths)
         {
+            // Normalizing can touch the file system per path, and the git deadline has not started yet.
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(path))
             {
                 continue;
@@ -364,9 +368,10 @@ public static class PathUtils
             return new GitIgnoreCheck(ignored, GitAnswered: false);
         }
 
-        foreach (var line in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        // -z replies are NUL-terminated and never quoted, so each entry is exactly a path that was sent.
+        foreach (var entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
-            var relative = line.Trim().Replace('\\', '/');
+            var relative = entry.Replace('\\', '/');
             if (relativeToAbsolute.TryGetValue(relative, out var absolute))
             {
                 ignored.Add(absolute);
@@ -405,6 +410,9 @@ public static class PathUtils
         startInfo.ArgumentList.Add(workingDirectory);
         startInfo.ArgumentList.Add("check-ignore");
         startInfo.ArgumentList.Add("--stdin");
+        // NUL-terminated input and output: without it git C-quotes names with special or non-ASCII
+        // characters in its reply, which then never match the path that was sent.
+        startInfo.ArgumentList.Add("-z");
 
         Process? started;
         try
@@ -432,15 +440,14 @@ public static class PathUtils
         // Start draining both output pipes before writing a single path: git answers while it reads.
         var standardOutput = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var standardError = process.StandardError.ReadToEndAsync(CancellationToken.None);
-        // git reads LF-terminated paths; a CRLF line would send "path\r", which git quotes and never matches.
-        process.StandardInput.NewLine = "\n";
         try
         {
             try
             {
                 foreach (var relative in relativePaths)
                 {
-                    await process.StandardInput.WriteLineAsync(relative.AsMemory(), deadline.Token).ConfigureAwait(false);
+                    await process.StandardInput.WriteAsync(relative.AsMemory(), deadline.Token).ConfigureAwait(false);
+                    await process.StandardInput.WriteAsync("\0".AsMemory(), deadline.Token).ConfigureAwait(false);
                 }
 
                 process.StandardInput.Close();

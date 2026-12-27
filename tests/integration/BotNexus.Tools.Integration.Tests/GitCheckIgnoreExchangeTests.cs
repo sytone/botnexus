@@ -41,6 +41,16 @@ public sealed class GitCheckIgnoreExchangeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetGitIgnoredPathsAsync_WithNonAsciiNames_MatchesGitsUnquotedReply()
+    {
+        // Without -z git quotes such names ("ignored/caf\303\251.txt"), which never matches the path sent.
+        var path = Path.Combine(_repository, "ignored", "café-ünïcode.txt");
+
+        var ignored = await Task.Run(() => PathUtils.GetGitIgnoredPathsAsync([path], _repository)).WaitAsync(HangGuard);
+
+        ignored.ShouldBe([path]);
+    }
+    [Fact]
     public async Task FilterGitIgnoredAsync_AcrossBatchBoundaries_KeepsInputOrderAndDropsOnlyIgnoredPaths()
     {
         var candidates = Enumerable.Range(0, 300)
