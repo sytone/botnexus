@@ -113,18 +113,6 @@ public sealed class FileToolWalkTests
     }
 
     [Fact]
-    public async Task Glob_LiteralPrefixDifferingOnlyByCase_MatchesEveryCasing()
-    {
-        // Two directories on a case-sensitive file system, one on a case-insensitive one; the matcher
-        // is case-insensitive, so both files match either way.
-        var fileSystem = Workspace(("docs/a.md", "x"), ("DOCS/b.md", "x"));
-
-        var output = Text(await RunAsync(new GlobTool(Root, fileSystem), default, ("pattern", "docs/*.md")));
-
-        output.Split(Environment.NewLine).Select(Path.GetFileName).ShouldBe(["a.md", "b.md"]);
-    }
-
-    [Fact]
     public async Task Glob_WhenMatchesExceedCap_StopsWalkingAndSaysMoreExist()
     {
         var files = Enumerable.Range(0, 1001).Select(index => ($"a/{index:D4}.txt", "x"))

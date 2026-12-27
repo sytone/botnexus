@@ -125,6 +125,8 @@ public sealed class WorkspaceTreeWalkerTests
     {
         var fileSystem = FileSystem("real/file.txt");
         var fileSystemRoot = Path.GetPathRoot(Root) ?? throw new InvalidOperationException("Root has no path root.");
+        // MockFileSystem has no entry for "/" on Linux, and resolving a link to it then fails inside the mock.
+        fileSystem.AddDirectory(fileSystemRoot);
         fileSystem.Directory.CreateSymbolicLink(At("real", "everything"), fileSystemRoot);
 
         var entries = RelativePaths(WorkspaceTreeWalker.Enumerate(
