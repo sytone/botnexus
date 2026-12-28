@@ -148,14 +148,36 @@ public sealed class CopilotDiscoveryClient
     /// <paramref name="copilotSessionToken"/> must be the short-lived Copilot
     /// session token returned by <see cref="CopilotOAuth.RefreshAsync"/>.
     /// </summary>
+    public Task<CopilotModelsResponse> GetModelsAsync(
+        string endpointBase,
+        string copilotSessionToken,
+        CancellationToken cancellationToken = default)
+        => GetModelsAsync(endpointBase, copilotSessionToken, null, cancellationToken);
+
+    /// <summary>
+    /// Lists models for an instance bound to <paramref name="authority"/>. A GHE.com authority only
+    /// accepts an endpoint inside its own tenant and refuses anything else before sending the
+    /// session token; <c>null</c> keeps the legacy github.com behaviour unchanged.
+    /// </summary>
+    /// <param name="endpointBase">The instance's model API base.</param>
+    /// <param name="copilotSessionToken">The Copilot session token for that instance.</param>
+    /// <param name="authority">The instance's authority, or <c>null</c> for github.com.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
     public async Task<CopilotModelsResponse> GetModelsAsync(
         string endpointBase,
         string copilotSessionToken,
+        CopilotAuthority? authority,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(endpointBase))
         {
             throw new ArgumentException("Copilot API endpoint base URL is required.", nameof(endpointBase));
+        }
+
+        if (authority is { IsGitHubDotCom: false } enterprise
+            && !CopilotAuthorityEndpoints.IsTrustedApiEndpoint(enterprise, endpointBase))
+        {
+            throw new CopilotEndpointValidationException(enterprise);
         }
 
         if (string.IsNullOrWhiteSpace(copilotSessionToken))

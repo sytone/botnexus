@@ -42,9 +42,14 @@ public sealed class BuiltInModels
     /// <see cref="LlmModel.BaseUrl"/> and no consumer has to patch it afterwards. When null, or when
     /// it yields no endpoint for <c>github-copilot</c>, the individual host is used as before.
     /// </param>
-    public void RegisterAll(ModelRegistry modelRegistry, Func<string, string?>? endpointResolver = null)
+    /// <param name="registerCopilot">
+    /// Whether to register the canonical <c>github-copilot</c> catalogue. A GHE.com-bound canonical
+    /// instance passes <c>false</c>: the public catalogue is not evidence of what that tenant serves.
+    /// </param>
+    public void RegisterAll(ModelRegistry modelRegistry, Func<string, string?>? endpointResolver = null, bool registerCopilot = true)
     {
-        RegisterCopilotInstance(modelRegistry, "github-copilot", endpointResolver);
+        if (registerCopilot)
+            RegisterCopilotInstance(modelRegistry, "github-copilot", endpointResolver);
         RegisterAnthropicModels(modelRegistry);
         RegisterOpenAIModels(modelRegistry);
     }

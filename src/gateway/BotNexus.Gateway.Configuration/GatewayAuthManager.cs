@@ -125,11 +125,98 @@ public sealed class GatewayAuthManager
             return null;
 
         var selection = SelectCredential(provider);
+        var providerConfig = SelectProviderConfig(provider);
+        if (!TryResolveCopilotAuthority(provider, selection.Entry, out var authority))
+            return null;
+
+        if (!authority.IsGitHubDotCom)
+        {
+            // #4789: a GHE.com instance only ever routes inside its tenant. A stored or configured
+            // endpoint outside it yields no endpoint (fail closed), never the public default.
+            var candidate = !string.IsNullOrWhiteSpace(selection.Entry?.Endpoint)
+                ? selection.Entry.Endpoint
+                : !string.IsNullOrWhiteSpace(providerConfig?.BaseUrl)
+                    ? providerConfig.BaseUrl
+                    : CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
+            return CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, candidate) ? candidate : null;
+        }
+
         if (!string.IsNullOrWhiteSpace(selection.Entry?.Endpoint))
             return selection.Entry.Endpoint;
 
-        var providerConfig = SelectProviderConfig(provider);
         return string.IsNullOrWhiteSpace(providerConfig?.BaseUrl) ? null : providerConfig.BaseUrl;
+    }
+
+    /// <summary>
+    /// Returns the authentication authority bound to a provider instance: github.com unless the
+    /// instance's configuration names a GHE.com host. Returns <c>null</c> when the configured host is
+    /// invalid or disagrees with the host recorded on the stored credential, which callers must
+    /// treat as "do not send any credential for this instance".
+    /// </summary>
+    /// <param name="provider">The provider instance key.</param>
+    public CopilotAuthority? GetCopilotAuthority(string provider)
+    {
+        if (string.IsNullOrWhiteSpace(provider))
+            return null;
+
+        var selection = SelectCredential(provider);
+        return TryResolveCopilotAuthority(provider, selection.Entry, out var authority) ? authority : null;
+    }
+
+    /// <summary>
+    /// Returns the authority the instance's configuration names, without consulting credentials:
+    /// github.com when no host is set, or <c>null</c> when the configured host is invalid. Used where
+    /// the binding must be known before any credential exists, such as choosing whether the public
+    /// built-in catalogue may be advertised for an instance.
+    /// </summary>
+    /// <param name="provider">The provider instance key.</param>
+    public CopilotAuthority? GetConfiguredCopilotAuthority(string provider)
+        => !string.IsNullOrWhiteSpace(provider) && TryParseHost(SelectProviderConfig(provider)?.Host, out var authority)
+            ? authority
+            : null;
+
+    // #4789: the instance's configured host and the host its credential was issued by must agree.
+    // A legacy entry or config without a host means github.com, so legacy installs are unaffected,
+    // while a github.com token can never be presented to a tenant (or vice versa) after the
+    // configuration or auth file is edited by hand.
+    private bool TryResolveCopilotAuthority(string provider, AuthEntry? entry, out CopilotAuthority authority)
+    {
+        authority = CopilotAuthority.GitHub;
+        if (!TryParseHost(SelectProviderConfig(provider)?.Host, out var configured))
+            return false;
+        if (entry is null)
+        {
+            authority = configured;
+            return true;
+        }
+
+        if (!TryParseHost(entry.Host, out var issued) || configured != issued)
+            return false;
+        authority = configured;
+        return true;
+    }
+
+    private static bool TryParseHost(string? host, out CopilotAuthority authority)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            authority = CopilotAuthority.GitHub;
+            return true;
+        }
+
+        return CopilotAuthority.TryFrom(host, out authority);
+    }
+
+    private ProviderCredentialOutcome AuthorityMismatch(string provider)
+    {
+        // The message is identical whichever side was edited and never echoes either host.
+        _logger.LogWarning(
+            "Copilot provider '{Provider}' has a GitHub host that does not match its stored credential; " +
+            "no credential was sent. Run 'botnexus provider copilot login --instance {Instance}' to reauthorize.",
+            provider, provider);
+        return ProviderCredentialOutcome.Failed(
+            "CopilotAuthorityMismatch", null,
+            $"Copilot provider '{provider}' is configured for a different GitHub host than its stored credential. Sign in again for this instance.");
     }
 
     /// <summary>
@@ -165,12 +252,13 @@ public sealed class GatewayAuthManager
         var config = SelectProviderConfig(selected);
         var canonical = IsCopilotType(selected);
         if (config is null && !canonical) return null;
-        if (config is not null && (!config.Enabled ||
-            !IsCopilotType(config.Type ?? selected) || !IsPublicCopilotEndpoint(config.BaseUrl))) return null;
         var entry = selection.Entry;
+        if (!TryResolveCopilotAuthority(selected, entry, out var authority)) return null;
+        if (config is not null && (!config.Enabled ||
+            !IsCopilotType(config.Type ?? selected) || !IsAuthorityCopilotEndpoint(authority, config.BaseUrl))) return null;
         if (entry is null || selection.AuthKey is null || entry.AttributionUnavailable ||
             !string.Equals(entry.Type, "oauth", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(entry.Refresh) || !IsPublicCopilotEndpoint(entry.Endpoint)) return null;
+            string.IsNullOrWhiteSpace(entry.Refresh) || !IsAuthorityCopilotEndpoint(authority, entry.Endpoint)) return null;
         if (canonical)
         {
             var alias = string.Equals(selected, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : "copilot";
@@ -185,8 +273,14 @@ public sealed class GatewayAuthManager
         var scope = canonical ? "github-copilot" : selected.ToLowerInvariant();
         var generation = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
             _quotaGenerationKey, System.Text.Encoding.UTF8.GetBytes(selection.AuthKey.ToLowerInvariant() + "\n" + entry.Refresh)));
-        return new CopilotAccountCredential(scope, generation, entry.Refresh);
+        return new CopilotAccountCredential(scope, generation, entry.Refresh, authority.IsGitHubDotCom ? null : authority);
     }
+
+    // github.com keeps its exact public-host list; a GHE.com authority accepts only its own tenant.
+    private static bool IsAuthorityCopilotEndpoint(CopilotAuthority authority, string? endpoint) =>
+        authority.IsGitHubDotCom
+            ? IsPublicCopilotEndpoint(endpoint)
+            : string.IsNullOrWhiteSpace(endpoint) || CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, endpoint);
 
     private static bool IsCopilotType(string type) =>
         string.Equals(type, "copilot", StringComparison.OrdinalIgnoreCase) ||
@@ -211,7 +305,15 @@ public sealed class GatewayAuthManager
     /// endpoint override.
     /// </summary>
     public string GetCopilotMcpEndpoint(string provider)
-        => DeriveCopilotMcpEndpoint(GetApiEndpoint(provider));
+    {
+        var endpoint = GetApiEndpoint(provider);
+        // #4789: the public MCP fallback is only valid for github.com. A GHE.com instance whose
+        // endpoint is unusable derives from its own tenant default so its token never leaves it.
+        if (endpoint is null && !string.IsNullOrWhiteSpace(provider)
+            && TryParseHost(SelectProviderConfig(provider)?.Host, out var authority) && !authority.IsGitHubDotCom)
+            endpoint = CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
+        return DeriveCopilotMcpEndpoint(endpoint);
+    }
 
     // Turns a raw provider endpoint override (the chat host) into the MCP endpoint by appending the
     // /mcp path, or returns the individual fallback when no override is present. Pure and null-safe.
@@ -448,6 +550,9 @@ public sealed class GatewayAuthManager
     {
         if (string.IsNullOrWhiteSpace(provider)) return new(null, null, ProviderCredentialOutcome.NotConfigured());
         var selection = SelectCredential(provider);
+        if (!TryResolveCopilotAuthority(provider, null, out var configuredAuthority)
+            || (selection.Entry is not null && !TryResolveCopilotAuthority(provider, selection.Entry, out _)))
+            return new(null, null, AuthorityMismatch(provider));
         if (selection.Entry is not null && selection.AuthKey is not null)
         {
             var resolved = await ResolveAuthEntryCredentialAsync(selection, cancellationToken).ConfigureAwait(false);
@@ -456,12 +561,18 @@ public sealed class GatewayAuthManager
             // ResolveCredential keeps the original refresh outcome, including successful blanks.
             var attemptedEntry = selection.Entry;
             selection = SelectCredential(provider, skipExact: true);
+            if (selection.Entry is not null && !TryResolveCopilotAuthority(provider, selection.Entry, out _))
+                return new(null, null, AuthorityMismatch(provider));
             if (selection.Entry is not null && selection.AuthKey is not null && !ReferenceEquals(selection.Entry, attemptedEntry))
             {
                 resolved = await ResolveAuthEntryCredentialAsync(selection, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(resolved.ApiKey)) return resolved;
             }
         }
+        // #4789: a GHE.com instance never falls back to ambient github.com tokens
+        // (COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN); only its own declaration counts.
+        if (!configuredAuthority.IsGitHubDotCom && !selection.IsDeclared)
+            return new(null, null, ProviderCredentialOutcome.NotConfigured());
         var credential = ProviderCredentialResolver.Resolve(provider,
             selection.IsDeclared ? selection.ApiKey ?? string.Empty : null, _logger);
         var apiKey = credential.Source == CredentialSource.Declared || credential.HasValue ? credential.Value : null;
@@ -550,15 +661,29 @@ public sealed class GatewayAuthManager
         return nowMs >= entry.Expires - 60_000 || string.IsNullOrWhiteSpace(entry.Endpoint);
     }
 
-    private static async Task<AuthEntry> RefreshEntryAsync(AuthEntry entry, CancellationToken cancellationToken)
+    private static Task<AuthEntry> RefreshEntryAsync(AuthEntry entry, CancellationToken cancellationToken)
+        => RefreshEntryAsync(entry, CopilotOAuth.RefreshAsync, cancellationToken);
+
+    /// <summary>
+    /// Refreshes one auth entry through the supplied exchange. Exposed to tests so the real
+    /// entry-to-credentials mapping, including the host binding, runs against an in-memory transport.
+    /// </summary>
+    internal static async Task<AuthEntry> RefreshEntryAsync(
+        AuthEntry entry,
+        Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> refresh,
+        CancellationToken cancellationToken)
     {
+        // The entry's own host decides where the refresh token is presented; the caller has already
+        // proved it matches the instance configuration before reaching this point.
+        var authority = CopilotAuthority.FromOptional(entry.Host);
         var credentials = new OAuthCredentials(
             AccessToken: entry.Access,
             RefreshToken: entry.Refresh,
             ExpiresAt: entry.Expires / 1000,
-            ApiEndpoint: entry.Endpoint);
+            ApiEndpoint: entry.Endpoint,
+            Authority: authority.IsGitHubDotCom ? null : authority);
 
-        var refreshed = await CopilotOAuth.RefreshAsync(credentials, cancellationToken).ConfigureAwait(false);
+        var refreshed = await refresh(credentials, cancellationToken).ConfigureAwait(false);
 
         return new AuthEntry
         {
@@ -566,7 +691,8 @@ public sealed class GatewayAuthManager
             Refresh = refreshed.RefreshToken,
             Access = refreshed.AccessToken,
             Expires = refreshed.ExpiresAt * 1000,
-            Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint
+            Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint,
+            Host = entry.Host
         };
     }
 
@@ -843,5 +969,12 @@ public sealed class GatewayAuthManager
 
         [JsonPropertyName("endpoint")]
         public string? Endpoint { get; set; }
+
+        /// <summary>
+        /// The GHE.com host that issued this credential; absent for github.com so legacy entries keep
+        /// their exact on-disk shape. Compared with the instance's configured host before any use.
+        /// </summary>
+        [JsonPropertyName("host")]
+        public string? Host { get; set; }
     }
 }

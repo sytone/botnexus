@@ -485,40 +485,18 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
 
     var builtInModels = serviceProvider.GetRequiredService<BuiltInModels>();
-    builtInModels.RegisterAll(models, authManager.GetApiEndpoint);
+    // Copilot instances (including the canonical github-copilot) are registered below, bound to
+    // their configured authority (#4789).
+    builtInModels.RegisterAll(models, authManager.GetApiEndpoint, registerCopilot: false);
     new IntegrationMockModels().RegisterAll(models);
     GitHubModelsProvider.RegisterModels(models);
 
-    var copilotInstances = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "github-copilot" };
-    if (platformConfig.Providers is not null)
-    {
-        foreach (var (providerName, providerConfig) in platformConfig.Providers)
-        {
-            if (providerConfig.Enabled &&
-                string.Equals(providerConfig.Type, "github-copilot", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(providerName, "github-copilot", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(providerName, "copilot", StringComparison.OrdinalIgnoreCase))
-            {
-                builtInModels.RegisterCopilotInstance(models, providerName, authManager.GetApiEndpoint);
-                copilotInstances.Add(providerName);
-            }
-        }
-    }
-
     // Dynamic model discovery: overlay live API models independently for every configured Copilot
-    // instance. Discovery is best-effort — failures retain that instance's built-in catalogue.
+    // instance. Discovery is best-effort — failures retain a github.com instance's built-in
+    // catalogue; a GHE.com instance has no public built-ins to fall back to.
     var discoveryClient = new CopilotDiscoveryClient(httpClient);
-    var copilotDiscoveries = copilotInstances.Select(providerInstance =>
-        (IModelDiscoveryProvider)new CopilotModelDiscoveryProvider(
-            discoveryClient,
-            async ct =>
-            {
-                var apiKey = await authManager.GetApiKeyAsync(providerInstance, ct);
-                var endpoint = authManager.GetApiEndpoint(providerInstance);
-                return (apiKey, endpoint);
-            },
-            loggerFactory.CreateLogger<CopilotModelDiscoveryProvider>(),
-            providerInstance));
+    var copilotDiscoveries = CopilotInstanceCatalog.Register(
+        models, builtInModels, platformConfig, authManager, discoveryClient, loggerFactory);
 
     // The Anthropic-direct list was hardcoded in BuiltInModels, so a retired model id stayed
     // selectable in the portal until someone traced a 404 that surfaced only as an empty run.
