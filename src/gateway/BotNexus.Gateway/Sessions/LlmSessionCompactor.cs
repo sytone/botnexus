@@ -651,7 +651,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         string summary;
         try
         {
-            var originProvider = ResolveSummaryOriginProvider(effectiveOptions.SummarizationProvider, session.AgentId);
+            var originProvider = ResolveSummaryOriginProvider(effectiveOptions.SummarizationProvider, session);
             summary = await CallLlmForSummaryAsync(summaryPrompt, effectiveOptions, session.SessionId, originProvider, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -1117,12 +1117,13 @@ public sealed class LlmSessionCompactor : ISessionCompactor
 
     /// <summary>
     /// #4789: the provider whose authority boundary confines the summary. A configured
-    /// summarization provider wins; a blank one counts as unset, so a GHE.com agent's summary still
-    /// stays on that agent's instance.
+    /// summarization provider wins; a blank one counts as unset, so the summary stays on the
+    /// provider the session actually runs on: the agent's default, or the provider named by a
+    /// provider-qualified session model override.
     /// </summary>
-    internal string? ResolveSummaryOriginProvider(string? summarizationProvider, AgentId agentId)
+    internal string? ResolveSummaryOriginProvider(string? summarizationProvider, GatewaySession session)
         => string.IsNullOrWhiteSpace(summarizationProvider)
-            ? _agentRegistry?.Get(agentId)?.ApiProvider
+            ? SessionModelOverride.EffectiveProvider(session, _agentRegistry?.Get(session.AgentId)?.ApiProvider)
             : summarizationProvider;
 
     private async Task<string> CallLlmForSummaryAsync(

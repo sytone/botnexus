@@ -334,22 +334,15 @@ public sealed class DefaultAgentSupervisor : IAgentSupervisor, IAgentHandleInspe
 
     private AgentDescriptor ResolveDescriptorForSession(AgentDescriptor descriptor, GatewaySession? session)
     {
+        // #4789: the same parser feeds the auxiliary authority boundary, so titles and compaction
+        // summaries follow the provider this session really runs on.
         if (session is null
-            || !TryGetMetadataString(session, "modelOverride", out var rawOverride)
-            || string.IsNullOrWhiteSpace(rawOverride))
+            || !BotNexus.Gateway.Sessions.SessionModelOverride.TryResolve(session, descriptor.ApiProvider, out var resolvedProvider, out var model))
         {
             return descriptor;
         }
 
-        var trimmed = rawOverride.Trim();
-        var provider = descriptor.ApiProvider;
-        var model = trimmed;
-        var separator = trimmed.IndexOf('/');
-        if (separator > 0 && separator < trimmed.Length - 1)
-        {
-            provider = trimmed[..separator];
-            model = trimmed[(separator + 1)..];
-        }
+        var provider = resolvedProvider ?? descriptor.ApiProvider;
 
         if (!AgentModelPermission.IsPermitted(descriptor, model))
         {

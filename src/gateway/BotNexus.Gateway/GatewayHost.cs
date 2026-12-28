@@ -1946,8 +1946,9 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             // #3417: background LLM calls carry the originating session identity, exactly as every
             // interactive provider path does, so the Copilot prompt-cache key is emitted.
             session.SessionId,
-            // #4789: titling stays inside the agent's provider authority boundary.
-            _registry?.Get(typedAgentId)?.ApiProvider);
+            // #4789: titling stays inside the authority boundary of the provider this session
+            // actually runs on, including a provider-qualified session model override.
+            BotNexus.Gateway.Sessions.SessionModelOverride.EffectiveProvider(session, _registry?.Get(typedAgentId)?.ApiProvider));
     }
 
     private void TryTriggerAutoTitle(GatewaySession session, AgentId typedAgentId)
@@ -1999,7 +2000,7 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             titling?.TimeoutSeconds ?? 30,
             // #3417: see TryTriggerProvisionalTitle - same session-identity threading.
             session.SessionId,
-            _registry?.Get(typedAgentId)?.ApiProvider);
+            BotNexus.Gateway.Sessions.SessionModelOverride.EffectiveProvider(session, _registry?.Get(typedAgentId)?.ApiProvider));
     }
 
     private SessionType ResolveSessionType(GatewaySession session, InboundMessage message, bool isNewSession)

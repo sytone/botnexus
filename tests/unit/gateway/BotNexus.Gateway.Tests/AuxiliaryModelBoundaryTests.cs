@@ -22,6 +22,7 @@ public sealed class AuxiliaryModelBoundaryTests
     private const string Acme = "copilot-acme";
     private const string Contoso = "copilot-contoso";
     private const string SharedModel = "gpt-4.1";
+    private const string Public = "openai";
 
     private static readonly string[] TenantInstances = [Acme, Contoso];
 
@@ -86,21 +87,66 @@ public sealed class AuxiliaryModelBoundaryTests
     [InlineData("   ")]
     public void Compaction_BlankSummarizationProvider_StaysOnTheAgentsTenant(string? summarizationProvider)
     {
-        var agentId = Domain.Primitives.AgentId.From("tenant-agent");
-        var registry = new Mock<BotNexus.Gateway.Abstractions.Agents.IAgentRegistry>();
-        registry.Setup(r => r.Get(agentId)).Returns(new BotNexus.Gateway.Abstractions.Models.AgentDescriptor
-        {
-            AgentId = agentId, DisplayName = "Tenant", ModelId = SharedModel, ApiProvider = Contoso
-        });
-        var compactor = new LlmSessionCompactor(CreateClient(), NullLogger<LlmSessionCompactor>.Instance,
-            authManager: CreateDefaultAuthManager(), agentRegistry: registry.Object);
+        var (compactor, session) = CreateCompactorForAgent(Contoso, modelOverride: null);
 
-        var origin = compactor.ResolveSummaryOriginProvider(summarizationProvider, agentId);
+        var origin = compactor.ResolveSummaryOriginProvider(summarizationProvider, session);
         var candidates = compactor.BuildCandidateModels(null, summarizationProvider, origin);
 
         origin.ShouldBe(Contoso);
         candidates.ShouldNotBeEmpty();
         candidates.ShouldAllBe(candidate => candidate.Provider == Contoso);
+    }
+
+    [Fact]
+    public void Compaction_PublicAgentOverriddenToTenant_StaysOnTheOverrideTenant()
+    {
+        var (compactor, session) = CreateCompactorForAgent(Public, modelOverride: $"{Contoso}/{SharedModel}");
+
+        var origin = compactor.ResolveSummaryOriginProvider(null, session);
+        var candidates = compactor.BuildCandidateModels(null, null, origin);
+
+        origin.ShouldBe(Contoso);
+        candidates.ShouldNotBeEmpty();
+        candidates.ShouldAllBe(candidate => candidate.Provider == Contoso);
+    }
+
+    [Theory]
+    [InlineData(null, Public)]
+    [InlineData("  ", Public)]
+    [InlineData(SharedModel, Public)]
+    [InlineData(Contoso + "/" + SharedModel, Contoso)]
+    [InlineData(" " + Acme + "/" + SharedModel + " ", Acme)]
+    public void SessionModelOverride_EffectiveProvider_MatchesForegroundResolution(string? modelOverride, string expected)
+    {
+        var session = CreateSession(modelOverride);
+
+        SessionModelOverride.EffectiveProvider(session, Public).ShouldBe(expected);
+    }
+
+    private static BotNexus.Gateway.Abstractions.Models.GatewaySession CreateSession(string? modelOverride)
+    {
+        var session = new BotNexus.Gateway.Abstractions.Models.GatewaySession
+        {
+            SessionId = Domain.Primitives.SessionId.From("aux-boundary-session"),
+            AgentId = Domain.Primitives.AgentId.From("aux-boundary-agent")
+        };
+        if (modelOverride is not null)
+            session.Metadata[SessionModelOverride.MetadataKey] = modelOverride;
+        return session;
+    }
+
+    private static (LlmSessionCompactor Compactor, BotNexus.Gateway.Abstractions.Models.GatewaySession Session) CreateCompactorForAgent(
+        string defaultProvider, string? modelOverride)
+    {
+        var session = CreateSession(modelOverride);
+        var registry = new Mock<BotNexus.Gateway.Abstractions.Agents.IAgentRegistry>();
+        registry.Setup(r => r.Get(session.AgentId)).Returns(new BotNexus.Gateway.Abstractions.Models.AgentDescriptor
+        {
+            AgentId = session.AgentId, DisplayName = "Agent", ModelId = SharedModel, ApiProvider = defaultProvider
+        });
+        var compactor = new LlmSessionCompactor(CreateClient(), NullLogger<LlmSessionCompactor>.Instance,
+            authManager: CreateDefaultAuthManager(), agentRegistry: registry.Object);
+        return (compactor, session);
     }
 
     private static ConversationAutoTitleService CreateTitleService()
