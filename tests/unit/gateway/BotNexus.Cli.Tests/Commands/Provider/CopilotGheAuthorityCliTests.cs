@@ -220,6 +220,25 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         _server.Requests.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("https://copilot-api.acme.ghe.com")]
+    [InlineData("https://copilot-api.acme.ghe.com.")]
+    [InlineData("https://COPILOT-API.Acme.GHE.com/")]
+    public async Task GitHub_credential_with_a_cached_tenant_endpoint_is_refused_before_models_or_test(string endpoint)
+    {
+        var entry = Entry(GitHub, host: null);
+        entry.Endpoint = endpoint;
+        await WriteAuthAsync(new() { ["github-copilot"] = entry });
+
+        await Should.ThrowAsync<CopilotEndpointValidationException>(
+            () => CopilotAuthLoader.LoadAsync(_home, "github-copilot", Transport().Refresh, CancellationToken.None));
+
+        var transport = Transport();
+        (await CopilotProviderSubcommand.ExecuteModelsAsync(_home, "github-copilot", transport, CancellationToken.None)).ShouldBe(1);
+        (await CopilotProviderSubcommand.ExecuteTestAsync(_home, "github-copilot", null, "ping", transport, CancellationToken.None)).ShouldBe(1);
+        _server.Requests.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Failed_relogin_leaves_existing_credentials_untouched()
     {

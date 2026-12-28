@@ -137,8 +137,11 @@ internal static class CopilotAuthLoader
 
         // #4789: an enterprise session must never be pointed at a host outside its own tenant, so a
         // stored endpoint that fails the trust check is replaced by the tenant default rather than used.
+        // A github.com session is equally refused a cached GHE.com endpoint, so its token never reaches a tenant.
         var apiEndpoint = authority.IsGitHubDotCom
-            ? entry.Endpoint
+            ? (CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(entry.Endpoint)
+                ? throw new CopilotEndpointValidationException(authority)
+                : entry.Endpoint)
             : CopilotAuthorityEndpoints.ResolveAdvertisedApiEndpoint(authority, entry.Endpoint)
                 ?? throw new CopilotEndpointValidationException(authority);
 

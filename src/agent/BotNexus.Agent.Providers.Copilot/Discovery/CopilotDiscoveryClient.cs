@@ -180,6 +180,13 @@ public sealed class CopilotDiscoveryClient
             throw new CopilotEndpointValidationException(enterprise);
         }
 
+        // A github.com session token must never reach a GHE.com tenant, even through a cached endpoint.
+        if (authority is null or { IsGitHubDotCom: true }
+            && CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(endpointBase))
+        {
+            throw new CopilotEndpointValidationException(CopilotAuthority.GitHub);
+        }
+
         if (string.IsNullOrWhiteSpace(copilotSessionToken))
         {
             throw new ArgumentException("Copilot session token is required.", nameof(copilotSessionToken));

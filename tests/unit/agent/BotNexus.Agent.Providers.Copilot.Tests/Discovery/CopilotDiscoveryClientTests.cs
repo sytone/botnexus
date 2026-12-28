@@ -183,6 +183,23 @@ public class CopilotDiscoveryClientTests
         await Should.ThrowAsync<ArgumentException>(() => client.GetModelsAsync("https://x", ""));
     }
 
+    [Theory]
+    [InlineData("https://copilot-api.acme.ghe.com", false)]
+    [InlineData("https://copilot-api.acme.ghe.com.", false)]
+    [InlineData("https://COPILOT-API.Acme.GHE.com/", true)]
+    public async Task GetModelsAsync_GitHubDotComCredential_RefusesATenantEndpointBeforeSending(string endpoint, bool explicitAuthority)
+    {
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        using var http = new HttpClient(handler);
+        var client = new CopilotDiscoveryClient(http);
+
+        await Should.ThrowAsync<CopilotEndpointValidationException>(() => explicitAuthority
+            ? client.GetModelsAsync(endpoint, "tid=fake_session_token", CopilotAuthority.GitHub)
+            : client.GetModelsAsync(endpoint, "tid=fake_session_token"));
+
+        handler.LastRequest.ShouldBeNull();
+    }
+
     // --- #1653: untrusted Copilot discovery JSON bodies must be size-bounded (OOM-DoS guard) ---
     // The discovery host is config/auth-derived (endpoints.api from auth.json, see #1639), so a
     // hostile / MITM'd / malfunctioning endpoint streaming a multi-GB body must be aborted before
