@@ -77,7 +77,7 @@ public sealed class WebToolsContributor : IAgentToolContributor
                 tools.Add(new WebSearchTool(
                     searchConfig,
                     copilotApiKeyResolver: useCopilotProvider
-                        ? ct => context.GetProviderApiKeyAsync(context.Descriptor.ApiProvider, ct)
+                        ? context.GetCopilotMcpApiKeyAsync ?? (ct => context.GetProviderApiKeyAsync(context.Descriptor.ApiProvider, ct))
                         : null,
                     copilotApiEndpoint: copilotApiEndpoint,
                     logger: _loggerFactory?.CreateLogger<WebSearchTool>(),

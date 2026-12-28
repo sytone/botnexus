@@ -651,9 +651,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         string summary;
         try
         {
-            // #4789: the summary stays inside the authority boundary of the configured summarization
-            // provider, else of the agent's own provider instance.
-            var originProvider = effectiveOptions.SummarizationProvider ?? _agentRegistry?.Get(session.AgentId)?.ApiProvider;
+            var originProvider = ResolveSummaryOriginProvider(effectiveOptions.SummarizationProvider, session.AgentId);
             summary = await CallLlmForSummaryAsync(summaryPrompt, effectiveOptions, session.SessionId, originProvider, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -1117,6 +1115,16 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         return TextTruncation.SafeTruncate(content, limit, $"... [truncated, {content.Length} chars total]")!;
     }
 
+    /// <summary>
+    /// #4789: the provider whose authority boundary confines the summary. A configured
+    /// summarization provider wins; a blank one counts as unset, so a GHE.com agent's summary still
+    /// stays on that agent's instance.
+    /// </summary>
+    internal string? ResolveSummaryOriginProvider(string? summarizationProvider, AgentId agentId)
+        => string.IsNullOrWhiteSpace(summarizationProvider)
+            ? _agentRegistry?.Get(agentId)?.ApiProvider
+            : summarizationProvider;
+
     private async Task<string> CallLlmForSummaryAsync(
         string summaryPrompt,
         CompactionOptions options,
@@ -1246,33 +1254,24 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             {
                 StreamSetupTimeoutMs = ResolveStreamSetupTimeoutMs(model, options)
             };
-            var executionOptions = _authManager is not null
-                ? await _authManager.CreateExecutionOptionsAsync(model.Provider, baseExecutionOptions, attemptToken).ConfigureAwait(false)
-                : baseExecutionOptions;
             // #3833: a credential that rotates mid-flight would otherwise fail this call with an
             // opaque 403 that the fallback ladder cannot distinguish from a genuinely bad key.
             // Routing through the auth manager's bounded retry means the rotation costs one wasted
             // round trip instead of a failed compaction. Both attempts share the candidate budget.
+            // #4789: each attempt resolves its credential and Copilot authority together.
             completion = _authManager is not null
                 ? await _authManager
                     .InvokeWithAuthRetryAsync(
                         model.Provider,
-                        async (apiKey, _) =>
-                        {
-                            var attemptOptions = executionOptions with
-                            {
-                                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey
-                            };
-
-                            return await _llmClient
-                                .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
-                                .WaitAsync(attemptToken)
-                                .ConfigureAwait(false);
-                        },
+                        baseExecutionOptions,
+                        async (attemptOptions, _) => await _llmClient
+                            .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
+                            .WaitAsync(attemptToken)
+                            .ConfigureAwait(false),
                         attemptToken)
                     .ConfigureAwait(false)
                 : await _llmClient
-                    .CompleteSimpleAsync(model, context, generationOptions, executionOptions)
+                    .CompleteSimpleAsync(model, context, generationOptions, baseExecutionOptions)
                     .WaitAsync(attemptToken)
                     .ConfigureAwait(false);
         }

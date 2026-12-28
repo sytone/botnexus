@@ -87,7 +87,18 @@ public sealed record AgentToolContributionContext(
     string WorkspacePath,
     IPathValidator PathValidator,
     string? CopilotMcpEndpoint,
-    Func<string, CancellationToken, Task<string?>> GetProviderApiKeyAsync);
+    Func<string, CancellationToken, Task<string?>> GetProviderApiKeyAsync)
+{
+    /// <summary>
+    /// Resolves the agent provider's Copilot token for <see cref="CopilotMcpEndpoint"/>, or <c>null</c>
+    /// when the current credential's authority no longer trusts that endpoint. The endpoint is
+    /// captured when tools are built while the token is resolved at first use, so an instance that
+    /// moves to another GHE.com tenant in between must not send the new tenant's token to the old
+    /// tenant's endpoint (#4789). <c>null</c> when the host supplies no such binding; contributors
+    /// then fall back to <see cref="GetProviderApiKeyAsync"/>.
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? GetCopilotMcpApiKeyAsync { get; init; }
+}
 
 /// <summary>
 /// Result returned by an <see cref="IAgentToolContributor"/> containing tools and

@@ -369,32 +369,24 @@ public sealed class ConversationAutoTitleService
                 SessionId = sessionId?.Value,
                 CancellationToken = ct
             };
-            var executionOptions = _authManager is not null
-                ? await _authManager.CreateExecutionOptionsAsync(model.Provider, cancellationToken: ct).ConfigureAwait(false)
-                : null;
             // #3833: the auto-title call goes through the auth manager's bounded invalidate-and-
             // retry so a credential rotating mid-flight costs one wasted round trip rather than a
             // silently skipped title (the catch below swallows the failure into a warning, which is
             // exactly the shape that made a rotation look like "auto-title just never works").
+            // #4789: each attempt resolves its credential and Copilot authority together.
             completion = _authManager is not null
                 ? await _authManager
                     .InvokeWithAuthRetryAsync(
                         model.Provider,
-                        async (apiKey, _) =>
-                        {
-                            var attemptOptions = (executionOptions ?? new ProviderExecutionOptions()) with
-                            {
-                                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey
-                            };
-                            return await _llmClient
-                                .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
-                                .WaitAsync(TimeSpan.FromSeconds(effectiveTimeout), ct)
-                                .ConfigureAwait(false);
-                        },
+                        baseOptions: null,
+                        async (attemptOptions, _) => await _llmClient
+                            .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
+                            .WaitAsync(TimeSpan.FromSeconds(effectiveTimeout), ct)
+                            .ConfigureAwait(false),
                         ct)
                     .ConfigureAwait(false)
                 : await _llmClient
-                    .CompleteSimpleAsync(model, context, generationOptions, executionOptions)
+                    .CompleteSimpleAsync(model, context, generationOptions, execution: null)
                     .WaitAsync(TimeSpan.FromSeconds(effectiveTimeout), ct)
                     .ConfigureAwait(false);
         }

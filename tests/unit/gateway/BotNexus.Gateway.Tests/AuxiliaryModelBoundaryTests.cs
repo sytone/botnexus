@@ -80,6 +80,29 @@ public sealed class AuxiliaryModelBoundaryTests
         candidates.ShouldAllBe(candidate => candidate.Provider != Acme && candidate.Provider != Contoso);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Compaction_BlankSummarizationProvider_StaysOnTheAgentsTenant(string? summarizationProvider)
+    {
+        var agentId = Domain.Primitives.AgentId.From("tenant-agent");
+        var registry = new Mock<BotNexus.Gateway.Abstractions.Agents.IAgentRegistry>();
+        registry.Setup(r => r.Get(agentId)).Returns(new BotNexus.Gateway.Abstractions.Models.AgentDescriptor
+        {
+            AgentId = agentId, DisplayName = "Tenant", ModelId = SharedModel, ApiProvider = Contoso
+        });
+        var compactor = new LlmSessionCompactor(CreateClient(), NullLogger<LlmSessionCompactor>.Instance,
+            authManager: CreateDefaultAuthManager(), agentRegistry: registry.Object);
+
+        var origin = compactor.ResolveSummaryOriginProvider(summarizationProvider, agentId);
+        var candidates = compactor.BuildCandidateModels(null, summarizationProvider, origin);
+
+        origin.ShouldBe(Contoso);
+        candidates.ShouldNotBeEmpty();
+        candidates.ShouldAllBe(candidate => candidate.Provider == Contoso);
+    }
+
     private static ConversationAutoTitleService CreateTitleService()
         => new(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, authManager: CreateDefaultAuthManager());
 

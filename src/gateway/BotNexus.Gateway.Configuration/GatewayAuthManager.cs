@@ -349,6 +349,34 @@ public sealed class GatewayAuthManager
     }
 
     /// <summary>
+    /// Resolves the token web search sends to a Copilot MCP endpoint captured earlier by
+    /// <see cref="GetCopilotMcpEndpoint"/>. The endpoint is fixed when an agent's tools are built,
+    /// but the token is read at first use; if the instance was re-authorised against another
+    /// authority in between, the new token must not travel to the old endpoint (#4789). The token
+    /// and its authority come from one credential snapshot, and <c>null</c> (no token) is returned
+    /// when that authority does not trust <paramref name="boundMcpEndpoint"/>. Providers that are not
+    /// Copilot instances resolve exactly as <see cref="GetApiKeyAsync"/>.
+    /// </summary>
+    /// <param name="provider">The agent's provider instance.</param>
+    /// <param name="boundMcpEndpoint">The MCP endpoint captured when the tool was created.</param>
+    /// <param name="cancellationToken">Cancellation for credential resolution.</param>
+    public async Task<string?> GetCopilotMcpApiKeyAsync(string provider, string boundMcpEndpoint, CancellationToken cancellationToken = default)
+    {
+        var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(provider) || !IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
+            return resolved.ApiKey;
+        if (!TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var authority))
+            return null;
+        var trusted = authority.IsGitHubDotCom
+            // github.com keeps any endpoint it was already configured with, but never a tenant one
+            // left over from a previous enterprise binding.
+            ? CopilotEndpointAllowlist.IsAllowedApiEndpoint(boundMcpEndpoint)
+                || string.Equals(boundMcpEndpoint, GetCopilotMcpEndpoint(provider), StringComparison.OrdinalIgnoreCase)
+            : CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, boundMcpEndpoint);
+        return trusted ? resolved.ApiKey : null;
+    }
+
+    /// <summary>
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.
     /// The resolved credential and configured stream-idle timeout are applied without overwriting
     /// explicit base options. A blank credential sentinel is preserved to suppress ambient fallback.
@@ -378,9 +406,15 @@ public sealed class GatewayAuthManager
         // #4789: models keep the endpoint their instance had when registered. Telling the transport
         // which authority issued this credential lets it refuse a model registered for another host
         // (for example after `login --host` until restart) before the token is sent anywhere.
-        if (IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider)
-            && TryResolveCopilotAuthority(provider, null, out var credentialAuthority))
-            metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
+        // The authority is derived from the same credential entry that supplied the key, so the
+        // key and its authority are one snapshot; if they cannot be bound, no key is sent at all.
+        if (IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
+        {
+            if (TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var credentialAuthority))
+                metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
+            else
+                options = options with { ApiKey = string.Empty };
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return options with { Metadata = metadata, AccountIdentity = ResolveExecutionIdentity(provider, resolved) };
     }
@@ -795,6 +829,46 @@ public sealed class GatewayAuthManager
         // not as an exception thrown while handling another one.
         var refreshedKey = await GetApiKeyAsync(provider, cancellationToken).ConfigureAwait(false);
         return await operation(refreshedKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs a provider call with the same bounded invalidate-and-retry as
+    /// <see cref="InvokeWithAuthRetryAsync{TResult}(string, Func{string?, CancellationToken, Task{TResult}}, CancellationToken)"/>,
+    /// but rebuilds the complete execution options for every attempt (#4789). The credential and the
+    /// authority stamped beside it are resolved together, so a retry after a host change never pairs
+    /// the new host's token with the previous host's authority.
+    /// </summary>
+    /// <typeparam name="TResult">The provider call's result type.</typeparam>
+    /// <param name="provider">The provider whose credential backs the call.</param>
+    /// <param name="baseOptions">Caller policy copied into each attempt's options.</param>
+    /// <param name="operation">The provider call, receiving that attempt's execution options.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task<TResult> InvokeWithAuthRetryAsync<TResult>(
+        string provider,
+        ProviderExecutionOptions? baseOptions,
+        Func<ProviderExecutionOptions, CancellationToken, Task<TResult>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+
+        var options = await CreateExecutionOptionsAsync(provider, baseOptions, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await operation(options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ProviderAuthenticationException ex)
+        {
+            _logger.LogWarning(
+                "Provider '{Provider}' rejected the cached credential (HTTP {StatusCode}); invalidating " +
+                "the auth cache and retrying once (#3833).",
+                provider,
+                ex.StatusCode is { } status ? (int)status : 0);
+
+            InvalidateCache();
+        }
+
+        var refreshed = await CreateExecutionOptionsAsync(provider, baseOptions, cancellationToken).ConfigureAwait(false);
+        return await operation(refreshed, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -124,6 +124,64 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
     }
 
     [Fact]
+    public async Task AuthRetry_AfterHostChange_PairsEachAttemptsTokenWithItsOwnAuthority()
+    {
+        WriteAuth(("copilot-team", Entry(Acme, Acme.Host, expired: false)));
+        var config = Config(("copilot-team", Acme.Host));
+        var manager = CreateManager(config);
+        var attempts = new List<BotNexus.Agent.Providers.Core.ProviderExecutionOptions>();
+
+        var result = await manager.InvokeWithAuthRetryAsync(
+            "copilot-team",
+            baseOptions: null,
+            (options, _) =>
+            {
+                attempts.Add(options);
+                if (attempts.Count > 1)
+                    return Task.FromResult("ok");
+                // Relogin to another tenant lands between the rejected attempt and the retry.
+                config.Providers.ShouldNotBeNull()["copilot-team"].Host = Contoso.Host;
+                WriteAuth(("copilot-team", Entry(Contoso, Contoso.Host, expired: false)));
+                throw new BotNexus.Agent.Providers.Core.ProviderAuthenticationException("rejected", 401, "copilot-team");
+            });
+
+        result.ShouldBe("ok");
+        attempts.Count.ShouldBe(2);
+        attempts[0].ApiKey.ShouldBe(Acme.CopilotToken);
+        attempts[0].Metadata.ShouldNotBeNull()[CopilotExecutionAuthority.MetadataKey].ShouldBe(CopilotAuthority.From(Acme.Host));
+        attempts[1].ApiKey.ShouldBe(Contoso.CopilotToken);
+        attempts[1].Metadata.ShouldNotBeNull()[CopilotExecutionAuthority.MetadataKey].ShouldBe(CopilotAuthority.From(Contoso.Host));
+    }
+
+    [Fact]
+    public async Task CopilotMcpToken_AfterHostChange_IsWithheldFromTheEndpointBoundBeforeIt()
+    {
+        WriteAuth(
+            ("github-copilot", Entry(GitHub, null, expired: false)),
+            ("copilot-team", Entry(Acme, Acme.Host, expired: false)));
+        var config = Config(("github-copilot", null), ("copilot-team", Acme.Host));
+        var manager = CreateManager(config);
+        var acmeEndpoint = manager.GetCopilotMcpEndpoint("copilot-team");
+        var publicEndpoint = manager.GetCopilotMcpEndpoint("github-copilot");
+
+        (await manager.GetCopilotMcpApiKeyAsync("copilot-team", acmeEndpoint)).ShouldBe(Acme.CopilotToken);
+        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", publicEndpoint)).ShouldBe(GitHub.CopilotToken);
+        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", acmeEndpoint)).ShouldBeNull();
+
+        // The tool captured Acme's endpoint; the instance is then re-authorised against Contoso.
+        config.Providers.ShouldNotBeNull()["copilot-team"].Host = Contoso.Host;
+        WriteAuth(
+            ("github-copilot", Entry(GitHub, null, expired: false)),
+            ("copilot-team", Entry(Contoso, Contoso.Host, expired: false)));
+        manager.InvalidateCache();
+
+        (await manager.GetCopilotMcpApiKeyAsync("copilot-team", acmeEndpoint)).ShouldBeNull();
+        (await manager.GetCopilotMcpApiKeyAsync("copilot-team", publicEndpoint)).ShouldBeNull();
+        (await manager.GetCopilotMcpApiKeyAsync("copilot-team", manager.GetCopilotMcpEndpoint("copilot-team")))
+            .ShouldBe(Contoso.CopilotToken);
+    }
+
+    [Fact]
     public void AccountCredential_CarriesTheInstanceAuthority()
     {
         WriteAuth(

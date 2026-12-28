@@ -122,6 +122,20 @@ public class WebToolsContributorTests
     }
 
     [Fact]
+    public async Task ContributeAsync_CopilotProvider_UsesTheEndpointBoundTokenResolver()
+    {
+        Func<CancellationToken, Task<string?>> bound = _ => Task.FromResult<string?>("bound-token");
+        var context = BuildContext(searchProvider: "copilot", copilotMcpEndpoint: "https://copilot-api.acme.ghe.com/mcp")
+            with { GetCopilotMcpApiKeyAsync = bound };
+
+        var contribution = await new WebToolsContributor().ContributeAsync(context);
+
+        var searchTool = contribution.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem();
+        typeof(WebSearchTool).GetField("_copilotApiKeyResolver", BindingFlags.Instance | BindingFlags.NonPublic)
+            .ShouldNotBeNull().GetValue(searchTool).ShouldBeSameAs(bound);
+    }
+
+    [Fact]
     public async Task ContributeAsync_CopilotProvider_FlowsIndividualFallbackEndpointToWebSearchTool()
     {
         const string individualEndpoint = "https://api.githubcopilot.com/mcp";
