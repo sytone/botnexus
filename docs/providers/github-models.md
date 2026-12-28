@@ -1,7 +1,7 @@
 # GitHub Models Provider
 
 > [!WARNING]
-> GitHub [retired GitHub Models](https://docs.github.com/rest/models/inference) on July 30, 2026. Its inference API is gone, so requests through this catalog fail. Move to [Microsoft Foundry](../user-guide/providers.md#configure-microsoft-foundry), which serves the same inference API. The rest of this page describes the catalog that BotNexus still registers.
+> GitHub [retired GitHub Models](https://docs.github.com/rest/models/inference) on July 30, 2026. Its inference API is gone, so requests through this catalog fail. Move to [Microsoft Foundry](../user-guide/providers.md#configure-microsoft-foundry). BotNexus connects to Foundry through a different provider (`microsoft-foundry-responses`), with its own endpoint, deployment and credentials, so configure it fresh rather than reusing GitHub Models settings. The rest of this page describes the catalog that BotNexus still registers.
 
 The GitHub Models catalog connects BotNexus to [GitHub Models](https://github.com/marketplace/models). It is a thin configuration layer over the [OpenAI-Compatible provider](openai-compatible.md): GitHub Models exposes an OpenAI Chat Completions endpoint, so requests are handled by the existing `openai-compat` wire contract with no separate provider registration.
 
