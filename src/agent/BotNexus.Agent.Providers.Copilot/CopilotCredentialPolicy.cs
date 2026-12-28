@@ -38,7 +38,5 @@ internal static class CopilotCredentialPolicy
 
     // Shared with CopilotExecutionAuthority: a github.com credential never goes to a tenant endpoint.
     internal static bool IsTenantEndpoint(string? baseUrl)
-        => Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
-            && (uri.Host.EndsWith(".ghe.com", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(uri.Host, "ghe.com", StringComparison.OrdinalIgnoreCase));
+        => CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(baseUrl);
 }

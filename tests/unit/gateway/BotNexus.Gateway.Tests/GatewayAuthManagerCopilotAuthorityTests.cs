@@ -182,6 +182,33 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
     }
 
     [Fact]
+    public async Task CopilotMcpToken_GitHubDotComInstanceConfiguredWithATenantBaseUrl_IsWithheld()
+    {
+        var config = Config(("github-copilot", null));
+        var provider = config.Providers.ShouldNotBeNull()["github-copilot"];
+        provider.BaseUrl = Acme.ApiEndpoint;
+        provider.ApiKey = "declared-public-key";
+        var manager = CreateManager(config);
+
+        manager.GetCopilotMcpEndpoint("github-copilot").ShouldBe("https://copilot-api.acme.ghe.com/mcp");
+        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", manager.GetCopilotMcpEndpoint("github-copilot"))).ShouldBeNull();
+        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", $"{Acme.ApiEndpoint}/mcp")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ExecutionOptions_GitHubDotComConfigWithTenantCredential_SendBlankKeyToSuppressAmbientFallback()
+    {
+        WriteAuth(("github-copilot", Entry(Acme, Acme.Host, expired: false)));
+        var manager = CreateManager(Config(("github-copilot", null)));
+
+        var options = await manager.CreateExecutionOptionsAsync("github-copilot");
+
+        options.ApiKey.ShouldBe(string.Empty);
+        (options.Metadata ?? []).ShouldNotContainKey(CopilotExecutionAuthority.MetadataKey);
+        _server.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void AccountCredential_CarriesTheInstanceAuthority()
     {
         WriteAuth(

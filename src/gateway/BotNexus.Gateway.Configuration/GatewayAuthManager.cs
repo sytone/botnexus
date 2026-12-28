@@ -204,6 +204,8 @@ public sealed class GatewayAuthManager
         return CopilotAuthority.TryFrom(host, out authority);
     }
 
+    private const string AuthorityMismatchFailureClass = "CopilotAuthorityMismatch";
+
     private ProviderCredentialOutcome AuthorityMismatch(string provider)
     {
         // The message is identical whichever side was edited and never echoes either host.
@@ -212,7 +214,7 @@ public sealed class GatewayAuthManager
             "no credential was sent. Run 'botnexus provider copilot login --instance {Instance}' to reauthorize.",
             provider, provider);
         return ProviderCredentialOutcome.Failed(
-            "CopilotAuthorityMismatch", null,
+            AuthorityMismatchFailureClass, null,
             $"Copilot provider '{provider}' is configured for a different GitHub host than its stored credential. Sign in again for this instance.");
     }
 
@@ -368,10 +370,11 @@ public sealed class GatewayAuthManager
         if (!TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var authority))
             return null;
         var trusted = authority.IsGitHubDotCom
-            // github.com keeps any endpoint it was already configured with, but never a tenant one
-            // left over from a previous enterprise binding.
-            ? CopilotEndpointAllowlist.IsAllowedApiEndpoint(boundMcpEndpoint)
-                || string.Equals(boundMcpEndpoint, GetCopilotMcpEndpoint(provider), StringComparison.OrdinalIgnoreCase)
+            // github.com keeps any endpoint it was already configured with, but never a tenant one,
+            // whether left over from a previous enterprise binding or configured as its base URL.
+            ? !CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(boundMcpEndpoint)
+                && (CopilotEndpointAllowlist.IsAllowedApiEndpoint(boundMcpEndpoint)
+                    || string.Equals(boundMcpEndpoint, GetCopilotMcpEndpoint(provider), StringComparison.OrdinalIgnoreCase))
             : CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, boundMcpEndpoint);
         return trusted ? resolved.ApiKey : null;
     }
@@ -410,7 +413,10 @@ public sealed class GatewayAuthManager
         // key and its authority are one snapshot; if they cannot be bound, no key is sent at all.
         if (IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
         {
-            if (TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var credentialAuthority))
+            // A host mismatch resolves no supplier, so the configured authority alone would look
+            // bindable; keep it a blank key so the transport cannot fall back to an ambient token.
+            if (resolved.Outcome.FailureClass != AuthorityMismatchFailureClass
+                && TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var credentialAuthority))
                 metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
             else
                 options = options with { ApiKey = string.Empty };

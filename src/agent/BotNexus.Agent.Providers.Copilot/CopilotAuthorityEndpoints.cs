@@ -58,6 +58,17 @@ public static class CopilotAuthorityEndpoints
     }
 
     /// <summary>
+    /// Returns <c>true</c> when <paramref name="endpoint"/> is on a GHE.com host (the apex or any
+    /// subdomain), whatever its scheme. This never grants trust; it marks URLs a github.com
+    /// credential must never reach, for example a github.com instance configured with a tenant base URL.
+    /// </summary>
+    /// <param name="endpoint">The candidate URL (may be null).</param>
+    public static bool IsEnterpriseHostEndpoint(string? endpoint)
+        => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+            && (uri.Host.EndsWith(".ghe.com", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Host, "ghe.com", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Returns <c>true</c> when the device-flow verification URL is safe to show the user. For
     /// github.com every value is shown unchanged, as before. For an enterprise authority the code was
     /// issued by the tenant and can only be authorised there, so the URL must be https on exactly the
