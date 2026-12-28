@@ -182,8 +182,8 @@ internal static class CopilotAuthLoader
     /// <summary>
     /// Returns the GitHub host saved for <paramref name="providerInstance"/>, or
     /// <see langword="null"/> when the instance is absent or has no host (github.com). Reads through
-    /// the home-rooted configuration authority, so a SQLite-only home without a <c>config.json</c>
-    /// projection still reports its binding (#4789). The canonical <c>github-copilot</c> instance
+    /// the home-rooted configuration authority, so a SQLite-only home without a JSON projection
+    /// still reports its binding (#4789). The canonical <c>github-copilot</c> instance
     /// also matches a legacy <c>providers.copilot</c> entry, as the gateway does.
     /// </summary>
     internal static async Task<string?> ReadSavedHostAsync(
