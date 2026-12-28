@@ -114,7 +114,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
-        var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, null);
+        var credential = CopilotCredentialPolicy.Resolve(model, options?.ApiKey, null);
         var apiKey = credential.Value;
         var baseOptions = SimpleOptionsHelper.BuildBaseOptions(model, options, apiKey);
 
@@ -196,7 +196,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         CancellationToken ct)
     {
         var copilotOpts = options as CopilotMessagesOptions;
-        var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, null);
+        var credential = CopilotCredentialPolicy.Resolve(model, options?.ApiKey, null);
         var apiKey = credential.Value;
         if (string.IsNullOrWhiteSpace(apiKey))
         {
