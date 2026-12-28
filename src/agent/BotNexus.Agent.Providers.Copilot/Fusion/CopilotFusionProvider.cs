@@ -106,7 +106,10 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         var selected = request.SelectedModel;
         if (selected.Api != FusionApi
             || _authorityLookup(selected.Provider) is not { } authority
-            || !CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, selected.BaseUrl))
+            || !CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, selected.BaseUrl)
+            // The token's own issuing authority must also accept the endpoint, in case configuration
+            // moved the instance after the execution credential was resolved.
+            || !CopilotExecutionAuthority.Permits(selected.BaseUrl, request.Execution?.Metadata, out _))
             throw new ProviderPreparationException();
         var (prompt, hasImage) = LatestUserInput(request.Context) ?? throw new ProviderPreparationException();
         // A tenant instance only ever presents the credential the host resolved for it; the ambient

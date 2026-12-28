@@ -27,17 +27,28 @@ public static class CopilotExecutionAuthority
     /// <exception cref="CopilotEndpointValidationException">The model endpoint belongs to another authority.</exception>
     internal static void EnsureEndpointMatches(LlmModel model, StreamOptions? options)
     {
-        if (options?.Metadata is not { } metadata
-            || !metadata.TryGetValue(MetadataKey, out var value)
-            || value is not CopilotAuthority authority)
-            return;
-
-        var matches = authority.IsGitHubDotCom
-            ? !CopilotCredentialPolicy.IsTenantEndpoint(model.BaseUrl)
-            : CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, model.BaseUrl);
-        if (!matches)
+        if (!Permits(model.BaseUrl, options?.Metadata, out var authority))
             throw new CopilotEndpointValidationException(authority,
                 $"Copilot endpoint validation failed: model '{model.Id}' is registered for a different GitHub host than the credential issued by '{authority.Value}'. " +
                 "No request was sent. Restart the gateway after changing an instance's host so its models are registered for the new host.");
+    }
+
+    /// <summary>
+    /// Returns <c>false</c> when <paramref name="metadata"/> carries a credential authority that does
+    /// not accept <paramref name="baseUrl"/>, using the same rule as <see cref="EnsureEndpointMatches"/>.
+    /// Calls without a bound authority are permitted, as before.
+    /// </summary>
+    internal static bool Permits(string? baseUrl, IReadOnlyDictionary<string, object>? metadata, out CopilotAuthority authority)
+    {
+        authority = CopilotAuthority.GitHub;
+        if (metadata is null
+            || !metadata.TryGetValue(MetadataKey, out var value)
+            || value is not CopilotAuthority bound)
+            return true;
+
+        authority = bound;
+        return bound.IsGitHubDotCom
+            ? !CopilotCredentialPolicy.IsTenantEndpoint(baseUrl)
+            : CopilotAuthorityEndpoints.IsTrustedApiEndpoint(bound, baseUrl);
     }
 }

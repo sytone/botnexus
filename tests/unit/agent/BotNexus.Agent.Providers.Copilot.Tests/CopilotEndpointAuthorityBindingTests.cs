@@ -88,6 +88,23 @@ public sealed class CopilotEndpointAuthorityBindingTests
         server.ShouldNotCrossTenants();
     }
 
+    [Theory]
+    [InlineData("https://copilot-api.contoso.ghe.com.")]
+    [InlineData("https://COPILOT-API.CONTOSO.GHE.COM.")]
+    [InlineData("https://ghe.com.")]
+    public void GitHubDotComCredential_WithRootDotTenantEndpoint_IsRefusedBeforeSending(string baseUrl)
+    {
+        using var server = new FakeCopilotAuthorityServer(GitHub, Contoso);
+        using var http = new HttpClient(server);
+        var model = new LlmModel("gpt-4.1", "GPT-4.1", "github-copilot-completions", "github-copilot", baseUrl, false,
+            ["text"], new ModelCost(0, 0, 0, 0), 128_000, 16_384);
+
+        CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(baseUrl).ShouldBeTrue();
+        Should.Throw<CopilotEndpointValidationException>(
+            () => Start(CreateProvider(http, model), model, CopilotAuthority.GitHub, GitHub.CopilotToken, simple: true));
+        server.Requests.ShouldBeEmpty();
+    }
+
     private static async Task<IReadOnlyList<LlmModel>> DiscoverAsync(HttpClient http, FakeCopilotTenant tenant, CopilotAuthority authority)
     {
         var models = await new CopilotModelDiscoveryProvider(

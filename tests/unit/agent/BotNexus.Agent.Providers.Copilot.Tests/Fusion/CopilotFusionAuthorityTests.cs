@@ -104,6 +104,56 @@ public sealed class CopilotFusionAuthorityTests
         server.Requests.ShouldBeEmpty();
     }
 
+    public static TheoryData<string> ForeignExecutionAuthorities => new() { "acme.ghe.com", "github.com" };
+
+    // Configuration moved the instance to Contoso after the execution token was resolved for
+    // another authority; the router must not carry that token to Contoso.
+    [Theory]
+    [MemberData(nameof(ForeignExecutionAuthorities))]
+    public async Task ResolveAsync_ExecutionAuthorityDisagreesWithLiveConfiguration_DeniesWithoutRequests(string tokenHost)
+    {
+        using var server = new FakeCopilotAuthorityServer(GitHub, Acme, Contoso) { StandardTierEnabled = true };
+        using var http = new HttpClient(server);
+        var standard = StandardFor(Contoso.ApiEndpoint ?? string.Empty);
+        var request = Request(standard, "cop_issued_elsewhere") with
+        {
+            Execution = new ProviderExecutionOptions
+            {
+                ApiKey = "cop_issued_elsewhere",
+                Metadata = new Dictionary<string, object> { [CopilotExecutionAuthority.MetadataKey] = CopilotAuthority.From(tokenHost) }
+            }
+        };
+
+        await Should.ThrowAsync<ProviderPreparationException>(
+            () => CreateFusion(http, new ModelRegistry(), _ => ContosoAuthority).ResolveAsync(request, CancellationToken.None));
+
+        server.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ExecutionAuthorityMatchingTheTenant_Routes()
+    {
+        using var server = new FakeCopilotAuthorityServer(GitHub, Acme, Contoso) { StandardTierEnabled = true };
+        using var http = new HttpClient(server);
+        var standard = StandardFor(Contoso.ApiEndpoint ?? string.Empty);
+        var registry = new ModelRegistry();
+        registry.Register(Instance, new LlmModel("gpt-4.1", "GPT-4.1", "github-copilot-completions", Instance, Contoso.ApiEndpoint ?? string.Empty,
+            false, ["text"], new ModelCost(0, 0, 0, 0), 128_000, 16_384));
+        var request = Request(standard, Contoso.CopilotToken) with
+        {
+            Execution = new ProviderExecutionOptions
+            {
+                ApiKey = Contoso.CopilotToken,
+                Metadata = new Dictionary<string, object> { [CopilotExecutionAuthority.MetadataKey] = ContosoAuthority }
+            }
+        };
+
+        var resolution = await CreateFusion(http, registry, _ => ContosoAuthority).ResolveAsync(request, CancellationToken.None);
+
+        resolution.Model.BaseUrl.ShouldBe(Contoso.ApiEndpoint);
+        server.ShouldNotCrossTenants();
+    }
+
     private static CopilotFusionProvider CreateFusion(HttpClient http, ModelRegistry registry, Func<string, CopilotAuthority?> authority)
         => new(http, registry.GetModel, NullLogger<CopilotFusionProvider>.Instance, authorityLookup: authority);
 
