@@ -45,7 +45,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         var manager = CreateManager(Config(("github-copilot", null)));
 
         (await manager.GetApiKeyAsync("github-copilot")).ShouldBe(GitHub.CopilotToken);
-        manager.GetCopilotAuthority("github-copilot").ShouldBe(CopilotAuthority.GitHub);
+        manager.GetConfiguredCopilotAuthority("github-copilot").ShouldBe(CopilotAuthority.GitHub);
 
         _server.Requests.ShouldHaveSingleItem().Uri.ToString().ShouldBe("https://api.github.com/copilot_internal/v2/token");
         ReadAuth()["github-copilot"].TryGetProperty("host", out _).ShouldBeFalse();
@@ -83,7 +83,6 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         (outcome.ErrorMessage ?? string.Empty).ShouldNotContain("contoso");
         (await manager.GetApiKeyAsync("copilot-x")).ShouldBeNull();
         manager.GetApiEndpoint("copilot-x").ShouldBeNull();
-        manager.GetCopilotAuthority("copilot-x").ShouldBeNull();
         manager.ResolveCopilotAccountCredential("copilot-x").ShouldBeNull();
         _server.Requests.ShouldBeEmpty();
     }

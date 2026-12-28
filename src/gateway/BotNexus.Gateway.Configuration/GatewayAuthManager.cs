@@ -147,21 +147,6 @@ public sealed class GatewayAuthManager
         return string.IsNullOrWhiteSpace(providerConfig?.BaseUrl) ? null : providerConfig.BaseUrl;
     }
 
-    /// <summary>
-    /// Returns the authentication authority bound to a provider instance: github.com unless the
-    /// instance's configuration names a GHE.com host. Returns <c>null</c> when the configured host is
-    /// invalid or disagrees with the host recorded on the stored credential, which callers must
-    /// treat as "do not send any credential for this instance".
-    /// </summary>
-    /// <param name="provider">The provider instance key.</param>
-    public CopilotAuthority? GetCopilotAuthority(string provider)
-    {
-        if (string.IsNullOrWhiteSpace(provider))
-            return null;
-
-        var selection = SelectCredential(provider);
-        return TryResolveCopilotAuthority(provider, selection.Entry, out var authority) ? authority : null;
-    }
 
     /// <summary>
     /// Returns the authority the instance's configuration names, without consulting credentials:
