@@ -85,7 +85,7 @@ botnexus provider copilot test   --instance copilot-enterprise --model <entitled
 
 Limitations:
 
-- Sign-in is CLI-only. The Portal does not provision Copilot instances or run the device-code flow; `host` can be edited through the generic provider configuration, but a changed host needs a fresh `login`.
+- Sign-in and host binding are CLI-only. The Portal has no Copilot provisioning UI and does not run the device-code flow. Changing `host` by any other route needs a fresh `login` before the instance works again.
 - A host change takes effect for gateway model registration at the next gateway restart.
 - Fusion Standard is not offered for GHE.com instances.
 - Provider rate-limit observability attributes only `githubcopilot.com` traffic, so GHE.com requests are not attributed to Copilot there.
