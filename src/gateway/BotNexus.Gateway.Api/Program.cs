@@ -501,18 +501,19 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     // host from auth.json) up-front and hand it to RegisterAll so every Copilot model is born
     // with the CORRECT BaseUrl. No downstream consumer patches model.BaseUrl anymore.
     var builtInModels = serviceProvider.GetRequiredService<BuiltInModels>();
-    // Copilot instances (including the canonical github-copilot) are registered below, bound to
-    // their configured authority (#4789).
-    builtInModels.RegisterAll(models, authManager.GetApiEndpoint, registerCopilot: false);
-    new IntegrationMockModels().RegisterAll(models);
-    GitHubModelsProvider.RegisterModels(models);
-
+    // Copilot instances (including the canonical github-copilot) are registered first, bound to
+    // their configured authority (#4789). The registry iterates in insertion order, so an
+    // unqualified model lookup (for example a titling model id shared with OpenAI) keeps resolving
+    // to Copilot exactly as it did before instances were registered separately.
     // Dynamic model discovery: overlay live API models independently for every configured Copilot
     // instance. Discovery is best-effort — failures retain a github.com instance's built-in
     // catalogue; a GHE.com instance has no public built-ins to fall back to.
     var discoveryClient = new CopilotDiscoveryClient(copilotHttpClient);
     var copilotDiscoveries = CopilotInstanceCatalog.Register(
         models, builtInModels, platformConfig, authManager, discoveryClient, loggerFactory);
+    builtInModels.RegisterAll(models, authManager.GetApiEndpoint, registerCopilot: false);
+    new IntegrationMockModels().RegisterAll(models);
+    GitHubModelsProvider.RegisterModels(models);
 
     // The Anthropic-direct list was hardcoded in BuiltInModels, so a retired model id stayed
     // selectable in the portal until someone traced a 404 that surfaced only as an empty run.

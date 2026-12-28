@@ -17,16 +17,7 @@ public sealed class CopilotProviderHttpClientTests
     [Fact]
     public async Task CopilotClient_SharesProviderHandlersAndRefusesRedirects()
     {
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Development");
-            builder.UseUrls("http://127.0.0.1:0");
-            builder.ConfigureServices(services =>
-            {
-                foreach (var descriptor in services.Where(d => d.ServiceType == typeof(IHostedService)).ToList())
-                    services.Remove(descriptor);
-            });
-        });
+        await using var factory = CreateFactory();
         var handlers = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>();
 
         var (copilotChain, copilotPrimary) = Walk(handlers.CreateHandler(CopilotProviderHttpClient.Name));
@@ -36,6 +27,30 @@ public sealed class CopilotProviderHttpClientTests
         AllowsRedirect(copilotPrimary).ShouldBeFalse();
         AllowsRedirect(sharedPrimary).ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task CopilotModels_RegisterBeforeOtherProviders_SoUnqualifiedLookupsStayOnCopilot()
+    {
+        await using var factory = CreateFactory();
+        var models = factory.Services.GetRequiredService<BotNexus.Agent.Providers.Core.Registry.ModelRegistry>();
+
+        var providers = models.GetProviders().ToList();
+        providers.IndexOf("github-copilot").ShouldBeGreaterThanOrEqualTo(0);
+        providers.IndexOf("github-copilot").ShouldBeLessThan(providers.IndexOf("openai"));
+        providers.First(provider => models.GetModel(provider, "gpt-4.1") is not null).ShouldBe("github-copilot");
+    }
+
+    private static WebApplicationFactory<Program> CreateFactory()
+        => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseUrls("http://127.0.0.1:0");
+            builder.ConfigureServices(services =>
+            {
+                foreach (var descriptor in services.Where(d => d.ServiceType == typeof(IHostedService)).ToList())
+                    services.Remove(descriptor);
+            });
+        });
 
     private static bool AllowsRedirect(HttpMessageHandler primary) => primary switch
     {
