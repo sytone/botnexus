@@ -5,6 +5,7 @@ using BotNexus.CodingAgent.Cli;
 using BotNexus.CodingAgent.Extensions;
 using BotNexus.CodingAgent.Session;
 using BotNexus.Agent.Providers.Anthropic;
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.OpenAI;
@@ -317,7 +318,10 @@ internal static class Program
     {
         var apiProviderRegistry = new ApiProviderRegistry();
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        // Copilot first so an unqualified id prefers it, matching the gateway's contributor precedence.
+        CopilotModelCatalog.RegisterInstance(modelRegistry, CopilotProviderInstances.Canonical);
+        AnthropicModelCatalog.Register(modelRegistry);
+        OpenAIModelCatalog.Register(modelRegistry);
 
         var httpClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         apiProviderRegistry.Register(new AnthropicProvider(httpClient));

@@ -13,5 +13,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\src\gateway\BotNexus.Gateway.Context\BotNexus.Gateway.Context.csproj" />
+    <!-- The acceptance corpus is the shipped built-in catalogues, which live in their provider packages (#5286). -->
+    <ProjectReference Include="..\..\..\..\src\agent\BotNexus.Agent.Providers.Copilot\BotNexus.Agent.Providers.Copilot.csproj" />
+    <ProjectReference Include="..\..\..\..\src\agent\BotNexus.Agent.Providers.Anthropic\BotNexus.Agent.Providers.Anthropic.csproj" />
+    <ProjectReference Include="..\..\..\..\src\agent\BotNexus.Agent.Providers.OpenAI\BotNexus.Agent.Providers.OpenAI.csproj" />
   </ItemGroup>
 </Project>

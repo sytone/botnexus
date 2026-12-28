@@ -42,7 +42,7 @@ public class CopilotCompletionsProviderParityTests
             openAiBody,
             "CopilotCompletionsProvider must emit a request body that is byte-identical to " +
             "OpenAICompletionsProvider's Copilot-mode output. A diff here will become a user-visible " +
-            "behaviour change the moment BuiltInModels flips Copilot-flavour completions entries to github-copilot-completions.");
+            "behaviour change the moment CopilotModelCatalog flips Copilot-flavour completions entries to github-copilot-completions.");
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class CopilotCompletionsProviderParityTests
 
     // NB: Api stays "openai-completions" intentionally — Phase 2a is additive and the
     // built-in routing has not flipped yet. The parity proof pins the wire contract
-    // *as it exists today* so Phase 2b can change BuiltInModels without drift.
+    // *as it exists today* so Phase 2b can change CopilotModelCatalog without drift.
     private static LlmModel BuildModel() => new(
         Id: "gemini-2.5-pro",
         Name: "gemini-2.5-pro",
