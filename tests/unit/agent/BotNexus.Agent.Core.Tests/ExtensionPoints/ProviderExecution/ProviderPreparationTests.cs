@@ -57,6 +57,60 @@ public sealed class ProviderPreparationTests
     }
 
     [Fact]
+    public async Task Preparation_TransientThrow_RetriesWithFreshPreparationBeforeInference()
+    {
+        var preparations = 0;
+        var sends = 0;
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider("preparation-transient", simpleStreamFactory: (_, _, _) =>
+        { sends++; return TestStreamFactory.CreateTextResponse("recovered"); }));
+        var configured = TestHelpers.CreateTestModel("preparation-transient");
+        var config = TestHelpers.CreateTestConfig(configured) with
+        {
+            MaxRetryDelayMs = 1,
+            ProviderExecutionPreparer = (_, _) =>
+            {
+                preparations++;
+                if (preparations < 3)
+                    throw new ProviderTransientPreparationException("routing temporarily unavailable");
+                return Task.FromResult(new PreparedProviderExecution(configured,
+                    TestHelpers.CreateEmptyContext(), new GenerationOptions { MaxTokens = 1024, ContextWindow = 2048 }, null));
+            }
+        };
+
+        var result = await AgentLoopRunner.RunAsync(
+            [new BotNexus.Agent.Core.Types.UserMessage("user")], TestHelpers.CreateEmptyContext(), config,
+            _ => Task.CompletedTask, CancellationToken.None);
+
+        preparations.ShouldBe(3);
+        sends.ShouldBe(1);
+        result.OfType<AssistantAgentMessage>().ShouldContain(message => message.Content == "recovered");
+    }
+
+    [Fact]
+    public async Task Preparation_PersistentTransientThrow_SpendsFourAttemptsBeforeInference()
+    {
+        var preparations = 0;
+        var sends = 0;
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider("preparation-persistent", simpleStreamFactory: (_, _, _) =>
+        { sends++; return TestStreamFactory.CreateTextResponse("must not run"); }));
+        var config = TestHelpers.CreateTestConfig(TestHelpers.CreateTestModel("preparation-persistent")) with
+        {
+            ProviderExecutionPreparer = (_, _) =>
+            {
+                preparations++;
+                throw new ProviderTransientPreparationException("routing temporarily unavailable");
+            }
+        };
+
+        await Should.ThrowAsync<ProviderTransientPreparationException>(() => AgentLoopRunner.RunAsync(
+            [new BotNexus.Agent.Core.Types.UserMessage("user")], TestHelpers.CreateEmptyContext(), config,
+            _ => Task.CompletedTask, CancellationToken.None));
+
+        preparations.ShouldBe(4);
+        sends.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task Preparation_Throw_DeniesBeforeCompactionOrInference()
     {
         var sends = 0;

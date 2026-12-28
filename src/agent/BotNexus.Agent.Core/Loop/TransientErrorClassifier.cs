@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 
 namespace BotNexus.Agent.Core.Loop;
 
@@ -138,7 +139,7 @@ public static class TransientErrorClassifier
             return ProviderFailureClass.Terminal;
         }
 
-        if (exception is ProviderRateLimitException)
+        if (exception is ProviderRateLimitException or ProviderTransientPreparationException)
         {
             return ProviderFailureClass.Transient;
         }
