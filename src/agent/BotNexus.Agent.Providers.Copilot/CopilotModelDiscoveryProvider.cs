@@ -131,9 +131,9 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     {
         ArgumentNullException.ThrowIfNull(metadata);
         var models = ProjectModels(metadata.Models, baseUrl, providerKey, authority);
-        // Fusion's invocation guard only admits public Copilot hosts, so a GHE.com instance never
-        // advertises a selection it could not run.
-        if (!metadata.StandardTierEligible || models.Count == 0 || !authority.IsGitHubDotCom)
+        // Fusion Standard is stamped with the same validated endpoint as the concrete models, so a
+        // GHE.com instance routes on its own tenant (CopilotFusionProvider re-checks the authority).
+        if (!metadata.StandardTierEligible || models.Count == 0)
             return models;
         return [.. models, Fusion.CopilotFusionProvider.CreateStandardModel(providerKey, models[0].BaseUrl, models)];
     }

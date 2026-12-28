@@ -56,6 +56,15 @@ public sealed class FakeCopilotAuthorityServer : HttpMessageHandler
     /// <summary>The verification URI each tenant returns; overridable to simulate a hostile issuer.</summary>
     public Func<FakeCopilotTenant, string> VerificationUri { get; set; } = tenant => $"https://{tenant.Host}/login/device";
 
+    /// <summary>
+    /// Whether every tenant's metadata enables the Standard auto tier, which makes discovery offer
+    /// Fusion Standard. Off by default so model listings contain only the concrete models.
+    /// </summary>
+    public bool StandardTierEnabled { get; set; }
+
+    /// <summary>The concrete model id the <c>/auto</c> router selects.</summary>
+    public string RoutedModelId { get; set; } = "gpt-4.1";
+
     /// <summary>Optional status forced onto the token exchange, for failure-path tests.</summary>
     public HttpStatusCode? TokenExchangeStatus { get; set; }
 
@@ -139,7 +148,10 @@ public sealed class FakeCopilotAuthorityServer : HttpMessageHandler
                 return new HttpResponseMessage(HttpStatusCode.Unauthorized);
             return path switch
             {
-                "/meta" => JsonText(MetaJson),
+                "/meta" => JsonText(StandardTierEnabled ? MetaJson.Replace("\"enabled\":false,\"tier_picker_enabled\":false", "\"enabled\":true,\"tier_picker_enabled\":true", StringComparison.Ordinal) : MetaJson),
+                "/auto" when request.Method == HttpMethod.Post => JsonText(
+                    "{\"session_token\":\"route-" + tenant.Host + "\",\"tier\":\"balance\",\"expires_at\":4102444800," +
+                    "\"selected_model\":{\"id\":\"" + RoutedModelId + "\"}}"),
                 "/models" => JsonText(ModelsJson),
                 "/v1/messages" => Sse("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"),
                 "/responses" => Sse("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\ndata: [DONE]\n\n"),

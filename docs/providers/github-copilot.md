@@ -82,12 +82,12 @@ botnexus provider copilot test   --instance copilot-enterprise --model <entitled
 - **Fail closed.** If the configured host and the host recorded with the credential differ, the CLI and gateway refuse to use the credential before any token is sent. Sign in again with `login --instance <name>` to repair it.
 - **Tenant-only endpoints.** For host `H`, authorization uses `https://H/login/...`, token exchange and user, quota and entitlement reads use `https://api.H/copilot_internal/...`, and model requests use the endpoint advertised by the token exchange only when it is `https://H` or an `https://` subdomain of `H`. When nothing is advertised the default is `https://copilot-api.H`. An endpoint on another tenant, another `*.ghe.com` host or the public `githubcopilot.com` hosts is refused; BotNexus never falls back to the public individual endpoint for a GHE.com instance.
 - **Models.** A GHE.com instance advertises only the models its tenant returns from discovery. The public built-in catalogue is not registered for it, and if discovery fails no model is advertised. The interactive login therefore skips default-model selection; use `models` and then set the agent's model.
+- **Fusion Standard.** Fusion Standard works for a GHE.com instance when the tenant's Standard tier is enabled. Routing (`POST /auto`) and the selected model's requests go to the tenant's validated endpoint with the tenant's token only.
 
 Limitations:
 
 - Sign-in and host binding are CLI-only. The Portal has no Copilot provisioning UI and does not run the device-code flow. Changing `host` by any other route needs a fresh `login` before the instance works again.
 - A host change takes effect for gateway model registration at the next gateway restart.
-- Fusion Standard is not offered for GHE.com instances.
 - Provider rate-limit observability attributes only `githubcopilot.com` traffic, so GHE.com requests are not attributed to Copilot there.
 - The GHE.com protocol support is tested against an in-memory fake of the documented endpoints. Verify a real tenant with the commands above before relying on it.
 
@@ -138,10 +138,11 @@ When your account's Copilot **Standard** auto tier is enabled, discovery also re
 
 At the start of each run, BotNexus asks Copilot's router (`POST /auto`, the `balance` tier) to choose a concrete model for the latest user message. It then runs the turn on that model through its normal Messages, Responses or Completions path, attaching the routing session token Copilot returned.
 
+- **Your instance's host only.** Routing uses the instance's own validated Copilot endpoint. For a GHE.com instance that is the tenant endpoint; a public or other-tenant endpoint is refused.
 - **Registered models only.** The router's choice must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
 - **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
 - **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
-- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`). GHE.com instances do not offer Fusion Standard.
+- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`).
 
 `botnexus provider copilot models` lists only concrete models; Fusion Standard appears in the gateway's model registry.
 

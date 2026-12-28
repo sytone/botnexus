@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Copilot.Completions;
 using BotNexus.Agent.Providers.Copilot.Discovery;
+using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Copilot.Responses;
 using BotNexus.Agent.Providers.Copilot.Tests.Fakes;
@@ -51,9 +52,9 @@ public sealed class CopilotDiscoveryAuthorityTests
     }
 
     [Fact]
-    public async Task DiscoverModelsAsync_EnterpriseAuthority_StampsTenantEndpointWithoutFusion()
+    public async Task DiscoverModelsAsync_EnterpriseAuthority_StampsTenantEndpointIncludingFusionStandard()
     {
-        using var server = new FakeCopilotAuthorityServer(GitHub, Acme, Contoso);
+        using var server = new FakeCopilotAuthorityServer(GitHub, Acme, Contoso) { StandardTierEnabled = true };
         var provider = new CopilotModelDiscoveryProvider(
             new CopilotDiscoveryClient(new HttpClient(server)),
             _ => Task.FromResult<(string?, string?)>((Contoso.CopilotToken, Contoso.ApiEndpoint)),
@@ -64,7 +65,7 @@ public sealed class CopilotDiscoveryAuthorityTests
         var models = await provider.DiscoverModelsAsync();
 
         models.ShouldNotBeNull();
-        models.Select(m => m.Id).ShouldBe(["claude-sonnet-4.5", "gpt-5.4", "gpt-4.1"]);
+        models.Select(m => m.Id).ShouldBe(["claude-sonnet-4.5", "gpt-5.4", "gpt-4.1", CopilotFusionProvider.StandardModelId]);
         models.ShouldAllBe(m => m.BaseUrl == "https://eu.copilot-api.contoso.ghe.com" && m.Provider == "copilot-contoso");
         server.ShouldNotCrossTenants();
     }

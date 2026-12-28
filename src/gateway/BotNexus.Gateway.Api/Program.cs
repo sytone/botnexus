@@ -449,7 +449,14 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
     apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
     // #5179: Fusion Standard resolves per run to a concrete model already registered by discovery.
-    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>()));
+    // #4789: its routing endpoint is checked against the instance's configured authority, so a
+    // GHE.com instance only ever routes on its own tenant.
+    var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
+    apiProviders.Register(new CopilotFusionProvider(
+        httpClient,
+        models.GetModel,
+        loggerFactory.CreateLogger<CopilotFusionProvider>(),
+        authorityLookup: authManager.GetConfiguredCopilotAuthority));
     apiProviders.Register(new OpenAICompatProvider(httpClient));
     apiProviders.Register(new IntegrationMockProvider());
 
@@ -482,8 +489,6 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     // #1639: resolve the per-provider API endpoint (enterprise vs individual GitHub Copilot
     // host from auth.json) up-front and hand it to RegisterAll so every Copilot model is born
     // with the CORRECT BaseUrl. No downstream consumer patches model.BaseUrl anymore.
-    var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
-
     var builtInModels = serviceProvider.GetRequiredService<BuiltInModels>();
     // Copilot instances (including the canonical github-copilot) are registered below, bound to
     // their configured authority (#4789).
