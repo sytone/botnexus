@@ -8,7 +8,6 @@
 tests/integration/BotNexus.Cli.Integration.Tests/AssemblyInfo.cs|1|CLI commands write to Spectre's process-wide static AnsiConsole
 tests/unit/gateway/BotNexus.Cli.Tests/AssemblyInfo.cs|1|CLI commands write to Spectre's process-wide static AnsiConsole
 tests/integration/BotNexus.ConfigDiskE2E.Integration.Tests/AssemblyInfo.cs|1|Mutates BOTNEXUS_HOME and the static PlatformConfigWriter lock
-tests/integration/BotNexus.Provider.Integration.Tests/xunit.runner.json|1|Live GitHub Models API calls are rate limited
 tests/integration/BotNexus.Conversation.Integration.Tests/CandidateGatewayFixture.cs|1|Candidate gateway fixture sets process environment variables
 tests/integration/BotNexus.Persistence.Sqlite.Integration.Tests/SqliteStoreIdentityGuardTests.cs|1|Configures the process-wide SqliteStoreIdentityGuard identity
 tests/unit/agent/BotNexus.Agent.Core.Tests/TestUtils/ApiProviderRegistryCollection.cs|1|Mutates the static ApiProviderRegistry (#1420)

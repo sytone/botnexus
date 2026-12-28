@@ -14,7 +14,7 @@ This guide explains the setup route in the current source. A saved setting or a 
 | OpenAI | An API key and access to the model you want | [OpenAI guide](../providers/openai.md) |
 | Anthropic | An API key and access to the model you want | [Anthropic guide](../providers/anthropic.md) |
 | Ollama | A running Ollama server with a model installed | [Ollama guide](../providers/ollama.md) |
-| GitHub Models | The credentials and model access described by its own guide; this is not Copilot | [GitHub Models guide](../providers/github-models.md) |
+| GitHub Models (retired) | GitHub retired the service on July 30, 2026, so this connection no longer works; use Microsoft Foundry instead | [GitHub Models guide](../providers/github-models.md) |
 | Microsoft Foundry | A Foundry inference endpoint, deployment name, and either Azure identity access or an API key | [Microsoft Foundry configuration](#configure-microsoft-foundry) |
 | An OpenAI-compatible server | The server address, credentials if required, and exact model ID | [Compatible-server guide](../providers/openai-compatible.md) |
 
