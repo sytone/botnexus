@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -123,6 +124,10 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         if (!response.IsSuccessStatusCode)
         {
             _logger.LogWarning("Copilot Fusion routing was refused with HTTP {StatusCode} for {Provider}.", (int)response.StatusCode, selected.Provider);
+            if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+                or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+                throw new ProviderTransientPreparationException("Copilot Fusion routing is temporarily unavailable.");
             throw new ProviderPreparationException();
         }
 
