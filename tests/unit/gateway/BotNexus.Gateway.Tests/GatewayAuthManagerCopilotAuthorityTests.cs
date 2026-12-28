@@ -103,6 +103,26 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         manager.GetCopilotMcpEndpoint("acme-default").ShouldStartWith("https://copilot-api.acme.ghe.com");
     }
 
+    // The transport compares this against the endpoint each model was registered with, so a model
+    // registered before `login --host` moved the instance cannot carry the new tenant's token.
+    [Fact]
+    public async Task ExecutionOptions_CarryTheCredentialAuthority_OnlyForCopilotInstances()
+    {
+        WriteAuth(
+            ("github-copilot", Entry(GitHub, null, expired: false)),
+            ("copilot-acme", Entry(Acme, Acme.Host, expired: false)));
+        var manager = CreateManager(Config(("github-copilot", null), ("copilot-acme", Acme.Host)));
+
+        var acme = await manager.CreateExecutionOptionsAsync("copilot-acme");
+        var publicOptions = await manager.CreateExecutionOptionsAsync("github-copilot");
+        var other = await manager.CreateExecutionOptionsAsync("anthropic");
+
+        acme.ApiKey.ShouldBe(Acme.CopilotToken);
+        acme.Metadata.ShouldNotBeNull()[CopilotExecutionAuthority.MetadataKey].ShouldBe(CopilotAuthority.From(Acme.Host));
+        publicOptions.Metadata.ShouldNotBeNull()[CopilotExecutionAuthority.MetadataKey].ShouldBe(CopilotAuthority.GitHub);
+        (other.Metadata ?? []).ShouldNotContainKey(CopilotExecutionAuthority.MetadataKey);
+    }
+
     [Fact]
     public void AccountCredential_CarriesTheInstanceAuthority()
     {

@@ -36,7 +36,8 @@ internal static class CopilotCredentialPolicy
     // instance's registered authority, not from this URL check.
     private static bool DeniesAmbient(LlmModel model) => IsTenantEndpoint(model.BaseUrl);
 
-    private static bool IsTenantEndpoint(string? baseUrl)
+    // Shared with CopilotExecutionAuthority: a github.com credential never goes to a tenant endpoint.
+    internal static bool IsTenantEndpoint(string? baseUrl)
         => Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
             && (uri.Host.EndsWith(".ghe.com", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(uri.Host, "ghe.com", StringComparison.OrdinalIgnoreCase));

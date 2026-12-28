@@ -363,6 +363,12 @@ public sealed class GatewayAuthManager
         metadata[BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope.MetadataKey] =
             (object?)ResolveHeaderScope(provider, resolved) ??
             BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderAttribution.Unavailable;
+        // #4789: models keep the endpoint their instance had when registered. Telling the transport
+        // which authority issued this credential lets it refuse a model registered for another host
+        // (for example after `login --host` until restart) before the token is sent anywhere.
+        if (IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider)
+            && TryResolveCopilotAuthority(provider, null, out var credentialAuthority))
+            metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
         cancellationToken.ThrowIfCancellationRequested();
         return options with { Metadata = metadata, AccountIdentity = ResolveExecutionIdentity(provider, resolved) };
     }

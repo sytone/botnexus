@@ -135,6 +135,14 @@ public sealed class CopilotEndpointValidationException : InvalidOperationExcepti
     {
         Authority = authority;
     }
+    /// <summary>Creates the exception with a diagnostic specific to where the endpoint was refused.</summary>
+    /// <param name="authority">The authority whose trust boundary was enforced.</param>
+    /// <param name="message">A diagnostic that names no token and no endpoint URL.</param>
+    public CopilotEndpointValidationException(CopilotAuthority authority, string message)
+        : base(message)
+    {
+        Authority = authority;
+    }
 
     /// <summary>The authority whose trust boundary rejected the endpoint.</summary>
     public CopilotAuthority Authority { get; }

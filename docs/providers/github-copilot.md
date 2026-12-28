@@ -87,7 +87,7 @@ botnexus provider copilot test   --instance copilot-enterprise --model <entitled
 Limitations:
 
 - Sign-in and host binding are CLI-only. The Portal has no Copilot provisioning UI and does not run the device-code flow. Changing `host` by any other route needs a fresh `login` before the instance works again.
-- A host change takes effect for gateway model registration at the next gateway restart.
+- **Restart after a host change.** The gateway registers each instance's models for the host it had at startup. After `login --host` moves a running instance to another host, requests for that instance are refused with an endpoint validation error, and nothing is sent, until you restart the gateway.
 - Provider rate-limit observability attributes only `githubcopilot.com` traffic, so GHE.com requests are not attributed to Copilot there.
 - The GHE.com protocol support is tested against an in-memory fake of the documented endpoints. Verify a real tenant with the commands above before relying on it.
 
