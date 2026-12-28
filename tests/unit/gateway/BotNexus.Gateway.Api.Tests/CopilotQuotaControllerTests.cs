@@ -44,7 +44,7 @@ public sealed partial class CopilotQuotaControllerTests
         Assert.Equal("2099-01-01", quota.ResetDate);
         Assert.DoesNotContain("ghu_oauth_not_returned", System.Text.Json.JsonSerializer.Serialize(quota), StringComparison.Ordinal);
         Assert.Single(handler.Requests);
-        Assert.Equal(CopilotDiscoveryClient.UserInfoUrl, (handler.Requests[0].RequestUri ?? throw new InvalidOperationException()).ToString());
+        Assert.Equal("https://api.github.com/copilot_internal/user", (handler.Requests[0].RequestUri ?? throw new InvalidOperationException()).ToString());
         Assert.Equal("Bearer", handler.Requests[0].AuthorizationScheme);
         Assert.Equal("ghu_oauth_not_returned", handler.Requests[0].AuthorizationParameter);
     }

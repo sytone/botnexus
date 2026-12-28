@@ -133,7 +133,7 @@ public class CopilotDiscoveryClientTests
         info.Login.ShouldBe("octocat");
         var request = handler.LastRequest.ShouldNotBeNull();
         request!.Method.ShouldBe(HttpMethod.Get);
-        request.RequestUri!.ToString().ShouldBe(CopilotDiscoveryClient.UserInfoUrl);
+        request.RequestUri!.ToString().ShouldBe("https://api.github.com/copilot_internal/user");
         request.Headers.Authorization.ShouldNotBeNull();
         request.Headers.Authorization!.Scheme.ShouldBe("Bearer");
         request.Headers.Authorization.Parameter.ShouldBe("ghu_test_token_value");

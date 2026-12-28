@@ -37,6 +37,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     private readonly CopilotDiscoveryClient _discoveryClient;
     private readonly Func<CancellationToken, Task<(string? SessionToken, string? Endpoint)>> _credentialResolver;
     private readonly ILogger<CopilotModelDiscoveryProvider> _logger;
+    private readonly CopilotAuthority _authority;
 
     /// <summary>
     /// Creates a new <see cref="CopilotModelDiscoveryProvider"/>.
@@ -48,12 +49,18 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     /// </param>
     /// <param name="logger">Logger.</param>
     /// <param name="providerKey">Provider-instance key used for discovery and model registration.</param>
+    /// <param name="authority">
+    /// The instance's authentication authority; <c>null</c> means github.com. A GHE.com authority
+    /// only accepts model endpoints inside its own tenant and never substitutes the public host.
+    /// </param>
     public CopilotModelDiscoveryProvider(
         CopilotDiscoveryClient discoveryClient,
         Func<CancellationToken, Task<(string? SessionToken, string? Endpoint)>> credentialResolver,
         ILogger<CopilotModelDiscoveryProvider> logger,
-        string providerKey = "github-copilot")
+        string providerKey = "github-copilot",
+        CopilotAuthority? authority = null)
     {
+        _authority = authority ?? CopilotAuthority.GitHub;
         _discoveryClient = discoveryClient ?? throw new ArgumentNullException(nameof(discoveryClient));
         _credentialResolver = credentialResolver ?? throw new ArgumentNullException(nameof(credentialResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -68,15 +75,23 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
 
         if (string.IsNullOrWhiteSpace(sessionToken) || string.IsNullOrWhiteSpace(endpoint))
         {
+            // #4789: for a GHE.com instance a missing endpoint after credential resolution is an
+            // authentication or endpoint-validation failure, not "nothing configured"; surface it.
+            if (!_authority.IsGitHubDotCom && !string.IsNullOrWhiteSpace(sessionToken))
+                throw new CopilotEndpointValidationException(_authority);
             _logger.LogDebug("Copilot model discovery skipped: no valid credentials available.");
             return null;
         }
 
         // Metadata is account/endpoint-bound. Never substitute another host or a legacy catalogue.
-        if (!CopilotEndpointAllowlist.IsAllowedApiEndpoint(endpoint))
+        if (!CopilotAuthorityEndpoints.IsTrustedApiEndpoint(_authority, endpoint))
+        {
+            if (!_authority.IsGitHubDotCom)
+                throw new CopilotEndpointValidationException(_authority);
             throw new InvalidOperationException("Copilot metadata endpoint is unsupported.");
+        }
 
-        var metadata = await _discoveryClient.GetMetadataAsync(endpoint, sessionToken, cancellationToken).ConfigureAwait(false);
+        var metadata = await _discoveryClient.GetMetadataAsync(endpoint, sessionToken, _authority, cancellationToken).ConfigureAwait(false);
         var response = metadata.Models;
 
         if (response.Data is null || response.Data.Count == 0)
@@ -85,7 +100,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
             return null;
         }
 
-        return ProjectModels(metadata, endpoint, ProviderKey);
+        return ProjectModels(metadata, endpoint, ProviderKey, _authority);
     }
 
     /// <summary>
@@ -97,10 +112,28 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         CopilotMetadataResponse metadata,
         string? baseUrl,
         string providerKey = "github-copilot")
+        => ProjectModels(metadata, baseUrl, providerKey, CopilotAuthority.GitHub);
+
+    /// <summary>
+    /// Projects a metadata observation for an instance bound to <paramref name="authority"/>. A
+    /// GHE.com authority stamps only its own validated tenant endpoint onto every model and throws
+    /// <see cref="CopilotEndpointValidationException"/> rather than falling back to the public host.
+    /// </summary>
+    /// <param name="metadata">The metadata observation.</param>
+    /// <param name="baseUrl">The instance's resolved model API base.</param>
+    /// <param name="providerKey">The provider-instance key the models are registered under.</param>
+    /// <param name="authority">The instance's authority.</param>
+    public static IReadOnlyList<LlmModel> ProjectModels(
+        CopilotMetadataResponse metadata,
+        string? baseUrl,
+        string providerKey,
+        CopilotAuthority authority)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        var models = ProjectModels(metadata.Models, baseUrl, providerKey);
-        if (!metadata.StandardTierEligible || models.Count == 0)
+        var models = ProjectModels(metadata.Models, baseUrl, providerKey, authority);
+        // Fusion's invocation guard only admits public Copilot hosts, so a GHE.com instance never
+        // advertises a selection it could not run.
+        if (!metadata.StandardTierEligible || models.Count == 0 || !authority.IsGitHubDotCom)
             return models;
         return [.. models, Fusion.CopilotFusionProvider.CreateStandardModel(providerKey, models[0].BaseUrl, models)];
     }
@@ -114,6 +147,22 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         CopilotModelsResponse response,
         string? baseUrl,
         string providerKey = "github-copilot")
+        => ProjectModels(response, baseUrl, providerKey, CopilotAuthority.GitHub);
+
+    /// <summary>
+    /// Projects one discovery response for an instance bound to <paramref name="authority"/>; see
+    /// <see cref="MapToLlmModel(CopilotModelInfo, string?, string, CopilotAuthority)"/> for the
+    /// endpoint rule.
+    /// </summary>
+    /// <param name="response">The discovery response.</param>
+    /// <param name="baseUrl">The instance's resolved model API base.</param>
+    /// <param name="providerKey">The provider-instance key the models are registered under.</param>
+    /// <param name="authority">The instance's authority.</param>
+    public static IReadOnlyList<LlmModel> ProjectModels(
+        CopilotModelsResponse response,
+        string? baseUrl,
+        string providerKey,
+        CopilotAuthority authority)
     {
         ArgumentNullException.ThrowIfNull(response);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerKey);
@@ -122,7 +171,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         var models = new List<LlmModel>(entries.Count);
         foreach (var info in entries)
         {
-            var model = MapToLlmModel(info, baseUrl, providerKey);
+            var model = MapToLlmModel(info, baseUrl, providerKey, authority);
             if (model is not null)
                 models.Add(model);
         }
@@ -154,6 +203,20 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     /// preserving the wire API selected from the advertised model capabilities.
     /// </summary>
     public static LlmModel? MapToLlmModel(CopilotModelInfo info, string? baseUrl, string providerKey)
+        => MapToLlmModel(info, baseUrl, providerKey, CopilotAuthority.GitHub);
+
+    /// <summary>
+    /// Maps a discovered Copilot model for an instance bound to <paramref name="authority"/>. For
+    /// github.com an untrusted <paramref name="baseUrl"/> falls back to the public individual host
+    /// (#2006). For a GHE.com authority the base URL must be inside the tenant; otherwise
+    /// <see cref="CopilotEndpointValidationException"/> is thrown so the bearer token is never
+    /// stamped onto, or sent to, a host outside the tenant.
+    /// </summary>
+    /// <param name="info">The Copilot model info.</param>
+    /// <param name="baseUrl">The resolved API host to stamp onto the model.</param>
+    /// <param name="providerKey">The provider-instance key the model is registered under.</param>
+    /// <param name="authority">The instance's authority.</param>
+    public static LlmModel? MapToLlmModel(CopilotModelInfo info, string? baseUrl, string providerKey, CopilotAuthority authority)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerKey);
         if (string.IsNullOrWhiteSpace(info.Id))
@@ -162,8 +225,15 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         // #2006: defense-in-depth - even though the discovery path validates the endpoint, the
         // baseUrl parameter is peer-derived, so gate it here too. An endpoint that fails the
         // https-only host allowlist falls back to the default individual host rather than being
-        // stamped onto LlmModel.BaseUrl where it would carry the bearer token.
-        var resolvedBaseUrl = CopilotEndpointAllowlist.SanitiseApiEndpoint(baseUrl) ?? DefaultCopilotBaseUrl;
+        // stamped onto LlmModel.BaseUrl where it would carry the bearer token. #4789: a GHE.com
+        // instance has no public fallback; an untrusted endpoint is a hard failure.
+        string resolvedBaseUrl;
+        if (authority.IsGitHubDotCom)
+            resolvedBaseUrl = CopilotEndpointAllowlist.SanitiseApiEndpoint(baseUrl) ?? DefaultCopilotBaseUrl;
+        else if (baseUrl is not null && CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, baseUrl))
+            resolvedBaseUrl = baseUrl.TrimEnd('/');
+        else
+            throw new CopilotEndpointValidationException(authority);
 
         var id = info.Id;
         var name = info.Name ?? info.Id;
