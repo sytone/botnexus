@@ -59,7 +59,7 @@ public static class CopilotOAuth
     /// </summary>
     public const string OAuthBaseUrlOverrideVariable = "BOTNEXUS_COPILOT_OAUTH_BASE_URL";
 
-    private static readonly HttpClient SharedClient = new(CreateSharedHandler())
+    private static readonly HttpClient SharedClient = new(CreateNoRedirectHandler())
     {
         Timeout = TimeSpan.FromSeconds(30)
     };
@@ -67,9 +67,11 @@ public static class CopilotOAuth
     /// <summary>
     /// Builds the OAuth transport. Redirects are never followed: a 3xx from a device-code, polling
     /// or token-exchange endpoint is a failure, so neither a form body carrying a device code nor a
-    /// bearer OAuth token can be replayed to a host outside the selected authority.
+    /// bearer OAuth token can be replayed to a host outside the selected authority. Every other
+    /// client that carries a Copilot credential (discovery, the model transports, the CLI
+    /// diagnostics) uses this handler for the same reason (#4789).
     /// </summary>
-    internal static SocketsHttpHandler CreateSharedHandler() => new()
+    public static SocketsHttpHandler CreateNoRedirectHandler() => new()
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         AllowAutoRedirect = false

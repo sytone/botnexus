@@ -166,5 +166,5 @@ public sealed class CopilotOAuthAuthorityTests
 
     [Fact]
     public void SharedClientHandler_DoesNotFollowRedirects()
-        => CopilotOAuth.CreateSharedHandler().AllowAutoRedirect.ShouldBeFalse();
+        => CopilotOAuth.CreateNoRedirectHandler().AllowAutoRedirect.ShouldBeFalse();
 }

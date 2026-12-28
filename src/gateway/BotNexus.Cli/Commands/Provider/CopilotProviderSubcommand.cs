@@ -131,14 +131,32 @@ internal static class CopilotProviderSubcommand
         return cmd;
     }
 
+    // #4789: a host mismatch or an untrusted stored endpoint is an operator-actionable binding
+    // failure, not a crash. Both are raised before any token leaves the process, so reporting the
+    // message (which names no token) and exiting 1 keeps every diagnostic command fail-closed.
+    private static async Task<CopilotResolvedAuth?> LoadAuthAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
+    {
+        CopilotResolvedAuth? auth;
+        try
+        {
+            auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
+        }
+        catch (InvalidOperationException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]{CliText.SafeDisplay(ex.Message)}[/]");
+            return null;
+        }
+
+        if (auth is null)
+            AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
+        return auth;
+    }
+
     internal static async Task<int> ExecuteWhoamiAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
+        var auth = await LoadAuthAsync(home, instance, transport, ct);
         if (auth is null)
-        {
-            AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
             return 1;
-        }
 
         using var http = transport.CreateHttpClient(TimeSpan.FromSeconds(30));
         var client = new CopilotDiscoveryClient(http);
@@ -177,12 +195,9 @@ internal static class CopilotProviderSubcommand
 
     internal static async Task<int> ExecuteModelsAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
+        var auth = await LoadAuthAsync(home, instance, transport, ct);
         if (auth is null)
-        {
-            AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
             return 1;
-        }
 
         if (string.IsNullOrWhiteSpace(auth.ApiEndpoint))
         {
@@ -245,12 +260,9 @@ internal static class CopilotProviderSubcommand
 
     internal static async Task<int> ExecuteQuotaAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
+        var auth = await LoadAuthAsync(home, instance, transport, ct);
         if (auth is null)
-        {
-            AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
             return 1;
-        }
 
         using var http = transport.CreateHttpClient(TimeSpan.FromSeconds(30));
         var client = new CopilotDiscoveryClient(http);
@@ -305,12 +317,9 @@ internal static class CopilotProviderSubcommand
 
     internal static async Task<int> ExecuteTestAsync(string home, string instance, string? modelId, string prompt, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
+        var auth = await LoadAuthAsync(home, instance, transport, ct);
         if (auth is null)
-        {
-            AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
             return 1;
-        }
 
         if (string.IsNullOrWhiteSpace(auth.ApiEndpoint))
         {
@@ -511,8 +520,11 @@ internal sealed record CopilotCliTransport(
     Func<TimeSpan, HttpClient> CreateHttpClient,
     Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> Refresh)
 {
-    /// <summary>The production transport.</summary>
+    /// <summary>
+    /// The production transport. Redirects are never followed, so a 3xx from a tenant endpoint
+    /// cannot carry the bearer token to another authority.
+    /// </summary>
     public static CopilotCliTransport Default { get; } = new(
-        timeout => new HttpClient { Timeout = timeout },
+        timeout => new HttpClient(CopilotOAuth.CreateNoRedirectHandler()) { Timeout = timeout },
         CopilotOAuth.RefreshAsync);
 }

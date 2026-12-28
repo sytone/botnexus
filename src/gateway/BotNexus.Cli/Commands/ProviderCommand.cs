@@ -626,15 +626,16 @@ internal sealed class ProviderCommand
     /// #4789: picks the authority a Copilot sign-in targets. An explicit <c>--host</c> wins; without
     /// one, a relogin reuses the host already saved for the instance so it cannot silently move to
     /// github.com. Returns <see langword="null"/> with <paramref name="error"/> set when either value
-    /// is not a valid github.com or GHE.com host.
+    /// is not a valid github.com or GHE.com host. <paramref name="savedHost"/> comes from
+    /// <see cref="CopilotAuthLoader.ReadSavedHostAsync"/>, the SQLite-first configuration read.
     /// </summary>
     internal static CopilotAuthority? ResolveCopilotLoginAuthority(
-        PlatformConfig config, string providerName, string? requestedHost, out string? error)
+        string? savedHost, string providerName, string? requestedHost, out string? error)
     {
         error = null;
         var host = !string.IsNullOrWhiteSpace(requestedHost)
             ? requestedHost
-            : FindProviderConfig(config, providerName)?.Host;
+            : savedHost;
         if (string.IsNullOrWhiteSpace(host))
             return CopilotAuthority.GitHub;
         if (CopilotAuthority.TryFrom(host, out var authority))
@@ -646,18 +647,6 @@ internal sealed class ProviderCommand
         return null;
     }
 
-    private static ProviderConfig? FindProviderConfig(PlatformConfig config, string providerName)
-    {
-        if (config.Providers is null)
-            return null;
-        foreach (var (name, provider) in config.Providers)
-        {
-            if (string.Equals(name, providerName, StringComparison.OrdinalIgnoreCase))
-                return provider;
-        }
-
-        return null;
-    }
 
     private async Task<int> ExecuteSetupAsync(
         string configPath,
@@ -689,7 +678,8 @@ internal sealed class ProviderCommand
         if (string.Equals(providerType ?? preselectedProvider, "github-copilot", StringComparison.OrdinalIgnoreCase)
             && preselectedProvider is not null)
         {
-            var authority = ResolveCopilotLoginAuthority(config, preselectedProvider, requestedHost, out var hostError);
+            var savedHost = await CopilotAuthLoader.ReadSavedHostAsync(configPath, preselectedProvider, cancellationToken);
+            var authority = ResolveCopilotLoginAuthority(savedHost, preselectedProvider, requestedHost, out var hostError);
             if (authority is not { } resolvedAuthority)
             {
                 AnsiConsole.MarkupLine($"[red]{CliText.SafeDisplay(hostError ?? "Invalid GitHub host.")}[/]");
@@ -697,7 +687,7 @@ internal sealed class ProviderCommand
             }
 
             ctx.Set("copilotAuthority", resolvedAuthority);
-            ctx.Set("previousCopilotHost", FindProviderConfig(config, preselectedProvider)?.Host ?? string.Empty);
+            ctx.Set("previousCopilotHost", savedHost ?? string.Empty);
         }
         else if (!string.IsNullOrWhiteSpace(requestedHost))
         {
@@ -726,7 +716,7 @@ internal sealed class ProviderCommand
         }
 
         var wizard = wizardBuilder
-            .Action("show-provider", (c, _) =>
+            .Action("show-provider", async (c, ct) =>
             {
                 var name = c.Get<string>("provider");
                 AnsiConsole.MarkupLine($"\nConfiguring [green]{name}[/]...\n");
@@ -737,13 +727,12 @@ internal sealed class ProviderCommand
                 if (string.Equals(effectiveType, "github-copilot", StringComparison.OrdinalIgnoreCase)
                     && !c.Has("copilotAuthority"))
                 {
-                    var cfg = c.Get<PlatformConfig>("config");
-                    var authority = ResolveCopilotLoginAuthority(cfg, name, null, out var hostError)
+                    var savedHost = await CopilotAuthLoader.ReadSavedHostAsync(configPath, name, ct);
+                    var authority = ResolveCopilotLoginAuthority(savedHost, name, null, out var hostError)
                         ?? throw new InvalidOperationException(hostError);
                     c.Set("copilotAuthority", authority);
-                    c.Set("previousCopilotHost", FindProviderConfig(cfg, name)?.Host ?? string.Empty);
+                    c.Set("previousCopilotHost", savedHost ?? string.Empty);
                 }
-                return Task.CompletedTask;
             })
             .Check("route-auth", (c, _) =>
             {
@@ -779,79 +768,96 @@ internal sealed class ProviderCommand
             })
             .Step(new OllamaProviderSubcommand.OllamaPickModelStep())
             .Step(new PickModelStep())
-            .Action("save", async (c, ct) =>
-            {
-                var cfg = c.Get<PlatformConfig>("config");
-                var providerName = c.Get<string>("provider");
-                var authMode = c.Get<string>("authMode");
-
-                var apiKeyValue = authMode switch
-                {
-                    "oauth" => $"auth:{providerName}",
-                    "none" => "ollama",
-                    _ => c.Get<string>("apiKey")
-                };
-
-                var wizardPatch = new ConfigValueMap()
-                    .Set("enabled", true)
-                    .Set("apiKey", apiKeyValue);
-                if (c.TryGet<string>("providerType", out var configuredType))
-                    wizardPatch.Set("type", configuredType);
-                if (c.TryGet<string>("baseUrl", out var baseUrl))
-                    wizardPatch.Set("baseUrl", baseUrl);
-                if (c.TryGet<string>("api", out var api))
-                    wizardPatch.Set("api", api);
-                if (c.TryGet<string>("defaultModel", out var model))
-                    wizardPatch.Set("defaultModel", model);
-                // #4789: bind the instance to the authority it just signed in to. github.com stays
-                // absent so legacy configurations keep their exact shape; a previously saved
-                // GHE.com host is cleared when the operator explicitly signs in to github.com.
-                if (c.TryGet<CopilotAuthority>("copilotAuthority", out var signedInAuthority))
-                {
-                    if (!signedInAuthority.IsGitHubDotCom)
-                        wizardPatch.Set("host", signedInAuthority.Value);
-                    else if (c.TryGet<string>("previousCopilotHost", out var previousHost) && !string.IsNullOrWhiteSpace(previousHost))
-                        wizardPatch.Set("host", null);
-                }
-
-                var wizardExit = await CliConfigMutation.ApplyAsync(
-                    configPath,
-                    document => document.TryPatchEntry(ProvidersPath, providerName, wizardPatch, out var error) ? null : error,
-                    "before-provider-update",
-                    c.Get<bool>("verbose"),
-                    ct,
-                    namedSections: [ProvidersPath]);
-                if (wizardExit != 0)
-                    return;
-
-                AnsiConsole.MarkupLine($"[green]✓[/] Provider [green]{providerName}[/] configured successfully.");
-                wizardExit.PrintReceipt();
-                PrintProviderActivationReceipt(c.TryGet<string>("providerType", out var effectiveType)
-                    ? effectiveType
-                    : providerName);
-
-                if (c.Get<bool>("verbose"))
-                {
-                    var saved = (await CliConfigMutation.ReadAsync(configPath, ct))
-                        .DescribeEntry(ProvidersPath, providerName);
-                    AnsiConsole.MarkupLine($"\n[dim]{CliText.SafeDisplay(saved ?? "{}")}[/]");
-                }
-            })
+            .Action("save", (c, ct) => SaveWizardProviderAsync(c, configPath, ct))
             .Build();
 
         var result = await wizard.RunAsync(ctx, cancellationToken);
         return result.Outcome == WizardOutcome.Completed ? 0 : 1;
     }
 
+    // Wizard context key for credentials signed in but not yet committed; see SaveWizardProviderAsync.
+    private const string PendingCopilotCredentialsKey = "pendingCopilotCredentials";
+
     /// <summary>
-    /// Wizard step that runs the GitHub Copilot OAuth device code flow and saves
-    /// credentials to auth.json.
+    /// The wizard's final step: patches the provider entry through the canonical writer and, for a
+    /// Copilot sign-in, only then writes the staged credentials to <c>auth.json</c>. Separated from
+    /// the wizard so the commit ordering can be tested without the interactive prompts.
+    /// </summary>
+    internal static async Task SaveWizardProviderAsync(WizardContext c, string configPath, CancellationToken ct)
+    {
+        var providerName = c.Get<string>("provider");
+        var authMode = c.Get<string>("authMode");
+
+        var apiKeyValue = authMode switch
+        {
+            "oauth" => $"auth:{providerName}",
+            "none" => "ollama",
+            _ => c.Get<string>("apiKey")
+        };
+
+        var wizardPatch = new ConfigValueMap()
+            .Set("enabled", true)
+            .Set("apiKey", apiKeyValue);
+        if (c.TryGet<string>("providerType", out var configuredType))
+            wizardPatch.Set("type", configuredType);
+        if (c.TryGet<string>("baseUrl", out var baseUrl))
+            wizardPatch.Set("baseUrl", baseUrl);
+        if (c.TryGet<string>("api", out var api))
+            wizardPatch.Set("api", api);
+        if (c.TryGet<string>("defaultModel", out var model))
+            wizardPatch.Set("defaultModel", model);
+        // #4789: bind the instance to the authority it just signed in to. github.com stays
+        // absent so legacy configurations keep their exact shape; a previously saved
+        // GHE.com host is cleared when the operator explicitly signs in to github.com.
+        if (c.TryGet<CopilotAuthority>("copilotAuthority", out var signedInAuthority))
+        {
+            if (!signedInAuthority.IsGitHubDotCom)
+                wizardPatch.Set("host", signedInAuthority.Value);
+            else if (c.TryGet<string>("previousCopilotHost", out var previousHost) && !string.IsNullOrWhiteSpace(previousHost))
+                wizardPatch.Set("host", null);
+        }
+
+        var wizardExit = await CliConfigMutation.ApplyAsync(
+            configPath,
+            document => document.TryPatchEntry(ProvidersPath, providerName, wizardPatch, out var error) ? null : error,
+            "before-provider-update",
+            c.Get<bool>("verbose"),
+            ct,
+            namedSections: [ProvidersPath]);
+        if (wizardExit != 0)
+            return;
+
+        // #4789: a Copilot sign-in is committed only after its host binding is, so cancelling
+        // the wizard or a failed config write leaves the previous working credentials in place.
+        if (c.TryGet<OAuthCredentials>(PendingCopilotCredentialsKey, out var pendingCredentials))
+        {
+            SaveAuthEntry(providerName, pendingCredentials, c.TryGet<string>("home", out var home) ? home : PlatformConfigLoader.DefaultHomePath);
+            AnsiConsole.MarkupLine("[green]✓[/] OAuth credentials saved to auth.json");
+        }
+
+        AnsiConsole.MarkupLine($"[green]✓[/] Provider [green]{providerName}[/] configured successfully.");
+        wizardExit.PrintReceipt();
+        PrintProviderActivationReceipt(c.TryGet<string>("providerType", out var effectiveType)
+            ? effectiveType
+            : providerName);
+
+        if (c.Get<bool>("verbose"))
+        {
+            var saved = (await CliConfigMutation.ReadAsync(configPath, ct))
+                .DescribeEntry(ProvidersPath, providerName);
+            AnsiConsole.MarkupLine($"\n[dim]{CliText.SafeDisplay(saved ?? "{}")}[/]");
+        }
+    }
+
+    /// <summary>
+    /// Wizard step that runs the GitHub Copilot OAuth device code flow and stages the credentials
+    /// for <see cref="SaveWizardProviderAsync"/>; nothing is written to auth.json here.
     /// </summary>
     internal sealed class OAuthFlowStep : IWizardStep
     {
-        private readonly Func<string, string, CopilotAuthority, CancellationToken, Task<OAuthCredentials?>> _runOAuthFlow;
+        private readonly Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>> _runOAuthFlow;
 
-        public OAuthFlowStep(Func<string, string, CopilotAuthority, CancellationToken, Task<OAuthCredentials?>>? runOAuthFlow = null)
+        public OAuthFlowStep(Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>>? runOAuthFlow = null)
         {
             _runOAuthFlow = runOAuthFlow ?? RunOAuthFlowAsync;
         }
@@ -860,12 +866,12 @@ internal sealed class ProviderCommand
 
         public async Task<StepResult> ExecuteAsync(WizardContext context, CancellationToken cancellationToken)
         {
-            var providerName = context.Get<string>("provider");
-            var homePath = context.TryGet<string>("home", out var h) ? h : PlatformConfigLoader.DefaultHomePath;
             var authority = context.TryGet<CopilotAuthority>("copilotAuthority", out var selected) ? selected : CopilotAuthority.GitHub;
-            var credentials = await _runOAuthFlow(providerName, homePath, authority, cancellationToken);
+            var credentials = await _runOAuthFlow(authority, cancellationToken);
             if (credentials is null)
                 return StepResult.Abort();
+
+            context.Set(PendingCopilotCredentialsKey, credentials);
 
             // OAuth providers (e.g. GitHub Copilot) get their endpoint and API
             // from the built-in model registry, so jump straight to model
@@ -933,29 +939,24 @@ internal sealed class ProviderCommand
         }
     }
 
-    private static async Task<OAuthCredentials?> RunOAuthFlowAsync(
-        string providerName, string homePath, CopilotAuthority authority, CancellationToken cancellationToken)
+    private static async Task<OAuthCredentials?> RunOAuthFlowAsync(CopilotAuthority authority, CancellationToken cancellationToken)
     {
         if (!authority.IsGitHubDotCom)
             AnsiConsole.MarkupLine($"[dim]Signing in to {CliText.SafeDisplay(authority.Value)} (GitHub Enterprise Cloud with data residency).[/]");
 
-        return await LoginAndSaveAsync(
-            providerName,
-            homePath,
+        return await SignInAsync(
             login: ct => RunDeviceFlowWithStatusAsync(authority, ct),
             refresh: CopilotOAuth.RefreshAsync,
             cancellationToken);
     }
 
     /// <summary>
-    /// Signs in, exchanges the GitHub token for a Copilot session on the same authority, and only
-    /// then writes <c>auth.json</c>. Any failure before the write leaves the instance's existing
-    /// credentials untouched, so an abandoned or failed relogin (including one aimed at a different
-    /// host) cannot replace a working sign-in (#4789).
+    /// Signs in and exchanges the GitHub token for a Copilot session on the same authority without
+    /// touching <c>auth.json</c>. The wizard writes the result only after the instance's host
+    /// binding is saved, so a failed, abandoned or cancelled relogin (including one aimed at a
+    /// different host) cannot replace a working sign-in (#4789).
     /// </summary>
-    internal static async Task<OAuthCredentials?> LoginAndSaveAsync(
-        string providerName,
-        string homePath,
+    internal static async Task<OAuthCredentials?> SignInAsync(
         Func<CancellationToken, Task<OAuthCredentials?>> login,
         Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> refresh,
         CancellationToken cancellationToken)
@@ -969,12 +970,7 @@ internal sealed class ProviderCommand
 
         // Exchange for Copilot token to validate and get endpoint
         AnsiConsole.MarkupLine("[dim]Exchanging token for Copilot access...[/]");
-        var refreshed = await refresh(credentials, cancellationToken);
-
-        SaveAuthEntry(providerName, refreshed, homePath);
-        AnsiConsole.MarkupLine("[green]✓[/] OAuth credentials saved to auth.json\n");
-
-        return refreshed;
+        return await refresh(credentials, cancellationToken);
     }
 
     private static async Task<OAuthCredentials?> RunDeviceFlowWithStatusAsync(CopilotAuthority authority, CancellationToken cancellationToken)

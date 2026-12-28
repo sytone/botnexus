@@ -162,8 +162,7 @@ internal static class CopilotAuthLoader
         var document = await CliConfigMutation.ReadAsync(
             Path.Combine(home, ConfigFileName), cancellationToken).ConfigureAwait(false);
         var isDefault = string.Equals(providerInstance, DefaultProviderKey, StringComparison.OrdinalIgnoreCase);
-        var configuredKey = document.FindEntryKey("providers", providerInstance)
-            ?? (isDefault ? document.FindEntryKey("providers", "copilot") : null);
+        var configuredKey = FindProviderKey(document, providerInstance);
 
         if (!isDefault)
         {
@@ -177,10 +176,35 @@ internal static class CopilotAuthLoader
             }
         }
 
-        return configuredKey is not null && document.TryGetString($"providers.{configuredKey}.host", out var host)
+        return ReadHost(document, configuredKey);
+    }
+
+    /// <summary>
+    /// Returns the GitHub host saved for <paramref name="providerInstance"/>, or
+    /// <see langword="null"/> when the instance is absent or has no host (github.com). Reads through
+    /// the home-rooted configuration authority, so a SQLite-only home without a <c>config.json</c>
+    /// projection still reports its binding (#4789). The canonical <c>github-copilot</c> instance
+    /// also matches a legacy <c>providers.copilot</c> entry, as the gateway does.
+    /// </summary>
+    internal static async Task<string?> ReadSavedHostAsync(
+        string configPath,
+        string providerInstance,
+        CancellationToken cancellationToken)
+    {
+        var document = await CliConfigMutation.ReadAsync(configPath, cancellationToken).ConfigureAwait(false);
+        return ReadHost(document, FindProviderKey(document, providerInstance));
+    }
+
+    private static string? FindProviderKey(ConfigDocument document, string providerInstance)
+        => document.FindEntryKey("providers", providerInstance)
+           ?? (string.Equals(providerInstance, DefaultProviderKey, StringComparison.OrdinalIgnoreCase)
+               ? document.FindEntryKey("providers", "copilot")
+               : null);
+
+    private static string? ReadHost(ConfigDocument document, string? providerKey)
+        => providerKey is not null && document.TryGetString($"providers.{providerKey}.host", out var host)
             ? host
             : null;
-    }
 
     /// <summary>
     /// Binds a stored credential to its authority, failing closed before any token is sent when the
