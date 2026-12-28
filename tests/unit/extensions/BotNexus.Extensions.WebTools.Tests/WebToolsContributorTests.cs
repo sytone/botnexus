@@ -136,6 +136,17 @@ public class WebToolsContributorTests
     }
 
     [Fact]
+    public async Task ContributeAsync_CopilotProvider_SearchClientRefusesRedirects()
+    {
+        var copilot = await new WebToolsContributor().ContributeAsync(
+            BuildContext(searchProvider: "copilot", copilotMcpEndpoint: "https://copilot-api.acme.ghe.com/mcp"));
+        var brave = await new WebToolsContributor().ContributeAsync(BuildContext(searchProvider: "brave", apiKey: "key"));
+
+        copilot.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem().OwnedHandler.ShouldNotBeNull().AllowAutoRedirect.ShouldBeFalse();
+        brave.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem().OwnedHandler.ShouldNotBeNull().AllowAutoRedirect.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ContributeAsync_CopilotProvider_FlowsIndividualFallbackEndpointToWebSearchTool()
     {
         const string individualEndpoint = "https://api.githubcopilot.com/mcp";

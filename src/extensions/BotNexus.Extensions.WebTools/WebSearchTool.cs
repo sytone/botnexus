@@ -60,13 +60,23 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
         }
         else
         {
-            _httpClient = new HttpClient
+            // #4789: Copilot search sends the instance's token to a tenant-bound MCP endpoint; a
+            // followed 307/308 would replay the query and token to whatever host it names, so the
+            // client this tool owns refuses redirects for the copilot provider.
+            OwnedHandler = new HttpClientHandler
+            {
+                AllowAutoRedirect = !string.Equals(config.Provider, "copilot", StringComparison.OrdinalIgnoreCase)
+            };
+            _httpClient = new HttpClient(OwnedHandler)
             {
                 Timeout = TimeSpan.FromSeconds(30)
             };
             _ownsHttpClient = true;
         }
     }
+
+    // The primary handler of the client this tool created itself; null when the caller supplied one.
+    internal HttpClientHandler? OwnedHandler { get; }
 
     /// <inheritdoc />
     public string Name => "web_search";
