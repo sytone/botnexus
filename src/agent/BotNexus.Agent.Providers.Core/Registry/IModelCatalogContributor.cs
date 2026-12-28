@@ -1,0 +1,37 @@
+namespace BotNexus.Agent.Providers.Core.Registry;
+
+/// <summary>
+/// A provider package's model catalogue. Hosts discover every implementation from DI and run them
+/// through <see cref="ModelCatalogComposer"/>, so adding a provider never edits core or the host's
+/// composition: the provider ships its contributor and is picked up with the rest.
+/// </summary>
+/// <remarks>
+/// Implementations must be stateless and have a public parameterless constructor so hosts and
+/// extension load contexts can activate them without provider-specific wiring.
+/// </remarks>
+public interface IModelCatalogContributor
+{
+    /// <summary>
+    /// The contributor's position in registration order; lower registers first. Registration order
+    /// is what decides which provider an unqualified model id resolves to when several providers
+    /// register the same id (see <see cref="ModelRegistry.FindModel"/>), so this value is part of the
+    /// contract, not a tie-breaker. Contributors with equal precedence register in ordinal order of
+    /// their type's full name.
+    /// </summary>
+    int Precedence { get; }
+
+    /// <summary>
+    /// Registers the provider's static catalogue (possibly nothing) for the instances it owns.
+    /// Must not perform I/O.
+    /// </summary>
+    /// <param name="context">The registry and provider-neutral configuration inputs.</param>
+    void RegisterCatalog(ModelCatalogContext context);
+
+    /// <summary>
+    /// Returns one live discovery provider per configured instance this provider can discover, or
+    /// an empty list. Discovery is invoked by the host after every catalogue is registered and
+    /// overlays the static entries.
+    /// </summary>
+    /// <param name="context">Credential, endpoint, HTTP and logging inputs.</param>
+    IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context);
+}
