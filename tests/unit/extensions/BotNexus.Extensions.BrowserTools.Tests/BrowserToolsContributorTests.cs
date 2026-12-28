@@ -55,7 +55,6 @@ public sealed class BrowserToolsContributorTests
             new AgentExecutionContext { SessionId = SessionId.From(sessionId) },
             WorkspaceRoot,
             null!,
-            null,
             (_, _) => Task.FromResult<string?>(null));
 
     private static AgentBrowserResolution Resolved(string path = "/opt/agent-browser")
@@ -153,7 +152,6 @@ public sealed class BrowserToolsContributorTests
             new AgentExecutionContext { SessionId = SessionId.From("s") },
             WorkspaceRoot,
             null!,
-            null,
             (_, _) => Task.FromResult<string?>(null));
 
         var tools = await ToolsFor(Contributor(new FakeAgentBrowserProcessRunner()), context);

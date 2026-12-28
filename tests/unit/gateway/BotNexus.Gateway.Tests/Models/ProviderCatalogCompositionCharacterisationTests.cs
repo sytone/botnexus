@@ -2,17 +2,14 @@ using System.IO.Abstractions.TestingHelpers;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using BotNexus.Agent.Providers.Anthropic;
-using BotNexus.Agent.Providers.Copilot;
-using BotNexus.Agent.Providers.Copilot.Discovery;
 using BotNexus.Agent.Providers.Copilot.Tests.Fakes;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Agent.Providers.GitHubModels;
-using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
 using BotNexus.Gateway.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -95,25 +92,21 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
     }
 
     // The gateway's startup sequence for model catalogues, minus the config-driven Microsoft
-    // Foundry composition (which registers before it and is not moved by #5286).
+    // Foundry composition (which registers before it and is not moved by #5286). The contributors
+    // come from the same DI scan the gateway uses, so this names no provider catalogue.
     private static async Task<ModelRegistry> ComposeAsync(PlatformConfig config, GatewayAuthManager manager, HttpClient http)
     {
         var models = new ModelRegistry();
-        var builtInModels = new BuiltInModels();
-        var copilotDiscoveries = CopilotInstanceCatalog.Register(
-            models, builtInModels, config, manager, new CopilotDiscoveryClient(http), NullLoggerFactory.Instance);
-        builtInModels.RegisterAll(models, manager.GetApiEndpoint, registerCopilot: false);
-        new IntegrationMockModels().RegisterAll(models);
-        GitHubModelsProvider.RegisterModels(models);
-        var anthropicDiscovery = new AnthropicModelDiscoveryProvider(
-            http,
-            ct => manager.GetApiKeyAsync("anthropic", ct),
-            NullLogger<AnthropicModelDiscoveryProvider>.Instance);
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+        var discoveries = ProviderModelCatalogComposition.Compose(
+            services.GetServices<IModelCatalogContributor>(),
+            models,
+            config,
+            manager,
+            _ => http,
+            NullLoggerFactory.Instance);
 
-        await new ModelDiscoveryService(
-                models,
-                copilotDiscoveries.Append(anthropicDiscovery),
-                NullLogger<ModelDiscoveryService>.Instance)
+        await new ModelDiscoveryService(models, discoveries, NullLogger<ModelDiscoveryService>.Instance)
             .DiscoverAndRegisterAsync();
         return models;
     }

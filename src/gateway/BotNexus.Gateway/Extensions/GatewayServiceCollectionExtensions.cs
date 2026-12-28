@@ -603,6 +603,10 @@ public static class GatewayServiceCollectionExtensions
 
         services.TryAddSingleton<GatewayAuthManager>();
 
+        // #5286: provider packages contribute catalogues and services through provider-neutral
+        // contracts; the gateway discovers them rather than naming each provider.
+        services.AddProviderContributors();
+
         // #3015: singleton by design. The whole point of the exhaustion lane is that the condition
         // is REMEMBERED between turns -- a per-scope registry would forget it immediately and
         // restore the four-round-trips-per-turn tax the split exists to remove.

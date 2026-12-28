@@ -67,7 +67,6 @@ public sealed class A2AToolContributorTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             string.Empty,
             new AllowAllPathValidator(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
     }
 

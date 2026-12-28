@@ -1,4 +1,5 @@
 using BotNexus.Agent.Core.Tools;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
@@ -48,7 +49,7 @@ public sealed class WebToolsContributor : IAgentToolContributor
     }
 
     /// <inheritdoc />
-    public Task<AgentToolContribution> ContributeAsync(
+    public async Task<AgentToolContribution> ContributeAsync(
         AgentToolContributionContext context,
         CancellationToken cancellationToken = default)
     {
@@ -57,7 +58,7 @@ public sealed class WebToolsContributor : IAgentToolContributor
         var defaults = ExtensionConfigBinder.BindAgentDefaults<WebToolsOverrides>(context.Descriptor, "botnexus-web");
         var named = ExtensionConfigBinder.BindNamedAgent<WebToolsOverrides>(context.Descriptor, "botnexus-web");
         if (defaults is null && named is null)
-            return Task.FromResult(new AgentToolContribution([]));
+            return new AgentToolContribution([]);
 
         var tools = new List<IAgentTool>();
         var fetchConfig = ResolveFetch(named?.Fetch, defaults?.Fetch);
@@ -65,27 +66,31 @@ public sealed class WebToolsContributor : IAgentToolContributor
 
         if (ResolveSearch(named?.Search, defaults?.Search) is { } searchConfig)
         {
-            var useCopilotProvider = string.Equals(searchConfig.Provider, "copilot", StringComparison.OrdinalIgnoreCase);
+            // `search.provider: "copilot"` selects MCP web search served by the agent's own provider.
+            // The provider decides the endpoint and binds its credential to it; when the agent's
+            // provider offers no such service, the search falls back to the public endpoint with
+            // the provider's API key.
+            var useProviderMcpSearch = string.Equals(searchConfig.Provider, "copilot", StringComparison.OrdinalIgnoreCase);
             var hasApiKey = !string.IsNullOrWhiteSpace(searchConfig.ApiKey);
 
-            if (useCopilotProvider || hasApiKey)
+            if (useProviderMcpSearch || hasApiKey)
             {
-                var copilotApiEndpoint = useCopilotProvider
-                    ? context.CopilotMcpEndpoint
+                var binding = useProviderMcpSearch
+                    ? await context.ResolveProviderServiceAsync(ProviderServiceKinds.WebSearchMcp, cancellationToken).ConfigureAwait(false)
                     : null;
 
                 tools.Add(new WebSearchTool(
                     searchConfig,
-                    copilotApiKeyResolver: useCopilotProvider
-                        ? context.GetCopilotMcpApiKeyAsync ?? (ct => context.GetProviderApiKeyAsync(context.Descriptor.ApiProvider, ct))
+                    copilotApiKeyResolver: useProviderMcpSearch
+                        ? binding?.GetCredentialAsync ?? (ct => context.GetProviderApiKeyAsync(context.Descriptor.ApiProvider, ct))
                         : null,
-                    copilotApiEndpoint: copilotApiEndpoint,
+                    copilotApiEndpoint: binding?.Endpoint,
                     logger: _loggerFactory?.CreateLogger<WebSearchTool>(),
                     secretRedactor: _secretRedactor));
             }
         }
 
-        return Task.FromResult(new AgentToolContribution(tools));
+        return new AgentToolContribution(tools);
     }
 
     private static WebSearchConfig? ResolveSearch(WebSearchOverrides? named, WebSearchOverrides? defaults)

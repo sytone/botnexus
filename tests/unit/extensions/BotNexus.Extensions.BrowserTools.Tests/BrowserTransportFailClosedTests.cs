@@ -82,7 +82,7 @@ public sealed class BrowserTransportFailClosedTests
         };
         var context = new AgentToolContributionContext(descriptor,
             new AgentExecutionContext { SessionId = SessionId.From("transport-session") },
-            Path.GetTempPath(), null!, null, (_, _) => Task.FromResult<string?>(null));
+            Path.GetTempPath(), null!, (_, _) => Task.FromResult<string?>(null));
         // Default runner is the production runner; only binary discovery and filesystem are isolated.
         var contributor = new BrowserToolsContributor(fileSystem: new FakeBrowserFileSystem(),
             resolver: _ => Task.FromResult(new AgentBrowserResolution(

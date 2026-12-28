@@ -81,7 +81,6 @@ public sealed class WebFetchDnsPolicyTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             Path.Combine(Path.GetTempPath(), "dns-policy-tests"),
             new AllowAllPathValidator(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
 
         var contribution = await new WebToolsContributor().ContributeAsync(context);
@@ -109,7 +108,7 @@ public sealed class WebFetchDnsPolicyTests
         };
         var context = new AgentToolContributionContext(descriptor,
             new AgentExecutionContext { SessionId = SessionId.Create() },
-            Path.GetTempPath(), new AllowAllPathValidator(), null, (_, _) => Task.FromResult<string?>(null));
+            Path.GetTempPath(), new AllowAllPathValidator(), (_, _) => Task.FromResult<string?>(null));
         var contribution = await contributor.ContributeAsync(context);
         using var tool = contribution.Tools.OfType<WebFetchTool>().ShouldHaveSingleItem();
         AssertProductionPipeline(tool);

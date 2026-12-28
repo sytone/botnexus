@@ -13,15 +13,16 @@ using BotNexus.Gateway.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
+using BotNexus.Gateway.Tests.Helpers;
 
 namespace BotNexus.Gateway.Tests.Configuration;
 
 /// <summary>
 /// #3229 — the fence. Every model id that the platform SHIPS as a configuration default must be
-/// resolvable from <see cref="BuiltInModels"/> ALONE, with no dynamic discovery.
+/// resolvable from the shipped built-in catalogues ALONE, with no dynamic discovery.
 /// <para>
 /// The defect this closes: <c>gateway.auxiliary.titling.model</c> shipped as <c>gpt-5.6-luna</c>
-/// while <c>BuiltInModels.RegisterAll</c> stopped at <c>gpt-5.4-mini</c>. That id existed only
+/// while the built-in catalogue stopped at <c>gpt-5.4-mini</c>. That id existed only
 /// because Copilot dynamic discovery overlaid it at startup, and discovery is explicitly
 /// best-effort ("failures fall back to built-in models"). On any run where discovery failed the
 /// shipped default resolved to nothing and auto-titling silently took its
@@ -118,7 +119,7 @@ public sealed class SchemaContributorDefaultModelsResolveTests
     private static ModelRegistry BuildDiscoveryFreeRegistry()
     {
         var registry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(registry);
+        ShippedModelCatalogs.Register(registry);
         return registry;
     }
 
@@ -142,7 +143,7 @@ public sealed class SchemaContributorDefaultModelsResolveTests
     }
 
     [Fact]
-    public void SchemaContributorDefaultModels_AllResolve_AgainstBuiltInModelsAlone()
+    public void SchemaContributorDefaultModels_AllResolve_AgainstShippedCataloguesAlone()
     {
         var registry = BuildDiscoveryFreeRegistry();
         var defaults = CollectShippedDefaultModelIds();
@@ -155,7 +156,7 @@ public sealed class SchemaContributorDefaultModelsResolveTests
             .ToList();
 
         unresolved.ShouldBeEmpty(
-            "every model id shipped as a configuration default must resolve from BuiltInModels alone " +
+            "every model id shipped as a configuration default must resolve from the shipped catalogues alone " +
             "(discovery is best-effort and falls back to the built-in table). Unresolved: " +
             string.Join(", ", unresolved.Select(d => $"{d.Path}='{d.ModelId}'")));
     }

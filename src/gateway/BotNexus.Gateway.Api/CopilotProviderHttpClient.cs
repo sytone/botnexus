@@ -13,8 +13,11 @@ namespace BotNexus.Gateway.Api;
 /// </summary>
 public static class CopilotProviderHttpClient
 {
-    /// <summary>The named-client key registered with <see cref="IHttpClientFactory"/>.</summary>
-    public const string Name = "BotNexus.Copilot";
+    /// <summary>
+    /// The named-client key registered with <see cref="IHttpClientFactory"/>. Owned by the Copilot
+    /// package so its catalogue contributor asks for the same client by name.
+    /// </summary>
+    public const string Name = CopilotHttpClient.Name;
 
     /// <summary>
     /// Installs the redirect-refusing primary handler on the Copilot client. Call this on the

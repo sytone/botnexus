@@ -622,7 +622,7 @@ public sealed class GatewayAuthManagerTests : IDisposable
     }
 
     [Fact]
-    public void GetCopilotMcpEndpoint_WhenEnterpriseEndpointConfigured_DerivesEnterpriseMcpHost()
+    public void CopilotMcpBinding_WhenEnterpriseEndpointConfigured_DerivesEnterpriseMcpHost()
     {
         _fileSystem.File.WriteAllText(_authFilePath, """
                                         {
@@ -639,12 +639,12 @@ public sealed class GatewayAuthManagerTests : IDisposable
         var manager = CreateManager(new PlatformConfig());
 
         // The enterprise chat host must flow through to a ready-to-use MCP endpoint (#1797).
-        manager.GetCopilotMcpEndpoint("github-copilot")
+        CopilotMcpBinding(manager).Endpoint
             .ShouldBe("https://api.enterprise.githubcopilot.com/mcp");
     }
 
     [Fact]
-    public void GetCopilotMcpEndpoint_WhenEndpointAlreadyHasMcpPath_DoesNotDoubleAppend()
+    public void CopilotMcpBinding_WhenEndpointAlreadyHasMcpPath_DoesNotDoubleAppend()
     {
         _fileSystem.File.WriteAllText(_authFilePath, """
                                         {
@@ -660,19 +660,26 @@ public sealed class GatewayAuthManagerTests : IDisposable
 
         var manager = CreateManager(new PlatformConfig());
 
-        manager.GetCopilotMcpEndpoint("github-copilot")
+        CopilotMcpBinding(manager).Endpoint
             .ShouldBe("https://api.enterprise.githubcopilot.com/mcp");
     }
 
     [Fact]
-    public void GetCopilotMcpEndpoint_WhenNoEndpointConfigured_ReturnsIndividualFallbackHost()
+    public void CopilotMcpBinding_WhenNoEndpointConfigured_ReturnsIndividualFallbackHost()
     {
         var manager = CreateManager(new PlatformConfig());
 
         // No override => individual/fallback host, unchanged from prior behaviour (#1797).
-        manager.GetCopilotMcpEndpoint("github-copilot")
+        CopilotMcpBinding(manager).Endpoint
             .ShouldBe("https://api.githubcopilot.com/mcp");
     }
+
+    // The MCP endpoint is derived by the Copilot provider package and resolved through the
+    // provider-neutral service resolver, exactly as agent tool construction does (#5286).
+    private static BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceBinding CopilotMcpBinding(GatewayAuthManager manager)
+        => new ProviderServiceResolver([new BotNexus.Agent.Providers.Copilot.CopilotProviderServiceContributor()], manager)
+            .Resolve(BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceKinds.WebSearchMcp, "github-copilot")
+            .ShouldNotBeNull();
 
     // ---- #3673: out-of-process credential rotation must be observed without a restart ----
 

@@ -273,6 +273,5 @@ public sealed class SkillsToolContributorStartupTests
         new AgentExecutionContext { SessionId = SessionId.Create() },
         System.IO.Path.Combine(home, "workspace", index.ToString()),
         Substitute.For<IPathValidator>(),
-        null,
         (_, _) => Task.FromResult<string?>(null));
 }

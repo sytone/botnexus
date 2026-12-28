@@ -3,6 +3,8 @@ using System.Text.Json.Serialization;
 using System.IO.Abstractions;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Providers;
 using Microsoft.Extensions.Logging;
@@ -291,56 +293,6 @@ public sealed class GatewayAuthManager
           uri.Host == "api.business.githubcopilot.com" || uri.Host == "api.enterprise.githubcopilot.com") &&
          uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo));
 
-    // #1797: the individual/fallback GitHub Copilot MCP host. Distinct from the chat BaseUrl host
-    // (api.individual.githubcopilot.com) - the MCP surface lives on api.githubcopilot.com.
-    private const string CopilotMcpFallbackEndpoint = "https://api.githubcopilot.com/mcp";
-
-    /// <summary>
-    /// Resolves the ready-to-use GitHub Copilot MCP endpoint for a provider (#1797).
-    /// Derives the MCP host from the provider's configured endpoint override (enterprise host)
-    /// and falls back to the individual host (<c>https://api.githubcopilot.com/mcp</c>) when no
-    /// override is declared. This is the single seam for extension-facing Copilot MCP endpoint
-    /// resolution - contributors consume the resolved value rather than re-deriving it from a raw
-    /// endpoint override.
-    /// </summary>
-    public string GetCopilotMcpEndpoint(string provider)
-    {
-        var endpoint = GetApiEndpoint(provider);
-        // #4789: the public MCP fallback is only valid for github.com. A GHE.com instance whose
-        // endpoint is unusable derives from its own tenant default so its token never leaves it.
-        if (endpoint is null && !string.IsNullOrWhiteSpace(provider)
-            && TryParseHost(SelectProviderConfig(provider)?.Host, out var authority) && !authority.IsGitHubDotCom)
-            endpoint = CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
-        return DeriveCopilotMcpEndpoint(endpoint);
-    }
-
-    // Turns a raw provider endpoint override (the chat host) into the MCP endpoint by appending the
-    // /mcp path, or returns the individual fallback when no override is present. Pure and null-safe.
-    private static string DeriveCopilotMcpEndpoint(string? baseEndpoint)
-    {
-        if (string.IsNullOrWhiteSpace(baseEndpoint))
-            return CopilotMcpFallbackEndpoint;
-
-        if (Uri.TryCreate(baseEndpoint, UriKind.Absolute, out var absoluteUri))
-        {
-            var path = absoluteUri.AbsolutePath.TrimEnd('/');
-            if (path.EndsWith("/mcp", StringComparison.OrdinalIgnoreCase))
-                return absoluteUri.ToString().TrimEnd('/');
-
-            var builder = new UriBuilder(absoluteUri)
-            {
-                Path = string.IsNullOrEmpty(path) || path == "/" ? "/mcp" : $"{path}/mcp"
-            };
-
-            return builder.Uri.ToString().TrimEnd('/');
-        }
-
-        var trimmed = baseEndpoint.TrimEnd('/');
-        return trimmed.EndsWith("/mcp", StringComparison.OrdinalIgnoreCase)
-            ? trimmed
-            : $"{trimmed}/mcp";
-    }
-
     /// <summary>
     /// Resolves an API key from <c>~/.botnexus/auth.json</c>, environment variables, or platform config.
     /// </summary>
@@ -351,33 +303,27 @@ public sealed class GatewayAuthManager
     }
 
     /// <summary>
-    /// Resolves the token web search sends to a Copilot MCP endpoint captured earlier by
-    /// <see cref="GetCopilotMcpEndpoint"/>. The endpoint is fixed when an agent's tools are built,
-    /// but the token is read at first use; if the instance was re-authorised against another
-    /// authority in between, the new token must not travel to the old endpoint (#4789). The token
-    /// and its authority come from one credential snapshot, and <c>null</c> (no token) is returned
-    /// when that authority does not trust <paramref name="boundMcpEndpoint"/>. Providers that are not
-    /// Copilot instances resolve exactly as <see cref="GetApiKeyAsync"/>.
+    /// Resolves a provider's credential together with the stored sign-in that issued it, so a provider
+    /// package can bind the credential to that sign-in's authority (for example, refuse to send a
+    /// token to an endpoint outside the tenant that issued it). The key and the issuer come from one
+    /// credential snapshot. Resolution is otherwise identical to <see cref="GetApiKeyAsync"/>.
     /// </summary>
-    /// <param name="provider">The agent's provider instance.</param>
-    /// <param name="boundMcpEndpoint">The MCP endpoint captured when the tool was created.</param>
+    /// <param name="provider">The provider instance key.</param>
     /// <param name="cancellationToken">Cancellation for credential resolution.</param>
-    public async Task<string?> GetCopilotMcpApiKeyAsync(string provider, string boundMcpEndpoint, CancellationToken cancellationToken = default)
+    public async Task<ProviderCredential> ResolveProviderCredentialAsync(string provider, CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(provider) || !IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
-            return resolved.ApiKey;
-        if (!TryResolveCopilotAuthority(provider, resolved.Issuer, out var authority))
-            return null;
-        var trusted = authority.IsGitHubDotCom
-            // github.com keeps any endpoint it was already configured with, but never a tenant one,
-            // whether left over from a previous enterprise binding or configured as its base URL.
-            ? !CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(boundMcpEndpoint)
-                && (CopilotEndpointAllowlist.IsAllowedApiEndpoint(boundMcpEndpoint)
-                    || string.Equals(boundMcpEndpoint, GetCopilotMcpEndpoint(provider), StringComparison.OrdinalIgnoreCase))
-            : CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, boundMcpEndpoint);
-        return trusted ? resolved.ApiKey : null;
+        return new ProviderCredential(
+            resolved.ApiKey,
+            resolved.Issuer is { } issuer ? new ProviderCredentialIssuer(issuer.Host) : null);
     }
+
+    /// <summary>
+    /// Returns the current configuration's provider instances in their provider-neutral form, read
+    /// from the live configuration on every call so callers see reloads.
+    /// </summary>
+    public IReadOnlyList<ConfiguredProviderInstance> GetConfiguredProviderInstances()
+        => ConfiguredProviderInstances.From(_platformConfig.CurrentValue);
 
     /// <summary>
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.

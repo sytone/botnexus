@@ -906,7 +906,6 @@ public sealed class DebugToolTests : IDisposable
             executionContext,
             Path.GetTempPath(),
             null!,
-            null,
             (_, _) => Task.FromResult<string?>(null));
     }
 

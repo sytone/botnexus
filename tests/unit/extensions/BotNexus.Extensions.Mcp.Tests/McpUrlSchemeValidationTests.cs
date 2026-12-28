@@ -350,7 +350,6 @@ public sealed class McpUrlSchemeValidationTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             Path.GetTempPath(),
             new AllowAllPathValidator(),
-            null,
             getApiKey);
 
     private sealed class AllowAllPathValidator : IPathValidator

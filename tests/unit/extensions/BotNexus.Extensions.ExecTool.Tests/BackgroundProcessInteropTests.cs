@@ -86,7 +86,7 @@ public sealed class BackgroundProcessInteropTests
         contributor.ShouldNotBeNull();
         var context = new AgentToolContributionContext(
             new AgentDescriptor { AgentId = AgentId.From(owner), DisplayName = owner, ModelId = "test", ApiProvider = "test", ToolIds = [] },
-            new AgentExecutionContext { SessionId = SessionId.Create() }, Path.GetTempPath(), new AllowPaths(), null,
+            new AgentExecutionContext { SessionId = SessionId.Create() }, Path.GetTempPath(), new AllowPaths(),
             (_, _) => Task.FromResult<string?>(null));
         return (await contributor.ContributeAsync(context)).Tools.ShouldHaveSingleItem();
     }

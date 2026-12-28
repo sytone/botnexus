@@ -538,7 +538,7 @@ public sealed class ConversationAutoTitleServiceTests
     // -----------------------------------------------------------------------
 
     // A copilot-shaped model registered ALREADY carrying the enterprise BaseUrl, exactly as
-    // BuiltInModels/discovery would produce it on an enterprise account after #1639.
+    // the Copilot catalogue/discovery would produce it on an enterprise account after #1639.
     private const string EnterpriseEndpoint = "https://api.enterprise.githubcopilot.com";
     private const string IndividualEndpoint = "https://api.individual.githubcopilot.com";
 

@@ -1378,7 +1378,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
                     return providerMatch;
             }
 
-            var exact = FindModel(requestedModelId, isAllowed);
+            var exact = _llmClient.Models.FindModel(requestedModelId, isAllowed);
             if (exact is not null)
             {
                 return exact;
@@ -1431,22 +1431,6 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         model.MaxTokens > 0 &&
         !string.IsNullOrWhiteSpace(model.Api) &&
         model.Input.Any(input => string.Equals(input, "text", StringComparison.OrdinalIgnoreCase));
-
-    private LlmModel? FindModel(string modelId, Func<string, bool> isAllowed)
-    {
-        foreach (var provider in _llmClient.Models.GetProviders().Where(isAllowed))
-        {
-            var model = _llmClient.Models.GetModels(provider)
-                .FirstOrDefault(candidate => string.Equals(candidate.Id, modelId, StringComparison.OrdinalIgnoreCase));
-
-            if (model is not null)
-            {
-                return model;
-            }
-        }
-
-        return null;
-    }
 
     /// <summary>
     /// The estimate-side token count over LLM-visible entries, script-weighted via

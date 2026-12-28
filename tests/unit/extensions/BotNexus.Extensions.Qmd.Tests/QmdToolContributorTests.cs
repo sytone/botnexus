@@ -136,7 +136,6 @@ public sealed class QmdToolContributorTests
             new AgentExecutionContext { SessionId = SessionId.From("sess1") },
             "/tmp/workspace",
             Mock.Of<BotNexus.Gateway.Abstractions.Security.IPathValidator>(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
     }
 

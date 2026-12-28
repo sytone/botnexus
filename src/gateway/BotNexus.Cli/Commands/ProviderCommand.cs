@@ -9,6 +9,8 @@ using BotNexus.Cli.Commands.Provider;
 using BotNexus.Cli.Diagnostics;
 using BotNexus.Cli.Wizard;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
 using BotNexus.Cli.Services;
 
@@ -901,17 +903,17 @@ internal sealed class ProviderCommand
                 return Task.FromResult(StepResult.Continue());
             }
 
+            // #5286: every provider package's catalogue contributor registers its built-ins for the
+            // instance being configured; the wizard names no provider catalogue.
+            using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
             var modelRegistry = new ModelRegistry();
-            var builtInModels = new BuiltInModels();
-            if (context.TryGet<string>("providerType", out var providerType) &&
-                string.Equals(providerType, "github-copilot", StringComparison.OrdinalIgnoreCase))
-            {
-                builtInModels.RegisterCopilotInstance(modelRegistry, providerName);
-            }
-            else
-            {
-                builtInModels.RegisterAll(modelRegistry);
-            }
+            context.TryGet<string>("providerType", out var providerType);
+            ModelCatalogComposer.RegisterCatalogs(
+                services.GetServices<IModelCatalogContributor>(),
+                new ModelCatalogContext(
+                    modelRegistry,
+                    [new ConfiguredProviderInstance(providerName, providerType, Enabled: true, Host: null, BaseUrl: null)],
+                    _ => null));
 
             var registryKey = GetModelRegistryKey(providerName);
             var availableModels = modelRegistry.GetModels(registryKey);
