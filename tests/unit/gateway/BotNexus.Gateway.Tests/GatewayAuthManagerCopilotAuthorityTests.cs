@@ -181,18 +181,21 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
             .ShouldBe(Contoso.CopilotToken);
     }
 
-    [Fact]
-    public async Task CopilotMcpToken_GitHubDotComInstanceConfiguredWithATenantBaseUrl_IsWithheld()
+    [Theory]
+    [InlineData("https://copilot-api.acme.ghe.com")]
+    [InlineData("https://copilot-api.acme.ghe.com.")]
+    public async Task CopilotMcpToken_GitHubDotComInstanceConfiguredWithATenantBaseUrl_IsWithheld(string tenantBaseUrl)
     {
         var config = Config(("github-copilot", null));
         var provider = config.Providers.ShouldNotBeNull()["github-copilot"];
-        provider.BaseUrl = Acme.ApiEndpoint;
+        provider.BaseUrl = tenantBaseUrl;
         provider.ApiKey = "declared-public-key";
         var manager = CreateManager(config);
 
-        manager.GetCopilotMcpEndpoint("github-copilot").ShouldBe("https://copilot-api.acme.ghe.com/mcp");
-        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", manager.GetCopilotMcpEndpoint("github-copilot"))).ShouldBeNull();
-        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", $"{Acme.ApiEndpoint}/mcp")).ShouldBeNull();
+        var boundEndpoint = manager.GetCopilotMcpEndpoint("github-copilot");
+        new Uri(boundEndpoint).Host.ShouldStartWith("copilot-api.acme.ghe.com");
+        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", boundEndpoint)).ShouldBeNull();
+        (await manager.GetCopilotMcpApiKeyAsync("github-copilot", $"{tenantBaseUrl}/mcp")).ShouldBeNull();
     }
 
     [Fact]
@@ -206,6 +209,39 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         options.ApiKey.ShouldBe(string.Empty);
         (options.Metadata ?? []).ShouldNotContainKey(CopilotExecutionAuthority.MetadataKey);
         _server.Requests.ShouldBeEmpty();
+    }
+
+    // `login --host contoso.ghe.com` completes while an Acme refresh is in flight. The refreshed Acme
+    // token is superseded and must not be labelled with, or sent under, Contoso's authority.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostChangeDuringRefresh_SupersededTokenIsNeverBoundToTheNewAuthority(bool mcp)
+    {
+        WriteAuth(("copilot-team", Entry(Acme, Acme.Host, expired: true)));
+        var config = Config(("copilot-team", Acme.Host));
+        GatewayAuthManager? manager = null;
+        manager = CreateManager(config, async (entry, ct) =>
+        {
+            var refreshed = await RefreshThroughFakeServer(entry, ct);
+            config.Providers.ShouldNotBeNull()["copilot-team"].Host = Contoso.Host;
+            WriteAuth(("copilot-team", Entry(Contoso, Contoso.Host, expired: false)));
+            manager?.InvalidateCache();
+            return refreshed;
+        });
+
+        if (mcp)
+        {
+            (await manager.GetCopilotMcpApiKeyAsync("copilot-team", "https://copilot-api.contoso.ghe.com/mcp")).ShouldBeNull();
+        }
+        else
+        {
+            var options = await manager.CreateExecutionOptionsAsync("copilot-team");
+            options.ApiKey.ShouldBe(string.Empty);
+            (options.Metadata ?? []).ShouldNotContainKey(CopilotExecutionAuthority.MetadataKey);
+        }
+
+        _server.ShouldNotCrossTenants();
     }
 
     [Fact]
@@ -405,18 +441,21 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(_fileSystem.File.ReadAllText(_authFilePath))
            ?? throw new InvalidOperationException("auth.json is empty.");
 
-    private GatewayAuthManager CreateManager(PlatformConfig config)
+    private GatewayAuthManager CreateManager(PlatformConfig config, Func<GatewayAuthManager.AuthEntry, CancellationToken, Task<GatewayAuthManager.AuthEntry>>? refresh = null)
     {
         var manager = new GatewayAuthManager(
             new StaticOptionsMonitor(config),
             NullLogger<GatewayAuthManager>.Instance,
             _fileSystem,
             NullProviderHealthObserver.Instance,
-            (entry, ct) => GatewayAuthManager.RefreshEntryAsync(entry, (credentials, token) => CopilotOAuth.RefreshAsync(_http, credentials, token), ct));
+            refresh ?? RefreshThroughFakeServer);
         SetPath(manager, "_authFilePath", _authFilePath);
         SetPath(manager, "_legacyAuthFilePath", Path.Combine(Path.GetDirectoryName(_authFilePath) ?? string.Empty, "missing-legacy.json"));
         return manager;
     }
+
+    private Task<GatewayAuthManager.AuthEntry> RefreshThroughFakeServer(GatewayAuthManager.AuthEntry entry, CancellationToken cancellationToken)
+        => GatewayAuthManager.RefreshEntryAsync(entry, (credentials, token) => CopilotOAuth.RefreshAsync(_http, credentials, token), cancellationToken);
 
     private static void SetPath(GatewayAuthManager manager, string field, string value)
     {

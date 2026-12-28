@@ -367,7 +367,7 @@ public sealed class GatewayAuthManager
         var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(provider) || !IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
             return resolved.ApiKey;
-        if (!TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var authority))
+        if (!TryResolveCopilotAuthority(provider, resolved.Issuer, out var authority))
             return null;
         var trusted = authority.IsGitHubDotCom
             // github.com keeps any endpoint it was already configured with, but never a tenant one,
@@ -416,7 +416,7 @@ public sealed class GatewayAuthManager
             // A host mismatch resolves no supplier, so the configured authority alone would look
             // bindable; keep it a blank key so the transport cannot fall back to an ambient token.
             if (resolved.Outcome.FailureClass != AuthorityMismatchFailureClass
-                && TryResolveCopilotAuthority(provider, resolved.Supplier?.Entry, out var credentialAuthority))
+                && TryResolveCopilotAuthority(provider, resolved.Issuer, out var credentialAuthority))
                 metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
             else
                 options = options with { ApiKey = string.Empty };
@@ -586,7 +586,11 @@ public sealed class GatewayAuthManager
     private static bool IsUsable(AuthEntry entry) => !string.IsNullOrWhiteSpace(entry.Access) || NeedsRefresh(entry);
 
     private sealed record CredentialSelection(string? AuthKey, AuthEntry? Entry, bool IsDeclared, string? ApiKey);
-    private sealed record CredentialResolution(string? ApiKey, CredentialSelection? Supplier, ProviderCredentialOutcome Outcome);
+    // Issuer is the auth entry whose host issued ApiKey. It is kept even when the result cannot be
+    // attributed (Supplier is null, for example a refresh superseded by a concurrent login), so the
+    // key is always bound to the authority that issued it and never to the configuration that replaced it.
+    private sealed record CredentialResolution(
+        string? ApiKey, CredentialSelection? Supplier, ProviderCredentialOutcome Outcome, AuthEntry? Issuer = null);
 
     private async Task<CredentialResolution> ResolveSelectedCredentialAsync(
         string provider, CancellationToken cancellationToken, bool stopOnRefreshFailure = false)
@@ -628,14 +632,14 @@ public sealed class GatewayAuthManager
         var entry = selection.Entry ?? throw new InvalidOperationException("Missing credential supplier.");
         var provider = selection.AuthKey ?? throw new InvalidOperationException("Missing credential supplier key.");
         if (!NeedsRefresh(entry))
-            return new(entry.Access, selection, ProviderCredentialOutcome.Success(entry.Access));
+            return new(entry.Access, selection, ProviderCredentialOutcome.Success(entry.Access), entry);
         try
         {
             var refreshed = await _refreshEntry(entry, cancellationToken).ConfigureAwait(false);
             var updated = UpdateEntry(provider, entry, refreshed);
             var success = ProviderCredentialOutcome.Success(refreshed.Access);
             await NotifyHealthObserverAsync(provider, success, cancellationToken).ConfigureAwait(false);
-            return new(refreshed.Access, updated ? selection with { Entry = refreshed } : null, success);
+            return new(refreshed.Access, updated ? selection with { Entry = refreshed } : null, success, refreshed);
         }
         catch (OperationCanceledException)
         {
