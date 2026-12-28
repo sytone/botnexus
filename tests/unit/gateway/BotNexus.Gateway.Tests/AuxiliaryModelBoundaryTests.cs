@@ -111,6 +111,31 @@ public sealed class AuxiliaryModelBoundaryTests
     }
 
     [Theory]
+    [InlineData("copilot")]
+    [InlineData("github-copilot")]
+    [InlineData("COPILOT")]
+    public void AutoTitle_TenantBoundCanonicalAlias_UsesTheCanonicalRegistryKey(string origin)
+    {
+        var service = new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance,
+            authManager: CreateAuthManager(("github-copilot", "canon.ghe.com"), (Acme, "acme.ghe.com")));
+
+        service.ResolveModel(SharedModel, origin).Provider.ShouldBe("github-copilot");
+        service.ResolveModel("unregistered-model", origin).Provider.ShouldBe("github-copilot");
+    }
+
+    [Fact]
+    public void Compaction_TenantBoundCanonicalAlias_KeepsCandidatesOnTheCanonicalRegistryKey()
+    {
+        var compactor = new LlmSessionCompactor(CreateClient(), NullLogger<LlmSessionCompactor>.Instance,
+            authManager: CreateAuthManager(("github-copilot", "canon.ghe.com"), (Acme, "acme.ghe.com")));
+
+        var candidates = compactor.BuildCandidateModels(null, null, "copilot");
+
+        candidates.ShouldNotBeEmpty();
+        candidates.ShouldAllBe(candidate => candidate.Provider == "github-copilot");
+    }
+
+    [Theory]
     [InlineData(null, Public)]
     [InlineData("  ", Public)]
     [InlineData(SharedModel, Public)]

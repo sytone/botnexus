@@ -22,9 +22,17 @@ internal static class AuxiliaryModelBoundary
 
         var origin = string.IsNullOrWhiteSpace(originProvider) ? null : originProvider;
         if (origin is not null && authManager.IsTenantBoundCopilotInstance(origin))
-            return provider => string.Equals(provider, origin, StringComparison.OrdinalIgnoreCase);
+            return provider => IsSameInstance(provider, origin);
 
-        return provider => (origin is not null && string.Equals(provider, origin, StringComparison.OrdinalIgnoreCase))
+        return provider => (origin is not null && IsSameInstance(provider, origin))
             || !authManager.IsTenantBoundCopilotInstance(provider);
     }
+
+    // "copilot" is the supported alias of the canonical "github-copilot" instance, whose models the
+    // registry holds under the canonical key; both names are one instance and one authority.
+    private static bool IsSameInstance(string provider, string origin)
+        => string.Equals(Canonical(provider), Canonical(origin), StringComparison.OrdinalIgnoreCase);
+
+    private static string Canonical(string provider)
+        => string.Equals(provider, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : provider;
 }
