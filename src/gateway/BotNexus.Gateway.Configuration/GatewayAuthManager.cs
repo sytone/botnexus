@@ -160,6 +160,18 @@ public sealed class GatewayAuthManager
             ? authority
             : null;
 
+    /// <summary>
+    /// Returns <c>true</c> when the provider is a Copilot instance bound to a GHE.com tenant, or one
+    /// whose configured host is invalid (treated as bound so it fails closed). Auxiliary model
+    /// selection (auto-title, compaction) uses this to keep a tenant's conversations on that tenant
+    /// and to keep other conversations off it.
+    /// </summary>
+    /// <param name="provider">The provider instance key.</param>
+    public bool IsTenantBoundCopilotInstance(string provider)
+        => !string.IsNullOrWhiteSpace(provider)
+            && IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider)
+            && GetConfiguredCopilotAuthority(provider) is not { IsGitHubDotCom: true };
+
     // #4789: the instance's configured host and the host its credential was issued by must agree.
     // A legacy entry or config without a host means github.com, so legacy installs are unaffected,
     // while a github.com token can never be presented to a tenant (or vice versa) after the
