@@ -37,13 +37,24 @@ internal static class CopilotAuthLoader
     /// endpoint base URL. The auth file is rewritten with refreshed credentials
     /// when a token exchange occurs so the next CLI invocation reuses them.
     /// </summary>
-    public static async Task<CopilotResolvedAuth?> LoadAsync(
+    public static Task<CopilotResolvedAuth?> LoadAsync(
         string home,
         string providerInstance = DefaultProviderKey,
         CancellationToken cancellationToken = default)
+        => LoadAsync(home, providerInstance, CopilotOAuth.RefreshAsync, cancellationToken);
+
+    /// <summary>
+    /// Refresh-injectable load used by <see cref="LoadAsync(string, string, CancellationToken)"/> and
+    /// tests, so the whole read → host check → exchange → persist chain runs against a fake transport.
+    /// </summary>
+    internal static async Task<CopilotResolvedAuth?> LoadAsync(
+        string home,
+        string providerInstance,
+        Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> refresh,
+        CancellationToken cancellationToken)
     {
         providerInstance = NormalizeProviderInstance(providerInstance);
-        await ValidateProviderTypeAsync(home, providerInstance, cancellationToken).ConfigureAwait(false);
+        var configuredHost = await ReadConfiguredHostAsync(home, providerInstance, cancellationToken).ConfigureAwait(false);
         var authPath = Path.Combine(home, AuthFileName);
         if (!File.Exists(authPath))
         {
@@ -67,6 +78,8 @@ internal static class CopilotAuthLoader
             return null;
         }
 
+        var authority = ResolveBoundAuthority(providerInstance, configuredHost, entry.Host);
+
         // The GitHub OAuth token lives in Refresh; if that's empty (older auth.json
         // shape) Access doubles as the GitHub token until the first refresh.
         var githubToken = !string.IsNullOrWhiteSpace(entry.Refresh) ? entry.Refresh : entry.Access;
@@ -88,9 +101,10 @@ internal static class CopilotAuthLoader
                 AccessToken: entry.Access,
                 RefreshToken: githubToken,
                 ExpiresAt: entry.Expires / 1000,
-                ApiEndpoint: entry.Endpoint);
+                ApiEndpoint: entry.Endpoint,
+                Authority: authority.IsGitHubDotCom ? null : authority);
 
-            var refreshed = await CopilotOAuth.RefreshAsync(credentials, cancellationToken).ConfigureAwait(false);
+            var refreshed = await refresh(credentials, cancellationToken).ConfigureAwait(false);
 
             entry = new ProviderCommand.AuthFileEntry
             {
@@ -98,7 +112,8 @@ internal static class CopilotAuthLoader
                 Refresh = refreshed.RefreshToken,
                 Access = refreshed.AccessToken,
                 Expires = refreshed.ExpiresAt * 1000,
-                Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint
+                Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint,
+                Host = entry.Host
             };
 
             entries[providerInstance] = entry;
@@ -120,32 +135,75 @@ internal static class CopilotAuthLoader
             githubToken = entry.Refresh;
         }
 
+        // #4789: an enterprise session must never be pointed at a host outside its own tenant, so a
+        // stored endpoint that fails the trust check is replaced by the tenant default rather than used.
+        var apiEndpoint = authority.IsGitHubDotCom
+            ? entry.Endpoint
+            : CopilotAuthorityEndpoints.ResolveAdvertisedApiEndpoint(authority, entry.Endpoint)
+                ?? throw new CopilotEndpointValidationException(authority);
+
         return new CopilotResolvedAuth(
             GitHubToken: githubToken,
             CopilotSessionToken: entry.Access,
-            ApiEndpoint: entry.Endpoint,
-            ExpiresAtUnixMs: entry.Expires);
+            ApiEndpoint: apiEndpoint,
+            ExpiresAtUnixMs: entry.Expires,
+            Authority: authority);
     }
 
-    private static async Task ValidateProviderTypeAsync(
+    /// <summary>
+    /// Validates the instance type and returns the GitHub host bound to the instance in
+    /// configuration (#4789), or <see langword="null"/> when none is set (github.com).
+    /// </summary>
+    private static async Task<string?> ReadConfiguredHostAsync(
         string home,
         string providerInstance,
         CancellationToken cancellationToken)
     {
-        if (string.Equals(providerInstance, DefaultProviderKey, StringComparison.OrdinalIgnoreCase))
-            return;
-
         var document = await CliConfigMutation.ReadAsync(
             Path.Combine(home, ConfigFileName), cancellationToken).ConfigureAwait(false);
-        var configuredKey = document.FindEntryKey("providers", providerInstance);
-        var hasCopilotType = configuredKey is not null &&
-            document.TryGetString($"providers.{configuredKey}.type", out var providerType) &&
-            string.Equals(providerType, DefaultProviderKey, StringComparison.OrdinalIgnoreCase);
-        if (!hasCopilotType)
+        var isDefault = string.Equals(providerInstance, DefaultProviderKey, StringComparison.OrdinalIgnoreCase);
+        var configuredKey = document.FindEntryKey("providers", providerInstance)
+            ?? (isDefault ? document.FindEntryKey("providers", "copilot") : null);
+
+        if (!isDefault)
+        {
+            var hasCopilotType = configuredKey is not null &&
+                document.TryGetString($"providers.{configuredKey}.type", out var providerType) &&
+                string.Equals(providerType, DefaultProviderKey, StringComparison.OrdinalIgnoreCase);
+            if (!hasCopilotType)
+            {
+                throw new InvalidOperationException(
+                    $"Provider instance '{providerInstance}' is not configured with type '{DefaultProviderKey}'.");
+            }
+        }
+
+        return configuredKey is not null && document.TryGetString($"providers.{configuredKey}.host", out var host)
+            ? host
+            : null;
+    }
+
+    /// <summary>
+    /// Binds a stored credential to its authority, failing closed before any token is sent when the
+    /// configured host and the host recorded with the credential disagree. Legacy entries and
+    /// configurations without a host both mean github.com.
+    /// </summary>
+    internal static CopilotAuthority ResolveBoundAuthority(string providerInstance, string? configuredHost, string? credentialHost)
+    {
+        if (!CopilotAuthority.TryFrom(string.IsNullOrWhiteSpace(configuredHost) ? "github.com" : configuredHost, out var configured))
         {
             throw new InvalidOperationException(
-                $"Provider instance '{providerInstance}' is not configured with type '{DefaultProviderKey}'.");
+                $"Provider instance '{providerInstance}' has an invalid host. Use github.com or SUBDOMAIN.ghe.com.");
         }
+
+        if (!CopilotAuthority.TryFrom(string.IsNullOrWhiteSpace(credentialHost) ? "github.com" : credentialHost, out var stored)
+            || stored != configured)
+        {
+            throw new InvalidOperationException(
+                $"The saved sign-in for provider instance '{providerInstance}' belongs to a different GitHub host than its configuration. " +
+                $"Run 'botnexus provider copilot login --instance {providerInstance}' to sign in again.");
+        }
+
+        return configured;
     }
 
     internal static string NormalizeProviderInstance(string providerInstance)
@@ -165,4 +223,5 @@ internal sealed record CopilotResolvedAuth(
     string GitHubToken,
     string CopilotSessionToken,
     string? ApiEndpoint,
-    long ExpiresAtUnixMs);
+    long ExpiresAtUnixMs,
+    CopilotAuthority Authority);

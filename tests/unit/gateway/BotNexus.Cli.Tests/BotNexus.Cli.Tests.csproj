@@ -21,6 +21,7 @@
   <ItemGroup>
     <Compile Include="..\..\..\BotNexus.Testing\InMemorySqliteDatabase.cs" Link="Shared\InMemorySqliteDatabase.cs" />
     <Using Include="BotNexus.Testing" />
+    <Compile Include="..\..\agent\BotNexus.Agent.Providers.Copilot.Tests\Fakes\FakeCopilotAuthorityServer.cs" Link="Fakes\FakeCopilotAuthorityServer.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="Fixtures\ControlledReadinessChild\**\*.cs" />

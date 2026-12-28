@@ -31,7 +31,7 @@ internal static class CopilotProviderSubcommand
     /// authoritative in <see cref="ProviderCommand.ExecuteSetupAsync(string,string,bool,string?,CancellationToken)"/>
     /// — this subcommand contributes diagnostics, not new auth code paths.
     /// </summary>
-    public static Command Build(Option<bool> verboseOption, Option<string?> targetOption, Func<string, string, bool, string, CancellationToken, Task<int>> setupAlias)
+    public static Command Build(Option<bool> verboseOption, Option<string?> targetOption, Func<string, string, bool, string, string?, CancellationToken, Task<int>> setupAlias)
     {
         var copilot = new Command("copilot", "GitHub Copilot diagnostics and auth helpers.");
 
@@ -47,11 +47,15 @@ internal static class CopilotProviderSubcommand
     private static Command BuildLogin(
         Option<bool> verboseOption,
         Option<string?> targetOption,
-        Func<string, string, bool, string, CancellationToken, Task<int>> setupAlias)
+        Func<string, string, bool, string, string?, CancellationToken, Task<int>> setupAlias)
     {
         var instanceOption = CreateInstanceOption();
+        var hostOption = new Option<string?>(
+            "--host",
+            "GitHub host to sign in to: github.com (default) or SUBDOMAIN.ghe.com for GitHub Enterprise Cloud with data residency. Omit on relogin to reuse the instance's saved host.");
         var cmd = new Command("login", "Authenticate a GitHub Copilot provider instance via device code flow.");
         cmd.AddOption(instanceOption);
+        cmd.AddOption(hostOption);
         cmd.SetHandler(async context =>
         {
             var verbose = context.ParseResult.GetValueForOption(verboseOption);
@@ -59,7 +63,8 @@ internal static class CopilotProviderSubcommand
             var instance = ResolveInstance(context.ParseResult.GetValueForOption(instanceOption));
             var home = CliPaths.ResolveTarget(target);
             var configPath = Path.Combine(home, "config.json");
-            context.ExitCode = await setupAlias(configPath, home, verbose, instance, CancellationToken.None);
+            var host = context.ParseResult.GetValueForOption(hostOption);
+            context.ExitCode = await setupAlias(configPath, home, verbose, instance, host, CancellationToken.None);
         });
         return cmd;
     }
@@ -73,7 +78,7 @@ internal static class CopilotProviderSubcommand
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var instance = ResolveInstance(context.ParseResult.GetValueForOption(instanceOption));
-            context.ExitCode = await ExecuteWhoamiAsync(CliPaths.ResolveTarget(target), instance, CancellationToken.None);
+            context.ExitCode = await ExecuteWhoamiAsync(CliPaths.ResolveTarget(target), instance, CopilotCliTransport.Default, CancellationToken.None);
         });
         return cmd;
     }
@@ -87,7 +92,7 @@ internal static class CopilotProviderSubcommand
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var instance = ResolveInstance(context.ParseResult.GetValueForOption(instanceOption));
-            context.ExitCode = await ExecuteModelsAsync(CliPaths.ResolveTarget(target), instance, CancellationToken.None);
+            context.ExitCode = await ExecuteModelsAsync(CliPaths.ResolveTarget(target), instance, CopilotCliTransport.Default, CancellationToken.None);
         });
         return cmd;
     }
@@ -101,7 +106,7 @@ internal static class CopilotProviderSubcommand
         {
             var target = context.ParseResult.GetValueForOption(targetOption);
             var instance = ResolveInstance(context.ParseResult.GetValueForOption(instanceOption));
-            context.ExitCode = await ExecuteQuotaAsync(CliPaths.ResolveTarget(target), instance, CancellationToken.None);
+            context.ExitCode = await ExecuteQuotaAsync(CliPaths.ResolveTarget(target), instance, CopilotCliTransport.Default, CancellationToken.None);
         });
         return cmd;
     }
@@ -121,26 +126,26 @@ internal static class CopilotProviderSubcommand
             var instance = ResolveInstance(context.ParseResult.GetValueForOption(instanceOption));
             var modelId = context.ParseResult.GetValueForOption(modelOption);
             var prompt = context.ParseResult.GetValueForOption(promptOption) ?? "Respond with the single word: ok.";
-            context.ExitCode = await ExecuteTestAsync(CliPaths.ResolveTarget(target), instance, modelId, prompt, CancellationToken.None);
+            context.ExitCode = await ExecuteTestAsync(CliPaths.ResolveTarget(target), instance, modelId, prompt, CopilotCliTransport.Default, CancellationToken.None);
         });
         return cmd;
     }
 
-    private static async Task<int> ExecuteWhoamiAsync(string home, string instance, CancellationToken ct)
+    internal static async Task<int> ExecuteWhoamiAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, ct);
+        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
         if (auth is null)
         {
             AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
             return 1;
         }
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var http = transport.CreateHttpClient(TimeSpan.FromSeconds(30));
         var client = new CopilotDiscoveryClient(http);
         CopilotUserInfo info;
         try
         {
-            info = await client.GetUserAsync(auth.GitHubToken, ct);
+            info = await client.GetUserAsync(auth.GitHubToken, auth.Authority, ct);
         }
         catch (Exception ex)
         {
@@ -150,6 +155,7 @@ internal static class CopilotProviderSubcommand
 
         var table = new Table().Border(TableBorder.Rounded).AddColumn("Field").AddColumn("Value");
         table.AddRow("Provider instance", CliText.SafeDisplay(instance));
+        table.AddRow("GitHub host", CliText.SafeDisplay(auth.Authority.Value));
         table.AddRow("Login", CliText.SafeDisplay(info.Login ?? "—"));
         table.AddRow("Plan", CliText.SafeDisplay(info.CopilotPlan ?? "—"));
         table.AddRow("SKU", CliText.SafeDisplay(info.AccessTypeSku ?? "—"));
@@ -169,9 +175,9 @@ internal static class CopilotProviderSubcommand
         return 0;
     }
 
-    private static async Task<int> ExecuteModelsAsync(string home, string instance, CancellationToken ct)
+    internal static async Task<int> ExecuteModelsAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, ct);
+        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
         if (auth is null)
         {
             AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
@@ -184,12 +190,12 @@ internal static class CopilotProviderSubcommand
             return 1;
         }
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var http = transport.CreateHttpClient(TimeSpan.FromSeconds(30));
         var client = new CopilotDiscoveryClient(http);
         CopilotModelsResponse models;
         try
         {
-            models = await client.GetModelsAsync(auth.ApiEndpoint, auth.CopilotSessionToken, ct);
+            models = await client.GetModelsAsync(auth.ApiEndpoint, auth.CopilotSessionToken, auth.Authority, ct);
         }
         catch (Exception ex)
         {
@@ -198,7 +204,7 @@ internal static class CopilotProviderSubcommand
         }
 
         var entries = models.Data ?? new List<CopilotModelInfo>();
-        var effectiveModels = CopilotModelDiscoveryProvider.ProjectModels(models, auth.ApiEndpoint);
+        var effectiveModels = CopilotModelDiscoveryProvider.ProjectModels(models, auth.ApiEndpoint, instance, auth.Authority);
         if (entries.Count == 0)
         {
             AnsiConsole.MarkupLine("[yellow]No models returned.[/]");
@@ -237,21 +243,21 @@ internal static class CopilotProviderSubcommand
         return 0;
     }
 
-    private static async Task<int> ExecuteQuotaAsync(string home, string instance, CancellationToken ct)
+    internal static async Task<int> ExecuteQuotaAsync(string home, string instance, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, ct);
+        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
         if (auth is null)
         {
             AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
             return 1;
         }
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var http = transport.CreateHttpClient(TimeSpan.FromSeconds(30));
         var client = new CopilotDiscoveryClient(http);
         CopilotUserInfo info;
         try
         {
-            info = await client.GetUserAsync(auth.GitHubToken, ct);
+            info = await client.GetUserAsync(auth.GitHubToken, auth.Authority, ct);
         }
         catch (Exception ex)
         {
@@ -297,9 +303,9 @@ internal static class CopilotProviderSubcommand
         return 0;
     }
 
-    private static async Task<int> ExecuteTestAsync(string home, string instance, string? modelId, string prompt, CancellationToken ct)
+    internal static async Task<int> ExecuteTestAsync(string home, string instance, string? modelId, string prompt, CopilotCliTransport transport, CancellationToken ct)
     {
-        var auth = await CopilotAuthLoader.LoadAsync(home, instance, ct);
+        var auth = await CopilotAuthLoader.LoadAsync(home, instance, transport.Refresh, ct);
         if (auth is null)
         {
             AnsiConsole.MarkupLine("[red]Not logged in.[/] Run [green]botnexus provider copilot login[/].");
@@ -315,9 +321,9 @@ internal static class CopilotProviderSubcommand
         CopilotModelsResponse discovered;
         try
         {
-            using var discoveryHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            using var discoveryHttp = transport.CreateHttpClient(TimeSpan.FromSeconds(30));
             discovered = await new CopilotDiscoveryClient(discoveryHttp)
-                .GetModelsAsync(auth.ApiEndpoint, auth.CopilotSessionToken, ct);
+                .GetModelsAsync(auth.ApiEndpoint, auth.CopilotSessionToken, auth.Authority, ct);
         }
         catch (Exception ex)
         {
@@ -326,7 +332,7 @@ internal static class CopilotProviderSubcommand
         }
 
         modelId = string.IsNullOrWhiteSpace(modelId)
-            ? ResolveDefaultInvokableModelId(discovered, auth.ApiEndpoint, instance)
+            ? ResolveDefaultInvokableModelId(discovered, auth.ApiEndpoint, instance, auth.Authority)
             : modelId;
         if (string.IsNullOrWhiteSpace(modelId))
         {
@@ -334,7 +340,7 @@ internal static class CopilotProviderSubcommand
             return 1;
         }
 
-        var model = ResolveEffectiveModel(discovered, auth.ApiEndpoint, modelId, instance);
+        var model = ResolveEffectiveModel(discovered, auth.ApiEndpoint, modelId, instance, auth.Authority);
         if (model is null)
         {
             var discoveredEntry = discovered.Data?.FirstOrDefault(entry =>
@@ -360,7 +366,7 @@ internal static class CopilotProviderSubcommand
                 new UserMessage(prompt, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
             });
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+        using var http = transport.CreateHttpClient(TimeSpan.FromMinutes(2));
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         IApiProvider provider;
@@ -428,15 +434,22 @@ internal static class CopilotProviderSubcommand
         CopilotModelsResponse discovered,
         string apiEndpoint,
         string modelId,
-        string providerInstance = "github-copilot")
+        string providerInstance = "github-copilot",
+        CopilotAuthority? authority = null)
     {
+        var effectiveAuthority = authority ?? CopilotAuthority.GitHub;
         var registry = new ModelRegistry();
-        new BuiltInModels().RegisterCopilotInstance(registry, providerInstance, providerKey =>
-            string.Equals(providerKey, providerInstance, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(apiEndpoint)
-                ? apiEndpoint
-                : null);
+        // #4789: the built-in catalogue describes github.com; a GHE.com instance resolves only
+        // models its own tenant advertised.
+        if (effectiveAuthority.IsGitHubDotCom)
+        {
+            new BuiltInModels().RegisterCopilotInstance(registry, providerInstance, providerKey =>
+                string.Equals(providerKey, providerInstance, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(apiEndpoint)
+                    ? apiEndpoint
+                    : null);
+        }
 
-        foreach (var discoveredModel in CopilotModelDiscoveryProvider.ProjectModels(discovered, apiEndpoint))
+        foreach (var discoveredModel in CopilotModelDiscoveryProvider.ProjectModels(discovered, apiEndpoint, providerInstance, effectiveAuthority))
             registry.Register(providerInstance, discoveredModel);
 
         return registry.GetModel(providerInstance, modelId);
@@ -478,10 +491,28 @@ internal static class CopilotProviderSubcommand
         _ => "[dim]—[/]"
     };
 
-    private static string? ResolveDefaultInvokableModelId(CopilotModelsResponse discovered, string apiEndpoint, string providerKey)
+    private static string? ResolveDefaultInvokableModelId(
+        CopilotModelsResponse discovered, string apiEndpoint, string providerKey, CopilotAuthority authority)
     {
-        return CopilotModelDiscoveryProvider.ProjectModels(discovered, apiEndpoint, providerKey)
+        return CopilotModelDiscoveryProvider.ProjectModels(discovered, apiEndpoint, providerKey, authority)
             .Select(model => model.Id)
             .FirstOrDefault();
     }
+}
+
+/// <summary>
+/// The network seams the Copilot diagnostic commands use: an HTTP client factory and the token
+/// refresh. Production uses real sockets; tests substitute an in-memory handler so the whole
+/// load → refresh → whoami/quota/models/test chain can be checked for cross-host requests (#4789).
+/// </summary>
+/// <param name="CreateHttpClient">Creates a client with the supplied timeout.</param>
+/// <param name="Refresh">Exchanges the GitHub token for a Copilot session on the credential's authority.</param>
+internal sealed record CopilotCliTransport(
+    Func<TimeSpan, HttpClient> CreateHttpClient,
+    Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> Refresh)
+{
+    /// <summary>The production transport.</summary>
+    public static CopilotCliTransport Default { get; } = new(
+        timeout => new HttpClient { Timeout = timeout },
+        CopilotOAuth.RefreshAsync);
 }

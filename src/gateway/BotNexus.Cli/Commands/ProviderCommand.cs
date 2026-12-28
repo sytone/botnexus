@@ -69,7 +69,7 @@ internal sealed class ProviderCommand
         command.AddCommand(BuildTestCommand());
         command.AddCommand(CopilotProviderSubcommand.Build(
             verboseOption, targetOption,
-            (configPath, home, verbose, instance, ct) => ExecuteCopilotSetupAsync(configPath, home, verbose, instance, ct)));
+            (configPath, home, verbose, instance, host, ct) => ExecuteCopilotSetupAsync(configPath, home, verbose, instance, host, ct)));
         command.AddCommand(OllamaProviderSubcommand.Build(targetOption));
 
         // Default to setup when no subcommand given
@@ -598,19 +598,20 @@ internal sealed class ProviderCommand
     }
 
     internal async Task<int> ExecuteSetupAsync(bool verbose, CancellationToken cancellationToken)
-        => await ExecuteSetupAsync(PlatformConfigLoader.DefaultConfigPath, PlatformConfigLoader.DefaultHomePath, verbose, null, null, cancellationToken);
+        => await ExecuteSetupAsync(PlatformConfigLoader.DefaultConfigPath, PlatformConfigLoader.DefaultHomePath, verbose, null, null, null, cancellationToken);
 
     internal async Task<int> ExecuteSetupAsync(string configPath, string home, bool verbose, CancellationToken cancellationToken)
-        => await ExecuteSetupAsync(configPath, home, verbose, null, null, cancellationToken);
+        => await ExecuteSetupAsync(configPath, home, verbose, null, null, null, cancellationToken);
 
     internal async Task<int> ExecuteSetupAsync(string configPath, string home, bool verbose, string? preselectedProvider, CancellationToken cancellationToken)
-        => await ExecuteSetupAsync(configPath, home, verbose, preselectedProvider, null, cancellationToken);
+        => await ExecuteSetupAsync(configPath, home, verbose, preselectedProvider, null, null, cancellationToken);
 
     internal async Task<int> ExecuteCopilotSetupAsync(
         string configPath,
         string home,
         bool verbose,
         string providerInstance,
+        string? host,
         CancellationToken cancellationToken)
         => await ExecuteSetupAsync(
             configPath,
@@ -618,7 +619,45 @@ internal sealed class ProviderCommand
             verbose,
             CopilotAuthLoader.NormalizeProviderInstance(providerInstance),
             "github-copilot",
+            host,
             cancellationToken);
+
+    /// <summary>
+    /// #4789: picks the authority a Copilot sign-in targets. An explicit <c>--host</c> wins; without
+    /// one, a relogin reuses the host already saved for the instance so it cannot silently move to
+    /// github.com. Returns <see langword="null"/> with <paramref name="error"/> set when either value
+    /// is not a valid github.com or GHE.com host.
+    /// </summary>
+    internal static CopilotAuthority? ResolveCopilotLoginAuthority(
+        PlatformConfig config, string providerName, string? requestedHost, out string? error)
+    {
+        error = null;
+        var host = !string.IsNullOrWhiteSpace(requestedHost)
+            ? requestedHost
+            : FindProviderConfig(config, providerName)?.Host;
+        if (string.IsNullOrWhiteSpace(host))
+            return CopilotAuthority.GitHub;
+        if (CopilotAuthority.TryFrom(host, out var authority))
+            return authority;
+
+        error = string.IsNullOrWhiteSpace(requestedHost)
+            ? $"Provider '{providerName}' has an invalid saved host. Pass --host github.com or --host SUBDOMAIN.ghe.com."
+            : "--host must be github.com or SUBDOMAIN.ghe.com (a bare host or an https origin without a path, port or credentials).";
+        return null;
+    }
+
+    private static ProviderConfig? FindProviderConfig(PlatformConfig config, string providerName)
+    {
+        if (config.Providers is null)
+            return null;
+        foreach (var (name, provider) in config.Providers)
+        {
+            if (string.Equals(name, providerName, StringComparison.OrdinalIgnoreCase))
+                return provider;
+        }
+
+        return null;
+    }
 
     private async Task<int> ExecuteSetupAsync(
         string configPath,
@@ -626,6 +665,7 @@ internal sealed class ProviderCommand
         bool verbose,
         string? preselectedProvider,
         string? providerType,
+        string? requestedHost,
         CancellationToken cancellationToken)
     {
         if (preselectedProvider is not null)
@@ -645,6 +685,25 @@ internal sealed class ProviderCommand
         ctx.Set("config", config);
         ctx.Set("verbose", verbose);
         ctx.Set("home", home);
+
+        if (string.Equals(providerType ?? preselectedProvider, "github-copilot", StringComparison.OrdinalIgnoreCase)
+            && preselectedProvider is not null)
+        {
+            var authority = ResolveCopilotLoginAuthority(config, preselectedProvider, requestedHost, out var hostError);
+            if (authority is not { } resolvedAuthority)
+            {
+                AnsiConsole.MarkupLine($"[red]{CliText.SafeDisplay(hostError ?? "Invalid GitHub host.")}[/]");
+                return 1;
+            }
+
+            ctx.Set("copilotAuthority", resolvedAuthority);
+            ctx.Set("previousCopilotHost", FindProviderConfig(config, preselectedProvider)?.Host ?? string.Empty);
+        }
+        else if (!string.IsNullOrWhiteSpace(requestedHost))
+        {
+            AnsiConsole.MarkupLine("[red]--host is only supported for GitHub Copilot providers.[/]");
+            return 1;
+        }
 
         var wizardBuilder = new WizardBuilder();
 
@@ -673,6 +732,17 @@ internal sealed class ProviderCommand
                 AnsiConsole.MarkupLine($"\nConfiguring [green]{name}[/]...\n");
                 var effectiveType = c.TryGet<string>("providerType", out var type) ? type : name;
                 c.Set("authMode", ProviderAuthModes.GetValueOrDefault(effectiveType, "apikey"));
+                // The interactive picker reaches Copilot without a preselected instance; it still
+                // honours the host already saved for the chosen instance (#4789).
+                if (string.Equals(effectiveType, "github-copilot", StringComparison.OrdinalIgnoreCase)
+                    && !c.Has("copilotAuthority"))
+                {
+                    var cfg = c.Get<PlatformConfig>("config");
+                    var authority = ResolveCopilotLoginAuthority(cfg, name, null, out var hostError)
+                        ?? throw new InvalidOperationException(hostError);
+                    c.Set("copilotAuthority", authority);
+                    c.Set("previousCopilotHost", FindProviderConfig(cfg, name)?.Host ?? string.Empty);
+                }
                 return Task.CompletedTask;
             })
             .Check("route-auth", (c, _) =>
@@ -733,6 +803,16 @@ internal sealed class ProviderCommand
                     wizardPatch.Set("api", api);
                 if (c.TryGet<string>("defaultModel", out var model))
                     wizardPatch.Set("defaultModel", model);
+                // #4789: bind the instance to the authority it just signed in to. github.com stays
+                // absent so legacy configurations keep their exact shape; a previously saved
+                // GHE.com host is cleared when the operator explicitly signs in to github.com.
+                if (c.TryGet<CopilotAuthority>("copilotAuthority", out var signedInAuthority))
+                {
+                    if (!signedInAuthority.IsGitHubDotCom)
+                        wizardPatch.Set("host", signedInAuthority.Value);
+                    else if (c.TryGet<string>("previousCopilotHost", out var previousHost) && !string.IsNullOrWhiteSpace(previousHost))
+                        wizardPatch.Set("host", null);
+                }
 
                 var wizardExit = await CliConfigMutation.ApplyAsync(
                     configPath,
@@ -769,9 +849,9 @@ internal sealed class ProviderCommand
     /// </summary>
     internal sealed class OAuthFlowStep : IWizardStep
     {
-        private readonly Func<string, string, CancellationToken, Task<OAuthCredentials?>> _runOAuthFlow;
+        private readonly Func<string, string, CopilotAuthority, CancellationToken, Task<OAuthCredentials?>> _runOAuthFlow;
 
-        public OAuthFlowStep(Func<string, string, CancellationToken, Task<OAuthCredentials?>>? runOAuthFlow = null)
+        public OAuthFlowStep(Func<string, string, CopilotAuthority, CancellationToken, Task<OAuthCredentials?>>? runOAuthFlow = null)
         {
             _runOAuthFlow = runOAuthFlow ?? RunOAuthFlowAsync;
         }
@@ -782,7 +862,8 @@ internal sealed class ProviderCommand
         {
             var providerName = context.Get<string>("provider");
             var homePath = context.TryGet<string>("home", out var h) ? h : PlatformConfigLoader.DefaultHomePath;
-            var credentials = await _runOAuthFlow(providerName, homePath, cancellationToken);
+            var authority = context.TryGet<CopilotAuthority>("copilotAuthority", out var selected) ? selected : CopilotAuthority.GitHub;
+            var credentials = await _runOAuthFlow(providerName, homePath, authority, cancellationToken);
             if (credentials is null)
                 return StepResult.Abort();
 
@@ -805,6 +886,14 @@ internal sealed class ProviderCommand
         public Task<StepResult> ExecuteAsync(WizardContext context, CancellationToken cancellationToken)
         {
             var providerName = context.Get<string>("provider");
+
+            // #4789: the built-in catalogue describes github.com. A GHE.com tenant's entitlement is
+            // only known from live discovery, so no public model is offered as its default.
+            if (context.TryGet<CopilotAuthority>("copilotAuthority", out var authority) && !authority.IsGitHubDotCom)
+            {
+                AnsiConsole.MarkupLine("[dim]Skipping default model selection for a GHE.com instance. Run [green]botnexus provider copilot models[/] to list entitled models.[/]\n");
+                return Task.FromResult(StepResult.Continue());
+            }
 
             var modelRegistry = new ModelRegistry();
             var builtInModels = new BuiltInModels();
@@ -844,18 +933,59 @@ internal sealed class ProviderCommand
         }
     }
 
-    private static async Task<OAuthCredentials?> RunOAuthFlowAsync(string providerName, CancellationToken cancellationToken)
-        => await RunOAuthFlowAsync(providerName, PlatformConfigLoader.DefaultHomePath, cancellationToken);
+    private static async Task<OAuthCredentials?> RunOAuthFlowAsync(
+        string providerName, string homePath, CopilotAuthority authority, CancellationToken cancellationToken)
+    {
+        if (!authority.IsGitHubDotCom)
+            AnsiConsole.MarkupLine($"[dim]Signing in to {CliText.SafeDisplay(authority.Value)} (GitHub Enterprise Cloud with data residency).[/]");
 
-    private static async Task<OAuthCredentials?> RunOAuthFlowAsync(string providerName, string homePath, CancellationToken cancellationToken)
+        return await LoginAndSaveAsync(
+            providerName,
+            homePath,
+            login: ct => RunDeviceFlowWithStatusAsync(authority, ct),
+            refresh: CopilotOAuth.RefreshAsync,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Signs in, exchanges the GitHub token for a Copilot session on the same authority, and only
+    /// then writes <c>auth.json</c>. Any failure before the write leaves the instance's existing
+    /// credentials untouched, so an abandoned or failed relogin (including one aimed at a different
+    /// host) cannot replace a working sign-in (#4789).
+    /// </summary>
+    internal static async Task<OAuthCredentials?> LoginAndSaveAsync(
+        string providerName,
+        string homePath,
+        Func<CancellationToken, Task<OAuthCredentials?>> login,
+        Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> refresh,
+        CancellationToken cancellationToken)
+    {
+        var credentials = await login(cancellationToken);
+        if (credentials is null)
+        {
+            AnsiConsole.MarkupLine("[red]OAuth flow failed — no credentials received.[/]");
+            return null;
+        }
+
+        // Exchange for Copilot token to validate and get endpoint
+        AnsiConsole.MarkupLine("[dim]Exchanging token for Copilot access...[/]");
+        var refreshed = await refresh(credentials, cancellationToken);
+
+        SaveAuthEntry(providerName, refreshed, homePath);
+        AnsiConsole.MarkupLine("[green]✓[/] OAuth credentials saved to auth.json\n");
+
+        return refreshed;
+    }
+
+    private static async Task<OAuthCredentials?> RunDeviceFlowWithStatusAsync(CopilotAuthority authority, CancellationToken cancellationToken)
     {
         OAuthCredentials? credentials = null;
-
         await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
             .StartAsync("Starting GitHub device code flow...", async ctx =>
             {
                 credentials = await CopilotOAuth.LoginAsync(
+                    authority,
                     onAuth: (verificationUri, userCode) =>
                     {
                         ctx.Status("Waiting for authorization...");
@@ -873,27 +1003,9 @@ internal sealed class ProviderCommand
                     ct: cancellationToken);
             });
 
-        if (credentials is null)
-        {
-            AnsiConsole.MarkupLine("[red]OAuth flow failed — no credentials received.[/]");
-            return null;
-        }
-
-        // Exchange for Copilot token to validate and get endpoint
-        AnsiConsole.MarkupLine("[dim]Exchanging token for Copilot access...[/]");
-        var refreshed = await CopilotOAuth.RefreshAsync(credentials, cancellationToken);
-
-        // Save to auth.json
-        SaveAuthEntry(providerName, refreshed, homePath);
-        AnsiConsole.MarkupLine("[green]✓[/] OAuth credentials saved to auth.json\n");
-
-        return refreshed;
+        return credentials;
     }
 
-    private static void SaveAuthEntry(string providerName, OAuthCredentials credentials)
-    {
-        SaveAuthEntry(providerName, credentials, PlatformConfigLoader.DefaultHomePath);
-    }
 
     internal static void SaveAuthEntry(string providerName, OAuthCredentials credentials, string homePath)
     {
@@ -920,7 +1032,8 @@ internal sealed class ProviderCommand
             Refresh = credentials.RefreshToken,
             Access = credentials.AccessToken,
             Expires = credentials.ExpiresAt * 1000, // Store as milliseconds (matches GatewayAuthManager format)
-            Endpoint = credentials.ApiEndpoint
+            Endpoint = credentials.ApiEndpoint,
+            Host = credentials.Authority is { IsGitHubDotCom: false } authority ? authority.Value : null
         };
 
         var directory = Path.GetDirectoryName(authPath);
@@ -1012,6 +1125,14 @@ internal sealed class ProviderCommand
 
         [JsonPropertyName("endpoint")]
         public string? Endpoint { get; set; }
+
+        /// <summary>
+        /// The GHE.com host that issued the credential (#4789); absent for github.com so legacy
+        /// entries keep their exact shape. Round-tripping it keeps other instances' bindings intact
+        /// whenever the CLI rewrites the file.
+        /// </summary>
+        [JsonPropertyName("host")]
+        public string? Host { get; set; }
     }
 }
 
