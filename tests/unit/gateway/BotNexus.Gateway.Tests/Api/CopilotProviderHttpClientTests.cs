@@ -29,6 +29,18 @@ public sealed class CopilotProviderHttpClientTests
     }
 
     [Fact]
+    public async Task CopilotDiscoveryClient_UsedByPortalQuota_RefusesRedirects()
+    {
+        await using var factory = CreateFactory();
+        var handlers = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>();
+
+        // AddHttpClient<T>() names the typed client after the type's short name.
+        var (_, primary) = Walk(handlers.CreateHandler(nameof(BotNexus.Agent.Providers.Copilot.Discovery.CopilotDiscoveryClient)));
+
+        AllowsRedirect(primary).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task CopilotModels_RegisterBeforeOtherProviders_SoUnqualifiedLookupsStayOnCopilot()
     {
         await using var factory = CreateFactory();
