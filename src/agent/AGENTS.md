@@ -113,8 +113,10 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    Every provider contract derives from the `IProviderContract` marker; the gateway and CLI
    discover each public parameterless implementation from DI by scanning provider assemblies, so
    **never edit core or gateway composition to add one**, and a new contract needs no scanner edit. Set `Precedence` to decide which provider an unqualified model
-   id resolves to: contributors register in ascending `Precedence` and `ModelRegistry.FindModel`
-   returns the first registered match. Two host-side steps remain known deviations from the root
+   id resolves to: contributors register in ascending `Precedence`, `ModelCatalogComposer` reserves
+   each discovery provider's key at its contributor's position (so a discovery-only instance such as
+   a GHE.com Copilot tenant ranks with its package, not after every static catalogue), and
+   `ModelRegistry.FindModel` returns the first match in that order. Two host-side steps remain known deviations from the root
    [Design Quality](../../AGENTS.md#design-quality) rule, both tracked by #5289 under epic #5291:
    registering the `IApiProvider` wire implementation takes one call in
    `src/gateway/BotNexus.Gateway.Api/Program.cs`, and the hosts only scan provider assemblies they

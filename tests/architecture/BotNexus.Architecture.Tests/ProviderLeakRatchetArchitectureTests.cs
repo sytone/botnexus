@@ -258,7 +258,7 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
 
         NamedCatalogueTypes(
             "await sp.GetRequiredService<ProviderModelCatalogComposition>().ComposeAsync(models); " +
-            "IEnumerable<IModelDiscoveryProvider> p = composer.CreateDiscoveryProviders(context);").ShouldBeEmpty();
+            "IEnumerable<IModelDiscoveryProvider> p = composer.ComposeCatalogs(catalog, context);").ShouldBeEmpty();
     }
 
     private static string[] NamedCatalogueTypes(string code) =>

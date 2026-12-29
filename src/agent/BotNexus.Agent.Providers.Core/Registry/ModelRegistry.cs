@@ -13,6 +13,12 @@ public sealed class ModelRegistry
     private readonly Lock _sync = new();
     private readonly Dictionary<string, Dictionary<string, LlmModel>> _baseRegistrations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyList<ModelRegistration>> _ownedRegistrations = new(StringComparer.Ordinal);
+
+    // The provider precedence FindModel walks: each key enters when its first base model registers
+    // or when it is reserved, whichever comes first. Owned (config-defined) registrations do not
+    // enter it, so a provider known only through them ranks after every ordered provider.
+    private readonly List<string> _providerOrder = [];
+    private readonly HashSet<string> _orderedProviders = new(StringComparer.OrdinalIgnoreCase);
     private volatile IReadOnlyDictionary<string, IReadOnlyDictionary<string, LlmModel>> _registry =
         new Dictionary<string, IReadOnlyDictionary<string, LlmModel>>(StringComparer.OrdinalIgnoreCase);
 
@@ -63,6 +69,7 @@ public sealed class ModelRegistry
             {
                 models = new Dictionary<string, LlmModel>(StringComparer.Ordinal);
                 _baseRegistrations[provider] = models;
+                EnterProviderOrder(provider);
             }
 
             models[model.Id] = model;
@@ -94,6 +101,35 @@ public sealed class ModelRegistry
             _ownedRegistrations[owner] = candidate;
             _registry = BuildSnapshot();
         }
+    }
+
+    /// <summary>
+    /// Fixes the precedence of a provider key that has no models yet but will receive them later,
+    /// so it ranks where it is reserved rather than where its first model happens to arrive.
+    /// Catalogue composition reserves each discovery-only provider at its contributor's precedence
+    /// (#5295): a GHE.com Copilot tenant has no static catalogue, and without the reservation its
+    /// discovered models would rank after every static catalogue. Reserving a key that is already
+    /// ranked changes nothing, and a reserved key without models is not listed.
+    /// </summary>
+    /// <param name="provider">The provider key to rank now.</param>
+    public void ReserveProvider(string provider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+
+        lock (_sync)
+        {
+            if (EnterProviderOrder(provider))
+                _registry = BuildSnapshot();
+        }
+    }
+
+    private bool EnterProviderOrder(string provider)
+    {
+        if (!_orderedProviders.Add(provider))
+            return false;
+
+        _providerOrder.Add(provider);
+        return true;
     }
 
     /// <summary>
@@ -165,10 +201,12 @@ public sealed class ModelRegistry
     }
 
     /// <summary>
-    /// Returns the registered provider keys in registration order: the order in which each
-    /// provider's first model was registered. <see cref="FindModel"/> depends on this order.
+    /// Returns the registered provider keys in precedence order, which <see cref="FindModel"/> walks.
+    /// A key ranks at its <see cref="ReserveProvider">reservation</see> or at its first
+    /// <see cref="Register">base registration</see>, whichever came first; keys known only through
+    /// <see cref="ReplaceOwnedRegistrations">owned registrations</see> follow every ranked key.
     /// </summary>
-    /// <returns>The provider keys, first-registered first.</returns>
+    /// <returns>The provider keys, highest precedence first.</returns>
     public IReadOnlyList<string> GetProviders()
     {
         return _registry.Keys.ToList();
@@ -176,11 +214,12 @@ public sealed class ModelRegistry
 
     /// <summary>
     /// Resolves an unqualified model id (no provider prefix) to a registered model. The id is matched
-    /// case-insensitively and the FIRST provider in registration order (see <see cref="GetProviders"/>)
-    /// that registers it wins. Hosts register catalogues through <see cref="ModelCatalogComposer"/>,
-    /// which orders contributors by <see cref="IModelCatalogContributor.Precedence"/>, so this is how a
-    /// shared id such as <c>gpt-4o</c> deterministically picks one provider. Returns <c>null</c> when no
-    /// allowed provider registers the id.
+    /// case-insensitively and the FIRST provider in precedence order (see <see cref="GetProviders"/>)
+    /// that registers it wins. Hosts compose catalogues through <see cref="ModelCatalogComposer"/>,
+    /// which ranks each contributor's providers by <see cref="IModelCatalogContributor.Precedence"/>,
+    /// including providers whose models only arrive through discovery, so this is how a shared id such
+    /// as <c>gpt-4o</c> deterministically picks one provider. Returns <c>null</c> when no allowed
+    /// provider registers the id.
     /// </summary>
     /// <param name="modelId">The unqualified model id.</param>
     /// <param name="isAllowed">Optional provider filter; providers it rejects are skipped.</param>
@@ -321,6 +360,8 @@ public sealed class ModelRegistry
         {
             _baseRegistrations.Clear();
             _ownedRegistrations.Clear();
+            _providerOrder.Clear();
+            _orderedProviders.Clear();
             _providerAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             _registry = new Dictionary<string, IReadOnlyDictionary<string, LlmModel>>(StringComparer.OrdinalIgnoreCase);
         }
@@ -328,9 +369,15 @@ public sealed class ModelRegistry
 
     private IReadOnlyDictionary<string, IReadOnlyDictionary<string, LlmModel>> BuildSnapshot()
     {
+        // Dictionary enumeration follows insertion order while nothing is removed, so seeding the
+        // snapshot in _providerOrder is what makes the precedence order observable to FindModel.
         var snapshot = new Dictionary<string, Dictionary<string, LlmModel>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (provider, models) in _baseRegistrations)
-            snapshot[provider] = new Dictionary<string, LlmModel>(models, StringComparer.Ordinal);
+        foreach (var provider in _providerOrder)
+        {
+            snapshot[provider] = _baseRegistrations.TryGetValue(provider, out var models)
+                ? new Dictionary<string, LlmModel>(models, StringComparer.Ordinal)
+                : new Dictionary<string, LlmModel>(StringComparer.Ordinal);
+        }
 
         foreach (var registrations in _ownedRegistrations.Values)
         {
@@ -346,7 +393,7 @@ public sealed class ModelRegistry
             }
         }
 
-        return snapshot.ToDictionary(
+        return snapshot.Where(entry => entry.Value.Count > 0).ToDictionary(
             entry => entry.Key,
             entry => (IReadOnlyDictionary<string, LlmModel>)entry.Value,
             StringComparer.OrdinalIgnoreCase);

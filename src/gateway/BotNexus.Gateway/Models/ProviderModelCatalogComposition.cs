@@ -6,8 +6,8 @@ namespace BotNexus.Gateway.Models;
 
 /// <summary>
 /// Populates the gateway's model registry from every registered <see cref="IModelCatalogContributor"/>:
-/// static catalogues first, in precedence order, then each contributor's live discovery overlaid on
-/// top. This is the gateway's only model-catalogue composition point and it names no provider, so a
+/// static catalogues in precedence order, with each contributor's discovery-only providers ranked at
+/// its precedence, then each contributor's live discovery overlaid on top. This is the gateway's only model-catalogue composition point and it names no provider, so a
 /// provider package contributes its catalogue by registering a contributor, never by editing the host.
 /// </summary>
 public sealed class ProviderModelCatalogComposition
@@ -60,13 +60,14 @@ public sealed class ProviderModelCatalogComposition
     {
         ArgumentNullException.ThrowIfNull(models);
         var configured = _instances.GetConfiguredProviderInstances();
-        _composer.RegisterCatalogs(new ModelCatalogContext(models, configured, _endpoints));
-        var discoveries = _composer.CreateDiscoveryProviders(new ModelDiscoveryContext(
-            configured,
-            _endpoints,
-            _credentials,
-            _httpClientFactory.CreateClient,
-            _loggerFactory));
+        var discoveries = _composer.ComposeCatalogs(
+            new ModelCatalogContext(models, configured, _endpoints),
+            new ModelDiscoveryContext(
+                configured,
+                _endpoints,
+                _credentials,
+                _httpClientFactory.CreateClient,
+                _loggerFactory));
         return new ModelDiscoveryService(models, discoveries, _loggerFactory.CreateLogger<ModelDiscoveryService>())
             .DiscoverAndRegisterAsync(cancellationToken);
     }

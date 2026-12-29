@@ -423,9 +423,9 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
     private IReadOnlyList<IModelDiscoveryProvider> ComposeCopilotCatalog(ModelRegistry models, PlatformConfig config, GatewayAuthManager manager)
     {
         var instances = Instances(config).GetConfiguredProviderInstances();
-        var composer = new ModelCatalogComposer([new CopilotModelCatalogContributor()]);
-        composer.RegisterCatalogs(new ModelCatalogContext(models, instances, manager));
-        return composer.CreateDiscoveryProviders(new ModelDiscoveryContext(instances, manager, manager, _ => _http, NullLoggerFactory.Instance));
+        return new ModelCatalogComposer([new CopilotModelCatalogContributor()]).ComposeCatalogs(
+            new ModelCatalogContext(models, instances, manager),
+            new ModelDiscoveryContext(instances, manager, manager, _ => _http, NullLoggerFactory.Instance));
     }
 
     private static PlatformConfigProviderInstanceSource Instances(PlatformConfig config)

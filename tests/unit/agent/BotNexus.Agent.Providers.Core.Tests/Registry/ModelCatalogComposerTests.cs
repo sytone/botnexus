@@ -9,7 +9,7 @@ namespace BotNexus.Agent.Providers.Core.Tests.Registry;
 /// The explicit rule that replaced registry insertion order (#5286): contributors run in ascending
 /// <see cref="IModelCatalogContributor.Precedence"/> (ties by type name) whatever order DI yields, and
 /// <see cref="ModelRegistry.FindModel"/> resolves an unqualified id to the first provider in that
-/// order.
+/// order, including providers whose models only arrive through discovery (#5295).
 /// </summary>
 public sealed class ModelCatalogComposerTests
 {
@@ -56,20 +56,81 @@ public sealed class ModelCatalogComposerTests
     }
 
     [Fact]
-    public void CreateDiscoveryProviders_FollowsContributorOrder()
+    public void ComposeCatalogs_ReturnsDiscoveryProvidersInContributorOrder()
     {
-        var context = new ModelDiscoveryContext(
-            [],
-            FakeProviderHost.Empty,
-            FakeProviderHost.Empty,
-            _ => throw new InvalidOperationException("No client is needed."),
-            NullLoggerFactory.Instance);
-
         var providers = new ModelCatalogComposer([new LateContributor(), new EarlyContributor()])
-            .CreateDiscoveryProviders(context);
+            .ComposeCatalogs(new ModelCatalogContext(new ModelRegistry(), [], FakeProviderHost.Empty), DiscoveryContext());
 
         providers.Select(p => p.ProviderKey).ShouldBe(["early", "late"]);
     }
+
+    // #5295: a contributor whose provider has no static catalogue (a GHE.com Copilot tenant) must
+    // still rank at its precedence once discovery registers its models, ahead of a later static
+    // catalogue that ships the same id. Within the contributor, its static key stays first.
+    [Fact]
+    public void ComposeCatalogs_DiscoveryOnlyProvider_RanksAtItsContributorsPrecedence()
+    {
+        var registry = new ModelRegistry();
+
+        new ModelCatalogComposer([new LateContributor(), new TenantContributor()])
+            .ComposeCatalogs(new ModelCatalogContext(registry, [], FakeProviderHost.Empty), DiscoveryContext());
+        registry.GetProviders().ShouldBe(["tenant-static", "late"]);
+
+        registry.Register("tenant", Model("shared", "tenant"));
+
+        registry.GetProviders().ShouldBe(["tenant-static", "tenant", "late"]);
+        registry.FindModel("shared").ShouldNotBeNull().Provider.ShouldBe("tenant");
+    }
+
+    [Fact]
+    public void ReserveProvider_RanksAKeyBeforeItsModelsArrive_AndIsIdempotent()
+    {
+        var registry = new ModelRegistry();
+        registry.Register("first", Model("shared", "first"));
+        registry.ReserveProvider("reserved");
+        registry.Register("later", Model("shared", "later"));
+        registry.ReserveProvider("later");
+        registry.ReserveProvider("RESERVED");
+
+        registry.GetProviders().ShouldBe(["first", "later"]);
+
+        registry.Register("reserved", Model("shared", "reserved"));
+
+        registry.GetProviders().ShouldBe(["first", "reserved", "later"]);
+        registry.FindModel("shared", p => p != "first").ShouldNotBeNull().Provider.ShouldBe("reserved");
+    }
+
+    [Fact]
+    public void OwnedOnlyProviders_RankAfterEveryOrderedProvider()
+    {
+        var registry = new ModelRegistry();
+        registry.ReplaceOwnedRegistrations("config", [new ModelRegistration("owned", Model("shared", "owned"))]);
+        registry.Register("base", Model("shared", "base"));
+
+        registry.GetProviders().ShouldBe(["base", "owned"]);
+        registry.FindModel("shared").ShouldNotBeNull().Provider.ShouldBe("base");
+    }
+
+    [Fact]
+    public void Clear_ForgetsReservations()
+    {
+        var registry = new ModelRegistry();
+        registry.ReserveProvider("reserved");
+        registry.Register("first", Model("shared", "first"));
+        registry.Clear();
+
+        registry.Register("first", Model("shared", "first"));
+        registry.Register("reserved", Model("shared", "reserved"));
+
+        registry.GetProviders().ShouldBe(["first", "reserved"]);
+    }
+
+    private static ModelDiscoveryContext DiscoveryContext() => new(
+        [],
+        FakeProviderHost.Empty,
+        FakeProviderHost.Empty,
+        _ => throw new InvalidOperationException("No client is needed."),
+        NullLoggerFactory.Instance);
 
     private abstract class FakeContributor(string provider, int precedence) : IModelCatalogContributor
     {
@@ -89,6 +150,17 @@ public sealed class ModelCatalogComposerTests
     private sealed class BetaContributor() : FakeContributor("beta", 50);
 
     private sealed class LateContributor() : FakeContributor("late", 100);
+
+    private sealed class TenantContributor : IModelCatalogContributor
+    {
+        public int Precedence => 0;
+
+        public void RegisterCatalog(ModelCatalogContext context)
+            => context.Registry.Register("tenant-static", Model("other", "tenant-static"));
+
+        public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context)
+            => [new NamedDiscovery("tenant-static"), new NamedDiscovery("tenant")];
+    }
 
     private sealed class NamedDiscovery(string name) : IModelDiscoveryProvider
     {
