@@ -229,7 +229,7 @@ Common properties and package versions are centralized — **do not duplicate th
 - **Interface segregation.** Keep contracts small and role-shaped. Do not add a capability that only one implementation has to a shared interface or context object; give it its own contract.
 - **Dependency inversion.** Core and gateway code depend on abstractions resolved from DI, never on a concrete package. Avoid static registries, service locators and hard-coded lists of known implementations.
 
-**Keep variant-specific code in its own package.** Provider-, channel- and extension-specific logic belongs in the package that owns that variant. Gateway, API, controllers, CLI and Portal consume contracts and stay ignorant of which implementations are registered. A `switch` or `if` on a provider id, channel name or concrete type outside its owning package is a design defect.
+**Keep variant-specific code in its own package.** Provider-, channel- and extension-specific logic belongs in the package that owns that variant. Gateway, API, controllers, CLI and Portal consume contracts and stay ignorant of which implementations are registered. A `switch` or `if` on a provider id, channel name or concrete type outside its owning package is a design defect. Some existing host-side registration still requires such edits; provider registration in `Program.cs` is tracked by epic #5291. Follow those mechanisms until they are replaced, keep each to a single registration call, and never add new ones.
 
 **No shotgun coding.** When a change needs the same kind of edit in many files, stop and introduce the abstraction that makes it a single edit. Do not repeat the pattern.
 
