@@ -1,7 +1,6 @@
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Models;
 
@@ -9,10 +8,11 @@ namespace BotNexus.Gateway.Models;
 /// Hands the host logger factory to the static provider helpers that have no injected logger
 /// (#2485), for exactly the lifetime of the host. It is registered before
 /// <see cref="ProviderCatalogStartupService"/>, so catalogue composition can already report through
-/// it, and it releases the factory once the host has stopped so a disposed factory never stays
-/// ambient for code that outlives the host.
+/// it, and it releases the factory once the host has stopped, or when the host is disposed without a
+/// successful stop (a failed or cancelled startup), so a disposed factory never stays ambient for
+/// code that outlives the host.
 /// </summary>
-public sealed class ProviderDiagnosticsLoggingService : IHostedLifecycleService
+public sealed class ProviderDiagnosticsLoggingService : IHostedLifecycleService, IDisposable
 {
     private readonly ILoggerFactory _loggerFactory;
 
@@ -46,9 +46,13 @@ public sealed class ProviderDiagnosticsLoggingService : IHostedLifecycleService
     /// <inheritdoc />
     public Task StoppedAsync(CancellationToken cancellationToken)
     {
-        // Another host in the same process may have taken over the ambient factory; only release ours.
-        if (ReferenceEquals(ProviderDiagnostics.LoggerFactory, _loggerFactory))
-            ProviderDiagnostics.LoggerFactory = NullLoggerFactory.Instance;
+        ProviderDiagnostics.ReleaseLoggerFactory(_loggerFactory);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Releases the factory when the container is disposed, which covers a host whose startup failed
+    /// or was cancelled and therefore never reached <see cref="StoppedAsync"/>.
+    /// </summary>
+    public void Dispose() => ProviderDiagnostics.ReleaseLoggerFactory(_loggerFactory);
 }
