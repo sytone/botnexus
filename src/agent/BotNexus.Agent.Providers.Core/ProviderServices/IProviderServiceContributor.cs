@@ -8,7 +8,9 @@ namespace BotNexus.Agent.Providers.Core.ProviderServices;
 /// </summary>
 /// <remarks>
 /// Implementations must be stateless and have a public parameterless constructor so hosts and
-/// extension load contexts can activate them without provider-specific wiring.
+/// extension load contexts can activate them without provider-specific wiring. Return a binding only
+/// for instances this provider owns: if two contributors bind the same service on the same instance,
+/// the host treats it as a wiring fault and offers no binding at all.
 /// </remarks>
 public interface IProviderServiceContributor
 {

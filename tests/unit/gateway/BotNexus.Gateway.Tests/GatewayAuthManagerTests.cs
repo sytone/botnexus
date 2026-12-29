@@ -681,7 +681,8 @@ public sealed class GatewayAuthManagerTests : IDisposable
                 [new BotNexus.Agent.Providers.Copilot.CopilotProviderServiceContributor()],
                 new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig())),
                 manager,
-                manager)
+                manager,
+                NullLogger<BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceResolver>.Instance)
             .Resolve(BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceKinds.WebSearchMcp, "github-copilot")
             .ShouldNotBeNull();
 

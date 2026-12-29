@@ -414,7 +414,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
     // The Copilot MCP binding the gateway hands web search, resolved through the provider-neutral
     // resolver exactly as agent tool construction does.
     private static ProviderServiceBinding McpBinding(PlatformConfig config, GatewayAuthManager manager, string instance)
-        => new ProviderServiceResolver([new CopilotProviderServiceContributor()], Instances(config), manager, manager)
+        => new ProviderServiceResolver([new CopilotProviderServiceContributor()], Instances(config), manager, manager, NullLogger<ProviderServiceResolver>.Instance)
             .Resolve(ProviderServiceKinds.WebSearchMcp, instance)
             .ShouldNotBeNull();
 

@@ -1,12 +1,14 @@
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Providers.Conformance.Tests;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.Core.Tests.ProviderServices;
 
 /// <summary>
 /// <see cref="ProviderServiceResolver"/> is the host's only route to a provider-hosted service
 /// (#5286): it asks every registered contributor, names no provider, and returns <c>null</c> when no
-/// provider offers the service.
+/// provider offers the service or when more than one claims it.
 /// </summary>
 public sealed class ProviderServiceResolverTests
 {
@@ -33,11 +35,40 @@ public sealed class ProviderServiceResolverTests
     }
 
     [Fact]
-    public void Resolve_FirstContributorByTypeNameWins_RegardlessOfRegistrationOrder()
+    public void Resolve_SingleClaimantAmongDecliners_Binds()
     {
-        var resolver = Resolver([new ZuluContributor(), new DecliningContributor(), new AlphaContributor()]);
+        var resolver = Resolver([new DecliningContributor(), new AlphaContributor(), new OtherDecliningContributor()]);
 
         resolver.Resolve(ProviderServiceKinds.WebSearchMcp, "any").ShouldNotBeNull().Endpoint.ShouldBe("https://alpha.example");
+    }
+
+    [Fact]
+    public void Resolve_TwoContributorsClaimTheSameService_FailsClosedAndLogsBothClaimants()
+    {
+        var logger = new CapturingLogger();
+        var resolver = Resolver([new ZuluContributor(), new DecliningContributor(), new AlphaContributor()], logger);
+
+        resolver.Resolve(ProviderServiceKinds.WebSearchMcp, "shared").ShouldBeNull();
+
+        var entry = logger.Entries.ShouldHaveSingleItem();
+        entry.Level.ShouldBe(LogLevel.Error);
+        entry.Message.ShouldContain(typeof(AlphaContributor).FullName!);
+        entry.Message.ShouldContain(typeof(ZuluContributor).FullName!);
+        entry.Message.ShouldContain(ProviderServiceKinds.WebSearchMcp);
+        entry.Message.ShouldContain("shared");
+    }
+
+    [Fact]
+    public void Resolve_ContributorsClaimingDifferentInstances_EachBindTheirOwn()
+    {
+        var logger = new CapturingLogger();
+        var resolver = Resolver(
+            [new InstanceContributor("north", "https://north.example"), new OtherInstanceContributor("south", "https://south.example")],
+            logger);
+
+        resolver.Resolve(ProviderServiceKinds.WebSearchMcp, "north").ShouldNotBeNull().Endpoint.ShouldBe("https://north.example");
+        resolver.Resolve(ProviderServiceKinds.WebSearchMcp, "south").ShouldNotBeNull().Endpoint.ShouldBe("https://south.example");
+        logger.Entries.ShouldBeEmpty();
     }
 
     [Fact]
@@ -59,7 +90,7 @@ public sealed class ProviderServiceResolverTests
         var host = new FakeProviderHost();
         var contributor = new RecordingContributor("https://a.example/svc");
 
-        new ProviderServiceResolver([contributor], host, host, host).Resolve(ProviderServiceKinds.WebSearchMcp, "any");
+        new ProviderServiceResolver([contributor], host, host, host, NullLogger<ProviderServiceResolver>.Instance).Resolve(ProviderServiceKinds.WebSearchMcp, "any");
 
         var context = contributor.LastContext.ShouldNotBeNull();
         context.Instances.ShouldBeSameAs(host);
@@ -67,8 +98,15 @@ public sealed class ProviderServiceResolverTests
         context.Credentials.ShouldBeSameAs(host);
     }
 
-    private static ProviderServiceResolver Resolver(IEnumerable<IProviderServiceContributor> contributors)
-        => new(contributors, FakeProviderHost.Empty, FakeProviderHost.Empty, FakeProviderHost.Empty);
+    private static ProviderServiceResolver Resolver(
+        IEnumerable<IProviderServiceContributor> contributors,
+        ILogger<ProviderServiceResolver>? logger = null)
+        => new(
+            contributors,
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
+            logger ?? NullLogger<ProviderServiceResolver>.Instance);
 
     private class FixedContributor(string endpoint) : IProviderServiceContributor
     {
@@ -80,9 +118,31 @@ public sealed class ProviderServiceResolverTests
 
     private sealed class ZuluContributor() : FixedContributor("https://zulu.example");
 
-    private sealed class DecliningContributor : IProviderServiceContributor
+    private class DecliningContributor : IProviderServiceContributor
     {
         public ProviderServiceBinding? Bind(string serviceKind, string providerInstance, ProviderServiceContext context) => null;
+    }
+
+    private sealed class OtherDecliningContributor : DecliningContributor;
+
+    private class InstanceContributor(string instance, string endpoint) : IProviderServiceContributor
+    {
+        public ProviderServiceBinding? Bind(string serviceKind, string providerInstance, ProviderServiceContext context)
+            => providerInstance == instance ? new(endpoint, _ => Task.FromResult<string?>("credential")) : null;
+    }
+
+    private sealed class OtherInstanceContributor(string instance, string endpoint) : InstanceContributor(instance, endpoint);
+
+    private sealed class CapturingLogger : ILogger<ProviderServiceResolver>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, formatter(state, exception)));
     }
 
     private sealed class RecordingContributor(string endpoint) : IProviderServiceContributor

@@ -47,7 +47,8 @@ public sealed class ProviderServiceResolverTests
             [new CopilotProviderServiceContributor()],
             new PlatformConfigProviderInstanceSource(monitor),
             manager,
-            manager);
+            manager,
+            NullLogger<ProviderServiceResolver>.Instance);
     }
 
     private sealed class StaticOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
