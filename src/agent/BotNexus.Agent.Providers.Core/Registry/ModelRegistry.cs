@@ -16,11 +16,10 @@ public sealed class ModelRegistry
     private volatile IReadOnlyDictionary<string, IReadOnlyDictionary<string, LlmModel>> _registry =
         new Dictionary<string, IReadOnlyDictionary<string, LlmModel>>(StringComparer.OrdinalIgnoreCase);
 
-    // Common aliases so users can write "copilot" instead of "github-copilot" in config
-    private static readonly Dictionary<string, string> ProviderAliases = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["copilot"] = "github-copilot"
-    };
+    // Provider-key aliases claimed by provider packages (see RegisterProviderAlias). Swapped as an
+    // immutable snapshot under _sync so lookups stay lock-free.
+    private volatile IReadOnlyDictionary<string, string> _providerAliases =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     // Selectable context-window tiers for models that advertise the extended-context
     // capability. 200K is the standard ceiling; 1M is the Anthropic-direct extended tier
@@ -57,7 +56,7 @@ public sealed class ModelRegistry
 
         lock (_sync)
         {
-            if (GetModelCore(_registry, provider, model.Id) is { } previous)
+            if (GetModelCore(provider, model.Id) is { } previous)
                 WarnIfModalitiesNarrowed(provider, previous, model);
 
             if (!_baseRegistrations.TryGetValue(provider, out var models))
@@ -88,7 +87,7 @@ public sealed class ModelRegistry
             {
                 ArgumentException.ThrowIfNullOrWhiteSpace(registration.Provider);
                 ArgumentNullException.ThrowIfNull(registration.Model);
-                if (GetModelCore(_registry, registration.Provider, registration.Model.Id) is { } previous)
+                if (GetModelCore(registration.Provider, registration.Model.Id) is { } previous)
                     WarnIfModalitiesNarrowed(registration.Provider, previous, registration.Model);
             }
 
@@ -120,6 +119,41 @@ public sealed class ModelRegistry
     }
 
     /// <summary>
+    /// Declares <paramref name="alias"/> as another name for the provider key
+    /// <paramref name="canonicalProvider"/>, so operators may write the shorter or legacy name in
+    /// configuration. Provider packages claim their own aliases while registering their catalogue;
+    /// the registry itself names no provider. Re-registering an alias replaces its target.
+    /// </summary>
+    /// <param name="alias">The alternative provider key, matched case-insensitively.</param>
+    /// <param name="canonicalProvider">The provider key that owns the models.</param>
+    public void RegisterProviderAlias(string alias, string canonicalProvider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(alias);
+        ArgumentException.ThrowIfNullOrWhiteSpace(canonicalProvider);
+
+        lock (_sync)
+        {
+            _providerAliases = new Dictionary<string, string>(_providerAliases, StringComparer.OrdinalIgnoreCase)
+            {
+                [alias] = canonicalProvider
+            };
+        }
+    }
+
+    /// <summary>
+    /// Maps a provider key through the aliases declared with <see cref="RegisterProviderAlias"/>.
+    /// Callers that compare provider keys for identity canonicalise both sides through this, so an
+    /// alias and its target are treated as the same provider instance.
+    /// </summary>
+    /// <param name="provider">A provider key or alias.</param>
+    /// <returns>The canonical provider key, or <paramref name="provider"/> when it is not an alias.</returns>
+    public string ResolveProviderKey(string provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        return _providerAliases.TryGetValue(provider, out var canonical) ? canonical : provider;
+    }
+
+    /// <summary>
     /// Executes get model.
     /// </summary>
     /// <param name="provider">The provider.</param>
@@ -127,12 +161,7 @@ public sealed class ModelRegistry
     /// <returns>The get model result.</returns>
     public LlmModel? GetModel(string provider, string modelId)
     {
-        var resolved = ResolveProvider(provider);
-        if (_registry.TryGetValue(resolved, out var models) &&
-            models.TryGetValue(modelId, out var model))
-            return model;
-
-        return null;
+        return GetModelCore(provider, modelId);
     }
 
     /// <summary>
@@ -180,7 +209,7 @@ public sealed class ModelRegistry
     /// <returns>The get models result.</returns>
     public IReadOnlyList<LlmModel> GetModels(string provider)
     {
-        var resolved = ResolveProvider(provider);
+        var resolved = ResolveProviderKey(provider);
         return _registry.TryGetValue(resolved, out var models)
             ? models.Values.ToList()
             : [];
@@ -292,6 +321,7 @@ public sealed class ModelRegistry
         {
             _baseRegistrations.Clear();
             _ownedRegistrations.Clear();
+            _providerAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             _registry = new Dictionary<string, IReadOnlyDictionary<string, LlmModel>>(StringComparer.OrdinalIgnoreCase);
         }
     }
@@ -322,17 +352,11 @@ public sealed class ModelRegistry
             StringComparer.OrdinalIgnoreCase);
     }
 
-    private static LlmModel? GetModelCore(
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, LlmModel>> registry,
-        string provider,
-        string modelId)
+    private LlmModel? GetModelCore(string provider, string modelId)
     {
-        var resolved = ResolveProvider(provider);
-        return registry.TryGetValue(resolved, out var models) && models.TryGetValue(modelId, out var model)
+        var resolved = ResolveProviderKey(provider);
+        return _registry.TryGetValue(resolved, out var models) && models.TryGetValue(modelId, out var model)
             ? model
             : null;
     }
-
-    private static string ResolveProvider(string provider) =>
-        ProviderAliases.TryGetValue(provider, out var canonical) ? canonical : provider;
 }

@@ -32,6 +32,33 @@ public class ModelRegistryTests : IDisposable
         SupportsExtraHighThinking: supportsExtraHighThinking);
 
     [Fact]
+    public void ProviderAlias_ResolvesLookupsToTheCanonicalKey()
+    {
+        var model = MakeModel(provider: "canonical");
+        _registry.Register("canonical", model);
+        _registry.RegisterProviderAlias("short", "canonical");
+
+        _registry.GetModel("SHORT", model.Id).ShouldBe(model);
+        _registry.GetModels("short").ShouldBe([model]);
+        _registry.ResolveProviderKey("Short").ShouldBe("canonical");
+        _registry.ResolveProviderKey("other").ShouldBe("other");
+    }
+
+    [Fact]
+    public void ProviderAlias_IsNotBuiltIn_AndIsRemovedByClear()
+    {
+        var model = MakeModel(provider: "canonical");
+        _registry.Register("canonical", model);
+
+        _registry.GetModel("short", model.Id).ShouldBeNull();
+
+        _registry.RegisterProviderAlias("short", "canonical");
+        _registry.Clear();
+        _registry.Register("canonical", model);
+
+        _registry.GetModel("short", model.Id).ShouldBeNull();
+    }
+    [Fact]
     public void GetSupportedThinkingLevels_NonReasoningModel_IsEmpty()
     {
         var model = MakeModel(supportsExtraHighThinking: false) with { Reasoning = false };

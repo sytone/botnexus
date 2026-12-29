@@ -1,38 +1,64 @@
-using BotNexus.Gateway.Configuration;
+using BotNexus.Agent.Providers.Core.Registry;
 
 namespace BotNexus.Gateway.Services;
 
 /// <summary>
 /// The authority boundary for automatically selected auxiliary models (auto-title, compaction
-/// summaries). A conversation on a GHE.com Copilot instance may only use that instance, and any
-/// other conversation never lands on a tenant instance, so enterprise content cannot reach another
-/// tenant or a public provider, and public content is not sent to a tenant (#4789).
+/// summaries). A conversation on a tenant-bound instance (for example a GHE.com Copilot instance) may
+/// only use that instance, and any other conversation never lands on a tenant instance, so enterprise
+/// content cannot reach another tenant or a public provider, and public content is not sent to a
+/// tenant (#4789). Which instances are tenant-bound is decided by the provider packages through
+/// <see cref="IProviderTenantBoundary"/>; this service only applies the rule.
 /// </summary>
-internal static class AuxiliaryModelBoundary
+public sealed class AuxiliaryModelBoundary
 {
-    /// <summary>
-    /// Returns a predicate over provider keys that auxiliary selection may use for a call that
-    /// originates from <paramref name="originProvider"/>. Without an auth manager there is no
-    /// authority information and every provider stays eligible, as before.
-    /// </summary>
-    public static Func<string, bool> AllowedProviders(GatewayAuthManager? authManager, string? originProvider)
+    private readonly IProviderInstanceSource _instances;
+    private readonly IProviderTenantBoundary[] _boundaries;
+
+    /// <summary>Creates the boundary over the configured instances and every provider-declared boundary.</summary>
+    /// <param name="instances">The live configured provider instances.</param>
+    /// <param name="boundaries">Every registered provider tenant boundary; none means nothing is tenant-bound.</param>
+    public AuxiliaryModelBoundary(IProviderInstanceSource instances, IEnumerable<IProviderTenantBoundary> boundaries)
     {
-        if (authManager is null)
-            return static _ => true;
-
-        var origin = string.IsNullOrWhiteSpace(originProvider) ? null : originProvider;
-        if (origin is not null && authManager.IsTenantBoundCopilotInstance(origin))
-            return provider => IsSameInstance(provider, origin);
-
-        return provider => (origin is not null && IsSameInstance(provider, origin))
-            || !authManager.IsTenantBoundCopilotInstance(provider);
+        ArgumentNullException.ThrowIfNull(instances);
+        ArgumentNullException.ThrowIfNull(boundaries);
+        _instances = instances;
+        _boundaries = boundaries.ToArray();
     }
 
-    // "copilot" is the supported alias of the canonical "github-copilot" instance, whose models the
-    // registry holds under the canonical key; both names are one instance and one authority.
-    private static bool IsSameInstance(string provider, string origin)
-        => string.Equals(Canonical(provider), Canonical(origin), StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Returns a predicate over provider keys that auxiliary selection may use for a call that
+    /// originates from <paramref name="originProvider"/>. A tenant-bound origin admits only its own
+    /// instance; any other origin (or none) admits every provider that is not tenant-bound. The
+    /// configuration is read once per call, so one selection sees a consistent snapshot.
+    /// </summary>
+    /// <param name="originProvider">The provider the conversation runs on, when known.</param>
+    public Func<string, bool> AllowedProviders(string? originProvider)
+    {
+        var configured = _instances.GetConfiguredProviderInstances();
+        var originTenant = string.IsNullOrWhiteSpace(originProvider) ? null : ResolveTenant(originProvider, configured);
+        if (originTenant is not null)
+            return provider => string.Equals(ResolveTenant(provider, configured), originTenant, StringComparison.OrdinalIgnoreCase);
 
-    private static string Canonical(string provider)
-        => string.Equals(provider, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : provider;
+        return provider => ResolveTenant(provider, configured) is null;
+    }
+
+    /// <summary>
+    /// <c>true</c> when <paramref name="provider"/> is tenant-bound, so auxiliary selection should
+    /// prefer it for its own conversations rather than any default summary provider.
+    /// </summary>
+    /// <param name="provider">The provider instance key.</param>
+    public bool IsTenantBound(string provider)
+        => !string.IsNullOrWhiteSpace(provider) && ResolveTenant(provider, _instances.GetConfiguredProviderInstances()) is not null;
+
+    private string? ResolveTenant(string provider, IReadOnlyList<ConfiguredProviderInstance> configured)
+    {
+        foreach (var boundary in _boundaries)
+        {
+            if (boundary.ResolveTenantInstance(provider, configured) is { } tenant)
+                return tenant;
+        }
+
+        return null;
+    }
 }

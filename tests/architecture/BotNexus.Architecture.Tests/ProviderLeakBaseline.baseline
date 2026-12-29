@@ -9,7 +9,6 @@ src/agent/BotNexus.Agent.Providers.Core/EnvironmentApiKeys.cs|15
 src/agent/BotNexus.Agent.Providers.Core/Models/LlmModel.cs|1
 src/agent/BotNexus.Agent.Providers.Core/Registry/DynamicModelCapabilities.cs|1
 src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCapabilityHeuristics.cs|3
-src/agent/BotNexus.Agent.Providers.Core/Registry/ModelRegistry.cs|2
 src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsMessageConverter.cs|4
 src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsStreamEngine.cs|4
 src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsTransportProfile.cs|1
@@ -42,7 +41,7 @@ src/gateway/BotNexus.Gateway.Configuration/BotNexus.Gateway.Configuration.csproj
 src/gateway/BotNexus.Gateway.Configuration/ConfigDefinedModelRegistryReconciler.cs|5
 src/gateway/BotNexus.Gateway.Configuration/CopilotAccountCredential.cs|6
 src/gateway/BotNexus.Gateway.Configuration/FreshInstallAgentDefaults.cs|1
-src/gateway/BotNexus.Gateway.Configuration/GatewayAuthManager.cs|77
+src/gateway/BotNexus.Gateway.Configuration/GatewayAuthManager.cs|74
 src/gateway/BotNexus.Gateway.Configuration/MemoryEmbeddingsConfig.cs|3
 src/gateway/BotNexus.Gateway.Configuration/PlatformConfig.cs|15
 src/gateway/BotNexus.Gateway.Configuration/PlatformConfigValidator.cs|12
@@ -53,7 +52,5 @@ src/gateway/BotNexus.Gateway.Sessions/TranscriptSecretRedactor.cs|2
 src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj|1
 src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs|3
 src/gateway/BotNexus.Gateway/Security/SecretRedactor.cs|6
-src/gateway/BotNexus.Gateway/Services/AuxiliaryModelBoundary.cs|4
-src/gateway/BotNexus.Gateway/Sessions/LlmSessionCompactor.cs|1
 src/gateway/BotNexus.Gateway/Tools/CreateAgentTool.cs|3
 src/gateway/BotNexus.Gateway/Tools/UpdateAgentTool.cs|3

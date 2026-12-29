@@ -23,6 +23,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     private readonly ISecretRedactor? _redactor;
     private readonly IOptionsMonitor<PlatformConfig>? _platformConfig;
     private readonly GatewayAuthManager? _authManager;
+    private readonly AuxiliaryModelBoundary? _modelBoundary;
     private readonly IAgentRegistry? _agentRegistry;
 
     /// <summary>
@@ -73,13 +74,14 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     /// input limit rather than by this constant.
     /// </summary>
     internal const int MaxSummarizationPromptChars = 400_000;
-    public LlmSessionCompactor(LlmClient llmClient, ILogger<LlmSessionCompactor> logger, ISecretRedactor? redactor = null, IOptionsMonitor<PlatformConfig>? platformConfig = null, GatewayAuthManager? authManager = null, Func<GatewaySession, HistorySnapshot>? historySnapshotReader = null, IAgentRegistry? agentRegistry = null)
+    public LlmSessionCompactor(LlmClient llmClient, ILogger<LlmSessionCompactor> logger, ISecretRedactor? redactor = null, IOptionsMonitor<PlatformConfig>? platformConfig = null, GatewayAuthManager? authManager = null, Func<GatewaySession, HistorySnapshot>? historySnapshotReader = null, IAgentRegistry? agentRegistry = null, AuxiliaryModelBoundary? modelBoundary = null)
     {
         _llmClient = llmClient;
         _logger = logger;
         _redactor = redactor;
         _platformConfig = platformConfig;
         _authManager = authManager;
+        _modelBoundary = modelBoundary;
         _agentRegistry = agentRegistry;
         _historySnapshotReader = historySnapshotReader ?? (static session => session.SnapshotHistoryForCompaction());
     }
@@ -1334,8 +1336,8 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     /// </summary>
     internal IReadOnlyList<LlmModel> BuildCandidateModels(string? requestedModelId, string? preferredProvider, string? originProvider = null)
     {
-        var isAllowed = AuxiliaryModelBoundary.AllowedProviders(_authManager, originProvider ?? preferredProvider);
-        if (string.IsNullOrWhiteSpace(preferredProvider) && !string.IsNullOrWhiteSpace(originProvider) && _authManager?.IsTenantBoundCopilotInstance(originProvider) == true)
+        Func<string, bool> isAllowed = _modelBoundary is null ? static _ => true : _modelBoundary.AllowedProviders(originProvider ?? preferredProvider);
+        if (string.IsNullOrWhiteSpace(preferredProvider) && !string.IsNullOrWhiteSpace(originProvider) && _modelBoundary?.IsTenantBound(originProvider) == true)
             preferredProvider = originProvider;
         var candidates = new List<LlmModel>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

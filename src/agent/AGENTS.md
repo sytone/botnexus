@@ -102,6 +102,9 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    (for example the `web-search-mcp` endpoint) by implementing `IProviderServiceContributor`.
    Declare the API hosts the provider serves with `IProviderHostClaim`, and any vendor-specific
    rate-limit headers with `IRateLimitHeaderDialect` (`BotNexus.Agent.Providers.Core.RateLimits`).
+   Claim any provider-key alias from the catalogue contributor with
+   `ModelRegistry.RegisterProviderAlias`, and declare instances that must stay inside one tenant's
+   authority with `IProviderTenantBoundary`.
    Every provider contract derives from the `IProviderContract` marker; the gateway and CLI
    discover each public parameterless implementation from DI by scanning provider assemblies, so
    **never edit core or gateway composition to add one**, and a new contract needs no scanner edit. Set `Precedence` to decide which provider an unqualified model

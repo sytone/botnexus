@@ -58,6 +58,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
             ignoreOrder: true);
         services.GetServices<IRateLimitHeaderDialect>().Select(c => c.GetType())
             .ShouldBe([typeof(AnthropicRateLimitHeaderDialect)]);
+        services.GetServices<IProviderTenantBoundary>().Select(c => c.GetType())
+            .ShouldBe([typeof(CopilotTenantBoundary)]);
     }
 
     [Fact]

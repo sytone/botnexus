@@ -30,6 +30,7 @@ public sealed class CopilotModelCatalogContributor : IModelCatalogContributor
     public void RegisterCatalog(ModelCatalogContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        CopilotModelCatalog.RegisterLegacyAlias(context.Registry);
         foreach (var instance in CopilotProviderInstances.Enumerate(context.ConfiguredInstances))
         {
             if (CopilotProviderInstances.ConfiguredAuthority(context.ConfiguredInstances, instance) is { IsGitHubDotCom: true })

@@ -768,6 +768,8 @@ public static class GatewayServiceCollectionExtensions
         // Rate-limit capture attributes hosts and reads headers through provider contracts.
         services.TryAddSingleton<ProviderHostResolver>();
         services.TryAddSingleton<RateLimitHeaderReader>();
+        // Auxiliary model selection applies provider-declared tenant boundaries (#4789).
+        services.TryAddSingleton<AuxiliaryModelBoundary>();
         return services;
     }
 
