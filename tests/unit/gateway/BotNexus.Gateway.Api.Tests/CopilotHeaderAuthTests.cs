@@ -66,7 +66,7 @@ public sealed class CopilotHeaderAuthTests
         currentScope.Generation.ShouldNotBe(oldScope.Generation);
         oldMetadata[CopilotHeaderScope.MetadataKey].ShouldBe(oldScope);
         var unknown = await auth.CreateExecutionOptionsAsync("unknown", new ProviderExecutionOptions { ApiKey = "synthetic", Metadata = new() { [CopilotHeaderScope.MetadataKey] = oldScope } });
-        (unknown.Metadata ?? throw new InvalidOperationException())[CopilotHeaderScope.MetadataKey].ShouldBe(CopilotHeaderAttribution.Unavailable);
+        (unknown.Metadata ?? throw new InvalidOperationException()).ShouldNotContainKey(CopilotHeaderScope.MetadataKey);
     }
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private sealed class AuthEntry

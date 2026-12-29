@@ -551,8 +551,6 @@ public sealed partial class CopilotQuotaControllerTests
     // quota service must still refuse because the account is not Copilot's.
     private sealed class OtherAccountContributor : IProviderAuthContributor
     {
-        public IReadOnlyDictionary<string, object> UnboundExecutionMetadata { get; } = new Dictionary<string, object>();
-
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey) => [];
 
         public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)
@@ -562,8 +560,8 @@ public sealed partial class CopilotQuotaControllerTests
     private sealed class OtherAccountPolicy(IProviderAuthPolicy inner) : IProviderAuthPolicy
     {
         public bool AllowsAmbientCredentials => inner.AllowsAmbientCredentials;
-        public string? ExchangedAuthenticationMode => inner.ExchangedAuthenticationMode;
-        public bool RequiresAdvertisedEndpoint => inner.RequiresAdvertisedEndpoint;
+        public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now) => inner.NeedsRefresh(credential, now);
+        public ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential) => inner.DescribeExecution(credential);
         public ProviderCredentialRejection? Bind(StoredProviderCredential? credential) => inner.Bind(credential);
         public string? ResolveApiEndpoint(StoredProviderCredential? credential) => inner.ResolveApiEndpoint(credential);
         public Task<StoredProviderCredential> RefreshAsync(StoredProviderCredential credential, CancellationToken cancellationToken)

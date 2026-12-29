@@ -15,19 +15,6 @@ public interface IProviderAuthPolicy
     bool AllowsAmbientCredentials { get; }
 
     /// <summary>
-    /// The authentication mode whose calls carry a verifiable account identity, or <c>null</c> when
-    /// the provider attributes no calls to an account.
-    /// </summary>
-    string? ExchangedAuthenticationMode { get; }
-
-    /// <summary>
-    /// <c>true</c> when an OAuth credential is only usable once an exchange has advertised its API
-    /// endpoint, so a stored credential with no recorded endpoint is refreshed before use. A provider
-    /// with a fixed API endpoint returns <c>false</c> and its credential is refreshed only near expiry.
-    /// </summary>
-    bool RequiresAdvertisedEndpoint { get; }
-
-    /// <summary>
     /// Checks the instance configuration and, when given, the stored credential against each other.
     /// Returns <c>null</c> when the credential may be used, otherwise the rejection to report; a
     /// rejected instance sends no credential at all.
@@ -42,6 +29,16 @@ public interface IProviderAuthPolicy
     /// </summary>
     /// <param name="credential">The selected stored credential, or <c>null</c> when none is stored.</param>
     string? ResolveApiEndpoint(StoredProviderCredential? credential);
+
+    /// <summary>
+    /// Decides whether a stored credential must be exchanged before use: for example because it is
+    /// about to expire, or because the exchange that makes it usable (such as one that advertises the
+    /// instance's API endpoint) has not happened yet. A credential the provider never refreshes returns
+    /// <c>false</c>.
+    /// </summary>
+    /// <param name="credential">The stored credential.</param>
+    /// <param name="now">The current time.</param>
+    bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now);
 
     /// <summary>
     /// Exchanges an expiring stored credential for a fresh one issued by the same authority. Failures
@@ -65,6 +62,16 @@ public interface IProviderAuthPolicy
     /// </summary>
     /// <param name="evidence">What the host resolved for this call.</param>
     ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence);
+
+    /// <summary>
+    /// Describes where and how a call made with <paramref name="credential"/> is executed when the
+    /// provider can attribute that call to a verifiable account, or returns <c>null</c> when it cannot
+    /// (the provider attributes no calls, the configured mode is not the attributable one, or the
+    /// credential's endpoint disagrees with the configuration). Only called for a credential that
+    /// carries an access token and does not need a refresh.
+    /// </summary>
+    /// <param name="credential">The stored credential that supplies the call.</param>
+    ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential);
 
     /// <summary>
     /// Returns the configuration errors for this instance, phrased for the operator and prefixed with

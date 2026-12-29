@@ -187,6 +187,8 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.
     /// The resolved credential and configured stream-idle timeout are applied without overwriting
     /// explicit base options. A blank credential sentinel is preserved to suppress ambient fallback.
+    /// Execution metadata is replaced by the owning policy's binding; caller metadata is never carried
+    /// forward, so attribution from an earlier call cannot be reused.
     /// </summary>
     /// <param name="provider">The model provider whose execution policy is required.</param>
     /// <param name="baseOptions">Optional provider policy to copy and enrich.</param>
@@ -202,14 +204,12 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         if (options.StreamIdleTimeoutMs is null)
             options = options with { StreamIdleTimeoutMs = ResolveStreamIdleTimeoutMs(provider) };
 
-        // Never retain caller attribution after resolving a different credential: every call starts
-        // explicitly unattributed and only the owning policy may bind it to the supplying account.
-        var unbound = options.Metadata is null ? new Dictionary<string, object>() : new Dictionary<string, object>(options.Metadata);
-        foreach (var (key, value) in _policies.UnboundExecutionMetadata)
-            unbound[key] = value;
-
         // The key is bound and attributed under the context that selected it, never one read later.
         var context = resolved.Context ?? Context(provider);
+
+        // Execution metadata is the owning policy's binding alone. Caller metadata never survives, so a
+        // stale or forged attribution from an earlier call, owner or instance cannot ride along.
+        var unbound = new Dictionary<string, object>(context.Policy.BindExecution(ProviderExecutionEvidence.Unbound).Metadata);
         var metadata = new Dictionary<string, object>(unbound);
         var binding = context.Policy.BindExecution(new ProviderExecutionEvidence(
             resolved.CredentialRejected,
@@ -530,29 +530,18 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         => ReferenceEquals(current.Entry, supplier.Entry)
             && string.Equals(current.AuthKey, supplier.AuthKey, StringComparison.OrdinalIgnoreCase);
 
-    // Only a provider that declares an exchanged authentication mode qualifies here. Other providers
-    // keep their static execution path; missing attribution never inherits a caller identity.
+    // Only a credential the owning policy can describe as account-attributed qualifies here. Other
+    // providers keep their static execution path; missing attribution never inherits a caller identity.
     private ProviderAccountIdentity? CreateExecutionIdentity(ProviderAuthContext context, CredentialSelection selection)
     {
-        var entry = selection.Entry;
-        var mode = context.Policy.ExchangedAuthenticationMode;
-        if (mode is null || entry is null || entry.AttributionUnavailable || NeedsRefresh(context, entry)
-            || string.IsNullOrWhiteSpace(entry.Access) || string.IsNullOrWhiteSpace(entry.Endpoint)
-            || (context.Config?.Authentication?.Type is { } configuredMode && configuredMode != mode))
+        if (selection.Entry is not { AttributionUnavailable: false } entry || NeedsRefresh(context, entry)
+            || string.IsNullOrWhiteSpace(entry.Access)
+            || context.Policy.DescribeExecution(entry.ToStoredCredential()) is not { } route)
             return null;
 
-        var account = CreateAccountCredential(context, selection);
-        if (account is null || !Uri.TryCreate(entry.Endpoint, UriKind.Absolute, out var endpoint)
-            || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
-            return null;
-
-        var configuredBaseUrl = context.Config?.BaseUrl;
-        if (!string.IsNullOrWhiteSpace(configuredBaseUrl)
-            && (!Uri.TryCreate(configuredBaseUrl, UriKind.Absolute, out var configuredEndpoint)
-                || configuredEndpoint.AbsoluteUri.TrimEnd('/') != endpoint.AbsoluteUri.TrimEnd('/')))
-            return null;
-
-        return new(context.Key, entry.ExecutionSupplier, account.Generation, endpoint.AbsoluteUri, mode);
+        return CreateAccountCredential(context, selection) is { } account
+            ? new(context.Key, entry.ExecutionSupplier, account.Generation, route.Endpoint, route.AuthenticationMode)
+            : null;
     }
 
     private int? ResolveStreamIdleTimeoutMs(string provider)
@@ -776,15 +765,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         return null;
     }
 
-    // An OAuth sign-in is refreshed a minute before expiry, and, when its owner requires an
-    // advertised endpoint, whenever none has been recorded yet (the first exchange advertises it).
+    // Whether a stored sign-in must be exchanged before use is the owning provider's decision.
     private static bool NeedsRefresh(ProviderAuthContext context, AuthFileEntry entry)
-    {
-        if (!string.Equals(entry.Type, StoredProviderCredential.OAuthType, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        return nowMs >= entry.Expires - 60_000
-            || (context.Policy.RequiresAdvertisedEndpoint && string.IsNullOrWhiteSpace(entry.Endpoint));
-    }
+        => context.Policy.NeedsRefresh(entry.ToStoredCredential(), DateTimeOffset.UtcNow);
 }

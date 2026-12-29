@@ -663,8 +663,6 @@ public sealed class GatewayAuthManagerProviderContractTests
         string[]? claimKeys = null,
         Action? onBindExecution = null) : IProviderAuthContributor
     {
-        public IReadOnlyDictionary<string, object> UnboundExecutionMetadata { get; } = new Dictionary<string, object>();
-
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey)
             => aliases is not null && aliases.Contains(instanceKey, StringComparer.OrdinalIgnoreCase) ? aliases : [];
 
@@ -685,8 +683,9 @@ public sealed class GatewayAuthManagerProviderContractTests
         Action? onBindExecution) : IProviderAuthPolicy
     {
         public bool AllowsAmbientCredentials => !tenantBound;
-        public string? ExchangedAuthenticationMode => null;
-        public bool RequiresAdvertisedEndpoint => requiresEndpoint;
+        public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now)
+            => credential.IsNearExpiry(now) || (requiresEndpoint && credential.IsOAuth && string.IsNullOrWhiteSpace(credential.Endpoint));
+        public ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential) => null;
         public ProviderCredentialRejection? Bind(StoredProviderCredential? credential)
             => rejects?.Invoke() == true ? new ProviderCredentialRejection("FakeRefused", "Refused.", "Fix it.") : null;
         public string? ResolveApiEndpoint(StoredProviderCredential? credential) => credential?.Endpoint;

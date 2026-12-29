@@ -45,8 +45,13 @@ public sealed class CopilotProviderAuthContributorTests
         => _contributor.GetEquivalentInstanceKeys("work").ShouldBeEmpty();
 
     [Fact]
-    public void UnboundExecutionMetadata_DeclaresAttributionUnavailable()
-        => _contributor.UnboundExecutionMetadata[CopilotHeaderScope.MetadataKey].ShouldBe(CopilotHeaderAttribution.Unavailable);
+    public void BindExecution_UnboundEvidence_DeclaresAttributionUnavailable()
+    {
+        var binding = Policy("work", null).BindExecution(ProviderExecutionEvidence.Unbound);
+
+        binding.Metadata[CopilotHeaderScope.MetadataKey].ShouldBe(CopilotHeaderAttribution.Unavailable);
+        binding.WithholdCredential.ShouldBeTrue();
+    }
 
     [Theory]
     [InlineData(null, null, true)]
@@ -193,9 +198,44 @@ public sealed class CopilotProviderAuthContributorTests
             errors.ShouldHaveSingleItem().ShouldStartWith("providers.work.host ");
     }
 
-    [Fact]
-    public void ExchangedAuthenticationMode_IsDeclared()
-        => Policy("work", null).ExchangedAuthenticationMode.ShouldNotBeNullOrWhiteSpace();
+    [Theory]
+    [InlineData("oauth", FarFutureUnixMs, "https://api.githubcopilot.com", false)]
+    [InlineData("oauth", 1L, "https://api.githubcopilot.com", true)]
+    [InlineData("oauth", FarFutureUnixMs, null, true)]
+    [InlineData("token", FarFutureUnixMs, null, false)]
+    [InlineData("token", 1L, "https://api.githubcopilot.com", false)]
+    public void NeedsRefresh_OAuthNearExpiryOrWithoutAnAdvertisedEndpoint(string type, long expires, string? endpoint, bool expected)
+        => Policy("work", null)
+            .NeedsRefresh(new StoredProviderCredential(type, "gho_token", "cop_token", expires, endpoint, null), DateTimeOffset.UtcNow)
+            .ShouldBe(expected);
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(null, "https://api.githubcopilot.com/")]
+    [InlineData("copilot-exchanged", null)]
+    public void DescribeExecution_RoutesToTheAdvertisedEndpointUnderTheExchangedMode(string? mode, string? baseUrl)
+    {
+        var route = PolicyWith(mode, baseUrl).DescribeExecution(Credential(null)).ShouldNotBeNull();
+
+        route.Endpoint.TrimEnd('/').ShouldBe("https://api.githubcopilot.com");
+        route.AuthenticationMode.ShouldBe("copilot-exchanged");
+    }
+
+    [Theory]
+    [InlineData("token", null, "https://api.githubcopilot.com")]
+    [InlineData(null, "https://copilot-api.acme.ghe.com", "https://api.githubcopilot.com")]
+    [InlineData(null, "not a url", "https://api.githubcopilot.com")]
+    [InlineData(null, null, "https://api.githubcopilot.com/?x=1")]
+    [InlineData(null, null, "https://api.githubcopilot.com/#frag")]
+    [InlineData(null, null, "relative/path")]
+    [InlineData(null, null, null)]
+    public void DescribeExecution_RefusesAnUnattributableRoute(string? mode, string? baseUrl, string? endpoint)
+        => PolicyWith(mode, baseUrl).DescribeExecution(Credential(null, endpoint)).ShouldBeNull();
+
+    private IProviderAuthPolicy PolicyWith(string? authenticationMode, string? baseUrl)
+        => _contributor.GetPolicy(new ProviderAuthInstance("work",
+            new ConfiguredProviderInstance("work", "github-copilot", Enabled: true, Host: null, baseUrl) { AuthenticationMode = authenticationMode }))
+            .ShouldNotBeNull();
 
     [Fact]
     public async Task RefreshAsync_ExchangesOnTheCredentialsOwnAuthorityAndKeepsItsHost()

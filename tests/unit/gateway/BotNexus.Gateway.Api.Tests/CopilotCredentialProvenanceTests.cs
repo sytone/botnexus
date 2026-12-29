@@ -163,7 +163,12 @@ public sealed class CopilotCredentialProvenanceTests
         config.Type = type;
         f.Auth.ResolveAccountCredential("work").ShouldBeNull();
         var options = await f.Auth.CreateExecutionOptionsAsync("work");
-        (options.Metadata ?? throw new InvalidOperationException())[CopilotHeaderScope.MetadataKey].ShouldBe(CopilotHeaderAttribution.Unavailable);
+        var metadata = options.Metadata ?? throw new InvalidOperationException();
+        // A Copilot-owned instance is explicitly unattributed; an instance Copilot no longer owns carries no Copilot attribution at all.
+        if (type == "openai")
+            metadata.ShouldNotContainKey(CopilotHeaderScope.MetadataKey);
+        else
+            metadata[CopilotHeaderScope.MetadataKey].ShouldBe(CopilotHeaderAttribution.Unavailable);
     }
 
     [Fact]
@@ -502,8 +507,6 @@ public sealed class CopilotCredentialProvenanceTests
         string providerKey,
         Func<StoredProviderCredential, CancellationToken, Task<StoredProviderCredential>> refresh) : IProviderAuthContributor
     {
-        public IReadOnlyDictionary<string, object> UnboundExecutionMetadata { get; } = new Dictionary<string, object>();
-
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey) => [];
 
         public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)
@@ -517,8 +520,8 @@ public sealed class CopilotCredentialProvenanceTests
         Func<StoredProviderCredential, CancellationToken, Task<StoredProviderCredential>> refresh) : IProviderAuthPolicy
     {
         public bool AllowsAmbientCredentials => inner.AllowsAmbientCredentials;
-        public string? ExchangedAuthenticationMode => inner.ExchangedAuthenticationMode;
-        public bool RequiresAdvertisedEndpoint => inner.RequiresAdvertisedEndpoint;
+        public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now) => inner.NeedsRefresh(credential, now);
+        public ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential) => inner.DescribeExecution(credential);
         public ProviderCredentialRejection? Bind(StoredProviderCredential? credential) => inner.Bind(credential);
         public string? ResolveApiEndpoint(StoredProviderCredential? credential) => inner.ResolveApiEndpoint(credential);
         public Task<StoredProviderCredential> RefreshAsync(StoredProviderCredential credential, CancellationToken cancellationToken)

@@ -66,7 +66,6 @@ internal sealed class ProviderAuthPolicyResolver
 
     private readonly IReadOnlyList<IProviderAuthContributor> _contributors;
     private readonly ILogger _logger;
-    private readonly IReadOnlyDictionary<string, object> _unboundExecutionMetadata;
     private readonly ConcurrentDictionary<string, byte> _reportedConflicts = new(StringComparer.OrdinalIgnoreCase);
 
     public ProviderAuthPolicyResolver(IEnumerable<IProviderAuthContributor> contributors, ILogger logger)
@@ -74,18 +73,7 @@ internal sealed class ProviderAuthPolicyResolver
         ArgumentNullException.ThrowIfNull(contributors);
         _contributors = contributors.ToArray();
         _logger = logger;
-        var unbound = new Dictionary<string, object>();
-        foreach (var contributor in _contributors)
-        {
-            foreach (var (key, value) in contributor.UnboundExecutionMetadata)
-                unbound[key] = value;
-        }
-
-        _unboundExecutionMetadata = unbound;
     }
-
-    /// <summary>The metadata every call carries before its owning policy binds its own.</summary>
-    public IReadOnlyDictionary<string, object> UnboundExecutionMetadata => _unboundExecutionMetadata;
 
     /// <summary>
     /// Returns every key a provider treats as naming the same instance as <paramref name="key"/>. An
@@ -282,9 +270,9 @@ internal sealed class DefaultProviderAuthPolicy : IProviderAuthPolicy
 
     public bool AllowsAmbientCredentials => true;
 
-    public string? ExchangedAuthenticationMode => null;
+    public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now) => credential.IsNearExpiry(now);
 
-    public bool RequiresAdvertisedEndpoint => false;
+    public ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential) => null;
 
     public ProviderCredentialRejection? Bind(StoredProviderCredential? credential)
     {
@@ -334,9 +322,9 @@ internal sealed class ConflictingProviderAuthPolicy : IProviderAuthPolicy
 
     public bool AllowsAmbientCredentials => false;
 
-    public string? ExchangedAuthenticationMode => null;
+    public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now) => credential.IsNearExpiry(now);
 
-    public bool RequiresAdvertisedEndpoint => false;
+    public ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential) => null;
 
     public ProviderCredentialRejection? Bind(StoredProviderCredential? credential) => new(
         "ProviderAuthPolicyConflict",

@@ -27,9 +27,22 @@ public sealed record StoredProviderCredential(
     /// <summary>The credential kind recorded by an OAuth sign-in, which is refreshed before expiry.</summary>
     public const string OAuthType = "oauth";
 
+    // An OAuth access token is exchanged this long before it expires, so a call never starts with a
+    // token that lapses in flight.
+    private const long RefreshLeewayMs = 60_000;
+
+    /// <summary><c>true</c> when the sign-in is an OAuth sign-in.</summary>
+    public bool IsOAuth => string.Equals(Type, OAuthType, StringComparison.OrdinalIgnoreCase);
+
     /// <summary><c>true</c> when the sign-in is an OAuth sign-in that carries a refresh credential.</summary>
-    public bool IsRefreshableOAuth =>
-        string.Equals(Type, OAuthType, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(Refresh);
+    public bool IsRefreshableOAuth => IsOAuth && !string.IsNullOrWhiteSpace(Refresh);
+
+    /// <summary>
+    /// <c>true</c> when this is an OAuth sign-in whose access token expires within a minute of
+    /// <paramref name="now"/>. The common refresh rule; a provider policy may add its own conditions.
+    /// </summary>
+    /// <param name="now">The current time.</param>
+    public bool IsNearExpiry(DateTimeOffset now) => IsOAuth && now.ToUnixTimeMilliseconds() >= ExpiresAtUnixMs - RefreshLeewayMs;
 
     // Records print every positional member; a credential that reaches a log line or an exception
     // message through a containing record must not carry its tokens with it.

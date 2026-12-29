@@ -1,4 +1,3 @@
-using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Authentication;
 
 namespace BotNexus.Agent.Providers.Copilot;
@@ -10,9 +9,6 @@ namespace BotNexus.Agent.Providers.Copilot;
 /// </summary>
 public sealed class CopilotProviderAuthContributor : IProviderAuthContributor
 {
-    private static readonly IReadOnlyDictionary<string, object> Unbound =
-        new Dictionary<string, object> { [CopilotHeaderScope.MetadataKey] = CopilotHeaderAttribution.Unavailable };
-
     private readonly CopilotCredentialRefresher _refresher;
 
     /// <summary>Creates the contributor with the real GitHub Copilot token exchange.</summary>
@@ -28,13 +24,6 @@ public sealed class CopilotProviderAuthContributor : IProviderAuthContributor
         ArgumentNullException.ThrowIfNull(refresher);
         _refresher = refresher;
     }
-
-    /// <inheritdoc />
-    /// <remarks>
-    /// Every call is explicitly unattributed until the owning policy proves which account supplied its
-    /// credential, so caller-supplied attribution never outlives the credential it described.
-    /// </remarks>
-    public IReadOnlyDictionary<string, object> UnboundExecutionMetadata => Unbound;
 
     /// <inheritdoc />
     public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey)

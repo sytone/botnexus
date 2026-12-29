@@ -43,7 +43,15 @@ public sealed record ProviderAccountScope(string Provider, string Scope, string?
 public sealed record ProviderExecutionEvidence(
     bool CredentialRejected,
     StoredProviderCredential? Issuer,
-    ProviderAccountCredential? Account);
+    ProviderAccountCredential? Account)
+{
+    /// <summary>
+    /// Evidence for a call no credential is bound to. The host binds it before the resolved credential
+    /// is bound, and alone when the call is released without one, so caller-supplied metadata never
+    /// survives a resolution that produced a different credential.
+    /// </summary>
+    public static ProviderExecutionEvidence Unbound { get; } = new(CredentialRejected: true, Issuer: null, Account: null);
+}
 
 /// <summary>A policy's execution decision for one provider call.</summary>
 /// <param name="Metadata">Metadata stamped on the call; overrides the unbound defaults.</param>
@@ -53,3 +61,8 @@ public sealed record ProviderExecutionBinding(IReadOnlyDictionary<string, object
     /// <summary>A binding that stamps nothing and keeps the credential.</summary>
     public static ProviderExecutionBinding Unchanged { get; } = new(new Dictionary<string, object>(), false);
 }
+
+/// <summary>Where and how an account-attributed provider call is executed.</summary>
+/// <param name="Endpoint">The absolute API endpoint the call is sent to.</param>
+/// <param name="AuthenticationMode">The provider's authentication mode for attributed calls, compared exactly.</param>
+public sealed record ProviderExecutionRoute(string Endpoint, string AuthenticationMode);

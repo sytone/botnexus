@@ -30,10 +30,33 @@ internal sealed class CopilotProviderAuthPolicy : IProviderAuthPolicy
     public bool AllowsAmbientCredentials
         => CopilotProviderInstances.TryParseHost(ConfiguredHost, out var authority) && authority.IsGitHubDotCom;
 
-    public string? ExchangedAuthenticationMode => ExchangedMode;
-
     // The token exchange advertises the API endpoint; until it has, the instance has nowhere to send calls.
-    public bool RequiresAdvertisedEndpoint => true;
+    public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        return credential.IsNearExpiry(now) || (credential.IsOAuth && string.IsNullOrWhiteSpace(credential.Endpoint));
+    }
+
+    // Calls are attributed only under the exchanged mode, to the endpoint the exchange advertised, and
+    // only while the configured base URL (when set) is that same endpoint.
+    public ProviderExecutionRoute? DescribeExecution(StoredProviderCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        var configuration = _instance.Configuration;
+        if (string.IsNullOrWhiteSpace(credential.Endpoint)
+            || (configuration?.AuthenticationMode is { } configuredMode && configuredMode != ExchangedMode)
+            || !Uri.TryCreate(credential.Endpoint, UriKind.Absolute, out var endpoint)
+            || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
+            return null;
+
+        var configuredBaseUrl = configuration?.BaseUrl;
+        if (!string.IsNullOrWhiteSpace(configuredBaseUrl)
+            && (!Uri.TryCreate(configuredBaseUrl, UriKind.Absolute, out var configuredEndpoint)
+                || configuredEndpoint.AbsoluteUri.TrimEnd('/') != endpoint.AbsoluteUri.TrimEnd('/')))
+            return null;
+
+        return new ProviderExecutionRoute(endpoint.AbsoluteUri, ExchangedMode);
+    }
 
     public ProviderCredentialRejection? Bind(StoredProviderCredential? credential)
         => TryBindAuthority(credential, out _) ? null : AuthorityMismatch();

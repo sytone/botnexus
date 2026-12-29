@@ -17,13 +17,6 @@ namespace BotNexus.Agent.Providers.Core.Authentication;
 public interface IProviderAuthContributor : IDeployedProviderContract
 {
     /// <summary>
-    /// Metadata the host stamps on every provider call before the owning policy binds its own, so a
-    /// caller-supplied value can never survive a resolution that produced a different credential.
-    /// Empty when the provider stamps no execution metadata.
-    /// </summary>
-    IReadOnlyDictionary<string, object> UnboundExecutionMetadata { get; }
-
-    /// <summary>
     /// Returns the other instance keys that name the same instance as <paramref name="instanceKey"/>
     /// (legacy aliases), in lookup order. Used for configuration and stored-credential lookup when
     /// nothing is recorded under the exact key. Empty when the key has no aliases or is not owned.
