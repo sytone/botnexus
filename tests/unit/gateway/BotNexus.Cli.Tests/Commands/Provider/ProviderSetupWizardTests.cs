@@ -6,7 +6,7 @@ using BotNexus.Cli.Commands;
 using BotNexus.Cli.Commands.Provider;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using AuthFileCredentialStore = BotNexus.Cli.Commands.Provider.AuthFileCredentialStore;
+using Spectre.Console;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 
@@ -236,6 +236,35 @@ public sealed class ProviderSetupWizardTests
     }
 
     [Fact]
+    public async Task RunAsync_CommitThatFailsWhenTheRollbackAndItsWarningFail_SurfacesTheCommitFailure()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var display = new BreakableDisplay(new ScriptedProviderCliDisplay());
+        try
+        {
+            var failing = new FailingCommitSetup(
+                new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
+                beforeFailing: () =>
+                {
+                    var backups = Path.Combine(home, "backups");
+                    if (Directory.Exists(backups))
+                        Directory.Delete(backups, recursive: true);
+                    File.WriteAllText(backups, "not a directory");
+                    display.Broken = true;
+                    return Task.CompletedTask;
+                });
+
+            var failure = await Should.ThrowAsync<IOException>(() => RunAsync(failing, home, display: display));
+
+            failure.Message.ShouldBe("auth.json is not writable");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
     public async Task RunAsync_PrintsTheCommitReceiptOnlyAfterTheCommitSucceeds()
     {
         var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
@@ -378,6 +407,30 @@ public sealed class ProviderSetupWizardTests
         }
     }
 
+    [Theory]
+    [InlineData("baseUrl", "https://other.example/v1")]
+    [InlineData("Type", "anthropic")]
+    public async Task RunAsync_ExistingEntryEditedByAnotherWriterDuringSignIn_WritesAndCommitsNothing(string setting, string value)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var setup = new RecordingSetup(
+            new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
+            duringSignIn: () => PatchAsync(home, new ConfigValueMap().Set(setting, value)));
+        try
+        {
+            (await PatchAsync(home, new ConfigValueMap().Set("type", "openai").Set("apiKey", "sk-before"))).ShouldBe(0);
+
+            (await RunAsync(setup, home)).ShouldBe(1);
+
+            setup.Committed.ShouldBeFalse();
+            (await SavedSettingAsync(home, "acme", "apiKey")).ShouldBe("sk-before");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
     [Fact]
     public async Task RunAsync_Verbose_ShowsTheSavedEntryWithItsApiKeyRedacted()
     {
@@ -409,7 +462,7 @@ public sealed class ProviderSetupWizardTests
         string home,
         string instance = "acme",
         string providerType = "openai",
-        ScriptedProviderCliDisplay? display = null,
+        IProviderCliDisplay? display = null,
         bool verbose = false,
         ProviderSetupLock? saveLock = null)
     {
@@ -422,6 +475,14 @@ public sealed class ProviderSetupWizardTests
         var wizard = services.GetRequiredService<ProviderSetupWizard>();
         return await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, providerType, home, verbose), CancellationToken.None);
     }
+
+    private static async Task<int> PatchAsync(string home, ConfigValueMap patch)
+        => await CliTestConfiguration.Mutation.ApplyToHomeAsync(
+            home,
+            document => document.TryPatchEntry("providers", "acme", patch, out var error) ? null : error,
+            "concurrent-edit",
+            CancellationToken.None,
+            namedSections: ["providers"]);
 
     private static async Task<string?> SavedSettingAsync(string home, string instance, string setting)
     {
@@ -436,6 +497,20 @@ public sealed class ProviderSetupWizardTests
             ConfigStoreBootstrap.ReleaseConnections(store);
         if (Directory.Exists(home))
             Directory.Delete(home, recursive: true);
+    }
+
+    // Output that stops working once broken, as a redirected stream does when its reader exits.
+    private sealed class BreakableDisplay(ScriptedProviderCliDisplay inner) : IProviderCliDisplay
+    {
+        public bool Broken { get; set; }
+
+        public IAnsiConsole Console => Broken ? throw new InvalidOperationException("output closed") : inner.Console;
+
+        public string Safe(string value) => Broken ? throw new InvalidOperationException("output closed") : inner.Safe(value);
+
+        public string ProjectUrl(string url) => inner.ProjectUrl(url);
+
+        public string ProjectMessage(string message) => inner.ProjectMessage(message);
     }
 
     private sealed class RecordingSetup(ProviderSetupResult result, Func<Task>? duringSignIn = null)

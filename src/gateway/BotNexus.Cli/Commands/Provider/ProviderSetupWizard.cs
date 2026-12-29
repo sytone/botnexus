@@ -73,11 +73,11 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
                 .AddChoices(_setups)
                 .UseConverter(s => s.DisplayName));
         AnnounceConfiguring(chosen.ProviderKey);
-        var owner = await EntryOwner.CaptureAsync(_configMutation, home, chosen.ProviderKey, cancellationToken);
+        var startingEntry = await ReadEntryAsync(home, chosen.ProviderKey, cancellationToken);
         var session = await chosen.BeginAsync(new ProviderSetupRequest(chosen.ProviderKey, home), cancellationToken);
         return session is null
             ? 1
-            : await CompleteAsync(session, chosen.ProviderKey, providerType: null, home, owner, verbose, cancellationToken);
+            : await CompleteAsync(session, chosen.ProviderKey, providerType: null, home, startingEntry, verbose, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -119,13 +119,13 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         bool verbose,
         CancellationToken cancellationToken)
     {
-        var owner = await EntryOwner.CaptureAsync(_configMutation, home, providerName, cancellationToken);
+        var startingEntry = await ReadEntryAsync(home, providerName, cancellationToken);
         var session = await setup.BeginAsync(new ProviderSetupRequest(providerName, home), cancellationToken);
         if (session is null)
             return 1;
 
         AnnounceConfiguring(providerName);
-        return await CompleteAsync(session, providerName, providerType, home, owner, verbose, cancellationToken);
+        return await CompleteAsync(session, providerName, providerType, home, startingEntry, verbose, cancellationToken);
     }
 
     private void AnnounceConfiguring(string providerName)
@@ -161,10 +161,19 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
             exit = 1;
         }
 
-        if (exit != 0)
+        if (exit == 0)
+            return;
+
+        try
+        {
             Console.MarkupLine(
                 $"[yellow]Warning:[/] the provider [green]{_display.Safe(providerName)}[/] entry could not be restored and may " +
                 "reference a sign-in that was not saved. Run [green]botnexus provider setup[/] for it again.");
+        }
+        catch (Exception)
+        {
+            // Output that has gone away must not replace the commit failure the caller rethrows.
+        }
     }
 
     // The writer persists entries with its own property order, so entries are compared as JSON values.
@@ -178,7 +187,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         string providerName,
         string? providerType,
         string home,
-        EntryOwner owner,
+        string? startingEntry,
         bool verbose,
         CancellationToken cancellationToken)
     {
@@ -219,7 +228,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
                 return 1;
             }
 
-            var saved = await SaveAsync(session, providerName, home, owner, patch, cancellationToken);
+            var saved = await SaveAsync(session, providerName, home, startingEntry, patch, cancellationToken);
             // The canonical writer has already reported the failure; nothing was committed.
             if (saved != 0)
                 return saved;
@@ -247,7 +256,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         IProviderSetupSession session,
         string providerName,
         string home,
-        EntryOwner owner,
+        string? startingEntry,
         ConfigValueMap patch,
         CancellationToken cancellationToken)
     {
@@ -258,9 +267,9 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
             document =>
             {
                 previousEntry = document.DescribeEntry(ProviderConfigSection.Name, providerName);
-                // The provider checked who owns the entry when it began; a sign-in can take minutes,
-                // so an entry created, removed or retyped since then is never overwritten.
-                if (EntryOwner.Of(previousEntry) != owner)
+                // The provider checked the entry when it began; a sign-in can take minutes, so an
+                // entry created, removed or edited in any way since then is never overwritten.
+                if (!SameEntry(previousEntry, startingEntry))
                     return $"provider '{providerName}' was changed by another writer during setup. Nothing was written; run the setup again.";
                 if (!document.TryPatchEntry(ProviderConfigSection.Name, providerName, patch, out var error))
                     return error;
@@ -312,19 +321,9 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         return defaultModel;
     }
 
-    // Whether the entry existed and the provider type it declared when the provider's setup began.
-    private sealed record EntryOwner(bool Exists, string? Type)
-    {
-        public static async Task<EntryOwner> CaptureAsync(
-            CliConfigMutation configMutation, string home, string providerName, CancellationToken cancellationToken)
-            => Of((await configMutation.ReadFromHomeAsync(home, cancellationToken))
-                .DescribeEntry(ProviderConfigSection.Name, providerName));
-
-        public static EntryOwner Of(string? entry)
-            => entry is null
-                ? new EntryOwner(false, null)
-                : new EntryOwner(true, JsonNode.Parse(entry)?["type"] is JsonValue type && type.TryGetValue<string>(out var value) ? value : null);
-    }
+    // The entry as the provider's setup saw it when it began, or null when it did not exist.
+    private async Task<string?> ReadEntryAsync(string home, string providerName, CancellationToken cancellationToken)
+        => (await _configMutation.ReadFromHomeAsync(home, cancellationToken)).DescribeEntry(ProviderConfigSection.Name, providerName);
 
     // The wizard offers the public built-ins for an instance that is not saved yet, so there is no
     // configured endpoint override to apply.
