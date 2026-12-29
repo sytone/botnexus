@@ -21,7 +21,9 @@ public static class AuthFileFormat
 
     /// <summary>
     /// Reads every entry. Entry names are case-insensitive and a later casing-only duplicate wins, so
-    /// signing in again under another casing replaces the entry instead of shadowing it.
+    /// signing in again under another casing replaces the entry instead of shadowing it. An entry whose
+    /// value is JSON <c>null</c> holds no sign-in and is dropped, so a hand-edited placeholder neither
+    /// reaches a reader nor makes the whole file unreadable, which would cost every other sign-in.
     /// </summary>
     /// <param name="json">The file content.</param>
     /// <returns>The entries; empty when the document is JSON <c>null</c>.</returns>
@@ -31,7 +33,13 @@ public static class AuthFileFormat
         var parsed = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, Options);
         var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, entry) in parsed ?? [])
-            entries[name] = entry;
+        {
+            // The non-nullable annotation is not enforced when deserializing.
+            if (entry is null)
+                entries.Remove(name);
+            else
+                entries[name] = entry;
+        }
         return entries;
     }
 

@@ -31,6 +31,17 @@ public sealed class AuthFileFormatTests
     }
 
     [Fact]
+    public void Parse_NullEntry_IsDroppedAndTheOtherSignInsAreKept()
+    {
+        var entries = AuthFileFormat.Parse("""
+            { "broken": null, "mine": { "access": "kept" }, "MINE-2": { "access": "gone" }, "mine-2": null }
+            """);
+
+        entries.Keys.ShouldBe(["mine"]);
+        entries["mine"].Access.ShouldBe("kept");
+    }
+
+    [Fact]
     public void Parse_JsonNull_IsEmpty()
         => AuthFileFormat.Parse("null").ShouldBeEmpty();
 }
