@@ -24,6 +24,19 @@ public sealed class CopilotFusionProviderTests
 
     private static readonly LlmModel Standard = CopilotFusionProvider.CreateStandardModel("github-copilot", BaseUrl, [Concrete]);
 
+    [Theory]
+    [InlineData("github-copilot-responses", true)]
+    [InlineData("github-copilot-messages", true)]
+    [InlineData("github-copilot-completions", true)]
+    [InlineData(CopilotFusionProvider.FusionApi, false)]
+    [InlineData("openai-responses", false)]
+    public void AdmitsConcrete_AcceptsOnlyCopilotWireApis(string api, bool admitted)
+    {
+        using var http = new HttpClient();
+
+        CreateProvider(http).AdmitsConcrete(Concrete with { Api = api }).ShouldBe(admitted);
+    }
+
     [Fact]
     public async Task ResolveAsync_PostsAutoLikeTheCopilotAppAndReturnsRegisteredConcrete()
     {

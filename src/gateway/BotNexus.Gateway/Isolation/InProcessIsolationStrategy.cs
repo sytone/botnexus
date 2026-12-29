@@ -213,8 +213,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             Thinking: effectiveModel.Thinking.ToGatewayThinking(),
             ContextWindow: effectiveModel.ContextWindow);
 
-        var isDynamic = _llmClient.ApiProviders.Get(model.Api)
-            is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        // Captured once per agent: the selection's own resolver decides which concrete models it may route to.
+        var dynamicResolver = _llmClient.ApiProviders.Get(model.Api)
+            as BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        var isDynamic = dynamicResolver is not null;
         ActiveProviderSnapshotState? activeSnapshot = null;
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
         var platformHome = _serviceProvider.GetService<BotNexusHome>() ?? new BotNexusHome();
@@ -915,9 +917,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolExecutionDecisionObserver: onToolCallDisposition,
             MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128)
         {
-            ProviderExecutionPreparer = _llmClient.ApiProviders.Get(model.Api)
-                is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
-                ? PrepareDynamicExecutionAsync : null,
+            ProviderExecutionPreparer = isDynamic ? PrepareDynamicExecutionAsync : null,
             TrustedContextCompactionService = trustedCompactAsync
         };
 
@@ -939,7 +939,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 || registered.BaseUrl.TrimEnd('/') != concrete.BaseUrl.TrimEnd('/')
                 || registered.ContextWindow != concrete.ContextWindow || registered.MaxTokens != concrete.MaxTokens
                 || concrete.ContextWindow <= 0 || concrete.MaxTokens <= 0
-                || concrete.Api is not ("github-copilot-responses" or "github-copilot-messages" or "github-copilot-completions")
+                || dynamicResolver is null || !dynamicResolver.AdmitsConcrete(concrete)
                 || _llmClient.ApiProviders.Get(concrete.Api) is null
                 || (providerConfig is not null && (!providerConfig.Enabled
                     || (providerConfig.Models is { } allowed && !allowed.Contains(concrete.Id, StringComparer.Ordinal))))

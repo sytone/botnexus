@@ -44,7 +44,6 @@ src/gateway/BotNexus.Gateway.Context/Sections/ModelGuidanceSection.cs|2
 src/gateway/BotNexus.Gateway.Contracts/Sessions/CompactionOptions.cs|2
 src/gateway/BotNexus.Gateway.Sessions/TranscriptSecretRedactor.cs|2
 src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj|1
-src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs|3
 src/gateway/BotNexus.Gateway/Security/SecretRedactor.cs|6
 src/gateway/BotNexus.Gateway/Tools/CreateAgentTool.cs|3
 src/gateway/BotNexus.Gateway/Tools/UpdateAgentTool.cs|3

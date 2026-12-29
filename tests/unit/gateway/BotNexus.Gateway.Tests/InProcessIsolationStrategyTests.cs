@@ -216,6 +216,7 @@ public sealed class InProcessIsolationStrategyTests
     [InlineData("missing")]
     [InlineData("throw")]
     [InlineData("cancel")]
+    [InlineData("unadmitted")]
     public async Task DynamicHost_RealAgent_ResolvesBeforeConcreteInference(string scenario)
     {
         var concrete = new LlmModel("gpt-5", "concrete", "github-copilot-responses", "github-copilot",
@@ -451,6 +452,8 @@ public sealed class InProcessIsolationStrategyTests
             return Task.FromResult(new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution(
                 scenario == "two-runs" && Resolutions > 1 ? concrete with { Id = "gpt-5.1", ContextWindow = 16384 } : concrete));
         }
+        // The resolver, not the host, owns which concrete wire APIs a selection may route to.
+        public bool AdmitsConcrete(LlmModel model) => scenario != "unadmitted" && model.Api != Api;
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, StreamOptions? options = null)
             => throw new InvalidOperationException("synthetic selection cannot infer");
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, SimpleStreamOptions? options = null)
