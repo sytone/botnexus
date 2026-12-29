@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace BotNexus.Gateway.Configuration.Tests;
 
 /// <summary>
@@ -40,6 +42,21 @@ public sealed class AuthFileFormatTests
         entries.Keys.ShouldBe(["mine"]);
         entries["mine"].Access.ShouldBe("kept");
     }
+
+    [Theory]
+    [InlineData("""{ "mine": { "access": "first" }, "MINE": { "access": "middle" }, "mine": null }""", null)]
+    [InlineData("""{ "mine": { "access": "first" }, "MINE": { "access": "middle" }, "mine": { "access": "last" } }""", "last")]
+    public void Parse_RepeatedNameAcrossCasings_AppliesEntriesInDocumentOrder(string json, string? expectedAccess)
+    {
+        var entries = AuthFileFormat.Parse(json);
+
+        entries.TryGetValue("mine", out var entry).ShouldBe(expectedAccess is not null);
+        entry?.Access.ShouldBe(expectedAccess);
+    }
+
+    [Fact]
+    public void Parse_NonObjectDocument_IsRefused()
+        => Should.Throw<JsonException>(() => AuthFileFormat.Parse("[]"));
 
     [Fact]
     public void Parse_JsonNull_IsEmpty()

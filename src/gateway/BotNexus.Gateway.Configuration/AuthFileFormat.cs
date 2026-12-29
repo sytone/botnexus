@@ -20,25 +20,34 @@ public static class AuthFileFormat
     };
 
     /// <summary>
-    /// Reads every entry. Entry names are case-insensitive and a later casing-only duplicate wins, so
-    /// signing in again under another casing replaces the entry instead of shadowing it. An entry whose
-    /// value is JSON <c>null</c> holds no sign-in and is dropped, so a hand-edited placeholder neither
-    /// reaches a reader nor makes the whole file unreadable, which would cost every other sign-in.
+    /// Reads every entry in document order. Entry names are case-insensitive and a later entry under any
+    /// casing replaces an earlier one, so signing in again under another casing replaces the entry instead
+    /// of shadowing it. An entry whose value is JSON <c>null</c> holds no sign-in and removes any earlier
+    /// entry of that name, so a hand-edited placeholder neither reaches a reader nor makes the whole file
+    /// unreadable, which would cost every other sign-in.
     /// </summary>
     /// <param name="json">The file content.</param>
     /// <returns>The entries; empty when the document is JSON <c>null</c>.</returns>
     /// <exception cref="JsonException">The content is not a valid auth file.</exception>
     public static Dictionary<string, AuthFileEntry> Parse(string json)
     {
-        var parsed = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, Options);
         var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, entry) in parsed ?? [])
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Null)
+            return entries;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new JsonException("An auth file must be a JSON object of named entries.");
+
+        // Applied property by property, because a name repeated with the same spelling around a
+        // casing variant would otherwise collapse before the case-insensitive rules see the order.
+        foreach (var property in root.EnumerateObject())
         {
-            // The non-nullable annotation is not enforced when deserializing.
+            var entry = property.Value.Deserialize<AuthFileEntry>(Options);
             if (entry is null)
-                entries.Remove(name);
+                entries.Remove(property.Name);
             else
-                entries[name] = entry;
+                entries[property.Name] = entry;
         }
         return entries;
     }
