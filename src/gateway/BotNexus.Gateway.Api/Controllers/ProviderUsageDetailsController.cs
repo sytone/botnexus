@@ -69,8 +69,12 @@ public sealed record AccountUsageDetails
 {
     /// <summary>Origin of the cached quota facts.</summary>
     public string Source => "account-api";
-    /// <summary>Provider quota count units, not local token or request burn.</summary>
-    public string Unit => "provider quota units";
+    /// <summary>
+    /// The quota unit every snapshot reports, or <c>null</c> when there are no snapshots or their units
+    /// differ. Units are per dimension; this account-level value exists only when it cannot contradict
+    /// one of them. Never local token or request burn.
+    /// </summary>
+    public string? Unit => Snapshots.Select(s => s.Unit).Distinct(StringComparer.Ordinal).ToList() is [var shared] ? shared : null;
     /// <summary>Fresh, stale or unavailable local success state.</summary>
     public string State { get; init; } = "unavailable";
     /// <summary>Every allowlisted quota dimension the provider reports, preserving provider fractions.</summary>

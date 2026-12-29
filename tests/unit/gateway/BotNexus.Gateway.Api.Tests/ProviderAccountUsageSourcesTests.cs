@@ -59,6 +59,35 @@ public sealed class ProviderAccountUsageSourcesTests
         alpha.Calls.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void DefaultInstance_PrefersAnotherProvidersConfiguredInstance_OverAnImplicitCanonicalDefault()
+    {
+        var alpha = new FakeSource("alpha", "alpha-canonical", "alpha-canonical") { Implicit = new HashSet<string>(["alpha-canonical"]) };
+        var beta = new FakeSource("beta", "beta-default", "beta-work");
+        var snapshot = new ProviderAccountUsageSources([alpha, beta]).Snapshot();
+
+        snapshot.DefaultInstance.ShouldBe("beta-work");
+        snapshot.Resolve(null).ShouldBe(Route(beta, "beta-work"));
+        snapshot.Instances.Select(i => i.Instance).ShouldBe(["alpha-canonical", "beta-work"]);
+    }
+
+    [Fact]
+    public void DefaultInstance_AConfiguredProvidersImplicitCanonical_StaysItsDefault()
+    {
+        var alpha = new FakeSource("alpha", "alpha-canonical", "alpha-canonical", "alpha-work") { Implicit = new HashSet<string>(["alpha-canonical"]) };
+        var beta = new FakeSource("beta", "beta-default", "beta-work");
+
+        new ProviderAccountUsageSources([alpha, beta]).Snapshot().Resolve(null).ShouldBe(Route(alpha, "alpha-canonical"));
+    }
+
+    [Fact]
+    public void DefaultInstance_WithOnlyImplicitInstances_FallsBackToTheImplicitCanonicalDefault()
+    {
+        var alpha = new FakeSource("alpha", "alpha-canonical", "alpha-canonical") { Implicit = new HashSet<string>(["alpha-canonical"]) };
+
+        new ProviderAccountUsageSources([alpha]).Snapshot().Resolve(null).ShouldBe(Route(alpha, "alpha-canonical"));
+    }
+
     /// <summary>
     /// Instance lists read configuration; one request must read each provider's list once so the
     /// picker, the default and the route are decided from the same configuration.
@@ -169,6 +198,21 @@ public sealed class ProviderAccountUsageSourcesTests
         details.Account.IsPartial.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(new[] { "credits", "credits" }, "credits")]
+    [InlineData(new[] { "credits", "requests" }, null)]
+    [InlineData(new string[0], null)]
+    public async Task Details_AccountUnit_IsTheSnapshotsSharedUnit_AndAbsentWhenTheyDisagree(string[] units, string? expected)
+    {
+        var snapshots = units.Select((unit, i) => new ProviderQuotaSnapshot { QuotaId = $"dimension-{i}", Unit = unit }).ToList();
+        var source = new FakeSource("alpha", "alpha-default", "alpha-default") { Snapshots = snapshots };
+        var service = new ProviderUsageDetailsService(new ProviderAccountUsageSources([source]), UnavailableCron());
+
+        var details = await service.ReadAsync();
+
+        details.Account.Unit.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task Details_CarryTheUnitEachProviderReportsForItsHeaderCounts()
     {
@@ -210,10 +254,11 @@ public sealed class ProviderAccountUsageSourcesTests
         public string ProviderType => providerType;
         public string DefaultInstance => defaultInstance;
         public long LegacyUnattributedObservations => Legacy;
-        public IReadOnlyList<string> ListInstances()
+        public IReadOnlySet<string> Implicit { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+        public IReadOnlyList<AdvertisedUsageInstance> ListInstances()
         {
             ListCalls++;
-            return instances;
+            return instances.Select(i => new AdvertisedUsageInstance(i, !Implicit.Contains(i))).ToList();
         }
         public IReadOnlyList<string>? LiveServed { get; set; }
         public bool Serves(string instance) => (LiveServed ?? instances).Contains(instance, StringComparer.Ordinal);

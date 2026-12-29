@@ -27,6 +27,7 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
 using BotNexus.Gateway.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Tests.Extensions;
 
@@ -96,6 +97,20 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(MultiContractContributor))
             .ShouldBe([typeof(IProviderHostClaim), typeof(IRateLimitHeaderDialect)], ignoreOrder: true);
     }
+    /// <summary>
+    /// The CLI's model picker composes catalogues from a container that holds only the discovered
+    /// contracts, so a catalogue contributor needing a host port must fail discovery everywhere rather
+    /// than activation in the CLI alone.
+    /// </summary>
+    [Fact]
+    public void ProviderContracts_AStatelessContractWithConstructorDependencies_IsRejected()
+    {
+        Should.Throw<InvalidOperationException>(() => ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(PortedCatalogContributor)))
+            .Message.ShouldContain(typeof(PortedCatalogContributor).FullName ?? nameof(PortedCatalogContributor));
+        ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(AcmeCatalogContributor)).ShouldBe([typeof(IModelCatalogContributor)]);
+        ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(AcmeApiContributor)).ShouldBe([typeof(IApiProviderContributor)]);
+    }
+
     [Fact]
     public void AddProviderContributors_IsIdempotent()
     {
@@ -250,6 +265,48 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
 
         models.GetProviders().ShouldContain("github-copilot");
         models.GetProviders().ShouldContain("anthropic");
+    }
+
+    /// <summary>
+    /// Transports are built when the registry is first resolved and catalogues when startup composes
+    /// them; a reload between the two must not register models for instances no transport serves.
+    /// </summary>
+    [Fact]
+    public async Task ProviderCatalogStartupService_AReloadAfterTheTransportsAreBuilt_ComposesTheTransportsRevision()
+    {
+        var config = new ReloadingConfig(FoundryRevision("foundry-old"));
+        var services = ProviderHost();
+        services.AddSingleton<IOptionsMonitor<PlatformConfig>>(config);
+        using var provider = services.BuildServiceProvider();
+        var transport = provider.GetRequiredService<ApiProviderRegistry>().Get(MicrosoftFoundryApiProviderContributor.ProviderApi).ShouldNotBeNull();
+
+        config.CurrentValue = FoundryRevision("foundry-new");
+        await provider.GetServices<IHostedService>().OfType<ProviderCatalogStartupService>().ShouldHaveSingleItem().StartingAsync(CancellationToken.None);
+
+        var models = provider.GetRequiredService<ModelRegistry>();
+        models.GetModel("foundry-old", "deployment").ShouldNotBeNull().Api.ShouldBe(transport.Api);
+        models.GetProviders().ShouldNotContain("foundry-new");
+    }
+
+    private static PlatformConfig FoundryRevision(string instance) => new()
+    {
+        Providers = new()
+        {
+            [instance] = new()
+            {
+                Type = MicrosoftFoundryApiProviderContributor.ProviderType,
+                BaseUrl = $"https://{instance}.services.ai.azure.com/openai/v1",
+                Authentication = new ProviderAuthenticationConfig { Type = "entra-default" },
+                Chat = new ProviderChatConfig { Api = MicrosoftFoundryApiProviderContributor.ProviderApi, Models = ["deployment"] },
+            },
+        },
+    };
+
+    private sealed class ReloadingConfig(PlatformConfig initial) : IOptionsMonitor<PlatformConfig>
+    {
+        public PlatformConfig CurrentValue { get; set; } = initial;
+        public PlatformConfig Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<PlatformConfig, string?> listener) => null;
     }
 
     private static ServiceCollection ProviderHost()
@@ -415,6 +472,13 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
     }
 
+    private sealed class PortedCatalogContributor(IProviderInstanceSource instances) : IModelCatalogContributor
+    {
+        public int Precedence => instances.GetHashCode();
+        public void RegisterCatalog(ModelCatalogContext context) { }
+        public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
+    }
+
     private sealed class AcmeApiContributor : IApiProviderContributor
     {
         public IReadOnlyList<IApiProvider> CreateApiProviders()
@@ -436,7 +500,7 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         public string ProviderType => "acme";
         public string DefaultInstance => "acme";
         public long LegacyUnattributedObservations => 0;
-        public IReadOnlyList<string> ListInstances() => [];
+        public IReadOnlyList<AdvertisedUsageInstance> ListInstances() => [];
         public bool Serves(string instance) => false;
         public ProviderAccountQuotaState ReadQuota(string instance) => throw new InvalidOperationException("not served");
         public Task<ProviderAccountQuotaState> RefreshQuotaAsync(string instance, bool force, CancellationToken cancellationToken)

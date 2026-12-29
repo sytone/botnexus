@@ -31,28 +31,38 @@ public sealed class ProviderAccountUsageSources
     public ProviderUsageSnapshot Snapshot()
     {
         var advertised = _sources
-            .SelectMany(s => s.ListInstances().Select(instance => (Instance: instance, Source: s)))
+            .SelectMany(s => s.ListInstances().Select(instance => (Instance: instance.Name, Source: s, instance.IsConfigured)))
             .DistinctBy(x => x.Instance, StringComparer.Ordinal)
             .OrderBy(x => x.Instance, StringComparer.Ordinal)
             .Take(MaxInstances)
             .ToList();
-        return new ProviderUsageSnapshot(_sources, advertised, SelectDefault(advertised));
+        return new ProviderUsageSnapshot(
+            _sources,
+            advertised.Select(a => (a.Instance, a.Source)).ToList(),
+            SelectDefault(advertised));
     }
 
-    // The first provider's own default when the picker advertises it for that provider; otherwise the
-    // first advertised instance. A disabled default is not advertised, so it is never selected and an
-    // omitted-instance request always reads an instance the picker offers. Credential availability
-    // plays no part.
+    // Providers the operator configured outrank providers that only offer an implicit account, so a
+    // provider that always offers its canonical account never takes the default from one the operator
+    // configured; when nothing is configured every provider is a candidate. Among the candidates: the
+    // first provider's own default when it is offered for that provider (implicit or not, so a
+    // configured provider keeps its canonical default), otherwise the first offered instance. A
+    // disabled default is not advertised, so an omitted-instance request always reads an instance the
+    // picker offers. Credential availability plays no part.
     private (IProviderAccountUsageSource Source, string Instance)? SelectDefault(
-        IReadOnlyList<(string Instance, IProviderAccountUsageSource Source)> advertised)
+        IReadOnlyList<(string Instance, IProviderAccountUsageSource Source, bool IsConfigured)> advertised)
     {
+        var configuredSources = advertised.Where(a => a.IsConfigured).Select(a => a.Source).ToHashSet();
+        var candidates = configuredSources.Count > 0
+            ? advertised.Where(a => configuredSources.Contains(a.Source)).ToList()
+            : advertised;
         foreach (var source in _sources)
         {
-            if (advertised.Any(a => ReferenceEquals(a.Source, source) && string.Equals(a.Instance, source.DefaultInstance, StringComparison.Ordinal)))
+            if (candidates.Any(a => ReferenceEquals(a.Source, source) && string.Equals(a.Instance, source.DefaultInstance, StringComparison.Ordinal)))
                 return (source, source.DefaultInstance);
         }
 
-        return advertised.Count > 0 ? (advertised[0].Source, advertised[0].Instance) : null;
+        return candidates.Count > 0 ? (candidates[0].Source, candidates[0].Instance) : null;
     }
 }
 
@@ -119,7 +129,7 @@ public sealed class ProviderUsageSnapshot
         public string ProviderType => string.Empty;
         public string DefaultInstance => string.Empty;
         public long LegacyUnattributedObservations => 0;
-        public IReadOnlyList<string> ListInstances() => [];
+        public IReadOnlyList<AdvertisedUsageInstance> ListInstances() => [];
         public bool Serves(string instance) => false;
         public ProviderAccountQuotaState ReadQuota(string instance) => new();
         public Task<ProviderAccountQuotaState> RefreshQuotaAsync(string instance, bool force, CancellationToken cancellationToken) =>

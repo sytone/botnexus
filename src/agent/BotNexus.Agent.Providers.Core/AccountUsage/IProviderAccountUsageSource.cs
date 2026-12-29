@@ -19,9 +19,9 @@ public interface IProviderAccountUsageSource : IProviderContract
 
     /// <summary>
     /// The instances a caller can choose between, independent of credential availability, in
-    /// stable order and bounded by the implementation.
+    /// stable order and bounded by the implementation, each marked as configured or implicit.
     /// </summary>
-    IReadOnlyList<string> ListInstances();
+    IReadOnlyList<AdvertisedUsageInstance> ListInstances();
 
     /// <summary>Whether <paramref name="instance"/> names an account this source reports on.</summary>
     /// <param name="instance">The requested instance key.</param>

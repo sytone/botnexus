@@ -71,9 +71,9 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
     /// <remarks>
     /// Every enabled Copilot instance by normalized key, plus the canonical instance unless a
     /// canonical key is configured (a disabled canonical key therefore hides it), ordinal-sorted and
-    /// capped at <see cref="MaxAccounts"/>.
+    /// capped at <see cref="MaxAccounts"/>. Only the implicit canonical instance is unconfigured.
     /// </remarks>
-    public IReadOnlyList<string> ListInstances()
+    public IReadOnlyList<AdvertisedUsageInstance> ListInstances()
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         var canonicalConfigured = false;
@@ -86,9 +86,10 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
             names.Add(canonical ? CopilotProviderInstances.Canonical : instance.Name.Trim().ToLowerInvariant());
         }
 
+        var advertised = names.Select(name => new AdvertisedUsageInstance(name, IsConfigured: true)).ToList();
         if (!canonicalConfigured)
-            names.Add(CopilotProviderInstances.Canonical);
-        return names.Order(StringComparer.Ordinal).Take(MaxAccounts).ToList();
+            advertised.Add(new AdvertisedUsageInstance(CopilotProviderInstances.Canonical, IsConfigured: false));
+        return advertised.OrderBy(a => a.Name, StringComparer.Ordinal).Take(MaxAccounts).ToList();
     }
 
     /// <inheritdoc />
