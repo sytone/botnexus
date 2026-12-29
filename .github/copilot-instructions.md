@@ -9,6 +9,20 @@
 Run tests only through `scripts/repo/test/Invoke-Tests.ps1`, choosing scope and environment from the
 [Running tests guide](../docs/development/running-tests.md). Required validation is the PR's GitHub
 Actions run; see [Validation](../AGENTS.md#validation).
+
+## Code Quality and Review Checklist
+
+Authors and reviewers use the same rules. They are defined once in the root `AGENTS.md`:
+- [Design Quality](../AGENTS.md#design-quality): SOLID, variant code in its owning package, no shotgun coding, existing code is not a template.
+- [Correctness and Security Rules](../AGENTS.md#correctness-and-security-rules):
+  1. Secrets never reach output.
+  2. Bind credentials and endpoints to their owner.
+  3. One configuration snapshot per operation.
+  4. Treat external text as untrusted in output.
+  5. Fail closed and visibly.
+
+When reviewing a PR, check these first and report each finding against the rule it breaks. When authoring, self-review against them before the first push, and batch review fixes into one push per round.
+
 ## Git Workflow
 
 - **Agents must make repository modifications and commits in a dedicated worktree by default.** A human may explicitly direct an agent to work directly on `main` for a specific task; that is the only exception. Keep local `main` clean and aligned to `origin/main` except while carrying out that explicitly authorized work.

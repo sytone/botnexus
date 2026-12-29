@@ -237,6 +237,46 @@ Common properties and package versions are centralized — **do not duplicate th
 
 **Review for design, not just behaviour.** Green tests do not prove good structure. Reviewers block on missing abstractions, leaked implementation details, god classes, duplicated logic and compatibility shims as readily as on bugs.
 
+### Correctness and Security Rules
+
+These five defect classes produced almost all of the 216 review findings on the provider-neutrality PRs (#5296, #5299, #5300). Get them right while writing, so review confirms the work instead of discovering these problems for the first time. Each rule needs a test that would fail without it.
+
+1. **Secrets never reach output.** Tokens, API keys, refresh tokens and passwords must not appear in `ToString()`, logs, exception messages, CLI output or serialised JSON.
+   - A `record` holding a secret overrides `PrintMembers` or `ToString`; the compiler-generated one prints every property.
+   - Mark a secret property on any serialisable type `[JsonIgnore]`, unless the type is the persistence DTO for that secret.
+   - Redact by key with case-insensitive matching (`apiKey`, `ApiKey` and `APIKEY` are the same key), and redact `auth:` references in verbose output.
+2. **Bind credentials and endpoints to their owner.** Before using or overwriting a credential, an endpoint or a host, resolve which provider and instance owns it.
+   - Never reuse one owner's credential for another provider, instance, alias or tenant.
+   - Compare hosts and authorities exactly after normalisation, never by prefix or suffix.
+   - A conflict between claimants fails closed. Never let registration order pick a winner.
+3. **One configuration snapshot per operation.** Configuration hot-reloads, so reading `IOptionsMonitor<T>.CurrentValue` twice can return two different configurations.
+   - Take one snapshot at the start of the operation and pass it down.
+   - Recheck that it is current only at the commit point, with a cheap reference or generation comparison.
+   - Never check a condition, release a lock (or await I/O), and then act on that check. Hold the lock across the act, or re-validate after acquiring it.
+   - Do not add a per-component staleness mechanism. Use the shared one.
+4. **Treat external text as untrusted in output.** Before user-, config- or network-supplied text (names, URLs, paths, device-flow URIs, error bodies) goes into Spectre markup, terminal output, HTML or a copy-paste shell hint:
+   - escape it for that sink (`Markup.Escape`), and strip ANSI escape and control characters;
+   - quote shell hints literally, because `$` and backticks expand in Bash and PowerShell.
+5. **Fail closed and visibly.**
+   - Never use an empty `catch`, or a `catch` that returns a default as if nothing failed. A corrupt store must surface as an error, not as "nothing configured".
+   - A safety dependency (validator, policy, guard) is a required parameter, never `X? x = null`, so skipping it has to be explicit.
+   - A lock timeout, cancellation or partial write is reported as a failure, never as success.
+   - Retries are bounded and only retry transient failures; a permissions error is not transient.
+
+**Self-review before the first push.** Before opening or updating a PR, review your own diff against these five rules and the Design Quality rules above, ideally with a code-review agent, and fix what you find. Every review round costs a full CI run, so a finding fixed locally is far cheaper than one fixed after review. The architecture ratchets in `tests/architecture/BotNexus.Architecture.Tests/` enforce parts of these rules mechanically; run them locally before pushing.
+
+**Keep PRs reviewable.** Aim for under about 1,500 changed lines. Split larger work into independently mergeable PRs, or into a stacked PR (see [Branch & PR Conventions](#branch--pr-conventions)). Each pushed fix to a large PR triggers a new review pass over new code, so oversized PRs collect findings round after round instead of converging.
+
+**Batch review fixes and test runs.** Every push triggers a full CI run (about 20 minutes) and a fresh review pass. #5296, #5299 and #5300 took 10, 23 and 16 pushes, about 16 hours of remote CI. On top of that came a local or `local-container` run per round, often of large projects such as `BotNexus.Cli.Tests` (about 2 minutes) or BlazorClient (about 2.5 minutes). Test runs in every environment cost time and money, so treat each one as a deliberate checkpoint, not a reflex after each edit.
+- Collect every open finding first: all review threads, failing checks and your own self-review.
+- When a fix touches shared code, check the rest of the code for the same defect class in that batch, rather than waiting for the reviewer to find each instance.
+- Fix them together, build once, then test once for the batch with the narrowest [scope](docs/development/running-tests.md#choose-a-scope-and-environment) that covers it:
+  - `focused` with a filter while iterating on one unit test;
+  - `impacted` in `local-container` once before pushing the batch.
+
+  Do not run a large project or a broad scope per commit or per finding, and do not re-run a suite whose inputs have not changed since it last passed.
+- Push once per batch. Never push to address a single comment while others are still open, and do not push again while CI is still running unless you are fixing that run's failure. The remote CI run is the gate; a local run before the push is there to avoid a failed CI round trip, not to duplicate CI.
+
 ### Strongly Typed IDs and Value Objects
 
 **A domain concept that has rules gets a type, not a `string`.** BotNexus uses [Vogen](https://github.com/SteveDunn/Vogen) source-generated value objects in `BotNexus.Domain.Primitives` for identifiers and constrained values. The canonical set is `AgentId`, `ConversationId`, `SessionId`, `UserId`, `RunId`, `JobId`, `ToolId`, `ToolName`, `WorkingDir`, `ConversationTitle`, and their siblings in that namespace.
