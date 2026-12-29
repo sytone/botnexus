@@ -74,8 +74,19 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     /// input limit rather than by this constant.
     /// </summary>
     internal const int MaxSummarizationPromptChars = 400_000;
+
+    /// <summary>
+    /// Creates the compactor. <paramref name="modelBoundary"/> keeps summary candidates inside the
+    /// session's authority boundary (#4789). It is required whenever <paramref name="authManager"/> is
+    /// supplied, because a caller that can authenticate tenant instances must also keep their content
+    /// inside the tenant.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="authManager"/> is supplied without <paramref name="modelBoundary"/>.</exception>
     public LlmSessionCompactor(LlmClient llmClient, ILogger<LlmSessionCompactor> logger, ISecretRedactor? redactor = null, IOptionsMonitor<PlatformConfig>? platformConfig = null, GatewayAuthManager? authManager = null, Func<GatewaySession, HistorySnapshot>? historySnapshotReader = null, IAgentRegistry? agentRegistry = null, AuxiliaryModelBoundary? modelBoundary = null)
     {
+        if (authManager is not null && modelBoundary is null)
+            throw new ArgumentNullException(nameof(modelBoundary), "An auth manager requires the auxiliary model boundary so compaction cannot leave a tenant.");
+
         _llmClient = llmClient;
         _logger = logger;
         _redactor = redactor;

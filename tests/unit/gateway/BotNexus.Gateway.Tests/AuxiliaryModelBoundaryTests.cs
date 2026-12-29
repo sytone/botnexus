@@ -3,9 +3,11 @@ using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Abstractions.Conversations;
+using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Services;
 using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace BotNexus.Gateway.Tests;
@@ -175,6 +177,23 @@ public sealed class AuxiliaryModelBoundaryTests
         boundary.AllowedProviders(Disputed)(Disputed).ShouldBeTrue();
         boundary.AllowedProviders(Disputed)(Public).ShouldBeFalse();
     }
+
+    // Credentials for tenant instances imply tenant content, so a caller that can authenticate
+    // auxiliary calls must also supply the boundary that keeps them inside their tenant.
+    [Fact]
+    public void AutoTitle_AuthManagerWithoutBoundary_IsRejected()
+        => Should.Throw<ArgumentNullException>(() => new ConversationAutoTitleService(
+            Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, authManager: CreateAuthManager()))
+            .ParamName.ShouldBe("modelBoundary");
+
+    [Fact]
+    public void Compaction_AuthManagerWithoutBoundary_IsRejected()
+        => Should.Throw<ArgumentNullException>(() => new LlmSessionCompactor(
+            CreateClient(), NullLogger<LlmSessionCompactor>.Instance, authManager: CreateAuthManager()))
+            .ParamName.ShouldBe("modelBoundary");
+
+    private static GatewayAuthManager CreateAuthManager()
+        => new(Mock.Of<IOptionsMonitor<PlatformConfig>>(monitor => monitor.CurrentValue == new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new System.IO.Abstractions.TestingHelpers.MockFileSystem());
 
     private const string Disputed = "disputed-instance";
 

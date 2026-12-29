@@ -13,6 +13,7 @@ using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System.IO.Abstractions.TestingHelpers;
+using BotNexus.Gateway.Tests.TestInfrastructure;
 
 namespace BotNexus.Gateway.Tests.Sessions;
 
@@ -210,7 +211,7 @@ public sealed class BackgroundLlmSessionIdTests
         var llmClient = CreateCapturingLlmClient(CloudModel, "compacted ok", captureOptions);
         return authManager is null
             ? new LlmSessionCompactor(llmClient, NullLogger<LlmSessionCompactor>.Instance)
-            : new LlmSessionCompactor(llmClient, NullLogger<LlmSessionCompactor>.Instance, authManager: authManager);
+            : new LlmSessionCompactor(llmClient, NullLogger<LlmSessionCompactor>.Instance, authManager: authManager, modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
     }
 
     private static ConversationAutoTitleService CreateAutoTitleService(
@@ -237,7 +238,7 @@ public sealed class BackgroundLlmSessionIdTests
             .Returns(Task.CompletedTask);
 
         return new ConversationAutoTitleService(
-            store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: authManager);
+            store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: authManager, modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
     }
 
     private static LlmClient CreateCapturingLlmClient(

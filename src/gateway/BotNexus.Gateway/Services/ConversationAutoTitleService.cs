@@ -57,8 +57,11 @@ public sealed class ConversationAutoTitleService
     /// correct per-provider endpoint (resolved at registration time), so <paramref name="authManager"/>
     /// is accepted only for API-compatibility and no endpoint override is applied here.
     /// <paramref name="modelBoundary"/> keeps titling inside the conversation's authority boundary
-    /// (#4789); without it every provider stays eligible.
+    /// (#4789). It is required whenever <paramref name="authManager"/> is supplied, because a caller
+    /// that can authenticate tenant instances must also keep their content inside the tenant;
+    /// without either, no provider is tenant-bound and every provider stays eligible.
     /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="authManager"/> is supplied without <paramref name="modelBoundary"/>.</exception>
     public ConversationAutoTitleService(
         IConversationStore store,
         LlmClient llmClient,
@@ -68,6 +71,9 @@ public sealed class ConversationAutoTitleService
         IConversationEventPublisher? conversationEventPublisher = null,
         AuxiliaryModelBoundary? modelBoundary = null)
     {
+        if (authManager is not null && modelBoundary is null)
+            throw new ArgumentNullException(nameof(modelBoundary), "An auth manager requires the auxiliary model boundary so titling cannot leave a tenant.");
+
         _store = store;
         _llmClient = llmClient;
         _logger = logger;
