@@ -196,6 +196,30 @@ public partial class ProviderCommandTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ExecuteListAsync_ReadableProjectionThatFailsValidation_StillListsItsProviders()
+    {
+        // A semantically invalid but readable projection is what an operator lists while repairing
+        // it; only a source that cannot be read at all is an unreadable authority.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(home, "config.json"),
+                """{"providers":{"repairing":{"type":"openai","host":"acme.ghe.com","apiKey":"sk-repair-0000"}}}""");
+
+            (await ProviderCliTestServices.Command().ExecuteListAsync(home, false, CancellationToken.None)).ShouldBe(0);
+
+            _output.ToString().ShouldContain("repairing");
+            _output.ToString().ShouldNotContain("Could not read the provider configuration");
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("config.sqlite")]
     [InlineData("config.json")]

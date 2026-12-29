@@ -150,7 +150,14 @@ public static class PlatformConfigurationSources
         var storeRegistered = AddPlatformConfigurationCore(
             builder,
             ProjectionPathForHome(homePath),
-            (message, ex) => projectionFailure ??= new PlatformConfigUnreadableException(message, ex),
+            // A report without an exception is a readable projection that failed semantic
+            // validation; its parsed document is retained and is what an operator lists while
+            // repairing it, so only a failure to read the projection makes it unreadable.
+            (message, ex) =>
+            {
+                if (ex is not null)
+                    projectionFailure ??= new PlatformConfigUnreadableException(message, ex);
+            },
             (message, ex) => storeFailure ??= new PlatformConfigUnreadableException(message, ex),
             fileSystem: null,
             reloadOnChange: false);
