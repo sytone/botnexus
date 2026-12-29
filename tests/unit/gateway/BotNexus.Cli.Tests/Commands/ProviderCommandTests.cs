@@ -412,8 +412,38 @@ public partial class ProviderCommandTests : IDisposable
             using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(tempDir, "auth.json")));
             document.RootElement.GetProperty("github-copilot").TryGetProperty("host", out _).ShouldBeFalse();
             document.RootElement.GetProperty("copilot-acme").GetProperty("host").GetString().ShouldBe("acme.ghe.com");
-            (await store.ReadAsync(tempDir, "copilot-acme", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBe("acme.ghe.com");
+            (await store.ReadAsync(tempDir, "COPILOT-ACME", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBe("acme.ghe.com");
             (await store.ReadAsync(tempDir, "github-copilot", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBeNull();
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    [Fact]
+    public async Task AuthFileCredentialStore_ResignInWithDifferentCasing_ReplacesTheEntry()
+    {
+        // Provider lookup and the gateway's auth store are case-insensitive, so a casing-only
+        // difference names the same sign-in rather than adding a second entry.
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var store = new AuthFileCredentialStore();
+        try
+        {
+            await store.SaveAsync(
+                tempDir,
+                "copilot-work",
+                new OAuthCredentialRecord("oauth", "old-refresh", "old-access", 1800000000000, Endpoint: null, Host: null),
+                CancellationToken.None);
+            await store.SaveAsync(
+                tempDir,
+                "Copilot-Work",
+                new OAuthCredentialRecord("oauth", "new-refresh", "new-access", 1800000000000, Endpoint: null, Host: null),
+                CancellationToken.None);
+
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(tempDir, "auth.json")));
+            document.RootElement.EnumerateObject().Count().ShouldBe(1);
+            (await store.ReadAsync(tempDir, "copilot-work", CancellationToken.None)).ShouldNotBeNull().Access.ShouldBe("new-access");
         }
         finally
         {

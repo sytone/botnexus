@@ -62,7 +62,16 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
         try
         {
             var json = await File.ReadAllTextAsync(authPath, cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, ReadJsonOptions);
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, ReadJsonOptions);
+            if (parsed is null)
+                return null;
+
+            // Entry names are case-insensitive, as in GatewayAuthManager: a later casing-only
+            // duplicate wins, and re-signing in under another casing replaces the entry.
+            var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, entry) in parsed)
+                entries[name] = entry;
+            return entries;
         }
         catch (JsonException)
         {
