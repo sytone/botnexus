@@ -9,7 +9,7 @@ namespace BotNexus.Agent.Providers.Core.AccountUsage;
 /// Implementations never fetch upstream except from <see cref="RefreshQuotaAsync"/>, never reflect
 /// request input into state for an instance they do not serve, and never expose credentials.
 /// </remarks>
-public interface IProviderAccountUsageSource
+public interface IProviderAccountUsageSource : IProviderContract
 {
     /// <summary>The provider type reported beside each instance this source serves.</summary>
     string ProviderType { get; }

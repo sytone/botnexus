@@ -1,8 +1,6 @@
 using BotNexus.Agent.Providers.Copilot.Discovery;
 using BotNexus.Agent.Providers.Copilot.Headers;
-using BotNexus.Agent.Providers.Copilot.AccountUsage;
 using BotNexus.Agent.Providers.Core.Composition;
-using BotNexus.Agent.Providers.Core.AccountUsage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -11,7 +9,7 @@ namespace BotNexus.Agent.Providers.Copilot;
 /// <summary>
 /// Registers the services the Copilot transports share: the redirect-refusing provider HTTP client
 /// (#4789), the process-local store of quota observations the transports read from response
-/// headers, and the account usage source the host's provider-neutral quota surface reads.
+/// headers, and the HTTP client the account usage source reads the account API through.
 /// </summary>
 public sealed class CopilotProviderModule : IProviderModule
 {
@@ -30,6 +28,5 @@ public sealed class CopilotProviderModule : IProviderModule
         // Account API reads bypass the provider pipeline: a quota refresh is a single bounded
         // request, never retried, and must not follow a redirect to a host that was not checked.
         builder.Services.AddHttpClient<CopilotDiscoveryClient>().ConfigurePrimaryHttpMessageHandler(CopilotOAuth.CreateNoRedirectHandler);
-        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderAccountUsageSource, CopilotAccountUsageSource>());
     }
 }

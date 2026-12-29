@@ -88,7 +88,7 @@ public static class ProviderContributorServiceCollectionExtensions
                 Register(services, type, hostContracts.Where(contract => contract.IsAssignableFrom(type)));
 
             if (typeof(IProviderModule).IsAssignableFrom(type))
-                ConfigureModule(services, type);
+                TryApplyProviderModule(services, type);
         }
 
         return services;
@@ -113,18 +113,23 @@ public static class ProviderContributorServiceCollectionExtensions
     }
 
     // A module runs once per container even though hosts call AddProviderContributors from several
-    // composition roots: its descriptor marks it as applied, because running it twice would attach the
-    // provider handlers to its HTTP clients twice.
-    private static void ConfigureModule(IServiceCollection services, Type moduleType)
+    // composition roots and the extension loader applies extension modules through the same path:
+    // its descriptor marks it as applied, because running it twice would attach the provider handlers
+    // to its HTTP clients twice. Returns whether this call applied the module.
+    internal static bool TryApplyProviderModule(IServiceCollection services, Type moduleType)
     {
+        if (!typeof(IProviderModule).IsAssignableFrom(moduleType) || moduleType.GetConstructor(Type.EmptyTypes) is null)
+            return false;
+
         if (services.Any(d => d.ServiceType == typeof(IProviderModule) && d.ImplementationType == moduleType))
-            return;
+            return false;
 
         if (Activator.CreateInstance(moduleType) is not IProviderModule module)
-            return;
+            return false;
 
         services.Add(ServiceDescriptor.Singleton(typeof(IProviderModule), moduleType));
         module.ConfigureServices(new ProviderModuleBuilder(services));
+        return true;
     }
 
     private sealed class ProviderModuleBuilder(IServiceCollection services) : IProviderModuleBuilder

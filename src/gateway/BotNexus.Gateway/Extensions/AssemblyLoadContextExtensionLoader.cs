@@ -5,6 +5,7 @@ using BotNexus.Gateway.Configuration;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Gateway.Abstractions.Activity;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -204,6 +205,7 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
             var registeredServiceNames = RegisterServices(discoveredImplementations, extension.Manifest);
             RegisterHookHandlers(hookHandlerTypes, registeredServiceNames);
             InvokeServiceContributors(assembly, registeredServiceNames);
+            ApplyProviderModules(assembly, registeredServiceNames);
 
             var loadedExtension = new LoadedExtension
             {
@@ -743,6 +745,30 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
                 _logger.LogError(
                     ex,
                     "Service contributor '{ContributorType}' threw during ConfigureServices and was skipped.",
+                    type.FullName);
+            }
+        }
+    }
+
+    // An extension-loaded provider package configures its HTTP clients and services exactly as a shipped
+    // one does, so it is applied through the same once-per-container module path.
+    private void ApplyProviderModules(Assembly assembly, List<string> registeredServiceNames)
+    {
+        foreach (var type in GetLoadableTypes(assembly))
+        {
+            if (!type.IsClass || type.IsAbstract || type.IsGenericTypeDefinition)
+                continue;
+
+            try
+            {
+                if (ProviderContributorServiceCollectionExtensions.TryApplyProviderModule(_services, type))
+                    registeredServiceNames.Add($"{nameof(IProviderModule)}->{type.FullName}");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Provider module '{ModuleType}' threw during ConfigureServices and was skipped.",
                     type.FullName);
             }
         }

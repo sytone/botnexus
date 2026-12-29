@@ -196,6 +196,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
             ignoreOrder: true);
         services.Where(d => d.ServiceType == typeof(IEmbeddingProviderFactory)).Select(d => d.ImplementationType)
             .ShouldBe([typeof(OpenAICompatEmbeddingProviderFactory)]);
+        services.Where(d => d.ServiceType == typeof(IProviderAccountUsageSource)).Select(d => d.ImplementationType)
+            .ShouldBe([typeof(CopilotAccountUsageSource)]);
     }
 
     /// <summary>
@@ -283,6 +285,43 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     /// An extension-loaded provider contributes through the same contracts: the extension loader
     /// must add its contributors to the set rather than skip them because a shipped one is present.
     /// </summary>
+    /// <summary>
+    /// A provider shipped as an extension is a whole provider: its transports, embeddings factory and
+    /// account usage source join the shipped sets, and its module configures its own services.
+    /// </summary>
+    [Fact]
+    public void ExtensionLoadedProviderContracts_JoinTheShippedContracts()
+    {
+        var services = new ServiceCollection().AddProviderContributors();
+        var manifest = new ExtensionManifest { Id = "acme", Name = "acme", Version = "1.0.0", EntryAssembly = "acme.dll" };
+
+        ChannelExtensionHostedServiceBarrierTests.RegisterExtensionService(services, manifest, typeof(IApiProviderContributor), typeof(AcmeApiContributor));
+        ChannelExtensionHostedServiceBarrierTests.RegisterExtensionService(services, manifest, typeof(IEmbeddingProviderFactory), typeof(AcmeEmbeddingFactory));
+        ChannelExtensionHostedServiceBarrierTests.RegisterExtensionService(services, manifest, typeof(IProviderAccountUsageSource), typeof(AcmeUsageSource));
+
+        services.Where(d => d.ServiceType == typeof(IApiProviderContributor)).Select(d => d.ImplementationType)
+            .ShouldContain(typeof(AcmeApiContributor));
+        services.Where(d => d.ServiceType == typeof(IApiProviderContributor)).Select(d => d.ImplementationType)
+            .ShouldContain(typeof(CopilotApiProviderContributor));
+        services.Where(d => d.ServiceType == typeof(IEmbeddingProviderFactory)).Select(d => d.ImplementationType)
+            .ShouldBe([typeof(OpenAICompatEmbeddingProviderFactory), typeof(AcmeEmbeddingFactory)], ignoreOrder: true);
+        services.Where(d => d.ServiceType == typeof(IProviderAccountUsageSource)).Select(d => d.ImplementationType)
+            .ShouldBe([typeof(CopilotAccountUsageSource), typeof(AcmeUsageSource)], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void TryApplyProviderModule_AppliesAnExtensionModuleOnceAndIgnoresOtherTypes()
+    {
+        var services = new ServiceCollection();
+
+        ProviderContributorServiceCollectionExtensions.TryApplyProviderModule(services, typeof(AcmeModule)).ShouldBeTrue();
+        ProviderContributorServiceCollectionExtensions.TryApplyProviderModule(services, typeof(AcmeModule)).ShouldBeFalse();
+        ProviderContributorServiceCollectionExtensions.TryApplyProviderModule(services, typeof(AcmeApiContributor)).ShouldBeFalse();
+
+        services.Count(d => d.ServiceType == typeof(AcmeModuleMarker)).ShouldBe(1);
+        services.Where(d => d.ServiceType == typeof(IProviderModule)).Select(d => d.ImplementationType).ShouldBe([typeof(AcmeModule)]);
+    }
+
     [Fact]
     public void ExtensionLoadedContributors_JoinTheShippedContributors()
     {
@@ -384,6 +423,32 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
             provider.Api.Returns("acme-chat");
             return [provider];
         }
+    }
+
+    private sealed class AcmeEmbeddingFactory : IEmbeddingProviderFactory
+    {
+        public string Api => "acme-embeddings";
+        public IEmbeddingProvider Create(EmbeddingEndpoint endpoint) => Substitute.For<IEmbeddingProvider>();
+    }
+
+    private sealed class AcmeUsageSource : IProviderAccountUsageSource
+    {
+        public string ProviderType => "acme";
+        public string DefaultInstance => "acme";
+        public long LegacyUnattributedObservations => 0;
+        public IReadOnlyList<string> ListInstances() => [];
+        public bool Serves(string instance) => false;
+        public ProviderAccountQuotaState ReadQuota(string instance) => throw new InvalidOperationException("not served");
+        public Task<ProviderAccountQuotaState> RefreshQuotaAsync(string instance, bool force, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("not served");
+        public ProviderAccountUsage? ReadUsage(string instance, CancellationToken cancellationToken) => null;
+    }
+
+    private sealed class AcmeModuleMarker;
+
+    private sealed class AcmeModule : IProviderModule
+    {
+        public void ConfigureServices(IProviderModuleBuilder builder) => builder.Services.AddSingleton<AcmeModuleMarker>();
     }
 
     private sealed class AcmeServiceContributor : IProviderServiceContributor
