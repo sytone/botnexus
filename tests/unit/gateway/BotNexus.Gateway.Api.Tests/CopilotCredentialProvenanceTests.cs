@@ -82,8 +82,11 @@ public sealed class CopilotCredentialProvenanceTests
     }
 
     [Fact]
-    public async Task Headers_RotationDuringRefreshWithEqualAccessNeverAttributesNewAccount()
+    public async Task Headers_RotationDuringRefreshWithEqualAccess_ReleasesAndAttributesOnlyTheWinningSignIn()
     {
+        // The refresh loses its save to a sign-in whose access string is equal, so attribution by
+        // value would pair the new account with the old refresh. The key released must be the
+        // winning sign-in's own stored key, attributed to that sign-in's generation.
         var initial = Entry("oauth-old", "shared-access");
         initial.Expires = 1;
         var f = Fixture("auth:account-b", new() { ["account-b"] = initial });
@@ -99,11 +102,13 @@ public sealed class CopilotCredentialProvenanceTests
         await started.Task;
         Write(f.FileSystem, new() { ["account-b"] = Entry("oauth-new-longer", "shared-access") });
         auth.InvalidateCache();
-        (auth.ResolveAccountCredential("work") ?? throw new InvalidOperationException()).Token.ShouldBe("oauth-new-longer");
+        var winner = auth.ResolveAccountCredential("work") ?? throw new InvalidOperationException();
+        winner.Token.ShouldBe("oauth-new-longer");
         release.SetResult();
         var options = await pending;
         options.ApiKey.ShouldBe("shared-access");
-        (options.Metadata ?? throw new InvalidOperationException())[CopilotHeaderScope.MetadataKey].ShouldBe(CopilotHeaderAttribution.Unavailable);
+        (options.Metadata ?? throw new InvalidOperationException())[CopilotHeaderScope.MetadataKey]
+            .ShouldBeOfType<CopilotHeaderScope>().Generation.ShouldBe(winner.Generation);
         (auth.ResolveAccountCredential("work") ?? throw new InvalidOperationException()).Token.ShouldBe("oauth-new-longer");
     }
 
