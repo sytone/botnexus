@@ -109,7 +109,6 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    #5291. Keep it to a single registration call and put all provider logic in the provider package.
 5. Do not reference gateway, extension, or domain projects
 
-**Provider-specific code lives only in its provider package.** Core, gateway, API, CLI and Portal
-work through provider contracts discovered from DI; adding a provider changes no file outside its
-package. Enforced by `ProviderLeakRatchetArchitectureTests`, whose per-file baseline is shrink-only
-while epic #5291 moves the remaining references into their packages.
+The root [Design Quality](../../AGENTS.md#design-quality) rule that provider-specific code stays in
+its package is enforced by `ProviderLeakRatchetArchitectureTests`. Its per-file baseline is
+shrink-only while epic #5291 moves the remaining references into their packages.
