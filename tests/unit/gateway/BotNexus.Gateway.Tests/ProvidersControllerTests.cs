@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Configuration;
@@ -97,4 +98,36 @@ public sealed class ProvidersControllerTests
         provider.Type.ShouldBe("github-copilot");
     }
 
+    [Fact]
+    public void GetProviders_UnconfiguredAliasServedByAProvider_ReportsTheServingProviderType()
+    {
+        var modelFilter = new Mock<IModelFilter>();
+        modelFilter.Setup(filter => filter.GetProviders()).Returns(["acme-legacy"]);
+        var source = new Mock<IProviderAccountUsageSource>();
+        source.SetupGet(s => s.ProviderType).Returns("acme");
+        source.Setup(s => s.Serves("acme-legacy")).Returns(true);
+        var controller = new ProvidersController(modelFilter.Object, usageSources: [source.Object]);
+
+        var provider = SingleProvider(controller);
+
+        provider.Type.ShouldBe("acme");
+    }
+
+    [Fact]
+    public void GetProviders_UnconfiguredInstanceNoProviderServes_UsesTheInstanceAsType()
+    {
+        var modelFilter = new Mock<IModelFilter>();
+        modelFilter.Setup(filter => filter.GetProviders()).Returns(["copilot"]);
+        var controller = new ProvidersController(modelFilter.Object, usageSources: []);
+
+        var provider = SingleProvider(controller);
+
+        provider.Type.ShouldBe("copilot");
+    }
+
+    private static ProviderInfo SingleProvider(ProvidersController controller)
+    {
+        var ok = controller.GetProviders().Result.ShouldBeOfType<OkObjectResult>();
+        return ok.Value.ShouldBeAssignableTo<IEnumerable<ProviderInfo>>().ShouldNotBeNull().ShouldHaveSingleItem();
+    }
 }
