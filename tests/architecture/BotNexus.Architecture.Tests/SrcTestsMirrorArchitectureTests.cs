@@ -77,7 +77,23 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
             "Telegram channel adapter (thin transport shim over the Telegram SDK); exercised via integration.",
         ["src/extensions/BotNexus.Extensions.Channels.Tui/BotNexus.Extensions.Channels.Tui.csproj"] =
             "Terminal UI channel (interactive console shell, no unit-testable domain logic).",
+        ["src/agent/BotNexus.Agent.Providers.Core.Cli/BotNexus.Agent.Providers.Core.Cli.csproj"] =
+            "Contract-only provider CLI ports (#5288): interfaces and records, no behaviour; exercised by BotNexus.Cli.Tests.",
+        ["src/agent/BotNexus.Agent.Providers.Copilot.Cli/BotNexus.Agent.Providers.Copilot.Cli.csproj"] =
+            ProviderCliCompositionTested,
+        ["src/agent/BotNexus.Agent.Providers.Ollama.Cli/BotNexus.Agent.Providers.Ollama.Cli.csproj"] =
+            ProviderCliCompositionTested,
+        ["src/agent/BotNexus.Agent.Providers.OpenAI.Cli/BotNexus.Agent.Providers.OpenAI.Cli.csproj"] =
+            ProviderCliCompositionTested,
+        ["src/agent/BotNexus.Agent.Providers.Anthropic.Cli/BotNexus.Agent.Providers.Anthropic.Cli.csproj"] =
+            ProviderCliCompositionTested,
+        ["src/agent/BotNexus.Agent.Providers.MicrosoftFoundry.Cli/BotNexus.Agent.Providers.MicrosoftFoundry.Cli.csproj"] =
+            ProviderCliCompositionTested,
     };
+
+    private const string ProviderCliCompositionTested =
+        "Provider-owned CLI contributor (#5288) that only runs against the host's provider CLI ports; " +
+        "covered end-to-end through the composed command tree in BotNexus.Cli.Tests (Commands/Provider).";
 
     /// <summary>
     /// Test projects currently living directly at the <c>tests/</c> root that are
