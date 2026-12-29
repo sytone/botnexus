@@ -182,23 +182,35 @@ public sealed class GatewayAuthManagerProviderContractTests
         options.ApiKey.ShouldBe(string.Empty);
     }
 
-    [Fact]
-    public async Task CallerMetadata_IsKeptExceptTheKeysTheOwningPolicyControls()
+    [Theory]
+    [InlineData("mine")]
+    [InlineData("theirs")]
+    [InlineData("unowned")]
+    public async Task CallerMetadata_IsKeptExceptTheKeysAnyProviderReserves(string instance)
     {
-        WriteAuth(("mine", Token("stored-key")));
-        var binding = new ProviderExecutionBinding(
-            new Dictionary<string, object> { ["fake.scope"] = "bound" }, WithholdCredential: false, OwnedKeys: ["fake.scope", "fake.authority"]);
-        var manager = CreateManager(Config(("mine", "fake", null)), new FakeAuthContributor("fake", binding: binding));
+        WriteAuth(("mine", Token("stored-key")), ("theirs", Token("their-key")), ("unowned", Token("plain-key")));
+        var binding = new ProviderExecutionBinding(new Dictionary<string, object> { ["fake.scope"] = "bound" }, WithholdCredential: false);
+        var manager = CreateManager(
+            Config(("mine", "fake", null), ("theirs", "other", null)),
+            new FakeAuthContributor("fake", binding: binding, metadataKeys: ["fake.scope", "fake.authority"]),
+            new FakeAuthContributor("other", metadataKeys: ["other.scope"]));
 
-        var options = await manager.CreateExecutionOptionsAsync("mine", new ProviderExecutionOptions
+        var options = await manager.CreateExecutionOptionsAsync(instance, new ProviderExecutionOptions
         {
-            Metadata = new Dictionary<string, object> { ["user_id"] = "user-1", ["fake.scope"] = "stale", ["fake.authority"] = "stale" },
+            Metadata = new Dictionary<string, object>
+            {
+                ["user_id"] = "user-1", ["fake.scope"] = "stale", ["fake.authority"] = "stale", ["other.scope"] = "stale",
+            },
         });
 
         var metadata = options.Metadata.ShouldNotBeNull();
         metadata["user_id"].ShouldBe("user-1");
-        metadata["fake.scope"].ShouldBe("bound");
         metadata.ContainsKey("fake.authority").ShouldBeFalse();
+        metadata.ContainsKey("other.scope").ShouldBeFalse();
+        if (instance == "mine")
+            metadata["fake.scope"].ShouldBe("bound");
+        else
+            metadata.ContainsKey("fake.scope").ShouldBeFalse();
     }
 
     [Fact]
@@ -206,8 +218,7 @@ public sealed class GatewayAuthManagerProviderContractTests
     {
         WriteAuth(("mine", Token("stored-key")));
         var monitor = new MutableOptionsMonitor(Config(("mine", "fake", null)));
-        var binding = new ProviderExecutionBinding(
-            new Dictionary<string, object> { ["fake.scope"] = "bound" }, WithholdCredential: false, OwnedKeys: ["fake.scope"]);
+        var binding = new ProviderExecutionBinding(new Dictionary<string, object> { ["fake.scope"] = "bound" }, WithholdCredential: false);
         var manager = CreateManager(
             monitor,
             new FakeAuthContributor("fake", binding: binding, onBindExecution: () => monitor.CurrentValue = Config(("mine", "fake2", null))),
@@ -259,6 +270,21 @@ public sealed class GatewayAuthManagerProviderContractTests
                 failRefresh: true));
 
         (await manager.GetApiKeyAsync("mine")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AccountDiscovery_PresentsTheTokenTheOwningPolicyChooses()
+    {
+        WriteAuth(("mine", new { type = "oauth", refresh = "account-refresh", access = "current-access", expires = FarFutureUnixMs }));
+        var manager = CreateManager(
+            Config(("mine", "fake", null)),
+            new FakeAuthContributor("fake", attributesAccount: true, accountToken: credential => credential.Access));
+        var generation = manager.ResolveAccountCredential("mine").ShouldNotBeNull().Generation;
+
+        (await manager.GetAccountOAuthTokenAsync("mine")).ShouldBe("current-access");
+
+        WriteAuth(("mine", new { type = "oauth", refresh = "account-refresh", access = "rotated-access", expires = FarFutureUnixMs }));
+        manager.ResolveAccountCredential("mine").ShouldNotBeNull().Generation.ShouldNotBe(generation);
     }
 
     [Theory]
@@ -746,15 +772,19 @@ public sealed class GatewayAuthManagerProviderContractTests
         bool attributesAccount = false,
         string[]? claimKeys = null,
         Action? onBindExecution = null,
-        ProviderExecutionBinding? binding = null) : IProviderAuthContributor
+        ProviderExecutionBinding? binding = null,
+        Func<StoredProviderCredential, string>? accountToken = null,
+        string[]? metadataKeys = null) : IProviderAuthContributor
     {
+        public IReadOnlyCollection<string> ExecutionMetadataKeys => metadataKeys ?? [];
+
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey)
             => aliases is not null && aliases.Contains(instanceKey, StringComparer.OrdinalIgnoreCase) ? aliases : [];
 
         public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)
             => string.Equals(instance.ProviderType, providerType, StringComparison.OrdinalIgnoreCase)
                 && (claimKeys is null || claimKeys.Contains(instance.Key, StringComparer.OrdinalIgnoreCase))
-                ? new FakePolicy(tenantBound, onRefresh, requiresEndpoint, failRefresh, rejects, attributesAccount ? providerType : null, onBindExecution, binding)
+                ? new FakePolicy(tenantBound, onRefresh, requiresEndpoint, failRefresh, rejects, attributesAccount ? providerType : null, onBindExecution, binding, accountToken)
                 : null;
     }
 
@@ -766,7 +796,8 @@ public sealed class GatewayAuthManagerProviderContractTests
         Func<bool>? rejects,
         string? accountProvider,
         Action? onBindExecution,
-        ProviderExecutionBinding? binding) : IProviderAuthPolicy
+        ProviderExecutionBinding? binding,
+        Func<StoredProviderCredential, string>? accountToken) : IProviderAuthPolicy
     {
         public bool AllowsAmbientCredentials => !tenantBound;
         public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now)
@@ -785,7 +816,8 @@ public sealed class GatewayAuthManagerProviderContractTests
         }
 
         public ProviderAccountScope? BindAccount(ProviderAccountEvidence evidence)
-            => accountProvider is null ? null : new ProviderAccountScope(accountProvider, "account", null);
+            => accountProvider is null ? null : new ProviderAccountScope(
+                accountProvider, "account", null, (accountToken ?? (credential => credential.Refresh))(evidence.Credential));
         public ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence)
         {
             onBindExecution?.Invoke();

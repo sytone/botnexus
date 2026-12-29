@@ -17,7 +17,6 @@ internal sealed class CopilotProviderAuthPolicy : IProviderAuthPolicy
     private const string AuthorityMismatchFailureClass = "CopilotAuthorityMismatch";
 
     // The header scope and the execution authority are the Copilot attribution a caller must never supply.
-    private static readonly string[] ExecutionMetadataKeys = [CopilotHeaderScope.MetadataKey, CopilotExecutionAuthority.MetadataKey];
 
     private readonly ProviderAuthInstance _instance;
     private readonly CopilotCredentialRefresher _refresher;
@@ -111,10 +110,13 @@ internal sealed class CopilotProviderAuthPolicy : IProviderAuthPolicy
         if (shared && evidence.DistinctEquivalentCredentials.Any(other => other.IsRefreshableOAuth))
             return null;
 
+        // Copilot's account APIs take the GitHub OAuth token, which a sign-in stores as the refresh
+        // credential; the access token is the exchanged Copilot session token.
         return new ProviderAccountScope(
             CopilotProviderInstances.Canonical,
             shared ? CopilotProviderInstances.Canonical : key.ToLowerInvariant(),
-            authority.IsGitHubDotCom ? null : authority.Value);
+            authority.IsGitHubDotCom ? null : authority.Value,
+            credential.Refresh);
     }
 
     public ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence)
@@ -132,10 +134,10 @@ internal sealed class CopilotProviderAuthPolicy : IProviderAuthPolicy
         // the token is sent anywhere. A refused credential resolves no supplier, so the configured
         // authority alone would look bindable; withhold the key so no ambient token can stand in.
         if (evidence.CredentialRejected || !TryBindAuthority(evidence.Issuer, out var authority))
-            return new ProviderExecutionBinding(metadata, WithholdCredential: true, ExecutionMetadataKeys);
+            return new ProviderExecutionBinding(metadata, WithholdCredential: true);
 
         metadata[CopilotExecutionAuthority.MetadataKey] = authority;
-        return new ProviderExecutionBinding(metadata, WithholdCredential: false, ExecutionMetadataKeys);
+        return new ProviderExecutionBinding(metadata, WithholdCredential: false);
     }
 
     public IReadOnlyList<string> ValidateConfiguration(string configurationPath)

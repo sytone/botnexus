@@ -507,6 +507,8 @@ public sealed class CopilotCredentialProvenanceTests
         string providerKey,
         Func<StoredProviderCredential, CancellationToken, Task<StoredProviderCredential>> refresh) : IProviderAuthContributor
     {
+        public IReadOnlyCollection<string> ExecutionMetadataKeys => [];
+
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey) => [];
 
         public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)

@@ -1,3 +1,4 @@
+using System.Text;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 
 namespace BotNexus.Agent.Providers.Core.Authentication;
@@ -27,14 +28,31 @@ public sealed record ProviderAccountEvidence(
     IReadOnlyList<StoredProviderCredential> DistinctEquivalentCredentials,
     IReadOnlyList<string> EquivalentKeys);
 
-/// <summary>An attributable account: the provider that owns it, the scope it is reported under and the authority that issued it.</summary>
+/// <summary>
+/// An attributable account: the provider that owns it, the scope it is reported under, the authority
+/// that issued it and the token its account APIs accept.
+/// </summary>
 /// <param name="Provider">
 /// The canonical type of the provider that attributed the account. Account discovery only presents the
 /// credential to that provider's own services, never to another provider's.
 /// </param>
 /// <param name="Scope">The account scope; equivalent keys share one scope.</param>
 /// <param name="IssuerHost">The issuing authority host, or <c>null</c> for the provider's default authority.</param>
-public sealed record ProviderAccountScope(string Provider, string Scope, string? IssuerHost);
+/// <param name="AccountToken">
+/// The part of the stored credential the provider's account APIs accept, chosen by the owning provider
+/// because sign-ins store it differently. The host fingerprints it to detect rotation. A blank token
+/// attributes nothing. Excluded from <see cref="object.ToString"/>.
+/// </param>
+public sealed record ProviderAccountScope(string Provider, string Scope, string? IssuerHost, string AccountToken)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Provider = ").Append(Provider)
+            .Append(", Scope = ").Append(Scope)
+            .Append(", IssuerHost = ").Append(IssuerHost);
+        return true;
+    }
+}
 
 /// <summary>What the host resolved for one provider call.</summary>
 /// <param name="CredentialRejected"><c>true</c> when <see cref="IProviderAuthPolicy.Bind"/> refused the credential.</param>
@@ -54,20 +72,17 @@ public sealed record ProviderExecutionEvidence(
 }
 
 /// <summary>A policy's execution decision for one provider call.</summary>
-/// <param name="Metadata">Metadata stamped on the call; overrides the unbound defaults.</param>
-/// <param name="WithholdCredential"><c>true</c> to send a blank key so no ambient fallback can apply.</param>
-/// <param name="OwnedKeys">
-/// Every metadata key the policy controls, whether or not this binding stamps it. The host drops a caller's
-/// value for each before stamping <paramref name="Metadata"/>, so a stale or forged attribution never survives
-/// while unrelated caller metadata (such as a user id the provider forwards) is kept.
+/// <param name="Metadata">
+/// Metadata stamped on the call; overrides the unbound defaults. Its keys must be among the
+/// contributor's <see cref="IProviderAuthContributor.ExecutionMetadataKeys"/>.
 /// </param>
+/// <param name="WithholdCredential"><c>true</c> to send a blank key so no ambient fallback can apply.</param>
 public sealed record ProviderExecutionBinding(
     IReadOnlyDictionary<string, object> Metadata,
-    bool WithholdCredential,
-    IReadOnlyCollection<string> OwnedKeys)
+    bool WithholdCredential)
 {
-    /// <summary>A binding that stamps nothing, owns no metadata and keeps the credential.</summary>
-    public static ProviderExecutionBinding Unchanged { get; } = new(new Dictionary<string, object>(), false, []);
+    /// <summary>A binding that stamps nothing and keeps the credential.</summary>
+    public static ProviderExecutionBinding Unchanged { get; } = new(new Dictionary<string, object>(), false);
 }
 
 /// <summary>Where and how an account-attributed provider call is executed.</summary>

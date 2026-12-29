@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Authentication;
 
 namespace BotNexus.Agent.Providers.Copilot;
@@ -28,6 +29,10 @@ public sealed class CopilotProviderAuthContributor : IProviderAuthContributor
     /// <inheritdoc />
     public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey)
         => CopilotProviderInstances.EquivalentKeys(instanceKey);
+
+    /// <inheritdoc />
+    public IReadOnlyCollection<string> ExecutionMetadataKeys { get; } =
+        [CopilotHeaderScope.MetadataKey, CopilotExecutionAuthority.MetadataKey];
 
     /// <inheritdoc />
     public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)

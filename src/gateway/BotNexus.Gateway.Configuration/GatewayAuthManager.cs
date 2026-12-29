@@ -25,7 +25,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     private readonly IOptionsMonitor<PlatformConfig> _platformConfig;
     private readonly ILogger<GatewayAuthManager> _logger;
     private readonly IProviderHealthObserver _healthObserver;
-    private readonly AuthFileCredentialStore _store;
+    private readonly AuthFileCredentialCache _store;
     private readonly ProviderAuthPolicyResolver _policies;
 
     // Process-random key for account generations: a generation proves "same sign-in" within this
@@ -48,7 +48,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     public GatewayAuthManager(
         IOptionsMonitor<PlatformConfig> platformConfig,
         ILogger<GatewayAuthManager> logger,
-        AuthFileCredentialStore store,
+        AuthFileCredentialCache store,
         ProviderAuthPolicyResolver policies,
         IProviderHealthObserver healthObserver)
     {
@@ -86,7 +86,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         : this(
             platformConfig,
             logger,
-            new AuthFileCredentialStore(fileSystem, logger, authFiles),
+            new AuthFileCredentialCache(fileSystem, logger, authFiles),
             new ProviderAuthPolicyResolver(contributors),
             healthObserver ?? NullProviderHealthObserver.Instance)
     {
@@ -194,8 +194,8 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.
     /// The resolved credential and configured stream-idle timeout are applied without overwriting
     /// explicit base options. A blank credential sentinel is preserved to suppress ambient fallback.
-    /// Caller metadata is kept except under the keys the owning policy controls, which carry only that
-    /// policy's binding, so attribution from an earlier call, owner or instance cannot be reused.
+    /// Caller metadata is kept except under the keys any provider reserves for attribution, which carry
+    /// only the owning policy's binding, so attribution from an earlier call, owner or instance cannot be reused.
     /// </summary>
     /// <param name="provider">The model provider whose execution policy is required.</param>
     /// <param name="baseOptions">Optional provider policy to copy and enrich.</param>
@@ -214,8 +214,9 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         if (options.StreamIdleTimeoutMs is null)
             options = options with { StreamIdleTimeoutMs = ResolveStreamIdleTimeoutMs(context.Source, provider) };
 
-        // Under the keys the owning policy controls only its binding survives, so a stale or forged
-        // attribution from an earlier call, owner or instance cannot ride along; other caller metadata is kept.
+        // Under the keys any provider reserves only the owning policy's binding survives, so a stale or
+        // forged attribution from an earlier call, owner or instance cannot ride along; other caller
+        // metadata is kept.
         var unboundBinding = context.Policy.BindExecution(ProviderExecutionEvidence.Unbound);
         var unbound = StampBinding(options.Metadata, unboundBinding);
         var attribution = ResolveAttribution(context, resolved);
@@ -465,10 +466,10 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             || context.HasSameOwnership(_policies.Resolve(context.Key, current));
     }
 
-    private static Dictionary<string, object> StampBinding(IReadOnlyDictionary<string, object>? metadata, ProviderExecutionBinding binding)
+    private Dictionary<string, object> StampBinding(IReadOnlyDictionary<string, object>? metadata, ProviderExecutionBinding binding)
     {
         var stamped = metadata is null ? new Dictionary<string, object>() : new Dictionary<string, object>(metadata);
-        foreach (var key in binding.OwnedKeys)
+        foreach (var key in _policies.ReservedExecutionMetadataKeys)
             stamped.Remove(key);
         foreach (var (key, value) in binding.Metadata)
             stamped[key] = value;
@@ -519,12 +520,12 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         }
 
         var scope = context.Policy.BindAccount(new ProviderAccountEvidence(entry.ToStoredCredential(), distinctEquivalents, context.EquivalentKeys));
-        if (scope is null)
+        if (scope is null || string.IsNullOrWhiteSpace(scope.AccountToken))
             return null;
 
         var generation = Convert.ToHexString(HMACSHA256.HashData(
-            _accountGenerationKey, Encoding.UTF8.GetBytes(selection.AuthKey.ToLowerInvariant() + "\n" + entry.Refresh)));
-        return new ProviderAccountCredential(scope.Provider, scope.Scope, generation, entry.Refresh, scope.IssuerHost);
+            _accountGenerationKey, Encoding.UTF8.GetBytes(selection.AuthKey.ToLowerInvariant() + "\n" + scope.AccountToken)));
+        return new ProviderAccountCredential(scope.Provider, scope.Scope, generation, scope.AccountToken, scope.IssuerHost);
     }
 
     // Identity, not equal token text, proves which auth snapshot supplied this call. The account the

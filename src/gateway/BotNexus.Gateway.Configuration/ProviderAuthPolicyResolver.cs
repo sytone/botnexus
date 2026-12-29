@@ -96,7 +96,14 @@ public sealed class ProviderAuthPolicyResolver
     {
         ArgumentNullException.ThrowIfNull(contributors);
         _contributors = contributors.ToArray();
+        ReservedExecutionMetadataKeys = _contributors.SelectMany(c => c.ExecutionMetadataKeys).Distinct(StringComparer.Ordinal).ToArray();
     }
+
+    /// <summary>
+    /// The execution-metadata keys any provider's policies stamp. Callers never supply them: the host
+    /// drops them from caller metadata on every call before the owning policy stamps its binding.
+    /// </summary>
+    public IReadOnlyList<string> ReservedExecutionMetadataKeys { get; }
 
     /// <summary>
     /// Returns every key a provider treats as naming the same instance as <paramref name="key"/>. An
@@ -354,7 +361,7 @@ internal sealed class ConflictingProviderAuthPolicy : IProviderAuthPolicy
     public ProviderAccountScope? BindAccount(ProviderAccountEvidence evidence) => null;
 
     public ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence)
-        => new(new Dictionary<string, object>(), WithholdCredential: true, OwnedKeys: []);
+        => new(new Dictionary<string, object>(), WithholdCredential: true);
 
     public IReadOnlyList<string> ValidateConfiguration(string configurationPath)
         => [$"{configurationPath} is claimed by more than one provider package."];
