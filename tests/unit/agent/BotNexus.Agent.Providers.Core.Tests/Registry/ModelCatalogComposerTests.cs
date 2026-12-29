@@ -59,6 +59,20 @@ public sealed class ModelCatalogComposerTests
     }
 
     [Fact]
+    public void ApplyProviderAliases_TargetWhoseCatalogueAnotherContributorRegistered_IsNotAliased()
+    {
+        // "target" was composed for another provider; a reload that hands the key to the claiming
+        // provider must not route "short" to the previous owner's models before they are recomposed.
+        var registry = new ModelRegistry();
+        var composer = new ModelCatalogComposer([new TargetOwnerContributor(), new ShortClaimContributor()]);
+        composer.RegisterCatalogs(new ModelCatalogContext(registry, [], FakeProviderHost.Empty));
+
+        composer.ApplyProviderAliases(registry, [new("short", null, true, null, null)]);
+
+        registry.ResolveProviderKey("short").ShouldBe("short");
+    }
+
+    [Fact]
     public void FindModel_SkipsProvidersTheFilterRejects()
     {
         var registry = new ModelRegistry();
@@ -198,6 +212,16 @@ public sealed class ModelCatalogComposerTests
     }
 
     private sealed class EarlyAliasContributor() : AliasContributor("early", 0);
+
+    private sealed class TargetOwnerContributor() : FakeContributor("target", 0);
+
+    private sealed class ShortClaimContributor() : FakeContributor("short", 10), IModelCatalogContributor
+    {
+        public IReadOnlyDictionary<string, string> GetProviderAliases(IReadOnlyList<ConfiguredProviderInstance> configured)
+            => configured.Any(c => c.Name == "short")
+                ? new Dictionary<string, string> { ["short"] = "target" }
+                : new Dictionary<string, string>();
+    }
 
     private sealed class LateAliasContributor() : AliasContributor("late", 100);
 
