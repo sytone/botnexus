@@ -6,7 +6,7 @@ using Spectre.Console;
 namespace BotNexus.Cli.Commands;
 
 /// <summary>Defines CLI commands that manage extension repository registration metadata.</summary>
-public sealed class ExtensionRepositoryCommand
+internal sealed class ExtensionRepositoryCommand(CliConfigMutation configMutation)
 {
     /// <summary>Builds the extension repository command tree.</summary>
     public Command Build(Option<string?> targetOption)
@@ -22,7 +22,7 @@ public sealed class ExtensionRepositoryCommand
         return command;
     }
 
-    private static Command BuildAdd(Option<string?> targetOption)
+    private Command BuildAdd(Option<string?> targetOption)
     {
         var id = RequiredOption("--id", "Stable lowercase repository ID.");
         var url = RequiredOption("--url", "Absolute HTTP, HTTPS, or SSH repository URL.");
@@ -46,7 +46,7 @@ public sealed class ExtensionRepositoryCommand
         return command;
     }
 
-    private static Command BuildList(Option<string?> targetOption)
+    private Command BuildList(Option<string?> targetOption)
     {
         var command = new Command("list", "List extension repository registrations.");
         command.SetHandler(async context =>
@@ -66,7 +66,7 @@ public sealed class ExtensionRepositoryCommand
         return command;
     }
 
-    private static Command BuildUpdate(Option<string?> targetOption)
+    private Command BuildUpdate(Option<string?> targetOption)
     {
         var id = RequiredOption("--id", "Stable lowercase repository ID.");
         var url = new Option<string?>("--url", "Replacement absolute repository URL.");
@@ -94,7 +94,7 @@ public sealed class ExtensionRepositoryCommand
         return command;
     }
 
-    private static Command BuildSetEnabled(string name, bool enabled, Option<string?> targetOption)
+    private Command BuildSetEnabled(string name, bool enabled, Option<string?> targetOption)
     {
         var id = RequiredOption("--id", "Stable lowercase repository ID.");
         var command = new Command(name, $"{(enabled ? "Enable" : "Disable")} an extension repository.") { id };
@@ -106,7 +106,7 @@ public sealed class ExtensionRepositoryCommand
         return command;
     }
 
-    private static Command BuildRemove(Option<string?> targetOption)
+    private Command BuildRemove(Option<string?> targetOption)
     {
         var id = RequiredOption("--id", "Stable lowercase repository ID.");
         var command = new Command("remove", "Remove an extension repository registration.") { id };
@@ -118,7 +118,7 @@ public sealed class ExtensionRepositoryCommand
         return command;
     }
 
-    private static Command BuildSync(Option<string?> targetOption)
+    private Command BuildSync(Option<string?> targetOption)
     {
         var command = new Command("sync", "Clone or safely update enabled extension repositories.");
         command.AddAlias("reconcile");
@@ -126,7 +126,7 @@ public sealed class ExtensionRepositoryCommand
         {
             var home = CliPaths.ResolveTarget(context.ParseResult.GetValueForOption(targetOption));
             var repoRoot = CliPaths.ResolveSource(explicitSource: null);
-            var result = await ExtensionLifecycleReconciler.CreateDefault(home, repoRoot).ReconcileAsync(cancellationToken: context.GetCancellationToken(), purpose: ExtensionLifecyclePurpose.RepositoryMaintenance);
+            var result = await ExtensionLifecycleReconciler.CreateDefault(home, repoRoot, configMutation.ProviderAuth).ReconcileAsync(cancellationToken: context.GetCancellationToken(), purpose: ExtensionLifecyclePurpose.RepositoryMaintenance);
             Report(result, "sync");
             context.ExitCode = result.Succeeded ? 0 : 1;
         });
@@ -148,9 +148,9 @@ public sealed class ExtensionRepositoryCommand
     private static Option<string> RequiredOption(string name, string description)
         => new(name, description) { IsRequired = true };
 
-    private static ExtensionRepositoryRegistryService CreateService(string? target)
+    private ExtensionRepositoryRegistryService CreateService(string? target)
     {
         var home = CliPaths.ResolveTarget(target);
-        return new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem());
+        return new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem(), configMutation.ProviderAuth);
     }
 }

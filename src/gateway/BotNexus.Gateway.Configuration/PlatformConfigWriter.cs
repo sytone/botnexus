@@ -96,9 +96,10 @@ public sealed partial class PlatformConfigWriter
     /// </summary>
     private readonly IConfigStore? _pristineStore;
 
+    // Null only through the internal convenience constructors, which apply the provider-neutral rules.
     private readonly ProviderAuthConfigurationValidator? _providerAuth;
 
-    public PlatformConfigWriter(string configPath, IFileSystem fileSystem, ConfigBackupService? backup = null)
+    internal PlatformConfigWriter(string configPath, IFileSystem fileSystem, ConfigBackupService? backup = null)
         : this(configPath, fileSystem, backup, writer: null)
     {
     }
@@ -110,12 +111,12 @@ public sealed partial class PlatformConfigWriter
     /// The persistence backend. <see langword="null"/> builds the JSON-only writer, preserving the
     /// existing behaviour for every caller that has not been given a store.
     /// </param>
-    public PlatformConfigWriter(
+    internal PlatformConfigWriter(
         string configPath,
         IFileSystem fileSystem,
         ConfigBackupService? backup,
         Writers.IConfigurationWriter? writer)
-        : this(configPath, fileSystem, backup, writer, pristineStore: null)
+        : this(providerAuth: null, configPath, fileSystem, backup, writer, pristineStore: null)
     {
     }
 
@@ -132,7 +133,6 @@ public sealed partial class PlatformConfigWriter
     /// <param name="providerAuth">
     /// Provider-owned authentication rules applied to every validated candidate, so a binding the
     /// owning provider refuses (for example a lookalike authority host) is never persisted.
-    /// <see langword="null"/> applies only the provider-neutral rules.
     /// </param>
     public PlatformConfigWriter(
         string configPath,
@@ -140,7 +140,18 @@ public sealed partial class PlatformConfigWriter
         ConfigBackupService? backup,
         Writers.IConfigurationWriter? writer,
         IConfigStore? pristineStore,
-        ProviderAuthConfigurationValidator? providerAuth = null)
+        ProviderAuthConfigurationValidator providerAuth)
+        : this(providerAuth ?? throw new ArgumentNullException(nameof(providerAuth)), configPath, fileSystem, backup, writer, pristineStore)
+    {
+    }
+
+    private PlatformConfigWriter(
+        ProviderAuthConfigurationValidator? providerAuth,
+        string configPath,
+        IFileSystem fileSystem,
+        ConfigBackupService? backup,
+        Writers.IConfigurationWriter? writer,
+        IConfigStore? pristineStore)
     {
         _configPath = configPath;
         _fileSystem = fileSystem;
@@ -158,7 +169,7 @@ public sealed partial class PlatformConfigWriter
     /// <param name="rawJson">The candidate document's full JSON text.</param>
     /// <returns>One message per problem; empty when the candidate is safe to persist.</returns>
     public IReadOnlyList<string> ValidateDocument(string rawJson)
-        => PlatformConfigLoader.ValidateRawJson(rawJson, _providerAuth);
+        => PlatformConfigLoader.ValidateRawJsonCore(rawJson, _providerAuth);
 
     // Identity bootstrap must detect an unwritable mount before the timed writer lock. File
     // attributes cannot detect a Linux read-only bind mount. Probe only a unique sibling, never
@@ -916,7 +927,7 @@ public sealed partial class PlatformConfigWriter
             // Validate the complete candidate document, not just the mutated fragment: a
             // locally plausible edit can still violate a cross-field rule elsewhere in the graph.
             var candidateJson = root.ToJsonString(PlatformPersistOptions);
-            var errors = PlatformConfigLoader.ValidateRawJson(candidateJson, providerAuth);
+            var errors = PlatformConfigLoader.ValidateRawJsonCore(candidateJson, providerAuth);
             if (errors.Count > 0)
                 return errors;
         }

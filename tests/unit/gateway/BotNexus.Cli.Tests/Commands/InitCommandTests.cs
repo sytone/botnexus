@@ -30,7 +30,7 @@ public sealed class InitCommandTests
 
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
 
             // Act
             await cmd.ExecuteAsync(tempHome, force: false, verbose: false, CancellationToken.None);
@@ -79,7 +79,7 @@ public sealed class InitCommandTests
 
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
 
             // Act
             var result = await cmd.ExecuteAsync(tempHome, force: false, verbose: false, CancellationToken.None);
@@ -114,7 +114,7 @@ public sealed class InitCommandTests
 
         try
         {
-            var result = await new InitCommand().ExecuteAsync(
+            var result = await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(
                 tempHome,
                 force: false,
                 listenAllInterfaces: true,
@@ -158,7 +158,7 @@ public sealed class InitCommandTests
             "{\"gateway\":{\"listenUrl\":\"http://0.0.0.0:5005\"},\"agents\":{\"defaults\":{}}}");
 
         // init without --force must not touch an existing config at all.
-        var initResult = await new InitCommand().ExecuteAsync(
+        var initResult = await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(
             home.Path, force: false, verbose: false, CancellationToken.None);
         initResult.ShouldBe(0);
         home.ReadConfig()["gateway"]?["listenUrl"]?.GetValue<string>().ShouldBe("http://0.0.0.0:5005");
@@ -189,7 +189,7 @@ public sealed class InitCommandTests
     {
         using var home = new TempHome();
 
-        await new InitCommand().ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
+        await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
 
         var agents = home.ReadConfig()["agents"] as JsonObject;
         agents.ShouldNotBeNull();
@@ -214,7 +214,7 @@ public sealed class InitCommandTests
     public async Task Init_TrailguideEntry_IsFieldIdenticalToReconcilerInsertion()
     {
         using var initHome = new TempHome();
-        await new InitCommand().ExecuteAsync(initHome.Path, force: false, verbose: false, CancellationToken.None);
+        await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(initHome.Path, force: false, verbose: false, CancellationToken.None);
 
         var initConfig = initHome.ReadConfig();
         var initTrailguide = (initConfig["agents"] as JsonObject)?[BundledPlatformAgents.TrailguideAgentId];
@@ -231,6 +231,7 @@ public sealed class InitCommandTests
         var service = PlatformAgentReconciliationService.Create(
             new BotNexusHome(fileSystem, reconcileHome.Path, dataPath: reconcileHome.Path),
             fileSystem,
+            CliTestConfiguration.Mutation.ProviderAuth,
             NullLogger.Instance);
         await service.StartAsync(CancellationToken.None);
 
@@ -284,7 +285,7 @@ public sealed class InitCommandTests
     {
         using var home = new TempHome();
 
-        await new InitCommand().ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
+        await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
 
         home.ReadConfig()["gateway"]?["defaultAgentId"]?.GetValue<string>().ShouldBe("assistant");
         FreshInstallAgentDefaults.DefaultAgentId.ShouldBe("assistant");
@@ -298,7 +299,7 @@ public sealed class InitCommandTests
     public async Task ReconcilerAfterInit_PerformsNoTrailguideWrite()
     {
         using var home = new TempHome();
-        await new InitCommand().ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
+        await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
 
         var before = await File.ReadAllTextAsync(home.ConfigPath);
         var beforeWrite = File.GetLastWriteTimeUtc(home.ConfigPath);
@@ -307,6 +308,7 @@ public sealed class InitCommandTests
         var service = PlatformAgentReconciliationService.Create(
             new BotNexusHome(fileSystem, home.Path, dataPath: home.Path),
             fileSystem,
+            CliTestConfiguration.Mutation.ProviderAuth,
             NullLogger.Instance);
         await service.StartAsync(CancellationToken.None);
 
@@ -329,7 +331,7 @@ public sealed class InitCommandTests
         Environment.SetEnvironmentVariable(BotNexusHome.DataDirOverrideEnvVar, dataDir.Path);
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
             await cmd.ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
 
             // #2114 no-op detection means an identical rewrite is skipped entirely (no backup,

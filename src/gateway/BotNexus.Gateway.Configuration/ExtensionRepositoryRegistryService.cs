@@ -21,10 +21,13 @@ public sealed partial class ExtensionRepositoryRegistryService
 
     private readonly PlatformConfigWriter _writer;
 
-    /// <summary>Creates the registry over the configuration backends selected for a config path.</summary>
-    public ExtensionRepositoryRegistryService(string configPath, IFileSystem fileSystem)
+    /// <summary>
+    /// Creates the registry over the configuration backends selected for a config path. The
+    /// provider rules are required because every write re-validates the whole document.
+    /// </summary>
+    public ExtensionRepositoryRegistryService(string configPath, IFileSystem fileSystem, ProviderAuthConfigurationValidator providerAuth)
     {
-        _writer = ConfigWriterFactory.Create(configPath, fileSystem);
+        _writer = ConfigWriterFactory.Create(configPath, fileSystem, providerAuth);
     }
 
     /// <summary>Adds a repository registration while rejecting a concurrently-added duplicate.</summary>

@@ -188,11 +188,19 @@ public static class PlatformConfigLoader
     /// </remarks>
     /// <param name="rawJson">The candidate document's full JSON text.</param>
     /// <param name="providerAuth">
-    /// Provider-owned authentication rules to apply as well, or <see langword="null"/> to check only
-    /// the provider-neutral schema and cross-field rules.
+    /// Provider-owned authentication rules to apply as well. Required, because a validation verdict
+    /// that silently omits them reports a binding the gateway refuses as valid.
     /// </param>
     /// <returns>One message per problem; empty when the candidate is safe to persist.</returns>
-    public static IReadOnlyList<string> ValidateRawJson(string rawJson, ProviderAuthConfigurationValidator? providerAuth = null)
+    public static IReadOnlyList<string> ValidateRawJson(string rawJson, ProviderAuthConfigurationValidator providerAuth)
+    {
+        ArgumentNullException.ThrowIfNull(providerAuth);
+        return ValidateRawJsonCore(rawJson, providerAuth);
+    }
+
+    // The writer's internal convenience constructors carry no provider rules; every public entry
+    // point requires them.
+    internal static IReadOnlyList<string> ValidateRawJsonCore(string rawJson, ProviderAuthConfigurationValidator? providerAuth)
     {
         ArgumentNullException.ThrowIfNull(rawJson);
 

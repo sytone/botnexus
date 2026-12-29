@@ -74,7 +74,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
             var reloaded = await CliTestConfiguration.Mutation.ReadAsync(configPath, CancellationToken.None);
             JsonNode.DeepEquals(JsonNode.Parse(reloaded.ToJsonString()),
                 JsonNode.Parse(stored.ToJsonString())).ShouldBeTrue();
-            PlatformConfigLoader.ValidateRawJson(reloaded.ToJsonString()).ShouldBeEmpty();
+            PlatformConfigLoader.ValidateRawJson(reloaded.ToJsonString(), CliTestConfiguration.Mutation.ProviderAuth).ShouldBeEmpty();
             File.Exists(configPath).ShouldBeFalse();
         }
         finally

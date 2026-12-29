@@ -28,7 +28,7 @@ public class UpdateCommandRecoveryTests
     }
 
     private sealed class FailedBuildCommand(IGatewayProcessManager manager, MockFileSystem fs, int result = 17)
-        : UpdateCommand(manager, fs)
+        : UpdateCommand(manager, CliTestConfiguration.Mutation, fs)
     {
         internal Action? DuringBuild { get; set; }
         internal bool UseActualBuildStep { get; set; }

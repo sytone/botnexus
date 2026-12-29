@@ -20,7 +20,7 @@ public sealed class UpdateDeploymentIdentityTests : IDisposable
         File.WriteAllText(Binary, "old gateway output");
     }
 
-    private sealed class Pipeline(IGatewayProcessManager manager) : UpdateCommand(manager)
+    private sealed class Pipeline(IGatewayProcessManager manager) : UpdateCommand(manager, CliTestConfiguration.Mutation)
     {
         internal string SourceCommit { get; set; } = NewCommit;
         internal int BuildResult { get; set; }

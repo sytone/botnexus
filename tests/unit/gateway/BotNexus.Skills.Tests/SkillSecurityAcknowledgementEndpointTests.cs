@@ -191,7 +191,7 @@ public sealed class SkillSecurityAcknowledgementEndpointTests
             [script] = new MockFileData(Source)
         });
         var hash = SkillSecurityAcknowledgements.ComputeSha256(fs, script)!;
-        return new Fixture(fs, new PlatformConfigWriter(ConfigPath, fs), new RecordingSink(), hash);
+        return new Fixture(fs, new PlatformConfigWriter(ConfigPath, fs, backup: null, writer: null, pristineStore: null, providerAuth: NoProviderAuthRules.Validator()), new RecordingSink(), hash);
     }
 
     private static SkillSecurityAcknowledgementRequest ValidRequest(string hash) => new()

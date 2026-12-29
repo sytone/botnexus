@@ -263,6 +263,7 @@ public sealed class ConfigController : ControllerBase
         string agentId,
         [FromServices] IOptionsMonitor<PlatformConfig> configOptions,
         [FromServices] IConfiguration configuration,
+        [FromServices] ProviderAuthConfigurationValidator providerAuth,
         CancellationToken ct)
     {
         var config = configOptions.CurrentValue;
@@ -279,7 +280,8 @@ public sealed class ConfigController : ControllerBase
             // exceptions to remember (#3527).
             var fallbackConfig = await BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(
                 fallbackPath,
-                new System.IO.Abstractions.FileSystem()).ReadPlatformConfigAsync(ct);
+                new System.IO.Abstractions.FileSystem(),
+                providerAuth).ReadPlatformConfigAsync(ct);
             if (System.IO.File.Exists(fallbackPath))
             {
                 var fallbackConfiguration = new ConfigurationBuilder()

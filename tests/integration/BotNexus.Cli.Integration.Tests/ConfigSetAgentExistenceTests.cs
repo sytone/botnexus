@@ -173,7 +173,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
             ? JsonNode.Parse("{\"enabled\":true,\"intervalMinutes\":30,\"ackMaxChars\":300}")
             : value == "high" ? JsonValue.Create(value) : JsonNode.Parse(value);
         JsonNode.DeepEquals(root, expected).ShouldBeTrue();
-        PlatformConfigLoader.ValidateRawJson(document.ToJsonString()).ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson(document.ToJsonString(), CliTestConfiguration.Mutation.ProviderAuth).ShouldBeEmpty();
     }
 
     [Theory]
@@ -228,7 +228,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
         thinking.ShouldBe("high");
         document.TryGetString("providers.copilot.apiKey", out var secret).ShouldBeTrue();
         secret.ShouldBe("seed-secret");
-        PlatformConfigLoader.ValidateRawJson(document.ToJsonString()).ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson(document.ToJsonString(), CliTestConfiguration.Mutation.ProviderAuth).ShouldBeEmpty();
     }
 
     private class ObservingResolver : IConfigPathResolver

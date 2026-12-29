@@ -20,7 +20,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         ConfigStoreBootstrap.ReleaseConnections(StorePath);
         if (compatibility is not null)
             await File.WriteAllTextAsync(ConfigPath, compatibility);
-        var writer = ConfigWriterFactory.Create(ConfigPath, new FileSystem());
+        var writer = ConfigWriterFactory.Create(ConfigPath, new FileSystem(), NoProviderAuthRules.Validator());
         writer.Backends.ShouldContain(backend => backend.Name == "sqlite" && backend.Location == StorePath && backend.WinsOnRead);
         writer.Backends.ShouldContain(backend => backend.Name == "json" && backend.Location == ConfigPath);
         return writer;

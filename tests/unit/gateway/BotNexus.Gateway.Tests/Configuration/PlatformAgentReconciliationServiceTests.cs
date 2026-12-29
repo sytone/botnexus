@@ -459,7 +459,7 @@ public sealed class PlatformAgentReconciliationServiceTests : IDisposable
         var home = new BotNexusHome(new FileSystem(), homePath: _dir, dataPath: dataDir);
 
         var service = PlatformAgentReconciliationService.Create(
-            home, new FileSystem(), NullLogger<PlatformAgentReconciliationService>.Instance);
+            home, new FileSystem(), DeployedProviderAuth.Validator(), NullLogger<PlatformAgentReconciliationService>.Instance);
         await service.StartAsync(CancellationToken.None);
 
         (await ReadConfigAsync())["agents"]!.AsObject().ShouldContainKey(TrailguideId);

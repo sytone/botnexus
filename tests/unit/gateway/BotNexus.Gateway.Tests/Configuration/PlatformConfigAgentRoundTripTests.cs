@@ -52,7 +52,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
             {"agents":{"alpha":{"skills":{"enabled":false,"allowed":["reviewed"]}}}}
             """);
         using var platform = (ConfigurationRoot)new ConfigurationBuilder()
-            .AddPlatformConfiguration(_configPath).Build();
+            .AddPlatformConfiguration(_configPath, DeployedProviderAuth.Validator()).Build();
         using var host = (ConfigurationRoot)new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
         services.AddLogging();

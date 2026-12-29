@@ -32,8 +32,9 @@ public static class ConfigWriterFactory
     /// the config file; pass an instance to control that location.
     /// </param>
     /// <param name="providerAuth">
-    /// Provider-owned authentication rules every validated write must also satisfy. Pass it from any
-    /// path that can write provider settings; <see langword="null"/> applies only the provider-neutral rules.
+    /// Provider-owned authentication rules every validated write must also satisfy. Required, so no
+    /// writer can persist a provider binding its owning provider refuses merely because a caller
+    /// forgot to pass them.
     /// </param>
     /// <remarks>
     /// The SQLite backend is added only when <c>config.db</c> exists, matching the read side exactly -
@@ -43,11 +44,12 @@ public static class ConfigWriterFactory
     public static PlatformConfigWriter Create(
         string configPath,
         IFileSystem fileSystem,
-        ConfigBackupService? backup = null,
-        ProviderAuthConfigurationValidator? providerAuth = null)
+        ProviderAuthConfigurationValidator providerAuth,
+        ConfigBackupService? backup = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
         ArgumentNullException.ThrowIfNull(fileSystem);
+        ArgumentNullException.ThrowIfNull(providerAuth);
 
         var directory = fileSystem.Path.GetDirectoryName(configPath);
         if (string.IsNullOrWhiteSpace(directory))
@@ -89,10 +91,10 @@ public static class ConfigWriterFactory
     public static PlatformConfigWriter CreateForHome(
         string homePath,
         IFileSystem fileSystem,
-        ConfigBackupService? backup = null,
-        ProviderAuthConfigurationValidator? providerAuth = null)
+        ProviderAuthConfigurationValidator providerAuth,
+        ConfigBackupService? backup = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-        return Create(PlatformConfigurationSources.ProjectionPathForHome(homePath), fileSystem, backup, providerAuth);
+        return Create(PlatformConfigurationSources.ProjectionPathForHome(homePath), fileSystem, providerAuth, backup);
     }
 }

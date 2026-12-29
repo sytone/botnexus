@@ -14,8 +14,10 @@ public static class CoreSkillsUpgrade
     /// upgrade input only; stale binaries are never loaded and operator-authored core values win.
     /// </summary>
     public static async Task ApplyAsync(string configPath, IFileSystem fileSystem,
+        ProviderAuthConfigurationValidator providerAuth,
         Action<Exception, string> reportInvalidManifest, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(providerAuth);
         ArgumentNullException.ThrowIfNull(reportInvalidManifest);
         var config = PlatformConfigurationSources.BuildSnapshot(configPath, fileSystem);
         var extensionRoot = ServiceCollectionExtensions.ResolveExtensionsPath(config.Gateway?.ExtensionLoader, fileSystem);
@@ -44,6 +46,6 @@ public static class CoreSkillsUpgrade
                 }
             }
         }
-        await CoreSkillsMigration.UpgradeAsync(ConfigWriterFactory.Create(configPath, fileSystem), legacyDisabled, cancellationToken);
+        await CoreSkillsMigration.UpgradeAsync(ConfigWriterFactory.Create(configPath, fileSystem, providerAuth), legacyDisabled, cancellationToken);
     }
 }

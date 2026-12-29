@@ -68,6 +68,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
         var root = new ConfigurationBuilder()
             .AddResilientJsonFile(
                 ConfigPath,
+                providerAuth: DeployedProviderAuth.Validator(),
                 optional: true,
                 reloadOnChange: false,
                 onLoadFailure: (message, _) => failures.Add(message))
@@ -96,7 +97,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
         File.WriteAllText(ConfigPath, GoodConfig);
 
         var root = new ConfigurationBuilder()
-            .AddResilientJsonFile(ConfigPath, optional: true, reloadOnChange: false)
+            .AddResilientJsonFile(ConfigPath, providerAuth: DeployedProviderAuth.Validator(), optional: true, reloadOnChange: false)
             .Build();
 
         for (var i = 0; i < 3; i++)
@@ -122,6 +123,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
         var root = new ConfigurationBuilder()
             .AddResilientJsonFile(
                 ConfigPath,
+                providerAuth: DeployedProviderAuth.Validator(),
                 optional: true,
                 reloadOnChange: false,
                 onLoadFailure: (message, _) => failures.Add(message))
@@ -188,7 +190,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
         File.WriteAllText(ConfigPath, GoodConfig);
 
         var root = new ConfigurationBuilder()
-            .AddResilientJsonFile(ConfigPath, optional: true, reloadOnChange: false)
+            .AddResilientJsonFile(ConfigPath, providerAuth: DeployedProviderAuth.Validator(), optional: true, reloadOnChange: false)
             .Build();
 
         File.WriteAllText(ConfigPath, """
@@ -215,7 +217,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
         File.WriteAllText(ConfigPath, GoodConfig);
 
         var root = new ConfigurationBuilder()
-            .AddResilientJsonFile(ConfigPath, optional: true, reloadOnChange: false)
+            .AddResilientJsonFile(ConfigPath, providerAuth: DeployedProviderAuth.Validator(), optional: true, reloadOnChange: false)
             .Build();
 
         PlatformConfig Bind()
@@ -240,7 +242,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
             { "world": { "extensions": { "sample": { "value": "true" } } } }
             """);
         var root = new ConfigurationBuilder()
-            .AddResilientJsonFile(ConfigPath, optional: false, reloadOnChange: false, validatePlatformConfig: false)
+            .AddResilientJsonFile(ConfigPath, providerAuth: DeployedProviderAuth.Validator(), optional: false, reloadOnChange: false, validatePlatformConfig: false)
             .Build();
 
         File.WriteAllText(ConfigPath, "{{ broken");

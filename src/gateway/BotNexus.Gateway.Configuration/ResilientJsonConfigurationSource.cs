@@ -201,19 +201,22 @@ public static class ResilientJsonConfigurationExtensions
     /// </summary>
     /// <param name="builder">The configuration builder.</param>
     /// <param name="path">Absolute path to the JSON file.</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules platform validation also applies. Required so a source that skips
+    /// them says so with an explicit <see langword="null"/>.
+    /// </param>
     /// <param name="optional">Whether a missing file is tolerated.</param>
     /// <param name="reloadOnChange">Whether the file is watched for changes.</param>
     /// <param name="onLoadFailure">Callback invoked when a reload is rejected.</param>
     /// <param name="validatePlatformConfig">Whether to additionally run platform validation before applying.</param>
-    /// <param name="providerAuth">The provider-owned rules platform validation also applies, if any.</param>
     public static IConfigurationBuilder AddResilientJsonFile(
         this IConfigurationBuilder builder,
         string path,
+        ProviderAuthConfigurationValidator? providerAuth,
         bool optional = true,
         bool reloadOnChange = true,
         Action<string, Exception?>? onLoadFailure = null,
-        bool validatePlatformConfig = true,
-        ProviderAuthConfigurationValidator? providerAuth = null)
+        bool validatePlatformConfig = true)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);

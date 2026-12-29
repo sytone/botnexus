@@ -184,7 +184,7 @@ internal sealed class CliConfigMutation(ProviderAuthConfigurationValidator provi
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backupsDir = Path.Combine(directory, "backups");
         return ConfigWriterFactory.Create(
-            configPath, fileSystem, new ConfigBackupService(backupsDir, fileSystem), ProviderAuth);
+            configPath, fileSystem, ProviderAuth, new ConfigBackupService(backupsDir, fileSystem));
     }
 
     private PlatformConfigWriter CreateWriterForHome(string homePath)
@@ -196,8 +196,8 @@ internal sealed class CliConfigMutation(ProviderAuthConfigurationValidator provi
         return ConfigWriterFactory.CreateForHome(
             homePath,
             fileSystem,
-            new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem),
-            ProviderAuth);
+            ProviderAuth,
+            new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem));
     }
 
     /// <summary>
@@ -218,7 +218,7 @@ internal sealed class CliConfigMutation(ProviderAuthConfigurationValidator provi
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backups = new ConfigBackupService(Path.Combine(directory, "backups"), fileSystem);
-        var writer = ConfigWriterFactory.Create(configPath, fileSystem, backups, ProviderAuth);
+        var writer = ConfigWriterFactory.Create(configPath, fileSystem, ProviderAuth, backups);
         return new ConfigBackupRestoreService(backups, writer, fileSystem);
     }
 }

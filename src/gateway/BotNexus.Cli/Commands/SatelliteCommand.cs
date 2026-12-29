@@ -7,7 +7,7 @@ using BotNexus.Gateway.Configuration.Writers;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class SatelliteCommand
+internal sealed class SatelliteCommand(CliConfigMutation configMutation)
 {
     private static readonly string[] ValidPlatforms = ["windows", "macos", "linux"];
     private static readonly string[] ValidCapabilities = ["notify", "canvas", "exec"];
@@ -79,7 +79,7 @@ internal sealed class SatelliteCommand
         return command;
     }
 
-    private static async Task<int> ExecuteListAsync(string configPath, CancellationToken ct)
+    private async Task<int> ExecuteListAsync(string configPath, CancellationToken ct)
     {
         var fileSystem = new FileSystem();
         if (!fileSystem.File.Exists(configPath))
@@ -122,7 +122,7 @@ internal sealed class SatelliteCommand
         return 0;
     }
 
-    private static async Task<int> ExecuteRegisterAsync(
+    private async Task<int> ExecuteRegisterAsync(
         string name, string? displayName, string platform, string capabilities,
         string owner, string configPath, CancellationToken ct)
     {
@@ -160,7 +160,7 @@ internal sealed class SatelliteCommand
 
         // Write to config
         var fileSystem = new FileSystem();
-        var writer = ConfigWriterFactory.Create(configPath, fileSystem);
+        var writer = ConfigWriterFactory.Create(configPath, fileSystem, configMutation.ProviderAuth);
 
         await writer.MutateDocumentAsync(document =>
         {
@@ -199,7 +199,7 @@ internal sealed class SatelliteCommand
         return 0;
     }
 
-    private static async Task<int> ExecuteRemoveAsync(string name, string configPath, CancellationToken ct)
+    private async Task<int> ExecuteRemoveAsync(string name, string configPath, CancellationToken ct)
     {
         var fileSystem = new FileSystem();
         if (!fileSystem.File.Exists(configPath))
@@ -209,7 +209,7 @@ internal sealed class SatelliteCommand
         }
 
         var removed = false;
-        await ConfigWriterFactory.Create(configPath, fileSystem).MutateDocumentAsync(document =>
+        await ConfigWriterFactory.Create(configPath, fileSystem, configMutation.ProviderAuth).MutateDocumentAsync(document =>
         {
             if (document.FindEntryKey(SatellitesPath, name) is not { } matched)
                 return;

@@ -43,7 +43,7 @@ public sealed class ConfigStoreBootstrapTests : IDisposable
 
     private IConfiguration BuildPipeline()
         => new ConfigurationBuilder()
-            .AddPlatformConfiguration(_configPath, fileSystem: _fileSystem)
+            .AddPlatformConfiguration(_configPath, NoProviderAuthRules.Validator(), fileSystem: _fileSystem)
             .Build();
 
     /// <summary>

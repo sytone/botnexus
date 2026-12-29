@@ -751,6 +751,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddHostedService(serviceProvider => PlatformAgentReconciliationService.Create(
             serviceProvider.GetRequiredService<BotNexusHome>(),
             serviceProvider.GetRequiredService<IFileSystem>(),
+            serviceProvider.GetRequiredService<ProviderAuthConfigurationValidator>(),
             serviceProvider.GetRequiredService<ILogger<PlatformAgentReconciliationService>>()));
 
         // Reconcile config-defined model registrations before agent descriptors consume the live
@@ -950,7 +951,7 @@ public static class GatewayServiceCollectionExtensions
     {
         var directory = Path.GetDirectoryName(configPath) ?? PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem);
         var backup = new ConfigBackupService(Path.Combine(directory, "backups"), fileSystem);
-        return BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, fileSystem, backup, providerAuth);
+        return BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, fileSystem, providerAuth, backup);
     }
 
     /// <summary>

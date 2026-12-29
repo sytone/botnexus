@@ -31,7 +31,7 @@ public sealed class UpdateCommandGitRunnerTests : IDisposable
     }
 
     /// <summary>Exposes the protected git wrappers so a test can drive the real runner.</summary>
-    private sealed class GitRunnerProbe(IGatewayProcessManager pm) : UpdateCommand(pm)
+    private sealed class GitRunnerProbe(IGatewayProcessManager pm) : UpdateCommand(pm, CliTestConfiguration.Mutation)
     {
         public Task<int> CountCommitsBetweenForTestAsync(string repoRoot, string from, string to, CancellationToken ct)
             => CountCommitsBetweenAsync(repoRoot, from, to, ct);

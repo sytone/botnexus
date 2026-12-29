@@ -258,7 +258,8 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     {
         var errors = PlatformConfigLoader.ValidateRawJson("""
             { "gateway": { "listenUrl": "ftp://localhost:1" }, "agents": {} }
-            """);
+            """,
+                CliTestConfiguration.Mutation.ProviderAuth);
 
         errors.ShouldNotBeEmpty();
     }
@@ -266,13 +267,13 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public void ValidateRawJson_accepts_the_seeded_document()
     {
-        PlatformConfigLoader.ValidateRawJson(SeedConfig).ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson(SeedConfig, CliTestConfiguration.Mutation.ProviderAuth).ShouldBeEmpty();
     }
 
     [Fact]
     public void ValidateRawJson_reports_invalid_json_rather_than_throwing()
     {
-        var errors = PlatformConfigLoader.ValidateRawJson("{ not json");
+        var errors = PlatformConfigLoader.ValidateRawJson("{ not json", CliTestConfiguration.Mutation.ProviderAuth);
 
         errors.ShouldNotBeEmpty();
         errors[0].ShouldContain("Invalid JSON");
@@ -281,7 +282,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Writer_does_not_touch_the_file_when_the_candidate_is_rejected()
     {
-        var writer = new PlatformConfigWriter(ConfigPath, new System.IO.Abstractions.FileSystem());
+        var writer = new PlatformConfigWriter(ConfigPath, new System.IO.Abstractions.FileSystem(), backup: null, writer: null, pristineStore: null, providerAuth: CliTestConfiguration.Mutation.ProviderAuth);
         var before = await File.ReadAllTextAsync(ConfigPath, CancellationToken.None);
 
         var errors = await writer.MutateValidatedAsync(
@@ -300,7 +301,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Writer_surfaces_a_mutation_abort_without_writing()
     {
-        var writer = new PlatformConfigWriter(ConfigPath, new System.IO.Abstractions.FileSystem());
+        var writer = new PlatformConfigWriter(ConfigPath, new System.IO.Abstractions.FileSystem(), backup: null, writer: null, pristineStore: null, providerAuth: CliTestConfiguration.Mutation.ProviderAuth);
         var before = await File.ReadAllTextAsync(ConfigPath, CancellationToken.None);
 
         var errors = await writer.MutateValidatedAsync(

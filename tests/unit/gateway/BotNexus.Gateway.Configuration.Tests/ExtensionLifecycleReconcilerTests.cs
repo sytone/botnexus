@@ -220,7 +220,7 @@ public sealed class ExtensionLifecycleReconcilerTests : IDisposable
         {
             var home = Path.Combine(root, "home");
             Directory.CreateDirectory(home);
-            var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem());
+            var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem(), NoProviderAuthRules.Validator());
             foreach (var id in ids)
                 await registry.AddAsync(id, $"https://example.test/{id}.git", "main");
             var fixture = new Fixture(root, registry);

@@ -223,7 +223,8 @@ public sealed class SqliteProviderAddLiveAssignmentTests
                 fileSystem,
                 backup: null,
                 writer: sqliteWriter,
-                pristineStore: writerStore);
+                pristineStore: writerStore,
+                providerAuth: NoProviderAuthRules.Validator());
             var backend = supportedWriter.Backends.ShouldHaveSingleItem();
             backend.Name.ShouldBe("sqlite");
             backend.WinsOnRead.ShouldBeTrue();

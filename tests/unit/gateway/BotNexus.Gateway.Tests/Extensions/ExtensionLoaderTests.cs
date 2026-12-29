@@ -379,7 +379,7 @@ public sealed class ExtensionLoaderTests : IDisposable
         }));
         var warnings = new List<string>();
 
-        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), (_, manifestPath) => warnings.Add(manifestPath));
+        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), DeployedProviderAuth.Validator(), (_, manifestPath) => warnings.Add(manifestPath));
 
         warnings.ShouldBe([Path.Combine(brokenDirectory, "botnexus-extension.json")]);
         using var migrated = JsonDocument.Parse(await File.ReadAllTextAsync(path));

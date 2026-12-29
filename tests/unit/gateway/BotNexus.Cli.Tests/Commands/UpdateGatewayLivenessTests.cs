@@ -26,7 +26,7 @@ public sealed class UpdateGatewayLivenessTests
         bool pullWasNoOp,
         UpdateCommand.WorkingTreeCleanliness cleanliness,
         bool portFree = true)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         public int BuildAndDeployCalls { get; private set; }
 

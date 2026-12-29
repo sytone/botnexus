@@ -22,7 +22,7 @@ public class UpdateCommandDirtyRepoTests
         UpdateCommand.GitStatusResult status,
         UpdateCommand.GitCommandResult? stashResult = null,
         UpdateCommand.GitCommandResult? discardResult = null)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         public int StashCalls { get; private set; }
         public int DiscardCalls { get; private set; }
@@ -55,7 +55,7 @@ public class UpdateCommandDirtyRepoTests
     private sealed class ScriptedPullFailureCommand(
         IGatewayProcessManager processManager,
         UpdateCommand.GitPullResult pullResult)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         protected override Task<GitStatusResult> GetWorkingTreeStatusAsync(string repoRoot, CancellationToken cancellationToken)
             => Task.FromResult(new GitStatusResult(0, Array.Empty<string>(), Array.Empty<string>(), null, false));
@@ -335,7 +335,7 @@ public class UpdateCommandDirtyRepoTests
     [Fact]
     public void Update_command_exposes_stash_and_force_options()
     {
-        var command = new UpdateCommand(Substitute.For<IGatewayProcessManager>())
+        var command = new UpdateCommand(Substitute.For<IGatewayProcessManager>(), CliTestConfiguration.Mutation)
             .Build(new System.CommandLine.Option<bool>("--verbose"), new System.CommandLine.Option<string?>("--target"));
 
         command.Options.ShouldContain(o => o.Name == "stash");

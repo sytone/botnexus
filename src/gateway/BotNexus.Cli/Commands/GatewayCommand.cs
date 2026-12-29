@@ -11,18 +11,24 @@ namespace BotNexus.Cli.Commands;
 internal sealed class GatewayCommand
 {
     private readonly IGatewayProcessManager _processManager;
+    private readonly InitCommand _init;
+    private readonly CliConfigMutation _configMutation;
     private readonly Func<IOsServiceManager?> _serviceManagerFactory;
 
-    public GatewayCommand(IGatewayProcessManager processManager)
-        : this(processManager, OsServiceManagerFactory.Create)
+    public GatewayCommand(IGatewayProcessManager processManager, InitCommand init, CliConfigMutation configMutation)
+        : this(processManager, init, configMutation, OsServiceManagerFactory.Create)
     {
     }
 
     internal GatewayCommand(
         IGatewayProcessManager processManager,
+        InitCommand init,
+        CliConfigMutation configMutation,
         Func<IOsServiceManager?> serviceManagerFactory)
     {
         _processManager = processManager;
+        _init = init;
+        _configMutation = configMutation;
         _serviceManagerFactory = serviceManagerFactory;
     }
 
@@ -167,15 +173,14 @@ internal sealed class GatewayCommand
         if (!File.Exists(configPath))
         {
             AnsiConsole.MarkupLine("[blue][[gateway]][/] No configuration found — creating default config...");
-            var init = new InitCommand();
-            var initResult = await init.ExecuteAsync(force: false, verbose, cancellationToken);
+            var initResult = await _init.ExecuteAsync(force: false, verbose, cancellationToken);
             if (initResult != 0)
                 return initResult;
             AnsiConsole.MarkupLine("[dim]Configure your gateway via the WebUI at the root URL.[/]");
             AnsiConsole.WriteLine();
         }
 
-        await ServeCommand.ReconcileLifecycleAsync(repoRoot, home, verbose, cancellationToken, "gateway");
+        await ServeCommand.ReconcileLifecycleAsync(repoRoot, home, _configMutation.ProviderAuth, verbose, cancellationToken, "gateway");
 
         // The gateway binds gateway.listenUrl when one is configured, overriding the --urls
         // argument below, so probe where it will actually listen rather than where we asked.
@@ -267,8 +272,7 @@ internal sealed class GatewayCommand
         if (!File.Exists(configPath))
         {
             AnsiConsole.MarkupLine("[blue][[gateway]][/] No configuration found — creating default config...");
-            var init = new InitCommand();
-            var initResult = await init.ExecuteAsync(force: false, verbose, cancellationToken);
+            var initResult = await _init.ExecuteAsync(force: false, verbose, cancellationToken);
             if (initResult != 0)
                 return initResult;
             AnsiConsole.MarkupLine("[dim]Configure your gateway via the WebUI at the root URL.[/]");
@@ -281,7 +285,7 @@ internal sealed class GatewayCommand
             return 1;
         }
 
-        await ServeCommand.ReconcileLifecycleAsync(repoRoot, home, verbose, cancellationToken, "gateway");
+        await ServeCommand.ReconcileLifecycleAsync(repoRoot, home, _configMutation.ProviderAuth, verbose, cancellationToken, "gateway");
 
         // The gateway binds gateway.listenUrl when one is configured, overriding the --urls
         // argument below, so probe where it will actually listen rather than where we asked.

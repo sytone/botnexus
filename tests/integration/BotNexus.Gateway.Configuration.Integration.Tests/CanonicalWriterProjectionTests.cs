@@ -41,7 +41,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
         var store = new SqliteConfigStore($"Data Source={StorePath}");
         var beforeEntries = await store.ReadEntriesAsync();
         var oldProjection = await SetProjectionAsync(projection);
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         JsonObject? observed = null;
 
         await writer.MutateAsync(root =>
@@ -121,7 +121,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
     {
         await ConfigStoreBootstrap.PopulateAsync(StorePath, Parse(Seed));
         await File.WriteAllTextAsync(ConfigPath, Seed);
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         File.Delete(ConfigPath);
         await writer.MutateAsync(root =>
         {
@@ -141,7 +141,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
     {
         await ConfigStoreBootstrap.PopulateAsync(StorePath, Parse(Seed));
         await File.WriteAllTextAsync(ConfigPath, Seed);
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         await writer.MutateAsync(root =>
         {
             File.Delete(ConfigPath);
@@ -162,7 +162,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
         var writer = new PlatformConfigWriter(ConfigPath, _fileSystem, null,
             new FanOutConfigurationWriter([
                 new JsonConfigurationWriter(ConfigPath, _fileSystem), new UnavailableStoreWriter()
-            ]), store);
+            ]), store, NoProviderAuthRules.Validator());
         var failure = await Should.ThrowAsync<AggregateException>(() => writer.MutateAsync(
             root => root["gateway"].ShouldBeOfType<JsonObject>()["listenUrl"] = "http://localhost:6000",
             "store-failure"));
@@ -187,7 +187,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
     [Fact]
     public async Task JsonOnlyFirstMutation_CreatesOwnerOnlyFileAndReportsJson()
     {
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         await writer.MutateAsync(root => root["version"] = 1, "first-write");
         Parse(await File.ReadAllTextAsync(ConfigPath))["version"].ShouldNotBeNull().GetValue<int>().ShouldBe(1);
         writer.Backends.Select(backend => backend.Name).ShouldBe(new[] { "json" });
@@ -209,7 +209,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
     public async Task RejectedStoreOnlyMutation_DoesNotCreateProjectionOrBackup()
     {
         await ConfigStoreBootstrap.PopulateAsync(StorePath, Parse(Seed));
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         var errors = await writer.MutateDocumentValidatedAsync(_ => "deliberate rejection", "reject");
         errors.ShouldBe(new[] { "deliberate rejection" });
         File.Exists(ConfigPath).ShouldBeFalse();
@@ -223,7 +223,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
         const string malformed = "not-json";
         await File.WriteAllTextAsync(ConfigPath, malformed);
         var mutationCalled = false;
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
 
         await Should.ThrowAsync<JsonException>(() => writer.MutateAsync(root =>
         {
@@ -266,7 +266,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
         await File.WriteAllTextAsync(ConfigPath, malformed);
         // A file occupying the backup directory deterministically rejects backup creation on both OSes.
         await File.WriteAllTextAsync(BackupDirectory, "blocked");
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
 
         var failure = await Should.ThrowAsync<AggregateException>(() => writer.MutateAsync(
             root => root["gateway"].ShouldBeOfType<JsonObject>()["listenUrl"] = "http://localhost:6000",
@@ -287,7 +287,7 @@ public sealed class CanonicalWriterProjectionTests : IDisposable
         await ConfigStoreBootstrap.PopulateAsync(StorePath, Parse(Seed));
         const string malformed = "not-json";
         await File.WriteAllTextAsync(ConfigPath, malformed);
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
 
         await writer.MutateAsync(_ => { }, "no-op");
 

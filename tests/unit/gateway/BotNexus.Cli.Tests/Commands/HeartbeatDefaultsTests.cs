@@ -23,7 +23,7 @@ public sealed class HeartbeatDefaultsTests
 
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
 
             // Act
             await cmd.ExecuteAsync(tempHome, force: false, verbose: false, CancellationToken.None);
@@ -61,7 +61,7 @@ public sealed class HeartbeatDefaultsTests
 
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
 
             // Act
             await cmd.ExecuteAsync(tempHome, force: false, verbose: false, CancellationToken.None);

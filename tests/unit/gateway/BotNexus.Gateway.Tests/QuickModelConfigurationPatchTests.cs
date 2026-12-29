@@ -190,8 +190,7 @@ public sealed class QuickModelConfigurationPatchTests
                 "thinking":null,"description":"keep","memory":{"enabled":true,"future":7},
                 "toolPolicy":{"denied":["delete"],"future":true},"unknown":{"nested":[1,null,"keep"]}}}}
                 """)?.AsObject() ?? throw new InvalidOperationException());
-            PlatformConfigWriter Writer() => new(projection, new FileSystem(), null,
-                new SqliteConfigurationWriter(store, db), store);
+            PlatformConfigWriter Writer() => new(projection, new FileSystem(), null, new SqliteConfigurationWriter(store, db), store, DeployedProviderAuth.Validator());
             await action(Writer(), Writer);
             File.Exists(projection).ShouldBeFalse();
         }

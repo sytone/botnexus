@@ -75,14 +75,15 @@ public static class PlatformConfigurationSources
     /// </param>
     /// <param name="providerAuth">
     /// The provider-owned rules a reloaded configuration file must also satisfy before it replaces the
-    /// last-known-good configuration; <c>null</c> applies none.
+    /// last-known-good configuration. Required so a read-only composition that applies none says so
+    /// with an explicit <c>null</c>.
     /// </param>
     public static IConfigurationBuilder AddPlatformConfiguration(
         this IConfigurationBuilder builder,
         string configPath,
+        ProviderAuthConfigurationValidator? providerAuth,
         Action<string, Exception?>? onLoadFailure = null,
-        IFileSystem? fileSystem = null,
-        ProviderAuthConfigurationValidator? providerAuth = null)
+        IFileSystem? fileSystem = null)
     {
         AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true, providerAuth);
         return builder;
@@ -98,7 +99,7 @@ public static class PlatformConfigurationSources
         Action<string, Exception?>? onStoreLoadFailure,
         IFileSystem? fileSystem,
         bool reloadOnChange,
-        ProviderAuthConfigurationValidator? providerAuth = null)
+        ProviderAuthConfigurationValidator? providerAuth)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
@@ -107,10 +108,10 @@ public static class PlatformConfigurationSources
 
         builder.AddResilientJsonFile(
             configPath,
+            providerAuth,
             optional: true,
             reloadOnChange: reloadOnChange,
-            onLoadFailure: onProjectionLoadFailure,
-            providerAuth: providerAuth);
+            onLoadFailure: onProjectionLoadFailure);
 
         // #3514: registered whenever the store FILE exists, and the file is created by an explicit
         // operator action (`botnexus config store enable`) rather than by a startup side effect.
@@ -167,7 +168,10 @@ public static class PlatformConfigurationSources
             },
             (message, ex) => storeFailure ??= new PlatformConfigUnreadableException(message, ex),
             fileSystem: null,
-            reloadOnChange: false);
+            reloadOnChange: false,
+            // A one-shot read reports what is configured, including a binding the gateway would
+            // refuse, so an operator can see and repair it; writers and the gateway enforce the rules.
+            providerAuth: null);
         var configuration = builder.Build();
 
         var failure = storeRegistered ? storeFailure : projectionFailure;
@@ -186,7 +190,7 @@ public static class PlatformConfigurationSources
     public static PlatformConfig BuildSnapshot(string configPath)
     {
         var builder = new ConfigurationBuilder();
-        AddPlatformConfigurationCore(builder, configPath, null, null, null, reloadOnChange: false);
+        AddPlatformConfigurationCore(builder, configPath, null, null, null, reloadOnChange: false, providerAuth: null);
         return BuildSnapshot(builder.Build(), configPath);
     }
 
@@ -214,7 +218,7 @@ public static class PlatformConfigurationSources
         Action<string, Exception?>? onLoadFailure = null)
     {
         var configuration = new ConfigurationBuilder()
-            .AddPlatformConfiguration(configPath, onLoadFailure)
+            .AddPlatformConfiguration(configPath, providerAuth: null, onLoadFailure)
             .Build();
 
         return BuildMonitor(configuration, configPath);

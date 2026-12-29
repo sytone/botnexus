@@ -2061,7 +2061,7 @@ public sealed class PlatformConfigValidationTests
         }
 
         const string legacyJson = """{"gateway":{"extensions":{"defaults":{"sample":{"scope":"legacy-default"}}}}}""";
-        PlatformConfigLoader.ValidateRawJson(legacyJson).ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson(legacyJson, DeployedProviderAuth.Validator()).ShouldBeEmpty();
         var migrated = PlatformConfigLoader.MaterializeConfig(legacyJson);
         migrated.AgentDefaults!.Extensions!["sample"].GetProperty("scope").GetString()
             .ShouldBe("legacy-default");
