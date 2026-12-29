@@ -13,8 +13,7 @@ namespace BotNexus.Gateway.Models;
 public sealed class ProviderModelCatalogComposition
 {
     private readonly ModelCatalogComposer _composer;
-    private readonly IProviderInstanceSource _instances;
-    private readonly IConfiguredModelSource _configuredModels;
+    private readonly IProviderConfigurationRevisionSource _configuration;
     private readonly IProviderEndpointResolver _endpoints;
     private readonly IProviderCredentialSource _credentials;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -22,31 +21,27 @@ public sealed class ProviderModelCatalogComposition
 
     /// <summary>Creates the composition over the provider-neutral ports registered in DI.</summary>
     /// <param name="composer">Orders and runs the catalogue contributors.</param>
-    /// <param name="instances">The configured provider instances.</param>
-    /// <param name="configuredModels">The chat models the operator declared per instance.</param>
+    /// <param name="configuration">Captures the configured instances and their declared models from one revision.</param>
     /// <param name="endpoints">Resolves each instance's endpoint override.</param>
     /// <param name="credentials">Resolves each instance's credential for discovery.</param>
     /// <param name="httpClientFactory">Supplies the host-configured named HTTP clients.</param>
     /// <param name="loggerFactory">Creates per-provider loggers.</param>
     public ProviderModelCatalogComposition(
         ModelCatalogComposer composer,
-        IProviderInstanceSource instances,
-        IConfiguredModelSource configuredModels,
+        IProviderConfigurationRevisionSource configuration,
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials,
         IHttpClientFactory httpClientFactory,
         ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(composer);
-        ArgumentNullException.ThrowIfNull(instances);
-        ArgumentNullException.ThrowIfNull(configuredModels);
+        ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _composer = composer;
-        _instances = instances;
-        _configuredModels = configuredModels;
+        _configuration = configuration;
         _endpoints = endpoints;
         _credentials = credentials;
         _httpClientFactory = httpClientFactory;
@@ -57,16 +52,18 @@ public sealed class ProviderModelCatalogComposition
     /// Registers every contributor's static catalogue into <paramref name="models"/> and then runs
     /// their discovery, in contributor order. Discovery is best-effort: a failing provider keeps its
     /// static catalogue and does not stop the others. Each model is born with its instance's correct
-    /// BaseUrl (#1639), so no downstream consumer patches it.
+    /// BaseUrl (#1639), so no downstream consumer patches it. The instances and their declared models are
+    /// captured once, from one configuration revision, so a reload during composition cannot mix them.
     /// </summary>
     /// <param name="models">The registry to populate.</param>
     /// <param name="cancellationToken">Cancels discovery.</param>
     public Task ComposeAsync(ModelRegistry models, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(models);
-        var configured = _instances.GetConfiguredProviderInstances();
+        var revision = _configuration.Capture();
+        var configured = revision.Instances;
         var discoveries = _composer.ComposeCatalogs(
-            new ModelCatalogContext(models, configured, _endpoints) { ConfiguredModels = _configuredModels },
+            new ModelCatalogContext(models, configured, _endpoints) { ConfiguredModels = revision.ConfiguredModels },
             new ModelDiscoveryContext(
                 configured,
                 _endpoints,

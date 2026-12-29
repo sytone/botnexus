@@ -5,7 +5,7 @@ namespace BotNexus.Gateway.Configuration;
 
 /// <summary>
 /// The single projection of an operator-declared provider instance into chat models, shared by the
-/// config-defined reconciler and <see cref="PlatformConfigConfiguredModelSource"/> so both read the
+/// config-defined reconciler and <see cref="PlatformConfigProviderConfigurationRevisionSource"/> so both read the
 /// same models, capabilities and capacities from the same declaration.
 /// </summary>
 internal static class ConfiguredChatModelProjection

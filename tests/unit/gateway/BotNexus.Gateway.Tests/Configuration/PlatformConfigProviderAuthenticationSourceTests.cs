@@ -59,6 +59,7 @@ public sealed class PlatformConfigProviderAuthenticationSourceTests
         instance.Authentication.ShouldNotBeNull().ApiKey.ShouldBe("old-key");
         _ = monitor.Received(1).CurrentValue;
     }
+
     [Fact]
     public void ConfiguredInstances_NeverCarryCredentials()
     {

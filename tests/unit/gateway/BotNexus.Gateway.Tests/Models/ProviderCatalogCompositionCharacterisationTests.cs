@@ -206,8 +206,7 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var composition = new ProviderModelCatalogComposition(
             services.GetRequiredService<ModelCatalogComposer>(),
-            new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor(config)),
-            new PlatformConfigConfiguredModelSource(new StaticOptionsMonitor(config)),
+            new PlatformConfigProviderConfigurationRevisionSource(new StaticOptionsMonitor(config)),
             manager,
             manager,
             new SingleClientFactory(http),
