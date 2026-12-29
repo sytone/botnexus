@@ -1,6 +1,8 @@
+using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Commands.Provider;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 
@@ -13,4 +15,20 @@ internal static class ProviderCliTestServices
     public static ServiceProvider Create() => new ServiceCollection().AddProviderCli().BuildServiceProvider();
 
     public static ProviderCommand Command() => Create().GetRequiredService<ProviderCommand>();
+
+    /// <summary>
+    /// Composes the host with only <see cref="AcmeProviderCliFixture"/>'s contributions in place of
+    /// the shipped provider packages' commands, setups and <c>provider add</c> forms.
+    /// </summary>
+    public static ServiceProvider CreateWithAcmeOnly()
+    {
+        var services = new ServiceCollection().AddProviderCli();
+        services.RemoveAll<IProviderCliContributor>();
+        services.RemoveAll<IProviderSetupContributor>();
+        services.RemoveAll<IProviderAddContributor>();
+        services.AddSingleton<IProviderCliContributor, AcmeProviderCliFixture.Commands>();
+        services.AddSingleton<IProviderSetupContributor, AcmeProviderCliFixture.Setup>();
+        services.AddSingleton<IProviderAddContributor, AcmeProviderCliFixture.AddForm>();
+        return services.BuildServiceProvider();
+    }
 }

@@ -27,6 +27,31 @@ public class CopilotProviderCliContributorTests
         copilot!.Description.ShouldNotBeNullOrWhiteSpace();
     }
 
+    /// <summary>#5288: characterises the Copilot subtree operators see in <c>--help</c>.</summary>
+    [Fact]
+    public void Copilot_command_surface_is_unchanged()
+    {
+        var copilot = CommandSurfaceRenderer.ProviderCommand().Subcommands.Single(c => c.Name == "copilot");
+
+        CommandSurfaceRenderer.Render(copilot).ShouldBe("""
+            copilot: GitHub Copilot diagnostics and auth helpers.
+              login: Authenticate a GitHub Copilot provider instance via device code flow.
+                --instance [default: github-copilot]: Configured GitHub Copilot provider-instance name.
+                --host: GitHub host to sign in to: github.com (default) or SUBDOMAIN.ghe.com for GitHub Enterprise Cloud with data residency. Omit on relogin to reuse the instance's saved host.
+              whoami: Show the authenticated Copilot user, plan, endpoint, and token expiry.
+                --instance [default: github-copilot]: Configured GitHub Copilot provider-instance name.
+              models: List the GitHub Copilot models the authenticated user is entitled to invoke.
+                --instance [default: github-copilot]: Configured GitHub Copilot provider-instance name.
+              quota: Show the current Copilot quota snapshots (chat, completions, premium interactions).
+                --instance [default: github-copilot]: Configured GitHub Copilot provider-instance name.
+              test: Round-trip a single request through the carved-out Copilot provider to confirm end-to-end connectivity.
+                --instance [default: github-copilot]: Configured GitHub Copilot provider-instance name.
+                --model: Copilot model id to round-trip. Defaults to the first invokable model returned by discovery.
+                --prompt [default: Respond with the single word: ok.]: Prompt to send.
+
+            """.ReplaceLineEndings("\n"));
+    }
+
     [Theory]
     [InlineData("login")]
     [InlineData("whoami")]

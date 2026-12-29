@@ -7,6 +7,8 @@ using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Commands.Provider;
 using BotNexus.Cli.Tests.Commands.Provider;
+using BotNexus.Gateway.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
 
 namespace BotNexus.Cli.Tests.Commands;
@@ -166,18 +168,45 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteListAsync_SqliteStoreWithoutJsonProjection_ListsTheStoredProviders()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var storePath = Path.Combine(tempDir, ConfigStoreBootstrap.StoreFileName);
+        try
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(
+                """{"providers":{"stored-only":{"enabled":true,"apiKey":"sk-test"}}}""").ShouldNotBeNull().AsObject();
+            await ConfigStoreBootstrap.PopulateAsync(storePath, root);
+            var configPath = Path.Combine(tempDir, "config.json");
+            File.Exists(configPath).ShouldBeFalse();
+
+            (await ProviderCliTestServices.Command().ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+
+            _output.ToString().ShouldContain("stored-only");
+            _output.ToString().ShouldNotContain("No providers configured.");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteSetupAsync_UnknownPreselectedProvider_ListsKnownProvidersAndFails()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
-            var exit = await ProviderCliTestServices.Command().ExecuteSetupAsync(
+            using var services = ProviderCliTestServices.CreateWithAcmeOnly();
+            var exit = await services.GetRequiredService<ProviderCommand>().ExecuteSetupAsync(
                 tempDir, false, "nope", CancellationToken.None);
 
             exit.ShouldBe(1);
             _output.ToString().ReplaceLineEndings("\n").ShouldBe(
-                "Unknown provider 'nope'. Known providers: github-copilot, openai, anthropic, ollama.\n" +
+                "Unknown provider 'nope'. Known providers: acme.\n" +
                 "For any other provider, use botnexus provider add.\n");
         }
         finally

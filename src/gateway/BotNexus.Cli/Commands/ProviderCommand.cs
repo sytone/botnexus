@@ -522,11 +522,10 @@ internal sealed class ProviderCommand
         return Task.FromResult(0);
     }
 
+    // The accessor composes the SQLite store with the optional JSON projection, so a home without
+    // the projection still yields its stored providers.
     private static PlatformConfig LoadOrCreateConfig(string configPath)
     {
-        if (!File.Exists(configPath))
-            return new PlatformConfig();
-
         try
         {
             return PlatformConfigAccessor.Shared.Get(configPath);
