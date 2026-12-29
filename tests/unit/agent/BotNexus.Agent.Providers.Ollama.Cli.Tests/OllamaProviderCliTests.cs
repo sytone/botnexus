@@ -58,6 +58,7 @@ public sealed class OllamaProviderCliTests
         var display = new ScriptedProviderCliDisplay("http://ollama.local:1234");
         var setup = new OllamaProviderSetup(
             display,
+            new FixedProviderCliHome("home"),
             () => new HttpClient(new UnreachableHandler()));
 
         var session = await setup.BeginAsync(new ProviderSetupRequest("ollama", "home"), CancellationToken.None);
@@ -70,6 +71,24 @@ public sealed class OllamaProviderCliTests
         result.DefaultModel.ShouldBeNull();
         display.Output.ShouldContain("Could not reach Ollama to discover models.");
         display.Output.ShouldContain("botnexus config set providers.ollama.defaultModel <model>");
+        display.Output.ShouldNotContain("--target");
+    }
+
+    [Fact]
+    public async Task Setup_UnreachableServer_HintKeepsANonDefaultHome()
+    {
+        // The hint must point the follow-up command at the home being set up, or it would write to
+        // the default home instead.
+        var display = new ScriptedProviderCliDisplay();
+        var setup = new OllamaProviderSetup(
+            display,
+            new FixedProviderCliHome("home"),
+            () => new HttpClient(new UnreachableHandler()));
+
+        var session = await setup.BeginAsync(new ProviderSetupRequest("ollama", "other [home]"), CancellationToken.None);
+        (await session.ShouldNotBeNull().ConfigureAsync(CancellationToken.None)).ShouldNotBeNull();
+
+        display.Output.ShouldContain("botnexus config set providers.ollama.defaultModel <model> --target \"other [home]\"");
     }
 
     /// <summary>#5288: characterises the Ollama subtree operators see in <c>--help</c>.</summary>
