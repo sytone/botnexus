@@ -113,19 +113,38 @@ internal static class QualityRatchet
     {
         var repository = new RepositoryLayout(AppContext.BaseDirectory);
         var options = new CSharpParseOptions(LanguageVersion.Latest);
-        var files = new List<ProductionSourceFile>();
-        foreach (var absolute in Directory.EnumerateFiles(repository.SourceRoot, "*.cs", SearchOption.AllDirectories))
+        var files = EnumerateSourceFiles(repository.SourceRoot)
+            .AsParallel()
+            .Select(absolute => new ProductionSourceFile(
+                Path.GetRelativePath(repository.Root, absolute).Replace(Path.DirectorySeparatorChar, '/'),
+                CSharpSyntaxTree.ParseText(File.ReadAllText(absolute), options, absolute).GetRoot()))
+            .OrderBy(file => file.RelativePath, StringComparer.Ordinal)
+            .ToArray();
+
+        files.Length.ShouldBeGreaterThan(0, $"no production C# found under {repository.SourceRoot}; every quality ratchet would pass vacuously.");
+        return files;
+    }
+
+    // Prune build output and dot-directories during descent rather than enumerating them and
+    // filtering afterwards: obj/ trees hold generated files that are never scanned.
+    private static IEnumerable<string> EnumerateSourceFiles(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
         {
-            var relative = Path.GetRelativePath(repository.Root, absolute).Replace(Path.DirectorySeparatorChar, '/');
-            if (relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal))
-                continue;
+            var directory = pending.Pop();
+            foreach (var file in Directory.EnumerateFiles(directory, "*.cs"))
+                yield return file;
 
-            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(absolute), options, absolute);
-            files.Add(new ProductionSourceFile(relative, tree.GetRoot()));
+            foreach (var child in Directory.EnumerateDirectories(directory))
+            {
+                var name = Path.GetFileName(child);
+                if (name is "bin" or "obj" or "node_modules" || name.StartsWith('.'))
+                    continue;
+                pending.Push(child);
+            }
         }
-
-        files.Count.ShouldBeGreaterThan(0, $"no production C# found under {repository.SourceRoot}; every quality ratchet would pass vacuously.");
-        return files.OrderBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
     }
 }
 
