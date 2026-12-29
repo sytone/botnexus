@@ -24,7 +24,9 @@ namespace BotNexus.Architecture.Tests;
 /// provider name (<c>Copilot</c>, <c>Anthropic</c>, <c>OpenAI</c>, <c>Foundry</c>, <c>Ollama</c>,
 /// <c>GitHubModels</c>/<c>github-models</c>, <c>Gemini</c>, <c>IntegrationMock</c>) or of a vendor
 /// host that does not contain one (<c>models.inference.ai.azure.com</c>,
-/// <c>generativelanguage.googleapis.com</c>). That catches type and namespace references to the
+/// <c>generativelanguage.googleapis.com</c>), plus any namespace or type qualified by a concrete
+/// provider package (<c>BotNexus.Agent.Providers.&lt;Name&gt;</c> other than <c>Core</c>), so a
+/// provider absent from the vendor list is still caught. A qualified name counts once. That catches type and namespace references to the
 /// provider assemblies, provider keys, vendor hosts and provider-specific UI text alike. Comments
 /// are ignored because prose naming a provider does not couple code to it.
 /// </para>
@@ -46,7 +48,8 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
     private const string BaselineFileName = "ProviderLeakBaseline.baseline";
 
     private static readonly Regex ProviderReference = new(
-        @"copilot|anthropic|openai|foundry|ollama|github-?models|gemini|integration-?mock" +
+        @"BotNexus\.Agent\.Providers\.(?!Core\b)[A-Za-z_]\w*" +
+        @"|copilot|anthropic|openai|foundry|ollama|github-?models|gemini|integration-?mock" +
         @"|models\.inference\.ai\.azure\.com|generativelanguage\.googleapis\.com",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
@@ -137,6 +140,13 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         Count("var api = \"openai-completions\"; var b = \"anthropic-messages\";").ShouldBe(0);
         Count("var u = \"https://example.com//not-a-comment\"; // Gemini").ShouldBe(0);
         Count("var api = \"github-copilot-responses\";").ShouldBe(1);
+
+        // A provider package absent from the vendor list is still a concrete provider; a qualified
+        // name counts once, and the contract assembly is neutral.
+        Count("using BotNexus.Agent.Providers.Acme;").ShouldBe(1);
+        Count("var c = new BotNexus.Agent.Providers.Acme.AcmeModelCatalogContributor();").ShouldBe(1);
+        Count("using BotNexus.Agent.Providers.Copilot;").ShouldBe(1);
+        Count("using BotNexus.Agent.Providers.Core.Registry;").ShouldBe(0);
     }
 
     /// <summary>The scope excludes exactly the provider packages other than Providers.Core.</summary>
