@@ -65,7 +65,8 @@ internal static class SwallowedExceptionDetector
         CollectionExpressionSyntax collection => collection.Elements.Count == 0,
         ObjectCreationExpressionSyntax creation => IsEmptyCreation(creation.ArgumentList, creation.Initializer),
         ImplicitObjectCreationExpressionSyntax creation => IsEmptyCreation(creation.ArgumentList, creation.Initializer),
-        ArrayCreationExpressionSyntax array => array.Initializer is { Expressions.Count: 0 },
+        ArrayCreationExpressionSyntax array => array.Initializer is { Expressions.Count: 0 }
+            || (array.Initializer is null && array.Type.RankSpecifiers is [{ Sizes: [LiteralExpressionSyntax { Token.ValueText: "0" }] }]),
         MemberAccessExpressionSyntax member => EmptyFactories.Contains(Unqualified(member)),
         InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0, Expression: MemberAccessExpressionSyntax member } =>
             EmptyFactories.Contains(Unqualified(member)),

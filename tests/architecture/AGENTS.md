@@ -13,7 +13,7 @@ otherwise catches by hand. Run them before you push a change to production C# un
 | Ratchet | Rule | Baseline |
 | --- | --- | --- |
 | `SecretPrintingRatchetArchitectureTests` | A record with a secret-named `string` member must not use the compiler-generated `ToString`; a JSON-serialised type must mark such a member `[JsonIgnore]`. | `SecretPrintingBaseline.baseline`, `SecretSerialisationBaseline.baseline` (each entry states its reason) |
-| `FailOpenValidatorRatchetArchitectureTests` | A public or internal method or constructor must not take a `*Validator`, `*Policy`, `*Guard` or `IValidateOptions<T>` as an optional `= null` parameter. | `FailOpenOptionalValidatorBaseline.baseline` |
+| `FailOpenValidatorRatchetArchitectureTests` | A public or internal method or constructor must not take a `*Validator`, `*Policy`, `*Guard` or `IValidateOptions<T>` as an optional `= null` parameter. Tuning policies (`*RetryPolicy`, `*CompletionPolicy`, `*DecayPolicy` and similar) are exempt. | `FailOpenOptionalValidatorBaseline.baseline` |
 | `SwallowedExceptionRatchetArchitectureTests` | No `catch { }`, `catch (Exception) { }`, or catch-all whose only statement returns a default, continues or breaks. | `SwallowedExceptionBaseline.baseline` |
 
 Check one ratchet locally:

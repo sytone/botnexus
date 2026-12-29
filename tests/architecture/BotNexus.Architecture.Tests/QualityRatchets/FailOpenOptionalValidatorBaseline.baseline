@@ -1,20 +1,16 @@
 # Fail-open optional validator ratchet baseline, read by FailOpenValidatorRatchetArchitectureTests.
-# Format: <repo-relative path>|<count of optional null-defaulted *Validator/*Policy/*Guard/IValidateOptions<T>
+# Format: <repo-relative path>|<count of optional null-defaulted *Validator/*Policy/*Guard/IValidateOptions<T> (tuning policies excepted)
 # parameters on public or internal methods and constructors>, sorted ordinally.
 # SHRINK-ONLY: never add a file or raise a count. Make the dependency required, then lower or delete the
 # entry in the same change. See AGENTS.md "Correctness and Security Rules".
-src/agent/BotNexus.Agent.Core/Configuration/AgentLoopConfig.cs|2
-src/agent/BotNexus.Agent.Core/Configuration/AgentOptions.cs|2
 src/agent/BotNexus.Agent.Core/Tools/LocalChildEnvironment.cs|2
 src/extensions/BotNexus.Extensions.ExecTool/ExecTool.cs|2
 src/extensions/BotNexus.Extensions.ExecTool/ExecToolContributor.cs|1
 src/gateway/BotNexus.Gateway.Api/Controllers/WebhookInboundController.cs|1
-src/gateway/BotNexus.Gateway.Channels/Startup/ChannelStartupCoordinator.cs|1
 src/gateway/BotNexus.Gateway.Contracts/Agents/IAgentToolFactory.cs|1
 src/gateway/BotNexus.Gateway/Agents/DefaultAgentToolFactory.cs|2
 src/gateway/BotNexus.Gateway/Audit/IToolAuditSink.cs|1
 src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs|1
 src/gateway/BotNexus.Gateway/Tools/AgentFilesTool.cs|1
 src/gateway/BotNexus.Gateway/Tools/FileWatcherTool.cs|1
-src/gateway/BotNexus.Memory/Embeddings/MemoryVectorScanReport.cs|1
 src/gateway/BotNexus.Tools/ShellTool.cs|1

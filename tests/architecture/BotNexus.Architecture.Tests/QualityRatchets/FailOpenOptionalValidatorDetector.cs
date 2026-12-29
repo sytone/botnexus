@@ -14,6 +14,13 @@ internal static class FailOpenOptionalValidatorDetector
 {
     private static readonly string[] SafetySuffixes = ["Validator", "Policy", "Guard"];
 
+    // "Policy" also names tuning and result data that has a safe built-in default: how often to
+    // retry, when a run counts as complete, how fast memories decay. Those qualifiers mark a
+    // policy that governs behaviour, not access, so omitting it cannot open a gate. Any other
+    // *Policy stays a safety dependency, so an unknown policy fails closed.
+    private static readonly string[] TuningPolicyQualifiers =
+        ["Retry", "Backoff", "Timeout", "Completion", "Progress", "Decay", "Eviction", "Throttle"];
+
     /// <summary>Finds every optional, null-defaulted safety-dependency parameter in <paramref name="root"/>.</summary>
     public static IReadOnlyList<RatchetSite> Find(SyntaxNode root)
     {
@@ -41,8 +48,13 @@ internal static class FailOpenOptionalValidatorDetector
     /// <summary>True for the type names the rule treats as safety dependencies.</summary>
     public static bool IsSafetyDependency(string simpleTypeName) =>
         simpleTypeName == "IValidateOptions"
-        || SafetySuffixes.Any(suffix =>
-            simpleTypeName.Length > suffix.Length && simpleTypeName.EndsWith(suffix, StringComparison.Ordinal));
+        || (SafetySuffixes.Any(suffix =>
+                simpleTypeName.Length > suffix.Length && simpleTypeName.EndsWith(suffix, StringComparison.Ordinal))
+            && !IsTuningPolicy(simpleTypeName));
+
+    private static bool IsTuningPolicy(string simpleTypeName) =>
+        simpleTypeName.EndsWith("Policy", StringComparison.Ordinal)
+        && TuningPolicyQualifiers.Any(qualifier => simpleTypeName.EndsWith(qualifier + "Policy", StringComparison.Ordinal));
 
     private static bool DefaultsToNull(EqualsValueClauseSyntax clause) =>
         clause.Value is DefaultExpressionSyntax

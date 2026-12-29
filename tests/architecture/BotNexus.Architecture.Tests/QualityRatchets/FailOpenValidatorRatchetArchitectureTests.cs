@@ -41,7 +41,7 @@ public sealed class FailOpenValidatorRatchetArchitectureTests : ArchitectureTest
     [InlineData("public sealed class C { public C(IPathValidator? validator = null) { } }")]
     [InlineData("public sealed class C { internal void Run(ToolPolicy? policy = null) { } }")]
     [InlineData("public sealed class C(BodyGuard? guard = null) { }")]
-    [InlineData("public sealed record R(string Name, RetryPolicy? Policy = default);")]
+    [InlineData("public sealed record R(string Name, LocalChildEnvironmentPolicy? Policy = default);")]
     [InlineData("public interface I { void Create(IPathValidator? validator = null); }")]
     [InlineData("public sealed class C { public C(IValidateOptions<GatewayOptions>? options = null) { } }")]
     [InlineData("public sealed class C { public C(Security.Validators.SchemaValidator? schema = default(Security.Validators.SchemaValidator)) { } }")]
@@ -59,6 +59,8 @@ public sealed class FailOpenValidatorRatchetArchitectureTests : ArchitectureTest
     [InlineData("public sealed class C { private sealed class N { public N(ToolPolicy? p = null) { } } }")]
     [InlineData("public sealed class C { public void Run() { void Local(ToolPolicy? p = null) { } Func<Guard?, int> f = (Guard? g) => 1; } }")]
     [InlineData("public sealed class C { public C(Policy? policy = null, Guard? guard = null) { } }")]
+    [InlineData("public sealed class C { public C(ChannelStartRetryPolicy? retry = null, RunCompletionPolicy? completion = null) { } }")]
+    [InlineData("public sealed record Report(int Hits, MemoryTemporalDecayPolicy? TemporalDecay = null);")]
     public void Detector_IgnoresRequiredUnrelatedAndPrivateParameters(string source) =>
         FailOpenOptionalValidatorDetector.Find(QualityRatchet.Parse(source)).ShouldBeEmpty(source);
 }

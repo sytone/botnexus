@@ -48,6 +48,7 @@ public sealed class SwallowedExceptionRatchetArchitectureTests : ArchitectureTes
     [InlineData("try { return Run(); } catch { return new(); }")]
     [InlineData("try { return Run(); } catch { return []; }")]
     [InlineData("try { return Run(); } catch { return Array.Empty<string>(); }")]
+    [InlineData("try { return Run(); } catch { return new string[0]; }")]
     [InlineData("try { return Run(); } catch { return string.Empty; }")]
     [InlineData("try { return Run(); } catch { return \"\"; }")]
     [InlineData("try { Run(); } catch { return; }")]

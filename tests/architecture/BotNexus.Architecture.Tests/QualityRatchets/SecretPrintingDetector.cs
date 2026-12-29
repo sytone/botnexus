@@ -90,7 +90,7 @@ internal static class SecretMemberName
 /// One public string member with a secret-bearing name, declared either as a positional record
 /// parameter or as a property or field.
 /// </summary>
-internal sealed record SecretMember(string TypeName, string MemberName, int Line, SyntaxList<AttributeListSyntax> Attributes);
+internal sealed record SecretMember(string TypeName, string MemberName, int Line, SyntaxList<AttributeListSyntax> Attributes, bool IsPositionalParameter);
 
 /// <summary>
 /// Source detectors for the secret-printing rule: a record's compiler-generated
@@ -119,40 +119,39 @@ internal static class SecretPrintingDetector
     };
 
     /// <summary>
-    /// Keys (containing-type chain plus name) of records that print through a hand-written
-    /// <c>PrintMembers</c> or <c>ToString</c>, across all partial declarations in <paramref name="roots"/>.
+    /// Keys (namespace, containing-type chain, name and arity) of records whose printer is
+    /// hand-written across all partial declarations in <paramref name="roots"/>: a
+    /// <c>PrintMembers(StringBuilder)</c> implementation, or a <c>ToString</c> override that
+    /// derived records cannot bypass.
     /// </summary>
     public static IReadOnlySet<string> RecordsWithCustomPrinting(IEnumerable<SyntaxNode> roots) =>
         roots.SelectMany(root => root.DescendantNodes().OfType<RecordDeclarationSyntax>())
-            .Where(record => record.Members.OfType<MethodDeclarationSyntax>().Any(IsPrintingOverride))
-            .Select(TypeKey)
+            .GroupBy(TypeKey, StringComparer.Ordinal)
+            .Where(partials =>
+            {
+                var methods = partials.SelectMany(record => record.Members.OfType<MethodDeclarationSyntax>()).ToList();
+                return methods.Any(IsPrintMembersImplementation)
+                    || (methods.Any(IsPrintingOverride) && ToStringOverrideCoversDerived(partials.ToList()));
+            })
+            .Select(partials => partials.Key)
             .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// Simple names of types the source treats as JSON payloads: named in a
-    /// <c>[JsonSerializable(typeof(...))]</c> context, used as the type argument of a
-    /// System.Text.Json / HttpClient JSON call, or carrying JSON attributes of their own; closed
-    /// over the types of their public properties, because serialising a configuration root
-    /// serialises every nested section it holds.
+    /// Fully qualified names (<c>Namespace.Outer.Inner</c>) of types the source treats as JSON
+    /// payloads: named in a <c>[JsonSerializable(typeof(...))]</c> context, passed to a
+    /// System.Text.Json / HttpClient JSON call (as a type argument or as an inferable value
+    /// argument), or carrying JSON attributes of their own. The set is closed over base types and
+    /// the types of public members that are not <c>[JsonIgnore]</c>d, because serialising a
+    /// configuration root serialises every nested section and inherited member it holds.
     /// </summary>
-    public static IReadOnlySet<string> JsonSerialisedTypeNames(IEnumerable<SyntaxNode> roots)
+    public static IReadOnlySet<string> JsonSerialisedTypes(IEnumerable<SyntaxNode> roots)
     {
-        var rootList = roots.ToList();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        var declarations = new Dictionary<string, List<TypeDeclarationSyntax>>(StringComparer.Ordinal);
-        foreach (var type in rootList.SelectMany(root => root.DescendantNodes().OfType<TypeDeclarationSyntax>()))
-        {
-            if (type is InterfaceDeclarationSyntax)
-                continue;
+        var index = new SourceTypeIndex(roots.ToList());
+        var serialised = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var type in index.Declarations.Where(HasJsonAttributes))
+            serialised.Add(SourceTypeIndex.FullName(type));
 
-            if (!declarations.TryGetValue(type.Identifier.ValueText, out var list))
-                declarations[type.Identifier.ValueText] = list = [];
-            list.Add(type);
-            if (HasJsonAttributes(type))
-                names.Add(type.Identifier.ValueText);
-        }
-
-        foreach (var root in rootList)
+        foreach (var root in index.Roots)
         {
             foreach (var attribute in root.DescendantNodes().OfType<AttributeSyntax>())
             {
@@ -160,47 +159,102 @@ internal static class SecretPrintingDetector
                     continue;
 
                 foreach (var typeOf in attribute.DescendantNodes().OfType<TypeOfExpressionSyntax>())
-                    AddTypeNames(typeOf.Type, names);
+                    serialised.UnionWith(index.Resolve(typeOf.Type));
             }
 
-            foreach (var generic in root.DescendantNodes().OfType<GenericNameSyntax>())
+            foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                var call = generic.Parent is MemberAccessExpressionSyntax member && member.Name == generic
-                    ? generic.Identifier.ValueText
-                    : generic.Parent is InvocationExpressionSyntax ? generic.Identifier.ValueText : null;
-                if (call is not null && JsonGenericCalls.Contains(call))
-                {
-                    foreach (var argument in generic.TypeArgumentList.Arguments)
-                        AddTypeNames(argument, names);
-                }
+                foreach (var payload in JsonPayloadTypes(invocation))
+                    serialised.UnionWith(index.Resolve(payload));
             }
         }
 
-        var pending = new Queue<string>(names);
+        var pending = new Queue<string>(serialised);
         while (pending.Count > 0)
         {
-            if (!declarations.TryGetValue(pending.Dequeue(), out var types))
-                continue;
-
-            foreach (var type in types)
+            foreach (var type in index.DeclarationsOf(pending.Dequeue()))
             {
-                var memberTypes = type.Members.OfType<PropertyDeclarationSyntax>()
-                    .Where(property => IsPublicInstance(property.Modifiers, type))
+                var reachable = type.Members.OfType<PropertyDeclarationSyntax>()
+                    .Where(property => IsPublicInstance(property.Modifiers, type) && !HasEffectiveJsonIgnore(property.AttributeLists, isPositionalParameter: false))
                     .Select(property => property.Type)
                     .Concat(type is RecordDeclarationSyntax { ParameterList: { } positional }
-                        ? positional.Parameters.Select(parameter => parameter.Type).OfType<TypeSyntax>()
-                        : []);
-                var discovered = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var memberType in memberTypes)
-                    AddTypeNames(memberType, discovered);
+                        ? positional.Parameters
+                            .Where(parameter => !HasEffectiveJsonIgnore(parameter.AttributeLists, isPositionalParameter: true))
+                            .Select(parameter => parameter.Type)
+                            .OfType<TypeSyntax>()
+                        : [])
+                    .Concat(type.BaseList?.Types.Select(baseType => baseType.Type) ?? []);
 
-                foreach (var name in discovered.Where(names.Add))
+                foreach (var name in reachable.SelectMany(index.Resolve).Where(serialised.Add))
                     pending.Enqueue(name);
             }
         }
 
-        return names;
+        return serialised;
     }
+
+    // The payload types a JSON call serialises or deserialises: its generic type arguments
+    // (Deserialize<T>, ReadFromJsonAsync<T>, PostAsJsonAsync<T>) or, for the inferred form
+    // (JsonSerializer.Serialize(payload), client.PostAsJsonAsync(url, payload)), the declared
+    // type of the value argument when the syntax states it.
+    private static IEnumerable<TypeSyntax> JsonPayloadTypes(InvocationExpressionSyntax invocation)
+    {
+        var (receiver, name) = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax member => (ReceiverName(member.Expression), member.Name),
+            SimpleNameSyntax simple => ((string?)null, simple),
+            _ => ((string?)null, (SimpleNameSyntax?)null),
+        };
+
+        if (name is null)
+            yield break;
+
+        var call = name.Identifier.ValueText;
+        if (name is GenericNameSyntax generic)
+        {
+            if (JsonGenericCalls.Contains(call))
+            {
+                foreach (var argument in generic.TypeArgumentList.Arguments)
+                    yield return argument;
+            }
+
+            yield break;
+        }
+
+        var value = InferredValueArgument(receiver, call, invocation.ArgumentList.Arguments);
+        if (value is not null && ExpressionTypeResolver.DeclaredType(value) is { } declared)
+            yield return declared;
+    }
+
+    private static ExpressionSyntax? InferredValueArgument(string? receiver, string call, SeparatedSyntaxList<ArgumentSyntax> arguments)
+    {
+        var named = arguments.FirstOrDefault(argument => argument.NameColon?.Name.Identifier.ValueText == "value");
+        if (named is not null)
+            return named.Expression;
+
+        int position;
+        if (receiver == "JsonSerializer" && call.StartsWith("Serialize", StringComparison.Ordinal))
+            position = call == "SerializeAsync" || arguments.Count > 0 && IsWriterArgument(arguments[0].Expression) ? 1 : 0;
+        else if (call is "PostAsJsonAsync" or "PutAsJsonAsync" or "PatchAsJsonAsync")
+            position = 1;
+        else if (call == "WriteAsJsonAsync" || (receiver == "JsonContent" && call == "Create"))
+            position = 0;
+        else
+            return null;
+
+        return position < arguments.Count ? arguments[position].Expression : null;
+    }
+
+    // JsonSerializer.Serialize(Utf8JsonWriter writer, value) puts the payload second.
+    private static bool IsWriterArgument(ExpressionSyntax argument) =>
+        ExpressionTypeResolver.DeclaredType(argument) is { } type && type.ToString().EndsWith("Utf8JsonWriter", StringComparison.Ordinal);
+
+    private static string? ReceiverName(ExpressionSyntax receiver) => receiver switch
+    {
+        MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        SimpleNameSyntax simple => simple.Identifier.ValueText,
+        _ => null,
+    };
 
     /// <summary>
     /// Rule 1a: public string secret members of records that print through the compiler-generated
@@ -222,27 +276,43 @@ internal static class SecretPrintingDetector
     }
 
     /// <summary>
-    /// Rule 1b: public string secret members without <c>[JsonIgnore]</c> on types that are
-    /// JSON-serialised, either by their own JSON attributes or because
-    /// <paramref name="serialisedTypeNames"/> names them.
+    /// Rule 1b: public string secret members without an effective <c>[JsonIgnore]</c> on types
+    /// that are JSON-serialised, either by their own JSON attributes or because
+    /// <paramref name="serialisedTypes"/> (from <see cref="JsonSerialisedTypes"/>) names them.
     /// </summary>
-    public static IReadOnlyList<RatchetSite> FindSerialisedSecrets(SyntaxNode root, IReadOnlySet<string> serialisedTypeNames)
+    public static IReadOnlyList<RatchetSite> FindSerialisedSecrets(SyntaxNode root, IReadOnlySet<string> serialisedTypes)
     {
         var sites = new List<RatchetSite>();
         foreach (var type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
-            if (type is InterfaceDeclarationSyntax || !IsJsonSerialised(type, serialisedTypeNames))
+            if (type is InterfaceDeclarationSyntax || !(serialisedTypes.Contains(SourceTypeIndex.FullName(type)) || HasJsonAttributes(type)))
                 continue;
 
             foreach (var member in PublicSecretMembers(type))
             {
-                if (!member.Attributes.SelectMany(list => list.Attributes).Any(attribute => AttributeName(attribute) == "JsonIgnore"))
+                if (!HasEffectiveJsonIgnore(member.Attributes, member.IsPositionalParameter))
                     sites.Add(new RatchetSite(member.Line, $"{member.TypeName}.{member.MemberName} is serialised without [JsonIgnore]"));
             }
         }
 
         return sites;
     }
+
+    // Only an unconditional ignore keeps a populated value out of the payload: WhenWritingNull,
+    // WhenWritingDefault and Never still write it. On a positional record parameter the attribute
+    // must target the generated property; [field: JsonIgnore] or an untargeted attribute does not.
+    private static bool HasEffectiveJsonIgnore(SyntaxList<AttributeListSyntax> lists, bool isPositionalParameter) =>
+        lists.Any(list =>
+        {
+            var target = list.Target?.Identifier.ValueText;
+            var targetsProperty = isPositionalParameter ? target == "property" : target is null or "property";
+            return targetsProperty && list.Attributes.Any(attribute =>
+                AttributeName(attribute) == "JsonIgnore"
+                && (attribute.ArgumentList is null
+                    || attribute.ArgumentList.Arguments.All(argument =>
+                        argument.NameEquals?.Name.Identifier.ValueText != "Condition"
+                        || argument.Expression.ToString().EndsWith("Always", StringComparison.Ordinal))));
+        });
 
     /// <summary>
     /// Public instance string members whose name denotes a secret, declared directly on
@@ -257,7 +327,7 @@ internal static class SecretPrintingDetector
         {
             bodyMembers.Add(property.Identifier.ValueText);
             if (IsPublicInstance(property.Modifiers, type) && IsString(property.Type) && SecretMemberName.IsSecret(property.Identifier.ValueText))
-                yield return new SecretMember(typeName, property.Identifier.ValueText, QualityRatchet.LineOf(property), property.AttributeLists);
+                yield return new SecretMember(typeName, property.Identifier.ValueText, QualityRatchet.LineOf(property), property.AttributeLists, IsPositionalParameter: false);
         }
 
         foreach (var field in type.Members.OfType<FieldDeclarationSyntax>())
@@ -269,7 +339,7 @@ internal static class SecretPrintingDetector
             {
                 bodyMembers.Add(variable.Identifier.ValueText);
                 if (SecretMemberName.IsSecret(variable.Identifier.ValueText))
-                    yield return new SecretMember(typeName, variable.Identifier.ValueText, QualityRatchet.LineOf(variable), field.AttributeLists);
+                    yield return new SecretMember(typeName, variable.Identifier.ValueText, QualityRatchet.LineOf(variable), field.AttributeLists, IsPositionalParameter: false);
             }
         }
 
@@ -280,7 +350,7 @@ internal static class SecretPrintingDetector
         {
             var name = parameter.Identifier.ValueText;
             if (!bodyMembers.Contains(name) && parameter.Type is not null && IsString(parameter.Type) && SecretMemberName.IsSecret(name))
-                yield return new SecretMember(typeName, name, QualityRatchet.LineOf(parameter), parameter.AttributeLists);
+                yield return new SecretMember(typeName, name, QualityRatchet.LineOf(parameter), parameter.AttributeLists, IsPositionalParameter: true);
         }
     }
 
@@ -293,17 +363,32 @@ internal static class SecretPrintingDetector
     };
 
     private static bool IsPrintingOverride(MethodDeclarationSyntax method) =>
-        method.Identifier.ValueText == "PrintMembers"
+        IsPrintMembersImplementation(method)
         || (method.Identifier.ValueText == "ToString" && method.ParameterList.Parameters.Count == 0
             && method.Modifiers.Any(SyntaxKind.OverrideKeyword));
+
+    // Only the exact compiler slot, an instance non-generic bool PrintMembers(StringBuilder),
+    // replaces the generated printer; any other overload leaves it in place.
+    private static bool IsPrintMembersImplementation(MethodDeclarationSyntax method) =>
+        method.Identifier.ValueText == "PrintMembers"
+        && method.TypeParameterList is null
+        && !method.Modifiers.Any(SyntaxKind.StaticKeyword)
+        && method.ReturnType is PredefinedTypeSyntax returnType && returnType.Keyword.IsKind(SyntaxKind.BoolKeyword)
+        && method.ParameterList.Parameters is [{ Type: { } parameterType }]
+        && parameterType.ToString() is "StringBuilder" or "System.Text.StringBuilder" or "global::System.Text.StringBuilder";
+
+    // A ToString override protects only records that cannot be derived from, or whose override is
+    // sealed: a derived record's generated PrintMembers calls the base's generated PrintMembers
+    // and prints the inherited secret even though the base's own ToString is hand-written.
+    private static bool ToStringOverrideCoversDerived(IReadOnlyCollection<RecordDeclarationSyntax> partials) =>
+        partials.Any(record => record.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword) || record.Modifiers.Any(SyntaxKind.SealedKeyword))
+        || partials.SelectMany(record => record.Members.OfType<MethodDeclarationSyntax>())
+            .Any(method => method.Identifier.ValueText == "ToString" && method.Modifiers.Any(SyntaxKind.SealedKeyword));
 
     // Interface members are excluded upstream; record and class members are public only when
     // declared so. Static members are never printed or serialised by default.
     private static bool IsPublicInstance(SyntaxTokenList modifiers, TypeDeclarationSyntax type) =>
         modifiers.Any(SyntaxKind.PublicKeyword) && !modifiers.Any(SyntaxKind.StaticKeyword) && type is not InterfaceDeclarationSyntax;
-
-    private static bool IsJsonSerialised(TypeDeclarationSyntax type, IReadOnlySet<string> serialisedTypeNames) =>
-        serialisedTypeNames.Contains(type.Identifier.ValueText) || HasJsonAttributes(type);
 
     private static bool HasJsonAttributes(TypeDeclarationSyntax type)
     {
@@ -315,12 +400,6 @@ internal static class SecretPrintingDetector
                 ? positional.Parameters.SelectMany(parameter => parameter.AttributeLists)
                 : []);
         return memberAttributes.SelectMany(list => list.Attributes).Any(attribute => JsonMemberAttributes.Contains(AttributeName(attribute)));
-    }
-
-    private static void AddTypeNames(TypeSyntax type, HashSet<string> names)
-    {
-        foreach (var name in type.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
-            names.Add(name.Identifier.ValueText);
     }
 
     private static string AttributeName(AttributeSyntax attribute)

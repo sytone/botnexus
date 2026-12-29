@@ -43,7 +43,7 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
 
     private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Serialised = new(() =>
     {
-        var serialised = SecretPrintingDetector.JsonSerialisedTypeNames(QualityRatchet.ProductionSources.Select(file => file.Root));
+        var serialised = SecretPrintingDetector.JsonSerialisedTypes(QualityRatchet.ProductionSources.Select(file => file.Root));
         return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised));
     });
 
@@ -92,23 +92,25 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             .Select(site => site.Detail[..site.Detail.IndexOf(' ', StringComparison.Ordinal)])
             .ToHashSet(StringComparer.Ordinal);
 
-        var probed = 0;
+        var generatedPrinters = 0;
         var missed = new List<string>();
-        foreach (var type in LoadedBotNexusTypes())
+        foreach (var type in LoadedBotNexusTypes().Where(UsesGeneratedPrinter))
         {
+            generatedPrinters++;
             foreach (var property in SecretStringProperties(type))
             {
                 if (!TryPrintWithSentinel(type, property, out var printed))
                     continue;
 
-                probed++;
-                var name = $"{RuntimeDisplayName(type)}.{property.Name}";
+                var name = $"{RuntimeDisplayName(property.DeclaringType ?? type)}.{property.Name}";
                 if (printed.Contains(Sentinel, StringComparison.Ordinal) && !sourceFindings.Contains(name))
-                    missed.Add($"{type.Assembly.GetName().Name}: {name}");
+                    missed.Add($"{type.Assembly.GetName().Name}: {RuntimeDisplayName(type)} prints {name}");
             }
         }
 
-        probed.ShouldBeGreaterThan(0, "the runtime probe constructed no record; it would pass vacuously.");
+        // Discovery, not leaks, proves the probe ran: production reaching zero secret-printing
+        // records is the ratchet's goal. The seeded fixture test below proves a leak is detected.
+        generatedPrinters.ShouldBeGreaterThan(0, "the runtime probe found no record with a generated printer; it would pass vacuously.");
         missed.ShouldBeEmpty(QualityRatchet.Message(
             PrintingRule,
             "These records print a secret at runtime but the source scan did not see them, so the gate would let new ones through.",
@@ -128,6 +130,10 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
         SecretStringProperties(typeof(RedactedCredentialFixture)).ShouldBeEmpty(
             "a record with a PrintMembers override is not a generated printer and must not be probed.");
         new RedactedCredentialFixture("user", Sentinel).ToString().ShouldNotContain(Sentinel);
+
+        var inherited = SecretStringProperties(typeof(DerivedFromRedactedToStringFixture)).ShouldHaveSingleItem();
+        TryPrintWithSentinel(typeof(DerivedFromRedactedToStringFixture), inherited, out var derived).ShouldBeTrue();
+        derived.ShouldContain(Sentinel, customMessage: "a base ToString override does not redact what a derived record's generated printer prints.");
     }
 
     /// <summary>Non-vacuity for names: secrets are recognised and metadata about them is not.</summary>
@@ -176,6 +182,18 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
         FindPrinted("public sealed record R(Secret ApiKey, int TokenCount, CancellationToken CancellationToken);").ShouldBeEmpty();
         FindPrinted("public sealed record R { internal string ApiKey { get; init; } = \"\"; }").ShouldBeEmpty();
         FindPrinted("public sealed class C { public string ApiKey { get; set; } }").ShouldBeEmpty();
+
+        // Only the compiler's PrintMembers(StringBuilder) slot replaces the generated printer.
+        FindPrinted("public sealed record R(string ApiKey) { public void PrintMembers() { } }").Count.ShouldBe(1);
+        FindPrinted("public sealed record R(string ApiKey) { private static bool PrintMembers(System.Text.StringBuilder b) => false; }").Count.ShouldBe(1);
+
+        // An unsealed base's ToString override does not stop a derived record's generated
+        // PrintMembers from printing the inherited secret; a sealed override does.
+        FindPrinted("""
+            public record Base(string ApiKey) { public override string ToString() => "Base"; }
+            public sealed record Derived(string User) : Base("k");
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Base.ApiKey");
+        FindPrinted("public record Base(string ApiKey) { public sealed override string ToString() => \"Base\"; }").ShouldBeEmpty();
     }
 
     /// <summary>Non-vacuity for rule 1b: seeded serialised secrets are flagged; ignored or unserialised ones are not.</summary>
@@ -199,6 +217,52 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             public static class Use { public static Payload? Read(string s) => JsonSerializer.Deserialize<Payload>(s); }
             """).ShouldBeEmpty();
         FindSerialised("public sealed class NotSerialised { public string? ApiKey { get; set; } }").ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Non-vacuity for the serialisation graph: inferred payloads and inherited members are found;
+    /// same-named types and members ignored for writing do not leak into the graph.
+    /// </summary>
+    [Fact]
+    public void SerialisationDetector_FollowsTheRealPayloadGraph()
+    {
+        FindSerialised("""
+            public sealed class Payload { public string? ApiKey { get; set; } }
+            public static class Use { public static string Write(Payload payload) => JsonSerializer.Serialize(payload); }
+            """).Count.ShouldBe(1);
+        FindSerialised("""
+            public sealed class Body { public string? Password { get; set; } }
+            public static class Use { public static Task Post(HttpClient client) { var body = new Body(); return client.PostAsJsonAsync("u", body); } }
+            """).Count.ShouldBe(1);
+        FindSerialised("""
+            public class Base { public string? ApiKey { get; set; } }
+            public sealed class Derived : Base { public int Count { get; set; } }
+            public static class Use { public static Derived? Read(string s) => JsonSerializer.Deserialize<Derived>(s); }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Base.ApiKey");
+
+        FindSerialised("""
+            namespace A { [JsonSerializable(typeof(Payload))] internal partial class Ctx : JsonSerializerContext { } public sealed class Payload { public int Count { get; set; } } }
+            namespace B { public sealed class Payload { public string? ApiKey { get; set; } } }
+            namespace C { [JsonSerializable(typeof(A.Payload))] internal partial class Ctx : JsonSerializerContext { } }
+            """).ShouldBeEmpty();
+        FindSerialised("""
+            public sealed class Root { [JsonPropertyName("n")] public string? Name { get; set; } [JsonIgnore] public Credentials? Credentials { get; init; } }
+            public sealed class Credentials { public string? Password { get; set; } }
+            """).ShouldBeEmpty();
+    }
+
+    /// <summary>Non-vacuity for <c>[JsonIgnore]</c>: only an unconditional ignore on the property itself exempts a secret.</summary>
+    [Fact]
+    public void SerialisationDetector_RequiresAnEffectiveJsonIgnore()
+    {
+        FindSerialised("public sealed class C { [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ApiKey { get; set; } }").Count.ShouldBe(1);
+        FindSerialised("public sealed class C { [JsonIgnore(Condition = JsonIgnoreCondition.Never)] public string? ApiKey { get; set; } }").Count.ShouldBe(1);
+        FindSerialised("""
+            public sealed record Payload([field: JsonIgnore] string Token);
+            public static class Use { public static Payload? Read(string s) => JsonSerializer.Deserialize<Payload>(s); }
+            """).Count.ShouldBe(1);
+
+        FindSerialised("public sealed class C { [JsonIgnore(Condition = JsonIgnoreCondition.Always)] public string? ApiKey { get; set; } }").ShouldBeEmpty();
     }
 
     /// <summary>Non-vacuity for the baseline format: a regression and a stale ceiling are both reported.</summary>
@@ -233,7 +297,7 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
     private static IReadOnlyList<RatchetSite> FindSerialised(string source)
     {
         var root = QualityRatchet.Parse(source);
-        return SecretPrintingDetector.FindSerialisedSecrets(root, SecretPrintingDetector.JsonSerialisedTypeNames([root]));
+        return SecretPrintingDetector.FindSerialisedSecrets(root, SecretPrintingDetector.JsonSerialisedTypes([root]));
     }
 
     // Production assemblies only: test assemblies hold deliberate fixtures such as the ones below.
@@ -261,25 +325,26 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
 
     // A record that still uses the compiler-generated printer: both ToString and PrintMembers are
     // compiler-generated. A hand-written override of either drops the type out of the probe.
-    private static IEnumerable<PropertyInfo> SecretStringProperties(Type type)
+    private static bool UsesGeneratedPrinter(Type type)
     {
         const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         if (type.IsAbstract || type.ContainsGenericParameters)
-            return [];
+            return false;
 
         var printMembers = type.GetMethod("PrintMembers", Declared, [typeof(StringBuilder)]);
         var toString = type.GetMethod(nameof(ToString), Declared, Type.EmptyTypes);
-        if (printMembers?.GetCustomAttribute<CompilerGeneratedAttribute>() is null
-            || toString?.GetCustomAttribute<CompilerGeneratedAttribute>() is null)
-        {
-            return [];
-        }
-
-        return type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)
-            .Where(property => property.PropertyType == typeof(string)
-                && property.GetIndexParameters().Length == 0
-                && SecretMemberName.IsSecret(property.Name));
+        return printMembers?.GetCustomAttribute<CompilerGeneratedAttribute>() is not null
+            && toString?.GetCustomAttribute<CompilerGeneratedAttribute>() is not null;
     }
+
+    // Inherited properties count: a derived record's generated PrintMembers calls the base's.
+    private static IEnumerable<PropertyInfo> SecretStringProperties(Type type) =>
+        UsesGeneratedPrinter(type)
+            ? type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(property => property.PropertyType == typeof(string)
+                    && property.GetIndexParameters().Length == 0
+                    && SecretMemberName.IsSecret(property.Name))
+            : [];
 
     // Builds an instance without running constructors, writes the sentinel to the property's
     // backing field and prints it. Types whose printer throws on the uninitialised state (a
@@ -288,7 +353,7 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
     private static bool TryPrintWithSentinel(Type type, PropertyInfo property, out string printed)
     {
         printed = string.Empty;
-        var backingField = type.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+        var backingField = (property.DeclaringType ?? type).GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
         if (backingField is null)
             return false;
 
@@ -322,6 +387,13 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
     }
 
     private sealed record LeakyCredentialFixture(string User, string ApiKey);
+
+    private record RedactedToStringBaseFixture(string ApiKey)
+    {
+        public override string ToString() => "redacted";
+    }
+
+    private sealed record DerivedFromRedactedToStringFixture(string User) : RedactedToStringBaseFixture("unset");
 
     private sealed record RedactedCredentialFixture(string User, string ApiKey)
     {
