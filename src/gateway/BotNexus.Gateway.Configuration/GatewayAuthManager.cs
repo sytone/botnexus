@@ -112,9 +112,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
 
         lock (_store.SyncRoot)
         {
-            if (SelectCurrent(provider) is not { Context: var context, Selection: var selection })
-                return null;
-
+            var (context, selection) = Select(provider);
             var stored = selection.Entry?.ToStoredCredential();
             if (context.Policy.Bind(null) is not null || (stored is not null && context.Policy.Bind(stored) is not null))
                 return null;
@@ -150,9 +148,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
 
         lock (_store.SyncRoot)
         {
-            if (SelectCurrent(instance) is not { Context: var context, Selection: var selection })
-                return null;
-
+            var (context, selection) = Select(instance);
             var account = CreateAccountCredential(context, selection);
             return IsCurrent(context) ? account : null;
         }
@@ -200,21 +196,22 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken).ConfigureAwait(false);
-        var options = baseOptions ?? new ProviderExecutionOptions();
-        if (options.StreamIdleTimeoutMs is null)
-            options = options with { StreamIdleTimeoutMs = ResolveStreamIdleTimeoutMs(provider) };
 
         // The key is bound and attributed under the context that selected it, never one read later.
         var context = resolved.Context ?? Context(provider);
+        var options = baseOptions ?? new ProviderExecutionOptions();
+        if (options.StreamIdleTimeoutMs is null)
+            options = options with { StreamIdleTimeoutMs = ResolveStreamIdleTimeoutMs(context.Source, provider) };
 
         // Execution metadata is the owning policy's binding alone. Caller metadata never survives, so a
         // stale or forged attribution from an earlier call, owner or instance cannot ride along.
         var unbound = new Dictionary<string, object>(context.Policy.BindExecution(ProviderExecutionEvidence.Unbound).Metadata);
         var metadata = new Dictionary<string, object>(unbound);
+        var attribution = ResolveAttribution(context, resolved);
         var binding = context.Policy.BindExecution(new ProviderExecutionEvidence(
             resolved.CredentialRejected,
             resolved.Issuer?.ToStoredCredential(),
-            ResolveSupplyingAccount(context, resolved)));
+            attribution.Account));
         foreach (var (key, value) in binding.Metadata)
             metadata[key] = value;
         if (resolved.ApiKey is not null)
@@ -225,7 +222,6 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             || (options.ApiKey is null && !context.Policy.AllowsAmbientCredentials))
             options = options with { ApiKey = string.Empty };
 
-        var identity = ResolveExecutionIdentity(context, resolved);
         cancellationToken.ThrowIfCancellationRequested();
         // Configuration is not guarded by the store lock. If the instance was reconfigured since the key
         // was selected, the key is withheld and the call is unattributed rather than released under an
@@ -238,7 +234,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             return options with { ApiKey = string.Empty, Metadata = unbound, AccountIdentity = null };
         }
 
-        return options with { Metadata = metadata, AccountIdentity = identity };
+        return options with { Metadata = metadata, AccountIdentity = attribution.Identity };
     }
 
     /// <summary>Checks whether a prepared invocation still belongs to the current authoritative selected supplier and policy.</summary>
@@ -252,10 +248,10 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
 
         lock (_store.SyncRoot)
         {
-            if (SelectCurrent(provider) is not { Context: var context, Selection: var selection })
-                return false;
-
-            var current = CreateExecutionIdentity(context, selection);
+            var (context, selection) = Select(provider);
+            var current = CreateAccountCredential(context, selection) is { } account
+                ? CreateExecutionIdentity(context, selection, account)
+                : null;
             return current is not null && ReferenceEquals(identity.Supplier, current.Supplier)
                 && identity.Generation == current.Generation && identity.Endpoint == current.Endpoint
                 && identity.AuthenticationMode == current.AuthenticationMode
@@ -421,24 +417,30 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// </summary>
     public void InvalidateCache() => _store.Invalidate();
 
-    private ProviderAuthContext Context(string provider) => _policies.Resolve(provider, _platformConfig.CurrentValue.Providers);
+    private ProviderAuthContext Context(string provider) => _policies.Resolve(provider, _platformConfig.CurrentValue);
 
     // The auth file is synchronized and locked before the context is resolved, so a selection never
     // pairs a policy captured before a blocking reload with the credential that reload produced.
-    // Configuration is not guarded by the store lock, so callers confirm the pair with IsCurrent
-    // before they use what it decided. Null means the instance was reconfigured meanwhile.
-    private CredentialSnapshot? SelectCurrent(string provider, bool skipExact = false)
+    // Configuration is not guarded by the store lock, so every caller confirms the pair with
+    // IsCurrent before it releases anything the pair decided.
+    private CredentialSnapshot Select(string provider, bool skipExact = false)
     {
         _store.Synchronize();
         lock (_store.SyncRoot)
         {
             var context = Context(provider);
-            var selection = SelectCredential(context, skipExact);
-            return IsCurrent(context) ? new(context, selection) : null;
+            return new(context, SelectCredential(context, skipExact));
         }
     }
 
-    private bool IsCurrent(ProviderAuthContext context) => context.HasSameOwnership(Context(context.Key));
+    // A published configuration snapshot is never mutated, so the snapshot a context was resolved from
+    // is still current by reference; only a reload is resolved again and compared by ownership.
+    private bool IsCurrent(ProviderAuthContext context)
+    {
+        var current = _platformConfig.CurrentValue;
+        return ReferenceEquals(current, context.Source)
+            || context.HasSameOwnership(_policies.Resolve(context.Key, current));
+    }
 
     private sealed record CredentialSnapshot(ProviderAuthContext Context, CredentialSelection Selection);
 
@@ -479,7 +481,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         var distinctEquivalents = new List<StoredProviderCredential>();
         foreach (var equivalentKey in context.EquivalentKeys)
         {
-            if (SelectCredential(Context(equivalentKey)).Entry is { } other && !ReferenceEquals(other, entry))
+            if (SelectCredential(_policies.Resolve(equivalentKey, context.Source)).Entry is { } other && !ReferenceEquals(other, entry))
                 distinctEquivalents.Add(other.ToStoredCredential());
         }
 
@@ -492,38 +494,29 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         return new ProviderAccountCredential(scope.Provider, scope.Scope, generation, entry.Refresh, scope.IssuerHost);
     }
 
-    // Identity, not equal token text, proves which auth snapshot supplied this call. A refresh
-    // superseded by an external rotation has no attributable supplier.
-    private ProviderAccountCredential? ResolveSupplyingAccount(ProviderAuthContext context, CredentialResolution resolved)
+    // Identity, not equal token text, proves which auth snapshot supplied this call. The account the
+    // policy binds the call to and the identity a prepared invocation carries come from one current
+    // selection of that supplier. A refresh superseded by an external rotation has no attributable supplier.
+    private ExecutionAttribution ResolveAttribution(ProviderAuthContext context, CredentialResolution resolved)
     {
         if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null)
-            return null;
+            return ExecutionAttribution.None;
 
         lock (_store.SyncRoot)
         {
-            if (SelectCurrent(context.Key) is not { } current || !current.Context.HasSameOwnership(context)
-                || !IsSameSupplier(current.Selection, resolved.Supplier))
-                return null;
+            var (current, selection) = Select(context.Key);
+            if (!current.HasSameOwnership(context) || !IsSameSupplier(selection, resolved.Supplier))
+                return ExecutionAttribution.None;
 
-            var account = CreateAccountCredential(current.Context, current.Selection);
-            return IsCurrent(current.Context) ? account : null;
+            var account = CreateAccountCredential(current, selection);
+            var identity = account is null ? null : CreateExecutionIdentity(current, selection, account);
+            return IsCurrent(current) ? new(account, identity) : ExecutionAttribution.None;
         }
     }
 
-    private ProviderAccountIdentity? ResolveExecutionIdentity(ProviderAuthContext context, CredentialResolution resolved)
+    private sealed record ExecutionAttribution(ProviderAccountCredential? Account, ProviderAccountIdentity? Identity)
     {
-        if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null)
-            return null;
-
-        lock (_store.SyncRoot)
-        {
-            if (SelectCurrent(context.Key) is not { } current || !current.Context.HasSameOwnership(context)
-                || !IsSameSupplier(current.Selection, resolved.Supplier))
-                return null;
-
-            var identity = CreateExecutionIdentity(current.Context, current.Selection);
-            return IsCurrent(current.Context) ? identity : null;
-        }
+        public static ExecutionAttribution None { get; } = new(null, null);
     }
 
     private static bool IsSameSupplier(CredentialSelection current, CredentialSelection supplier)
@@ -532,21 +525,20 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
 
     // Only a credential the owning policy can describe as account-attributed qualifies here. Other
     // providers keep their static execution path; missing attribution never inherits a caller identity.
-    private ProviderAccountIdentity? CreateExecutionIdentity(ProviderAuthContext context, CredentialSelection selection)
+    private static ProviderAccountIdentity? CreateExecutionIdentity(
+        ProviderAuthContext context, CredentialSelection selection, ProviderAccountCredential account)
     {
         if (selection.Entry is not { AttributionUnavailable: false } entry || NeedsRefresh(context, entry)
             || string.IsNullOrWhiteSpace(entry.Access)
             || context.Policy.DescribeExecution(entry.ToStoredCredential()) is not { } route)
             return null;
 
-        return CreateAccountCredential(context, selection) is { } account
-            ? new(context.Key, entry.ExecutionSupplier, account.Generation, route.Endpoint, route.AuthenticationMode)
-            : null;
+        return new(context.Key, entry.ExecutionSupplier, account.Generation, route.Endpoint, route.AuthenticationMode);
     }
 
-    private int? ResolveStreamIdleTimeoutMs(string provider)
+    private static int? ResolveStreamIdleTimeoutMs(PlatformConfig config, string provider)
     {
-        var providers = _platformConfig.CurrentValue.Providers;
+        var providers = config.Providers;
         if (providers is null)
             return null;
 
@@ -581,8 +573,8 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         string provider, CancellationToken cancellationToken, bool stopOnRefreshFailure = false)
     {
         var resolved = await ResolveSelectedCredentialUncheckedAsync(provider, cancellationToken, stopOnRefreshFailure).ConfigureAwait(false);
-        // Binding runs provider code after the selection was confirmed current, so a key is rechecked
-        // against the context that selected it before it is released.
+        // Selection and binding run under a configuration that may since have been reloaded, so a key is
+        // checked against the context that selected it before it is released.
         return resolved.ApiKey is not null && resolved.Context is { } selectedUnder && !IsCurrent(selectedUnder)
             ? Rejected(provider, ReconfiguredDuringResolution(provider))
             : resolved;
@@ -594,8 +586,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         if (string.IsNullOrWhiteSpace(provider))
             return new(null, null, ProviderCredentialOutcome.NotConfigured());
 
-        if (SelectCurrent(provider) is not { Context: var context, Selection: var selection })
-            return Rejected(provider, ReconfiguredDuringResolution(provider));
+        var (context, selection) = Select(provider);
         if ((context.Policy.Bind(null) ?? BindEntry(context, selection.Entry)) is { } rejection)
             return Rejected(provider, rejection);
 
@@ -612,9 +603,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             // The configuration may have been reloaded while the refresh was pending, so the
             // fallback is chosen from the current context, never the one captured before it.
             var attemptedEntry = selection.Entry;
-            if (SelectCurrent(provider, skipExact: true) is not { } fallback)
-                return Rejected(provider, ReconfiguredDuringResolution(provider));
-            (context, selection) = (fallback.Context, fallback.Selection);
+            (context, selection) = Select(provider, skipExact: true);
             if (context.Policy.Bind(null) is { } reloadedRejection)
                 return Rejected(provider, reloadedRejection);
             if (BindEntry(context, selection.Entry) is { } fallbackRejection)

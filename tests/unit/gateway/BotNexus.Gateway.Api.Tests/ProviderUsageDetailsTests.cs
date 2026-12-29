@@ -231,20 +231,20 @@ public sealed partial class CopilotQuotaControllerTests
         var fixture = DetailsFixture();
         await fixture.Account.RefreshAsync();
         var reads = 0;
-        // The instance listing reads the configuration once and each account resolution four times (its
-        // context, the current-ownership check, the alias and the final recheck). Read 3 lands inside the
-        // first attempt's first resolution and read 11 inside the retry's.
+        // The instance listing reads the configuration once and each account resolution twice (its
+        // context and the final recheck; aliases resolve from the same snapshot). Read 3 lands inside the
+        // first attempt's first resolution and read 7 inside the retry's.
         fixture.Options.CurrentValue.Returns(_ =>
         {
             reads++;
-            if (reads == 3 || (continuous && reads == 11)) fixture.SetCredential(new string('r', reads));
+            if (reads == 3 || (continuous && reads == 7)) fixture.SetCredential(new string('r', reads));
             return fixture.Config;
         });
         var result = await fixture.Service.ReadAsync();
         result.Account.Snapshots.ShouldBeEmpty();
         result.Headers.ShouldBeEmpty();
         if (continuous) result.Instance.ShouldBeNull();
-        reads.ShouldBeLessThanOrEqualTo(17);
+        reads.ShouldBeLessThanOrEqualTo(9);
         fixture.Handler.Requests.Count.ShouldBe(1);
     }
 

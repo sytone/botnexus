@@ -51,7 +51,7 @@ public sealed class ProviderAuthConfigurationValidator : IValidateOptions<Platfo
             // A disabled provider sends no credential; it is validated again when it is enabled.
             if (provider is null || !provider.Enabled)
                 continue;
-            var policy = _policies.Resolve(key, new Dictionary<string, ProviderConfig> { [key] = provider }).Policy;
+            var policy = _policies.Resolve(key, new PlatformConfig { Providers = new() { [key] = provider } }).Policy;
             errors.AddRange(policy.ValidateConfiguration($"providers.{key}"));
         }
 

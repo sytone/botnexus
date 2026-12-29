@@ -25,6 +25,10 @@ namespace BotNexus.Gateway.Configuration;
 /// The immutable instance the policy was created from. Every provider-facing setting (type, host, base URL,
 /// authentication mode) is in it, so a reload that changes any of them yields a different context.
 /// </param>
+/// <param name="Source">
+/// The configuration snapshot the context was resolved from. A published snapshot is never mutated, so
+/// a holder can confirm the context is still current by reference before comparing ownership.
+/// </param>
 internal sealed record ProviderAuthContext(
     string Key,
     ProviderConfig? Config,
@@ -35,7 +39,8 @@ internal sealed record ProviderAuthContext(
     string? Declaration,
     string? AuthReference,
     IReadOnlyList<string> AuthReferenceKeys,
-    ProviderAuthInstance PolicyInstance)
+    ProviderAuthInstance PolicyInstance,
+    PlatformConfig Source)
 {
     /// <summary>
     /// True when <paramref name="other"/> is still governed by the same owner, policy kind and
@@ -135,14 +140,16 @@ internal sealed class ProviderAuthPolicyResolver
     /// only keys a provider declares equivalent may fall back to each other's configuration, so
     /// credentials, endpoints and attribution all apply the same selection.
     /// </summary>
-    public ProviderAuthContext Resolve(string key, IReadOnlyDictionary<string, ProviderConfig>? providers)
+    public ProviderAuthContext Resolve(string key, PlatformConfig config)
     {
+        ArgumentNullException.ThrowIfNull(config);
+        var providers = config.Providers;
         var selection = SelectOwned(key, providers);
         var declaration = selection.Config?.ApiKey;
         var reference = AuthReferenceOf(declaration);
         return new ProviderAuthContext(key, selection.Config, selection.Policy, selection.Owner, selection.EquivalentKeys,
             selection.ConfigKey, declaration, reference,
-            string.IsNullOrEmpty(reference) ? [] : SelectOwned(reference, providers).EquivalentKeys, selection.Instance);
+            string.IsNullOrEmpty(reference) ? [] : SelectOwned(reference, providers).EquivalentKeys, selection.Instance, config);
     }
 
     // Aliases are kept only while the provider that ends up owning the instance declares every one of
