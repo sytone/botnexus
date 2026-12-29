@@ -217,29 +217,30 @@ var result = await wizard.RunAsync(ctx);
 Implement `IWizardStep` for complex or reusable steps:
 
 ```csharp
-public sealed class OAuthFlowStep : IWizardStep
+public sealed class ReachabilityStep(HttpClient http) : IWizardStep
 {
-    public string Name => "oauth";
+    public string Name => "reachability";
 
     public async Task<StepResult> ExecuteAsync(
         WizardContext context, CancellationToken cancellationToken)
     {
-        var credentials = await CopilotOAuth.LoginAsync(
-            onAuth: (uri, code) =>
-            {
-                AnsiConsole.MarkupLine($"Open: [link]{uri}[/]");
-                AnsiConsole.MarkupLine($"Code: [bold]{code}[/]");
-                return Task.CompletedTask;
-            },
-            ct: cancellationToken);
+        var url = context.Get<string>("url");
+        try
+        {
+            using var response = await http.GetAsync(url, cancellationToken);
+            context.Set("reachable", response.IsSuccessStatusCode);
+        }
+        catch (HttpRequestException)
+        {
+            context.Set("reachable", false);
+        }
 
-        context.Set("credentials", credentials);
         return StepResult.Continue();
     }
 }
 
 // Use it:
-builder.Step(new OAuthFlowStep());
+builder.Step(new ReachabilityStep(http));
 ```
 
 ### Injecting IAnsiConsole for testing
@@ -261,22 +262,9 @@ Steps that use Spectre.Console prompts (`TextPromptStep`, `SelectionStep`, etc.)
 
 ## Existing usage
 
-The `botnexus provider setup` command uses the wizard framework with branching, custom steps, and a seeded context:
+The `botnexus agent add` interactive flow uses the wizard framework for its prompts (`AskText`, `AskSelection`, `AskConfirm`). See `Commands/AgentCommands.cs`.
 
-```
-botnexus provider setup
-```
-
-The flow demonstrates several wizard patterns:
-
-1. **Seeded context** — loads existing config and passes it in via `WizardContext`
-2. **Built-in steps** — `AskSelection` for provider, `AskText` for API key
-3. **Branching** — `Check` step routes to OAuth flow or API key prompt based on provider type
-4. **Custom steps** — `OAuthFlowStep` runs the GitHub device code flow, `PickModelStep` queries the model registry and prompts for selection
-5. **Action step** — final `save` step writes the config and auth files
-6. **Bypassable first prompt** — `provider setup --provider <name>` pre-seeds the wizard context with the chosen provider key and substitutes the `AskSelection` step with a no-op `Action`, letting scripts and integration tests skip the interactive selection prompt while still exercising the remainder of the flow (API-key prompt or OAuth device-code handoff).
-
-See `Commands/ProviderCommand.cs` for the full implementation.
+`botnexus provider setup` does not use the wizard framework. The provider packages own their setup flows through the provider CLI contracts in `BotNexus.Agent.Providers.Core.Cli`, and `Commands/Provider/ProviderSetupWizard.cs` composes them; see "Adding a new provider" in `src/agent/AGENTS.md`.
 
 ---
 

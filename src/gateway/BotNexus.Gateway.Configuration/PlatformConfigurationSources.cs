@@ -35,6 +35,13 @@ public static class PlatformConfigurationSources
     private const string GeneratedProjectionFileName = "config.json";
 
     /// <summary>
+    /// Resolves where the generated projection lives inside <paramref name="homePath"/>. Kept
+    /// internal so the projection filename stays a detail of this assembly's composition and
+    /// writer factories rather than becoming a caller-held configuration identity.
+    /// </summary>
+    internal static string ProjectionPathForHome(string homePath) => Path.Combine(homePath, GeneratedProjectionFileName);
+
+    /// <summary>
     /// Builds the effective configuration rooted at a BotNexus home.
     /// </summary>
     /// <remarks>
@@ -47,7 +54,7 @@ public static class PlatformConfigurationSources
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
 
-        return BuildMonitor(Path.Combine(homePath, GeneratedProjectionFileName), onLoadFailure);
+        return BuildMonitor(ProjectionPathForHome(homePath), onLoadFailure);
     }
 
     /// <summary>
@@ -71,12 +78,19 @@ public static class PlatformConfigurationSources
         string configPath,
         Action<string, Exception?>? onLoadFailure = null,
         IFileSystem? fileSystem = null)
-        => AddPlatformConfigurationCore(builder, configPath, onLoadFailure, fileSystem, reloadOnChange: true);
+    {
+        AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true);
+        return builder;
+    }
 
-    private static IConfigurationBuilder AddPlatformConfigurationCore(
+    // The projection and the store report load failures separately so a strict read can tell an
+    // unreadable authority from a stale or corrupt compatibility projection. Returns whether the
+    // store was registered.
+    private static bool AddPlatformConfigurationCore(
         IConfigurationBuilder builder,
         string configPath,
-        Action<string, Exception?>? onLoadFailure,
+        Action<string, Exception?>? onProjectionLoadFailure,
+        Action<string, Exception?>? onStoreLoadFailure,
         IFileSystem? fileSystem,
         bool reloadOnChange)
     {
@@ -89,7 +103,7 @@ public static class PlatformConfigurationSources
             configPath,
             optional: true,
             reloadOnChange: reloadOnChange,
-            onLoadFailure: onLoadFailure);
+            onLoadFailure: onProjectionLoadFailure);
 
         // #3514: registered whenever the store FILE exists, and the file is created by an explicit
         // operator action (`botnexus config store enable`) rather than by a startup side effect.
@@ -106,21 +120,57 @@ public static class PlatformConfigurationSources
             {
                 builder.AddSqliteConfigStore(
                     new SqliteConfigStore($"Data Source={storePath}"),
-                    onLoadFailure);
+                    onStoreLoadFailure);
+                return true;
             }
         }
 
-        return builder;
+        return false;
     }
 
     /// <summary>
     /// Reads a one-shot configuration snapshot rooted at a BotNexus home, releasing its providers
     /// before returning. Use this for short-lived CLI reads that do not observe reloads.
     /// </summary>
+    /// <remarks>
+    /// Unlike the reloadable pipeline, a one-shot read has no previous values to retain, so an
+    /// unreadable authority would otherwise bind as an empty configuration and be reported as
+    /// "nothing configured". The store is the authority when it exists; a projection that fails to
+    /// load beside it is ignored because the store already wins every key it holds. Without a store
+    /// the projection is the only source, so its failure is the authority's failure.
+    /// </remarks>
+    /// <exception cref="PlatformConfigUnreadableException">The authoritative source could not be read.</exception>
     public static PlatformConfig BuildSnapshotForHome(string homePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-        return BuildSnapshot(Path.Combine(homePath, GeneratedProjectionFileName));
+
+        Exception? projectionFailure = null;
+        Exception? storeFailure = null;
+        var builder = new ConfigurationBuilder();
+        var storeRegistered = AddPlatformConfigurationCore(
+            builder,
+            ProjectionPathForHome(homePath),
+            // A report without an exception is a readable projection that failed semantic
+            // validation; its parsed document is retained and is what an operator lists while
+            // repairing it, so only a failure to read the projection makes it unreadable.
+            (message, ex) =>
+            {
+                if (ex is not null)
+                    projectionFailure ??= new PlatformConfigUnreadableException(message, ex);
+            },
+            (message, ex) => storeFailure ??= new PlatformConfigUnreadableException(message, ex),
+            fileSystem: null,
+            reloadOnChange: false);
+        var configuration = builder.Build();
+
+        var failure = storeRegistered ? storeFailure : projectionFailure;
+        if (failure is not null)
+        {
+            ((IDisposable)configuration).Dispose();
+            throw failure;
+        }
+
+        return BuildSnapshot(configuration, ProjectionPathForHome(homePath));
     }
 
     /// <summary>
@@ -129,7 +179,7 @@ public static class PlatformConfigurationSources
     public static PlatformConfig BuildSnapshot(string configPath)
     {
         var builder = new ConfigurationBuilder();
-        AddPlatformConfigurationCore(builder, configPath, null, null, reloadOnChange: false);
+        AddPlatformConfigurationCore(builder, configPath, null, null, null, reloadOnChange: false);
         return BuildSnapshot(builder.Build(), configPath);
     }
 

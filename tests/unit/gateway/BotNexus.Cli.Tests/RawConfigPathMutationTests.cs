@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Cli.Commands;
+using BotNexus.Cli.Tests.Commands.Provider;
 using BotNexus.Gateway.Configuration;
 using Shouldly;
 using Spectre.Console;
@@ -109,8 +110,8 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Provider_add_patches_only_supplied_fields_and_preserves_capabilities()
     {
-        var exitCode = await new ProviderCommand().ExecuteAddAsync(
-            ConfigPath,
+        var exitCode = await ProviderCliTestServices.Command().ExecuteAddAsync(
+            RootPath,
             "copilot",
             api: null,
             apiKey: null,
@@ -145,8 +146,8 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         providers["unused"] = providers["copilot"]!.DeepClone();
         await File.WriteAllTextAsync(ConfigPath, seededRoot.ToJsonString());
 
-        var exitCode = await new ProviderCommand()
-            .ExecuteRemoveAsync(ConfigPath, "unused", verbose: false, CancellationToken.None);
+        var exitCode = await ProviderCliTestServices.Command()
+            .ExecuteRemoveAsync(RootPath, "unused", verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
 
@@ -315,11 +316,11 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     public async Task Agent_defaults_survives_a_full_mutation_sequence()
     {
         var agents = new AgentCommands();
-        var providers = new ProviderCommand();
+        var providers = ProviderCliTestServices.Command();
 
         (await agents.ExecuteAddAsync("librarian", "copilot", "gpt-4.1", true, ConfigPath, false, CancellationToken.None))
             .ShouldBe(0);
-        (await providers.ExecuteAddAsync(ConfigPath, "local", "openai-completions", "k", "http://localhost:11434", "llama3", [], true, false, CancellationToken.None))
+        (await providers.ExecuteAddAsync(RootPath, "local", "openai-completions", "k", "http://localhost:11434", "llama3", [], true, false, CancellationToken.None))
             .ShouldBe(0);
         (await new ConfigCommands(new ConfigPathResolver())
             .ExecuteSetAsync("gateway.listenUrl", "http://localhost:6003", ConfigPath, false, CancellationToken.None))

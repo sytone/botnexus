@@ -2,8 +2,10 @@ using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using BotNexus.Cli.Commands;
+using BotNexus.Cli.Commands.Provider;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Configuration.Store;
+using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
 using Shouldly;
 
@@ -129,7 +131,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     [Fact]
     public void ProviderActivationReceipt_StatesPersistenceActivationAndRestartBoundaries()
     {
-        ProviderCommand.PrintProviderActivationReceipt();
+        Resolve<ProviderActivationReceipt>().Print(providerType: null);
 
         var output = Normalize(_output.ToString());
         output.ShouldBe(
@@ -143,7 +145,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     [InlineData("GITHUB-COPILOT")]
     public void ProviderActivationReceipt_CopilotType_RequiresRestart(string providerType)
     {
-        ProviderCommand.PrintProviderActivationReceipt(providerType);
+        Resolve<ProviderActivationReceipt>().Print(providerType);
 
         var output = Normalize(_output.ToString());
         output.ShouldBe(
@@ -159,7 +161,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     [InlineData("ollama")]
     public void ProviderActivationReceipt_ConfigDefinedType_DoesNotRequireRestart(string providerType)
     {
-        ProviderCommand.PrintProviderActivationReceipt(providerType);
+        Resolve<ProviderActivationReceipt>().Print(providerType);
 
         var output = Normalize(_output.ToString());
         output.ShouldContain("Runtime activation: not validated by this offline command.");
@@ -189,8 +191,8 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
             await File.WriteAllTextAsync(_configPath, seed.ToJsonString());
         }
 
-        var exitCode = await new ProviderCommand().ExecuteAddAsync(
-            _configPath, name, api: null, apiKey: Secret, baseUrl: null,
+        var exitCode = await Resolve<ProviderCommand>().ExecuteAddAsync(
+            _home, name, api: null, apiKey: Secret, baseUrl: null,
             defaultModel: null, models: [], enabled: true, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -209,8 +211,8 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         await File.WriteAllTextAsync(_configPath, seed.ToJsonString());
         await ConfigStoreBootstrap.PopulateAsync(_storePath, seed);
 
-        var exitCode = await new ProviderCommand().ExecuteRemoveAsync(
-            _configPath, "receipt-test", verbose: false, CancellationToken.None);
+        var exitCode = await Resolve<ProviderCommand>().ExecuteRemoveAsync(
+            _home, "receipt-test", verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
         var output = Normalize(_output.ToString());
@@ -228,9 +230,13 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         entries.Keys.ShouldNotContain(key => key.StartsWith("providers.receipt-test", StringComparison.Ordinal));
     }
 
+    // Resolves from the same composition CliApp uses, so every shipped provider package contributes.
+    private static T Resolve<T>() where T : notnull
+        => new ServiceCollection().AddProviderCli().BuildServiceProvider().GetRequiredService<T>();
+
     private Task<int> AddProviderAsync()
-        => new ProviderCommand().ExecuteAddAsync(
-            _configPath,
+        => Resolve<ProviderCommand>().ExecuteAddAsync(
+            _home,
             "receipt-test",
             api: "openai-completions",
             apiKey: Secret,

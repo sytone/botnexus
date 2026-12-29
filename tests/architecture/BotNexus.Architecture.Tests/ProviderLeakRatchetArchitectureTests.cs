@@ -15,16 +15,18 @@ namespace BotNexus.Architecture.Tests;
 /// <para>
 /// <b>Scope.</b> Every <c>*.cs</c> and <c>*.razor</c> file under <c>src/</c>, except the provider
 /// packages themselves (<c>src/agent/BotNexus.Agent.Providers.&lt;Name&gt;/</c> for every name other
-/// than <c>Core</c>) and build output. That covers <c>src/gateway/**</c> (gateway, API, CLI),
-/// <c>src/extensions/**</c> (including the Portal), <c>src/domain/**</c>, Providers.Core and
-/// Agent.Core.
+/// than <c>Core</c> and its <c>Core.*</c> contract packages) and build output. That covers
+/// <c>src/gateway/**</c> (gateway, API, CLI), <c>src/extensions/**</c> (including the Portal),
+/// <c>src/domain/**</c>, Providers.Core, Providers.Core.Cli and Agent.Core.
 /// </para>
 /// <para>
 /// <b>Host project references.</b> Hosts discover contributors by loading the provider assemblies
 /// they ship with, so a ProjectReference to a concrete provider package from a non-test project
 /// under <c>src/</c> is also a per-provider edit outside the package. Each such
 /// <c>&lt;ProjectReference&gt;</c> counts once against the project file's baseline entry; XML
-/// comments are ignored and test projects are out of scope.
+/// comments are ignored and test projects are out of scope. A wildcard reference such as
+/// <c>BotNexus.Agent.Providers.*.Cli\*.csproj</c> names no provider, so it is the neutral way for a
+/// host to ship every provider package of one kind and is not counted.
 /// </para>
 /// <para>
 /// <b>What counts as a reference.</b> Outside comments, any case-insensitive occurrence of a concrete
@@ -61,7 +63,7 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly Regex ProviderProjectReference = new(
-        @"<ProjectReference\b[^>]*\bInclude\s*=\s*""[^""]*BotNexus\.Agent\.Providers\.(?!Core\b)[A-Za-z_]\w*\.csproj""",
+        @"<ProjectReference\b[^>]*\bInclude\s*=\s*""[^""]*BotNexus\.Agent\.Providers\.(?!Core(?:\.\w+)*\.csproj)[A-Za-z_][\w.]*\.csproj""",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly Regex XmlComment = new(@"<!--.*?-->", RegexOptions.Compiled | RegexOptions.Singleline);
@@ -71,7 +73,7 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private const string ProviderPackagePrefix = "src/agent/BotNexus.Agent.Providers.";
-    private const string ProviderCorePackage = "src/agent/BotNexus.Agent.Providers.Core/";
+    private const string ProviderCorePackage = "Core";
 
     /// <summary>
     /// Upward direction: no file outside the provider packages may name more concrete providers than
@@ -180,9 +182,15 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         CountProject("""<ProjectReference Include="..\BotNexus.Gateway\BotNexus.Gateway.csproj" />""").ShouldBe(0);
         CountProject("""<!-- <ProjectReference Include="..\BotNexus.Agent.Providers.Copilot\BotNexus.Agent.Providers.Copilot.csproj" /> -->""").ShouldBe(0);
         CountProject("""<InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Tests" />""").ShouldBe(0);
+        CountProject("""<ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.*.Cli\*.csproj" />""").ShouldBe(0);
+        CountProject("""<ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Copilot.Cli\BotNexus.Agent.Providers.Copilot.Cli.csproj" />""").ShouldBe(1);
+        CountProject("""<ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Core.Cli\BotNexus.Agent.Providers.Core.Cli.csproj" />""").ShouldBe(0);
     }
 
-    /// <summary>The scope excludes exactly the provider packages other than Providers.Core.</summary>
+    /// <summary>
+    /// The scope excludes exactly the concrete provider packages, including their CLI packages;
+    /// Providers.Core and its <c>Core.*</c> contract packages stay in scope.
+    /// </summary>
     [Fact]
     public void Scope_ExcludesOnlyConcreteProviderPackages()
     {
@@ -194,6 +202,9 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         IsProviderPackage("src/extensions/BotNexus.Extensions.WebTools/WebSearchTool.cs").ShouldBeFalse();
         IsProviderPackage("src/agent/BotNexus.Agent.Providers.Copilot/BotNexus.Agent.Providers.Copilot.csproj").ShouldBeTrue();
         IsProviderPackage("src/gateway/BotNexus.Cli/BotNexus.Cli.csproj").ShouldBeFalse();
+        IsProviderPackage("src/agent/BotNexus.Agent.Providers.Copilot.Cli/CopilotDiagnostics.cs").ShouldBeTrue();
+        IsProviderPackage("src/agent/BotNexus.Agent.Providers.Core.Cli/ProviderSetup.cs").ShouldBeFalse();
+        IsProviderPackage("src/agent/BotNexus.Agent.Providers.CoreExtras/Extra.cs").ShouldBeTrue();
     }
 
     /// <summary>The baseline is sorted and unique so its diff reads as the ratchet moving.</summary>
@@ -220,10 +231,12 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
 
         concrete.ShouldBeEmpty("BotNexus.Agent.Providers.Core must not reference a concrete provider package (#5291).");
 
-        var projectFile = File.ReadAllText(Repository.Path(
-            "src", "agent", "BotNexus.Agent.Providers.Core", "BotNexus.Agent.Providers.Core.csproj"));
-        Regex.Matches(projectFile, @"BotNexus\.Agent\.Providers\.(?!Core\b)\w+\.csproj").ShouldBeEmpty(
-            "BotNexus.Agent.Providers.Core must not take a ProjectReference on a concrete provider package (#5291).");
+        foreach (var package in new[] { "BotNexus.Agent.Providers.Core", "BotNexus.Agent.Providers.Core.Cli" })
+        {
+            var projectFile = File.ReadAllText(Repository.Path("src", "agent", package, package + ".csproj"));
+            Regex.Matches(projectFile, @"BotNexus\.Agent\.Providers\.(?!Core\b)[\w.]+\.csproj").ShouldBeEmpty(
+                $"{package} must not take a ProjectReference on a concrete provider package (#5291).");
+        }
     }
 
     /// <summary>
@@ -234,7 +247,7 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
     /// </summary>
     [Theory]
     [InlineData("src/gateway/BotNexus.Gateway.Api/Program.cs", "ProviderModelCatalogComposition")]
-    [InlineData("src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs", "ModelCatalogComposer")]
+    [InlineData("src/gateway/BotNexus.Cli/Commands/Provider/ProviderSetupWizard.cs", "ModelCatalogComposer")]
     [InlineData("src/gateway/BotNexus.Gateway/Models/ProviderModelCatalogComposition.cs", "ModelCatalogComposer")]
     [InlineData("src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCatalogComposer.cs", "IEnumerable<IModelCatalogContributor>")]
     public void GatewayComposition_EnumeratesCatalogueContributors_AndNamesNoProviderCatalogue(string relative, string composesThrough)
@@ -304,9 +317,19 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         return results;
     }
 
-    private static bool IsProviderPackage(string relativePath) =>
-        relativePath.StartsWith(ProviderPackagePrefix, StringComparison.Ordinal)
-        && !relativePath.StartsWith(ProviderCorePackage, StringComparison.Ordinal);
+    // The package is the path segment after the prefix: "Copilot", "Copilot.Cli", "Core.Cli".
+    // Core and its Core.* contract packages are provider-neutral and stay in scope.
+    private static bool IsProviderPackage(string relativePath)
+    {
+        if (!relativePath.StartsWith(ProviderPackagePrefix, StringComparison.Ordinal))
+            return false;
+
+        var rest = relativePath.AsSpan(ProviderPackagePrefix.Length);
+        var slash = rest.IndexOf('/');
+        var package = slash < 0 ? rest : rest[..slash];
+        return !(package.Equals(ProviderCorePackage, StringComparison.Ordinal)
+            || package.StartsWith(ProviderCorePackage + ".", StringComparison.Ordinal));
+    }
 
     private static int Count(string text) => Sites(text, razor: text.Contains("@*", StringComparison.Ordinal) || text.TrimStart().StartsWith('<')).Count;
 

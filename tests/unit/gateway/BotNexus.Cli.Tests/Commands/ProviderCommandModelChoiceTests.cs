@@ -1,5 +1,5 @@
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Cli.Commands;
+using BotNexus.Cli.Commands.Provider;
 using BotNexus.Gateway.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,7 +14,7 @@ public sealed class ProviderCommandModelChoiceTests
     private static IReadOnlyList<string> ChoiceIds(string providerName, string? providerType)
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
-        return ProviderCommand.ModelChoicesForNewInstance(
+        return ProviderSetupWizard.ModelChoicesForNewInstance(
                 services.GetRequiredService<ModelCatalogComposer>(), providerName, providerType)
             .Select(m => m.Id)
             .ToList();

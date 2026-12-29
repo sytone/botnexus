@@ -14,13 +14,9 @@ src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginImportAdapter.cs|1
 src/extensions/BotNexus.Extensions.WebTools/Search/CopilotMcpSearchProvider.cs|27
 src/extensions/BotNexus.Extensions.WebTools/WebSearchTool.cs|19
 src/extensions/BotNexus.Extensions.WebTools/WebToolsContributor.cs|3
-src/gateway/BotNexus.Cli/BotNexus.Cli.csproj|2
 src/gateway/BotNexus.Cli/Commands/AgentCommands.cs|3
 src/gateway/BotNexus.Cli/Commands/PluginCommands.cs|1
-src/gateway/BotNexus.Cli/Commands/Provider/CopilotAuthLoader.cs|23
-src/gateway/BotNexus.Cli/Commands/Provider/CopilotProviderSubcommand.cs|95
-src/gateway/BotNexus.Cli/Commands/Provider/OllamaProviderSubcommand.cs|49
-src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs|107
+src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs|9
 src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj|7
 src/gateway/BotNexus.Gateway.Api/Controllers/CopilotQuotaController.cs|36
 src/gateway/BotNexus.Gateway.Api/Controllers/ProviderUsageDetailsController.cs|23

@@ -29,10 +29,24 @@ public static class ProviderContributorServiceCollectionExtensions
     /// </summary>
     /// <param name="services">The service collection.</param>
     public static IServiceCollection AddProviderContributors(this IServiceCollection services)
+        => AddProviderContributors(services, hostContracts: []);
+
+    /// <summary>
+    /// Registers the provider contracts as <see cref="AddProviderContributors(IServiceCollection)"/>
+    /// does and, in the same pass over the provider assemblies, every public concrete
+    /// implementation of <paramref name="hostContracts"/>. Host contracts are a host's own
+    /// provider-facing extension points (for example the CLI's provider commands); unlike the
+    /// provider contracts, their implementations may take constructor dependencies, which the host
+    /// satisfies from the container. The host still never names a provider.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="hostContracts">The host-owned contract types to discover implementations of.</param>
+    public static IServiceCollection AddProviderContributors(this IServiceCollection services, IReadOnlyCollection<Type> hostContracts)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(hostContracts);
         foreach (var assembly in ProviderAssemblies())
-            AddProviderContributors(services, assembly);
+            AddProviderContributors(services, assembly, hostContracts);
         services.TryAddSingleton<ModelCatalogComposer>();
         return services;
     }
@@ -44,16 +58,32 @@ public static class ProviderContributorServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <param name="assembly">The provider package assembly to scan.</param>
     public static IServiceCollection AddProviderContributors(this IServiceCollection services, Assembly assembly)
+        => AddProviderContributors(services, assembly, hostContracts: []);
+
+    /// <summary>
+    /// Registers the provider-contract and <paramref name="hostContracts"/> implementations
+    /// declared in <paramref name="assembly"/>, reflecting over its types once.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="assembly">The provider package assembly to scan.</param>
+    /// <param name="hostContracts">The host-owned contract types to discover implementations of.</param>
+    public static IServiceCollection AddProviderContributors(
+        this IServiceCollection services, Assembly assembly, IReadOnlyCollection<Type> hostContracts)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(assembly);
+        ArgumentNullException.ThrowIfNull(hostContracts);
         foreach (var type in ExportedTypes(assembly))
         {
-            if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || type.GetConstructor(Type.EmptyTypes) is null)
+            if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters)
                 continue;
 
-            foreach (var contract in ProviderContracts(type))
-                services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
+            // Provider contracts are built by the gateway before its container exists, so their
+            // implementations must be parameterless; host contracts are resolved from the container.
+            if (type.GetConstructor(Type.EmptyTypes) is not null)
+                Register(services, type, ProviderContracts(type));
+            if (type.GetConstructors().Length > 0)
+                Register(services, type, hostContracts.Where(contract => contract.IsAssignableFrom(type)));
         }
 
         return services;
@@ -69,6 +99,12 @@ public static class ProviderContributorServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(implementation);
         return implementation.GetInterfaces().Where(contract =>
             contract != typeof(IProviderContract) && typeof(IProviderContract).IsAssignableFrom(contract));
+    }
+
+    private static void Register(IServiceCollection services, Type type, IEnumerable<Type> contracts)
+    {
+        foreach (var contract in contracts)
+            services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
     }
 
     // The provider packages are ordinary project references of the host, so they sit next to it in

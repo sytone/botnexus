@@ -125,10 +125,20 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    [Design Quality](../../AGENTS.md#design-quality) rule, both tracked by #5289 under epic #5291:
    registering the `IApiProvider` wire implementation takes one call in
    `src/gateway/BotNexus.Gateway.Api/Program.cs`, and the hosts only scan provider assemblies they
-   ship, so `BotNexus.Gateway.Api.csproj` (and `BotNexus.Cli.csproj` when the CLI needs the
-   catalogue) take one `<ProjectReference>` to the package. Keep each to a single line and put all
-   provider logic in the provider package.
+   ship, so `BotNexus.Gateway.Api.csproj` takes one `<ProjectReference>` to the package. Keep each
+   to a single line and put all provider logic in the provider package.
 5. Do not reference gateway, extension, or domain projects
+6. If the provider needs `botnexus provider` commands, create a thin
+   `src/agent/BotNexus.Agent.Providers.{Name}.Cli/` package that references the provider package and
+   `BotNexus.Agent.Providers.Core.Cli`. Implement the contracts the provider needs:
+   `IProviderCliContributor` (subcommands such as `login`, `models` or `test`),
+   `IProviderSetupContributor` (its `provider setup` flow), `IProviderAddContributor` (its
+   `provider add` form), `IProviderAuthDisplayContributor` (its `provider list` auth column) and
+   `IProviderActivationNotice` (the post-save message). Reach the console, home directory,
+   configuration and OAuth credentials only through the ports in `ProviderCliPorts`, never through
+   gateway or CLI types. `BotNexus.Cli.csproj` references every `BotNexus.Agent.Providers.*.Cli`
+   package by wildcard and `ProviderCommand` discovers the contributors from DI, so no CLI file
+   changes. The provider package itself stays free of `System.CommandLine` and Spectre.Console.
 
 The root [Design Quality](../../AGENTS.md#design-quality) rule that provider-specific code stays in
 its package is enforced by `ProviderLeakRatchetArchitectureTests`. It counts concrete-provider

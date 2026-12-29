@@ -47,8 +47,9 @@ public sealed class SecretFilePermissionFenceArchitectureTests : ArchitectureTes
         // auth.json - OAuth refresh/access tokens (gateway side).
         "src/gateway/BotNexus.Gateway.Configuration/GatewayAuthManager.cs",
         // auth.json - OAuth token persist + refresh (CLI side).
-        "src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs",
-        "src/gateway/BotNexus.Cli/Commands/Provider/CopilotAuthLoader.cs",
+        // Provider CLI packages persist sign-ins only through the host's IOAuthCredentialStore,
+        // so this is the single CLI seam that writes the file.
+        "src/gateway/BotNexus.Cli/Commands/Provider/AuthFileCredentialStore.cs",
         // secrets.db - the sqlite: secret store, written by `botnexus secret set`.
         "src/gateway/BotNexus.Cli/Commands/SecretCommand.cs",
         // File-per-secret store behind /api/secrets. Each file contains the raw secret value.
