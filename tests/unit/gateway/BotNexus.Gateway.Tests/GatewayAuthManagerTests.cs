@@ -1,4 +1,4 @@
-using System.Reflection;
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Gateway.Abstractions.Providers;
@@ -390,8 +390,7 @@ public sealed class GatewayAuthManagerTests : IDisposable
                     }
                 }
             },
-            healthObserver: observer,
-            refreshEntry: (_, _) => throw new HttpRequestException("refresh failed"));
+            healthObserver: observer);
 
         var apiKey = await manager.GetApiKeyAsync("openai");
 
@@ -496,8 +495,7 @@ public sealed class GatewayAuthManagerTests : IDisposable
                         ApiKey = "auth:declared-entry"
                     }
                 }
-            },
-            refreshEntry: (_, token) => Task.FromCanceled<GatewayAuthManager.AuthEntry>(token));
+            });
 
         await Should.ThrowAsync<OperationCanceledException>(async () =>
             await manager.GetApiKeyAsync("openai", cancellation.Token));
@@ -906,31 +904,16 @@ public sealed class GatewayAuthManagerTests : IDisposable
         PlatformConfig platformConfig,
         bool usePrimaryAuthPath = true,
         IProviderHealthObserver? healthObserver = null,
-        Func<GatewayAuthManager.AuthEntry, CancellationToken, Task<GatewayAuthManager.AuthEntry>>? refreshEntry = null,
         IFileSystem? fileSystem = null)
-    {
-        var monitor = new StaticOptionsMonitor<PlatformConfig>(platformConfig);
-        var effectiveFileSystem = fileSystem ?? _fileSystem;
-        var manager = refreshEntry is null
-            ? new GatewayAuthManager(
-                monitor,
-                NullLogger<GatewayAuthManager>.Instance,
-                effectiveFileSystem,
-                healthObserver ?? NullProviderHealthObserver.Instance)
-            : new GatewayAuthManager(
-                monitor,
-                NullLogger<GatewayAuthManager>.Instance,
-                effectiveFileSystem,
-                healthObserver ?? NullProviderHealthObserver.Instance,
-                refreshEntry);
-        var authPathField = typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        var legacyAuthPathField = typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        authPathField.ShouldNotBeNull();
-        legacyAuthPathField.ShouldNotBeNull();
-        authPathField!.SetValue(manager, usePrimaryAuthPath ? _authFilePath : Path.Combine(_rootPath, "missing-auth.json"));
-        legacyAuthPathField!.SetValue(manager, _legacyAuthFilePath);
-        return manager;
-    }
+        => new(
+            new StaticOptionsMonitor<PlatformConfig>(platformConfig),
+            NullLogger<GatewayAuthManager>.Instance,
+            fileSystem ?? _fileSystem,
+            [new CopilotProviderAuthContributor()],
+            healthObserver ?? NullProviderHealthObserver.Instance,
+            new AuthFilePaths(
+                usePrimaryAuthPath ? _authFilePath : Path.Combine(_rootPath, "missing-auth.json"),
+                _legacyAuthFilePath));
 
     private sealed class CapturingObserver : IProviderHealthObserver
     {

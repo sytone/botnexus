@@ -69,6 +69,24 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         Directory.GetDirectories(_home).ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task PreviewReconciliationAsync_UnionRefusedByProviderRules_RefusesWithoutWrites()
+    {
+        // A compatibility-only host binding no provider package claims; the gateway would refuse
+        // to load it, so reconciliation must refuse it before either backend is written.
+        await SeedAsync("{}", "{\"providers\":{\"plain\":{\"type\":\"unclaimed\",\"host\":\"acme.example\"}}}");
+        var before = Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
+
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeTrue();
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(
+            ConfigPath, providerAuth: new ProviderAuthConfigurationValidator([]));
+
+        preview.CanApply.ShouldBeFalse();
+        foreach (var (path, bytes) in before)
+            File.ReadAllBytes(path).ShouldBe(bytes);
+        Directory.GetDirectories(_home).ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

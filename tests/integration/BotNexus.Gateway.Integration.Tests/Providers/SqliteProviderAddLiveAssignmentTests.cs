@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core.Models;
@@ -181,7 +182,7 @@ public sealed class SqliteProviderAddLiveAssignmentTests
                 Array.Empty<IAgentChangeNotifier>(),
                 new BotNexusHome(fileSystem, homePath),
                 modelRegistry: modelRegistry);
-            var authManager = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+            var authManager = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
             var healthCheck = new DefaultProviderHealthCheck(
                 modelRegistry,
                 authManager,

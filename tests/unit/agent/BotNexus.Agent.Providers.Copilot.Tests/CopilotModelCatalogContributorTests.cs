@@ -33,15 +33,74 @@ public sealed class CopilotModelCatalogContributorTests
     [Theory]
     [InlineData(null)]
     [InlineData("acme.ghe.com")]
-    public void RegisterCatalog_ClaimsTheLegacyCopilotAlias_EvenForADiscoveryOnlyCanonicalInstance(string? host)
+    public void GetProviderAliases_ClaimsTheLegacyCopilotAlias_EvenForADiscoveryOnlyCanonicalInstance(string? host)
     {
         var registry = new ModelRegistry();
         ConfiguredProviderInstance[] configured = [new("github-copilot", "github-copilot", true, host, null)];
 
-        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
+        registry.ReplaceProviderAliases(_contributor.GetProviderAliases(configured));
 
         registry.ResolveProviderKey("COPILOT").ShouldBe(CopilotProviderInstances.Canonical);
     }
+
+    [Theory]
+    [InlineData("copilot")]
+    [InlineData("github-copilot")]
+    public void GetProviderAliases_EitherCanonicalKeyConfiguredForAnotherProvider_ClaimsNoLegacyAlias(string otherKey)
+    {
+        ConfiguredProviderInstance[] configured = [new(otherKey, "openai", true, null, "https://llm.example.com")];
+
+        _contributor.GetProviderAliases(configured).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void RegisterCatalog_CanonicalKeyOwnedByAnotherProvider_ServesTheCopilotLegacyKeyAsItsOwnInstance()
+    {
+        var registry = new ModelRegistry();
+        ConfiguredProviderInstance[] configured =
+        [
+            new("github-copilot", "openai", true, null, "https://llm.example.com"),
+            new("copilot", "github-copilot", true, null, null),
+        ];
+
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
+
+        registry.GetProviders().ShouldBe([CopilotProviderInstances.LegacyAlias]);
+        registry.GetModel(CopilotProviderInstances.LegacyAlias, "gpt-4.1").ShouldNotBeNull();
+        registry.GetModels(CopilotProviderInstances.Canonical).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void RegisterCatalog_CanonicalKeyOwnedByAnotherProviderAndNoLegacyKey_ServesNoCanonicalInstance()
+    {
+        var registry = new ModelRegistry();
+        ConfiguredProviderInstance[] configured = [new("github-copilot", "openai", true, null, "https://llm.example.com")];
+
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
+
+        registry.GetProviders().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void CreateDiscoveryProviders_CanonicalKeyOwnedByAnotherProvider_DiscoversForTheCopilotLegacyKey()
+    {
+        using var http = new HttpClient();
+        ConfiguredProviderInstance[] configured =
+        [
+            new("github-copilot", "openai", true, null, "https://llm.example.com"),
+            new("copilot", "github-copilot", true, "acme.ghe.com", null),
+        ];
+
+        var discoveries = _contributor.CreateDiscoveryProviders(new ModelDiscoveryContext(
+            configured,
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
+            _ => http,
+            NullLoggerFactory.Instance));
+
+        discoveries.Select(d => d.ProviderKey).ShouldBe([CopilotProviderInstances.LegacyAlias]);
+    }
+
     [Fact]
     public void RegisterCatalog_NamedInstances_RegistersEnabledCopilotTypedInstancesInConfigOrder()
     {

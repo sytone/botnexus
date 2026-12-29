@@ -144,6 +144,41 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
     }
 
     /// <summary>
+    /// A reload the provider-owned rules refuse (here a host binding no provider package claims) is
+    /// rejected like any other invalid candidate. The gateway validates its options against the same
+    /// rules, so publishing it would make every options read fail until the file is fixed.
+    /// </summary>
+    [Fact]
+    public void ReloadRefusedByProviderRules_IsRejected_AndRetainsLastKnownGood()
+    {
+        File.WriteAllText(ConfigPath, GoodConfig);
+
+        var failures = new List<string>();
+        var root = new ConfigurationBuilder()
+            .AddResilientJsonFile(
+                ConfigPath,
+                optional: true,
+                reloadOnChange: false,
+                onLoadFailure: (message, _) => failures.Add(message),
+                providerAuth: new ProviderAuthConfigurationValidator([]))
+            .Build();
+
+        File.WriteAllText(ConfigPath, """
+            {
+              "version": 1,
+              "gateway": { "listenUrl": "http://localhost:6001", "logLevel": "Information" },
+              "providers": { "plain": { "type": "unclaimed", "host": "acme.example" } }
+            }
+            """);
+
+        Assert.Null(Record.Exception(() => root.Reload()));
+
+        Assert.Equal("http://localhost:5099", root["gateway:listenUrl"]);
+        Assert.Null(root["providers:plain:host"]);
+        Assert.Contains(failures, failure => failure.Contains("providers.plain.host", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A GOOD reload must still be applied - the guard rejects bad candidates, it does not freeze
     /// configuration.
     /// </summary>

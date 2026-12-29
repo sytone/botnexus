@@ -33,19 +33,6 @@ public static class CopilotModelCatalog
     private static readonly ModelCost FreeCost = new(0, 0, 0, 0);
 
     /// <summary>
-    /// Lets operators keep writing the legacy <c>copilot</c> provider key: the registry resolves it to
-    /// the canonical <c>github-copilot</c> instance. Registered with the canonical catalogue and by the
-    /// catalogue contributor, so the alias exists even when the canonical instance is a GHE.com tenant
-    /// whose models arrive only through discovery.
-    /// </summary>
-    /// <param name="modelRegistry">The registry that should honour the alias.</param>
-    public static void RegisterLegacyAlias(ModelRegistry modelRegistry)
-    {
-        ArgumentNullException.ThrowIfNull(modelRegistry);
-        modelRegistry.RegisterProviderAlias(CopilotProviderInstances.LegacyAlias, CopilotProviderInstances.Canonical);
-    }
-
-    /// <summary>
     /// Registers the complete GitHub Copilot built-in catalogue under a provider-instance key while
     /// retaining each model's wire API contract. The endpoint resolver receives that same instance
     /// key so credentials and endpoints are never canonicalized back to the default account.
@@ -63,8 +50,6 @@ public static class CopilotModelCatalog
         // #1639: resolve the Copilot host once, at registration, so every model below is correct by
         // construction (enterprise vs individual). Falls back to the individual host when no
         // resolver is supplied or it declares no override for the provider.
-        if (string.Equals(providerInstance, CopilotProviderInstances.Canonical, StringComparison.OrdinalIgnoreCase))
-            RegisterLegacyAlias(modelRegistry);
         var copilotBaseUrl = ResolveCopilotBaseUrl(providerInstance, endpointResolver);
         Register(modelRegistry, providerInstance, "claude-haiku-4.5", "Claude Haiku 4.5", "github-copilot-messages", copilotBaseUrl, true, ["text", "image"], 144000, 32000, headers: CopilotHeaders);
         Register(modelRegistry, providerInstance, "claude-opus-4.5", "Claude Opus 4.5", "github-copilot-messages", copilotBaseUrl, true, ["text", "image"], 160000, 32000, headers: CopilotHeaders);

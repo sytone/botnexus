@@ -1,5 +1,5 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.Net;
-using System.Reflection;
 using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -58,32 +58,22 @@ public sealed class GatewayAuthManagerCredentialOutcomeTests
         }
     }
 
-    private GatewayAuthManager CreateManager(
-        IProviderHealthObserver observer,
-        Func<GatewayAuthManager.AuthEntry, CancellationToken, Task<GatewayAuthManager.AuthEntry>>? refresh = null)
+    private GatewayAuthManager CreateManager(IProviderHealthObserver observer)
     {
-        var monitor = new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig());
-
-        // Default refresh reproduces the exact upstream failure from the observed outage: a 503
+        // The refresh reproduces the exact upstream failure from the observed outage: a 503
         // surfaced by EnsureSuccessStatusCode during the Copilot token exchange.
-        refresh ??= (_, _) => throw new HttpRequestException(
+        var refresher = new CopilotCredentialRefresher((_, _) => throw new HttpRequestException(
             "Response status code does not indicate success: 503 (Service Unavailable).",
             inner: null,
-            statusCode: HttpStatusCode.ServiceUnavailable);
+            statusCode: HttpStatusCode.ServiceUnavailable));
 
-        var manager = new GatewayAuthManager(
-            monitor,
+        return new GatewayAuthManager(
+            new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
             NullLogger<GatewayAuthManager>.Instance,
             _fileSystem,
+            [new CopilotProviderAuthContributor(refresher)],
             observer,
-            refresh);
-
-        typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .SetValue(manager, _authFilePath);
-        typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .SetValue(manager, _legacyAuthFilePath);
-
-        return manager;
+            new AuthFilePaths(_authFilePath, _legacyAuthFilePath));
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core;
@@ -31,15 +32,15 @@ public sealed class CopilotHeaderAuthTests
         {
             Providers = new() { ["work"] = new ProviderConfig { Type = "github-copilot", ApiKey = "auth:account-b" } }
         });
-        var auth = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        var auth = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
         var options = await auth.CreateExecutionOptionsAsync("work");
         options.ApiKey.ShouldBe(exactPresent && !equalAccess ? "access-a" : "access-b");
         var metadata = options.Metadata ?? throw new InvalidOperationException("Missing metadata");
         {
             var scope = metadata[CopilotHeaderScope.MetadataKey].ShouldBeOfType<CopilotHeaderScope>();
             scope.Instance.ShouldBe("work");
-            var account = auth.ResolveCopilotAccountCredential("work") ?? throw new InvalidOperationException("Selected account unavailable");
-            account.OAuthToken.ShouldBe(exactPresent ? "oauth-a" : "oauth-b");
+            var account = auth.ResolveAccountCredential("work") ?? throw new InvalidOperationException("Selected account unavailable");
+            account.Token.ShouldBe(exactPresent ? "oauth-a" : "oauth-b");
             scope.Generation.ShouldBe(account.Generation);
             JsonSerializer.Serialize(scope).ShouldNotContain("oauth-b");
             JsonSerializer.Serialize(scope).ShouldNotContain("access-b");
@@ -55,7 +56,7 @@ public sealed class CopilotHeaderAuthTests
         fileSystem.File.WriteAllText(authPath, JsonSerializer.Serialize(new Dictionary<string, AuthEntry> { ["copilot"] = Entry("old-oauth", "old-access") }, JsonOptions));
         var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         monitor.CurrentValue.Returns(new PlatformConfig());
-        var auth = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        var auth = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
         var old = await auth.CreateExecutionOptionsAsync("copilot");
         var oldMetadata = old.Metadata ?? throw new InvalidOperationException();
         var oldScope = oldMetadata[CopilotHeaderScope.MetadataKey].ShouldBeOfType<CopilotHeaderScope>();

@@ -1,4 +1,5 @@
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
 using Spectre.Console;
 using BotNexus.Gateway.Configuration.Writers;
 
@@ -163,7 +164,8 @@ internal static class CliConfigMutation
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backupsDir = Path.Combine(directory, "backups");
-        return ConfigWriterFactory.Create(configPath, fileSystem, new ConfigBackupService(backupsDir, fileSystem));
+        return ConfigWriterFactory.Create(
+            configPath, fileSystem, new ConfigBackupService(backupsDir, fileSystem), ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator());
     }
 
     private static PlatformConfigWriter CreateWriterForHome(string homePath)
@@ -173,7 +175,10 @@ internal static class CliConfigMutation
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         return ConfigWriterFactory.CreateForHome(
-            homePath, fileSystem, new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem));
+            homePath,
+            fileSystem,
+            new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem),
+            ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator());
     }
 
     /// <summary>
@@ -194,7 +199,7 @@ internal static class CliConfigMutation
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backups = new ConfigBackupService(Path.Combine(directory, "backups"), fileSystem);
-        var writer = ConfigWriterFactory.Create(configPath, fileSystem, backups);
+        var writer = ConfigWriterFactory.Create(configPath, fileSystem, backups, ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator());
         return new ConfigBackupRestoreService(backups, writer, fileSystem);
     }
 }

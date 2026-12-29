@@ -1,9 +1,11 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Authentication;
 using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Agent.Providers.Core.Embeddings;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -11,12 +13,13 @@ namespace BotNexus.Gateway.Extensions;
 
 /// <summary>
 /// Discovers the provider contracts (every interface deriving from <see cref="IProviderContract"/>,
-/// such as <see cref="IModelCatalogContributor"/>, <see cref="IApiProviderContributor"/> and
-/// <see cref="IEmbeddingProviderFactory"/>) and the <see cref="IProviderModule"/> shipped by every
-/// provider package deployed with the host, so the host never names a provider. Adding a provider
-/// package to the build is enough for its transports, catalogue and services to participate, and
-/// adding a contract needs no edit here; extension-loaded providers contribute the same contracts
-/// through the extension loader.
+/// such as <see cref="IModelCatalogContributor"/>, <see cref="IApiProviderContributor"/>,
+/// <see cref="IEmbeddingProviderFactory"/> and <see cref="IProviderAuthContributor"/>) and the
+/// <see cref="IProviderModule"/> shipped by every provider package deployed with the host, so the host
+/// never names a provider. Adding a provider package to the build is enough for its transports,
+/// catalogue, services and authentication rules to participate, and adding a contract needs no edit
+/// here. Extension-loaded providers contribute the same contracts through the extension loader, except
+/// an <see cref="IDeployedProviderContract"/>, which only this deployed set may supply.
 /// </summary>
 public static class ProviderContributorServiceCollectionExtensions
 {
@@ -52,6 +55,19 @@ public static class ProviderContributorServiceCollectionExtensions
             AddProviderContributors(services, assembly, hostContracts);
         services.TryAddSingleton<ModelCatalogComposer>();
         return services;
+    }
+
+    /// <summary>
+    /// Builds the provider-owned configuration validator from the provider packages deployed with the
+    /// host. Configuration is validated before the host's service provider exists (the reload guard
+    /// of the configuration source) and in processes that never build one (CLI writes); both must
+    /// refuse exactly what the running gateway refuses, which holds because the gateway's runtime
+    /// auth contributors come from this same deployed set.
+    /// </summary>
+    public static ProviderAuthConfigurationValidator CreateProviderAuthConfigurationValidator()
+    {
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+        return new ProviderAuthConfigurationValidator(services.GetServices<IProviderAuthContributor>().ToArray());
     }
 
     /// <summary>
@@ -142,6 +158,7 @@ public static class ProviderContributorServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(implementation);
         var contracts = implementation.GetInterfaces().Where(contract =>
             contract != typeof(IProviderContract) && contract != typeof(IStatelessProviderContract)
+            && contract != typeof(IDeployedProviderContract)
             && typeof(IProviderContract).IsAssignableFrom(contract)).ToList();
         if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation) && implementation.GetConstructor(Type.EmptyTypes) is null)
         {
@@ -197,6 +214,15 @@ public static class ProviderContributorServiceCollectionExtensions
             return this;
         }
     }
+
+    /// <summary>
+    /// The provider contracts an extension-loaded <paramref name="implementation"/> may supply: every
+    /// contract from <see cref="ProviderContracts"/> except an <see cref="IDeployedProviderContract"/>,
+    /// which the host has already consulted before extensions load.
+    /// </summary>
+    /// <param name="implementation">A candidate implementation type from an extension assembly.</param>
+    public static IEnumerable<Type> ExtensionProviderContracts(Type implementation)
+        => ProviderContracts(implementation).Where(contract => !typeof(IDeployedProviderContract).IsAssignableFrom(contract));
 
     // The provider packages are ordinary project references of the host, so they sit next to it in
     // the application base directory and are resolvable by name from the default load context.

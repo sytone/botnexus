@@ -51,6 +51,14 @@ public sealed class ResilientJsonConfigurationSource : JsonConfigurationSource
     /// </summary>
     public bool ValidatePlatformConfig { get; init; } = true;
 
+    /// <summary>
+    /// The provider-owned rules a candidate must also satisfy when <see cref="ValidatePlatformConfig"/>
+    /// is set, or <c>null</c> when no provider rules apply. The running gateway validates its options
+    /// against the same rules, so a reload they refuse is rejected here and the last-known-good
+    /// configuration keeps serving, rather than being published and failing every options read.
+    /// </summary>
+    public ProviderAuthConfigurationValidator? ProviderAuth { get; init; }
+
     /// <inheritdoc />
     public override IConfigurationProvider Build(IConfigurationBuilder builder)
     {
@@ -158,15 +166,16 @@ internal sealed class ResilientJsonConfigurationProvider(ResilientJsonConfigurat
     ConfigDocument? IAcceptedRawConfigDocumentProvider.GetAcceptedRawDocument()
         => _acceptedRawDocument?.DeepClone();
 
-    private static string? TryValidateCandidate(ConfigDocument document)
+    private string? TryValidateCandidate(ConfigDocument document)
     {
         try
         {
             var candidate = PlatformConfigLoader.MaterializeConfig(document.ToJsonString());
             var result = new PlatformConfigOptionsValidator().Validate(Options.DefaultName, candidate);
-            return result.Failed
-                ? string.Join("; ", result.Failures ?? [])
-                : null;
+            var failures = (result.Failed ? result.Failures ?? [] : [])
+                .Concat(_source.ProviderAuth?.CollectErrors(candidate) ?? [])
+                .ToArray();
+            return failures.Length > 0 ? string.Join("; ", failures) : null;
         }
         catch (Exception ex)
         {
@@ -196,13 +205,15 @@ public static class ResilientJsonConfigurationExtensions
     /// <param name="reloadOnChange">Whether the file is watched for changes.</param>
     /// <param name="onLoadFailure">Callback invoked when a reload is rejected.</param>
     /// <param name="validatePlatformConfig">Whether to additionally run platform validation before applying.</param>
+    /// <param name="providerAuth">The provider-owned rules platform validation also applies, if any.</param>
     public static IConfigurationBuilder AddResilientJsonFile(
         this IConfigurationBuilder builder,
         string path,
         bool optional = true,
         bool reloadOnChange = true,
         Action<string, Exception?>? onLoadFailure = null,
-        bool validatePlatformConfig = true)
+        bool validatePlatformConfig = true,
+        ProviderAuthConfigurationValidator? providerAuth = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -214,6 +225,7 @@ public static class ResilientJsonConfigurationExtensions
             ReloadOnChange = reloadOnChange,
             OnLoadFailure = onLoadFailure,
             ValidatePlatformConfig = validatePlatformConfig,
+            ProviderAuth = providerAuth,
         };
 
         builder.Add(source);

@@ -29,6 +29,19 @@ public interface IModelCatalogContributor : IStatelessProviderContract
     void RegisterCatalog(ModelCatalogContext context);
 
     /// <summary>
+    /// Returns the provider-key aliases (alias → canonical provider key) this provider claims under
+    /// <paramref name="configured"/>, or none. The host re-evaluates them on every catalogue build and
+    /// configuration reload and replaces the registry's whole alias set, so an alias must be a pure
+    /// function of the configuration: claim one only while both keys are still this provider's.
+    /// Must not perform I/O.
+    /// </summary>
+    /// <param name="configured">Every provider instance the operator configured, in configuration order.</param>
+    IReadOnlyDictionary<string, string> GetProviderAliases(IReadOnlyList<ConfiguredProviderInstance> configured)
+        => NoProviderAliases;
+
+    private static readonly IReadOnlyDictionary<string, string> NoProviderAliases = new Dictionary<string, string>();
+
+    /// <summary>
     /// Returns one live discovery provider per configured instance this provider can discover, or
     /// an empty list. Discovery is invoked by the host after every catalogue is registered and
     /// overlays the static entries.

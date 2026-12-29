@@ -90,6 +90,171 @@ public sealed class ProviderSetupWizardTests
         }
     }
 
+    [Fact]
+    public async Task RunAsync_CommitThatFails_RestoresThePreviousEntry()
+    {
+        // The entry is written before the session commits, so a commit that fails (auth.json
+        // unwritable, for example) must not leave the entry pointing at a credential that was never
+        // saved.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var working = new RecordingSetup(new ProviderSetupResult("sk-old")
+            {
+                BaseUrl = "https://old.example/v1",
+                OfferCatalogueModels = false,
+            });
+            (await RunAsync(working, home)).ShouldBe(0);
+
+            var failing = new FailingCommitSetup(new ProviderSetupResult("auth:acme")
+            {
+                BaseUrl = "https://new.example/v1",
+                DefaultModel = "acme-new",
+                OfferCatalogueModels = false,
+            });
+            await Should.ThrowAsync<IOException>(() => RunAsync(failing, home));
+
+            failing.CommitAttempted.ShouldBeTrue();
+            (await SavedSettingAsync(home, "acme", "apiKey")).ShouldBe("sk-old");
+            (await SavedSettingAsync(home, "acme", "baseUrl")).ShouldBe("https://old.example/v1");
+            (await SavedSettingAsync(home, "acme", "defaultModel")).ShouldBeNull();
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_WhileAnotherSetupIsSavingToTheHome_WritesAndCommitsNothing()
+    {
+        // Two setups for one home must not interleave write, commit and rollback: one's rollback
+        // could otherwise remove the other's successful entry.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var display = new ScriptedProviderCliDisplay();
+        try
+        {
+            var setup = new RecordingSetup(new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false });
+            int exit;
+            using (var other = await new ProviderSetupLock().TryAcquireAsync(home, CancellationToken.None))
+            {
+                other.ShouldNotBeNull();
+                exit = await RunAsync(setup, home, display: display, saveLock: new ProviderSetupLock(TimeSpan.Zero));
+            }
+
+            exit.ShouldBe(1);
+            setup.Committed.ShouldBeFalse();
+            display.Output.ShouldContain("another provider setup is saving");
+            (await SavedSettingAsync(home, "acme", "apiKey")).ShouldBeNull();
+
+            (await RunAsync(setup, home, saveLock: new ProviderSetupLock(TimeSpan.Zero))).ShouldBe(0);
+            setup.Committed.ShouldBeTrue();
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_FirstSetupWhoseCommitFails_LeavesNoEntry()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var failing = new FailingCommitSetup(new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false });
+
+            await Should.ThrowAsync<IOException>(() => RunAsync(failing, home));
+
+            failing.CommitAttempted.ShouldBeTrue();
+            var snapshot = await new CliProviderConfigurationReader().ReadAsync(home, CancellationToken.None);
+            snapshot.FindProviderKey("acme").ShouldBeNull();
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_CommitThatFailsAfterTheEntryWasEditedAgain_KeepsTheNewerEdit()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var failing = new FailingCommitSetup(
+                new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
+                beforeFailing: () => CliConfigMutation.ApplyToHomeAsync(
+                    home,
+                    document => document.TryPatchEntry("providers", "acme", new ConfigValueMap().Set("apiKey", "sk-concurrent"), out var error) ? null : error,
+                    "concurrent-edit",
+                    CancellationToken.None,
+                    namedSections: ["providers"]));
+
+            await Should.ThrowAsync<IOException>(() => RunAsync(failing, home));
+
+            (await SavedSettingAsync(home, "acme", "apiKey")).ShouldBe("sk-concurrent");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_CommitThatFailsWhenTheRollbackFailsToo_SurfacesTheCommitFailureAndWarns()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var display = new ScriptedProviderCliDisplay();
+        try
+        {
+            // The backups directory the writer snapshots into before every mutation is replaced by a
+            // file after the entry is written, so the undo cannot write. The home and its held setup
+            // lock (under locks/) stay in place.
+            var failing = new FailingCommitSetup(
+                new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
+                beforeFailing: () =>
+                {
+                    var backups = Path.Combine(home, "backups");
+                    if (Directory.Exists(backups))
+                        Directory.Delete(backups, recursive: true);
+                    File.WriteAllText(backups, "not a directory");
+                    return Task.CompletedTask;
+                });
+
+            var failure = await Should.ThrowAsync<IOException>(() => RunAsync(failing, home, display: display));
+
+            failure.Message.ShouldBe("auth.json is not writable");
+            display.Output.ShouldContain("entry could not be restored");
+            display.Output.ShouldNotContain("configured successfully");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_PrintsTheCommitReceiptOnlyAfterTheCommitSucceeds()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var committed = new ScriptedProviderCliDisplay();
+        var failed = new ScriptedProviderCliDisplay();
+        var result = new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false, CommitReceipt = "Sign-in [saved]" };
+        try
+        {
+            (await RunAsync(new RecordingSetup(result), home, display: committed)).ShouldBe(0);
+            await Should.ThrowAsync<IOException>(() => RunAsync(new FailingCommitSetup(result), home, display: failed));
+
+            committed.Output.ShouldContain("Sign-in [saved]");
+            failed.Output.ShouldNotContain("Sign-in [saved]");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
     [Theory]
     [InlineData(true, "acme-pro")]
     [InlineData(false, "acme-fallback")]
@@ -186,6 +351,33 @@ public sealed class ProviderSetupWizardTests
     }
 
     [Fact]
+    public async Task RunAsync_EntryRetypedByAnotherWriterDuringSignIn_WritesAndCommitsNothing()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var setup = new RecordingSetup(
+            new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
+            duringSignIn: () => CliConfigMutation.ApplyToHomeAsync(
+                home,
+                document => document.TryPatchEntry(
+                    "providers", "acme", new ConfigValueMap().Set("type", "anthropic").Set("apiKey", "sk-anthropic"), out var error) ? null : error,
+                "concurrent-edit",
+                CancellationToken.None,
+                namedSections: ["providers"]));
+        try
+        {
+            (await RunAsync(setup, home)).ShouldBe(1);
+
+            setup.Committed.ShouldBeFalse();
+            (await SavedSettingAsync(home, "acme", "type")).ShouldBe("anthropic");
+            (await SavedSettingAsync(home, "acme", "apiKey")).ShouldBe("sk-anthropic");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
     public async Task RunAsync_Verbose_ShowsTheSavedEntryWithItsApiKeyRedacted()
     {
         // `provider setup --verbose` prints the saved entry; the key typed at the secret prompt
@@ -217,9 +409,11 @@ public sealed class ProviderSetupWizardTests
         string instance = "acme",
         string providerType = "openai",
         ScriptedProviderCliDisplay? display = null,
-        bool verbose = false)
+        bool verbose = false,
+        ProviderSetupLock? saveLock = null)
     {
         using var services = new ServiceCollection()
+            .AddSingleton(saveLock ?? new ProviderSetupLock())
             .AddSingleton<IProviderCliDisplay>(display ?? new ScriptedProviderCliDisplay())
             .AddSingleton<IModelCatalogContributor, AcmeCatalogue>()
             .AddProviderCli()
@@ -243,9 +437,32 @@ public sealed class ProviderSetupWizardTests
             Directory.Delete(home, recursive: true);
     }
 
-    private sealed class RecordingSetup(ProviderSetupResult result) : IProviderSetup, IProviderSetupSession
+    private sealed class RecordingSetup(ProviderSetupResult result, Func<Task>? duringSignIn = null)
+        : IProviderSetup, IProviderSetupSession
     {
         public bool Committed { get; private set; }
+
+        public Task<IProviderSetupSession?> BeginAsync(ProviderSetupRequest request, CancellationToken cancellationToken)
+            => Task.FromResult<IProviderSetupSession?>(this);
+
+        public async Task<ProviderSetupResult?> ConfigureAsync(CancellationToken cancellationToken)
+        {
+            if (duringSignIn is not null)
+                await duringSignIn();
+            return result;
+        }
+
+        public Task CommitAsync(CancellationToken cancellationToken)
+        {
+            Committed = true;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FailingCommitSetup(ProviderSetupResult result, Func<Task>? beforeFailing = null)
+        : IProviderSetup, IProviderSetupSession
+    {
+        public bool CommitAttempted { get; private set; }
 
         public Task<IProviderSetupSession?> BeginAsync(ProviderSetupRequest request, CancellationToken cancellationToken)
             => Task.FromResult<IProviderSetupSession?>(this);
@@ -253,10 +470,12 @@ public sealed class ProviderSetupWizardTests
         public Task<ProviderSetupResult?> ConfigureAsync(CancellationToken cancellationToken)
             => Task.FromResult<ProviderSetupResult?>(result);
 
-        public Task CommitAsync(CancellationToken cancellationToken)
+        public async Task CommitAsync(CancellationToken cancellationToken)
         {
-            Committed = true;
-            return Task.CompletedTask;
+            CommitAttempted = true;
+            if (beforeFailing is not null)
+                await beforeFailing();
+            throw new IOException("auth.json is not writable");
         }
     }
 

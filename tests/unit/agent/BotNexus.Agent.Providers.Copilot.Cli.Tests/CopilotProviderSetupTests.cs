@@ -49,6 +49,31 @@ public sealed class CopilotProviderSetupTests
         _display.Output.ShouldContain("OAuth flow failed");
     }
 
+    [Fact]
+    public async Task CopilotSetup_commits_by_saving_last_and_leaves_reporting_to_the_host()
+    {
+        // A failure after the save would otherwise look like a failed commit and make the host undo
+        // the configuration that the saved sign-in now depends on.
+        var store = new InMemoryOAuthCredentialStore();
+        var setup = new CopilotProviderSetup(
+            store,
+            new InMemoryProviderConfiguration(),
+            _display,
+            requestedHost: null,
+            (_, _) => Task.FromResult<OAuthCredentials?>(new OAuthCredentials("access", "refresh", 1700000000)),
+            refresh: (credentials, _) => Task.FromResult(credentials));
+        var session = (await setup.BeginAsync(new ProviderSetupRequest("github-copilot", "copilot-setup-home"), CancellationToken.None))
+            .ShouldNotBeNull();
+        var result = (await session.ConfigureAsync(CancellationToken.None)).ShouldNotBeNull();
+        var beforeCommit = _display.Output;
+
+        await session.CommitAsync(CancellationToken.None);
+
+        (await store.ReadAsync("copilot-setup-home", "github-copilot", CancellationToken.None)).ShouldNotBeNull().Access.ShouldBe("access");
+        _display.Output.ShouldBe(beforeCommit);
+        result.CommitReceipt.ShouldBe("OAuth credentials saved to auth.json");
+    }
+
     private async Task<ProviderSetupResult?> ConfigureCopilotAsync(
         Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>> login,
         string? requestedHost = null)

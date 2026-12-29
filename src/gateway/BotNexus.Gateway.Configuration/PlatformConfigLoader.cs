@@ -187,8 +187,12 @@ public static class PlatformConfigLoader
     /// validators, so a candidate that passes here is guaranteed to reload successfully.
     /// </remarks>
     /// <param name="rawJson">The candidate document's full JSON text.</param>
+    /// <param name="providerAuth">
+    /// Provider-owned authentication rules to apply as well, or <see langword="null"/> to check only
+    /// the provider-neutral schema and cross-field rules.
+    /// </param>
     /// <returns>One message per problem; empty when the candidate is safe to persist.</returns>
-    public static IReadOnlyList<string> ValidateRawJson(string rawJson)
+    public static IReadOnlyList<string> ValidateRawJson(string rawJson, ProviderAuthConfigurationValidator? providerAuth = null)
     {
         ArgumentNullException.ThrowIfNull(rawJson);
 
@@ -204,6 +208,8 @@ public static class PlatformConfigLoader
 
         var errors = new List<string>(PlatformConfigSchema.ValidateObject(config));
         errors.AddRange(PlatformConfigValidator.Validate(config));
+        if (providerAuth is not null)
+            errors.AddRange(providerAuth.CollectErrors(config));
         return errors;
     }
 

@@ -42,7 +42,7 @@ public sealed class ProviderServiceResolverTests
     private static ProviderServiceResolver CreateResolver(PlatformConfig config)
     {
         var monitor = new StaticOptionsMonitor(config);
-        var manager = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, new MockFileSystem());
+        var manager = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, new MockFileSystem(), [new CopilotProviderAuthContributor()]);
         return new ProviderServiceResolver(
             [new CopilotProviderServiceContributor()],
             new PlatformConfigProviderInstanceSource(monitor),

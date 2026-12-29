@@ -96,6 +96,8 @@ public sealed partial class PlatformConfigWriter
     /// </summary>
     private readonly IConfigStore? _pristineStore;
 
+    private readonly ProviderAuthConfigurationValidator? _providerAuth;
+
     public PlatformConfigWriter(string configPath, IFileSystem fileSystem, ConfigBackupService? backup = null)
         : this(configPath, fileSystem, backup, writer: null)
     {
@@ -127,19 +129,36 @@ public sealed partial class PlatformConfigWriter
     /// <see cref="ReadRootAsync"/> for why an empty fallback is actively dangerous rather than merely
     /// incomplete.
     /// </param>
+    /// <param name="providerAuth">
+    /// Provider-owned authentication rules applied to every validated candidate, so a binding the
+    /// owning provider refuses (for example a lookalike authority host) is never persisted.
+    /// <see langword="null"/> applies only the provider-neutral rules.
+    /// </param>
     public PlatformConfigWriter(
         string configPath,
         IFileSystem fileSystem,
         ConfigBackupService? backup,
         Writers.IConfigurationWriter? writer,
-        IConfigStore? pristineStore)
+        IConfigStore? pristineStore,
+        ProviderAuthConfigurationValidator? providerAuth = null)
     {
         _configPath = configPath;
         _fileSystem = fileSystem;
         _backup = backup;
         _pristineStore = pristineStore;
+        _providerAuth = providerAuth;
         _writer = writer ?? new Writers.JsonConfigurationWriter(configPath, fileSystem, backup);
     }
+
+    /// <summary>
+    /// Judges a complete candidate document by the same rules a validated write applies, including
+    /// this writer's provider-owned rules, without writing anything. Lets a caller such as backup
+    /// restore refuse a document up front with exactly the verdict the write would reach.
+    /// </summary>
+    /// <param name="rawJson">The candidate document's full JSON text.</param>
+    /// <returns>One message per problem; empty when the candidate is safe to persist.</returns>
+    public IReadOnlyList<string> ValidateDocument(string rawJson)
+        => PlatformConfigLoader.ValidateRawJson(rawJson, _providerAuth);
 
     // Identity bootstrap must detect an unwritable mount before the timed writer lock. File
     // attributes cannot detect a Linux read-only bind mount. Probe only a unique sibling, never
@@ -815,7 +834,7 @@ public sealed partial class PlatformConfigWriter
             {
                 // Do not call ReadRootAsync here: it initializes SQL and falls back on empty SQL.
                 // Both independent before-images must be re-read under the canonical lock.
-                current = await PreviewReconciliationAsync(_configPath, ct);
+                current = await PreviewReconciliationAsync(_configPath, ct, _providerAuth);
                 if (!current.CanApply)
                     return [current.Outcome];
                 if (current.SqlRevision != reconciliation.SqlRevision
@@ -838,14 +857,14 @@ public sealed partial class PlatformConfigWriter
             if (!string.IsNullOrWhiteSpace(mutationError))
                 return [mutationError];
 
-            var validationErrors = ValidateMutation(pristine, root, validateCandidate, namedSections, additionalValidation, _configPath);
+            var validationErrors = ValidateMutation(pristine, root, validateCandidate, namedSections, additionalValidation, _providerAuth, _configPath);
             if (validationErrors.Count > 0)
                 return validationErrors;
             if (current is not null)
             {
                 if (current.Compatibility is { } compatibility)
                 {
-                    var compatibilityErrors = ValidateMutation(compatibility, root, true, null, null);
+                    var compatibilityErrors = ValidateMutation(compatibility, root, true, null, null, _providerAuth);
                     if (compatibilityErrors.Count > 0)
                         return compatibilityErrors;
                 }
@@ -872,6 +891,7 @@ public sealed partial class PlatformConfigWriter
         bool validateCandidate,
         IReadOnlyCollection<string>? namedSections,
         Func<JsonObject, JsonObject, IReadOnlyList<string>>? additionalValidation,
+        ProviderAuthConfigurationValidator? providerAuth,
         string configPath = "configuration")
     {
         var destroyed = ConfigSectionGuard.FindDestroyedSections(pristine, root, namedSections);
@@ -896,7 +916,7 @@ public sealed partial class PlatformConfigWriter
             // Validate the complete candidate document, not just the mutated fragment: a
             // locally plausible edit can still violate a cross-field rule elsewhere in the graph.
             var candidateJson = root.ToJsonString(PlatformPersistOptions);
-            var errors = PlatformConfigLoader.ValidateRawJson(candidateJson);
+            var errors = PlatformConfigLoader.ValidateRawJson(candidateJson, providerAuth);
             if (errors.Count > 0)
                 return errors;
         }

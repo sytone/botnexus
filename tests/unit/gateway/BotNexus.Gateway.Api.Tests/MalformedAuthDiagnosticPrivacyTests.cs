@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Copilot.AccountUsage;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Gateway.Api.Services;
@@ -98,11 +99,11 @@ public sealed partial class CopilotQuotaControllerTests
         AssertMalformedAuthUnavailable(await InvokeMalformedAuthRoute(fixture, route));
         AssertMalformedAuthUnavailable(await InvokeMalformedAuthRoute(fixture, route));
         fixture.Logger.Entries.Count.ShouldBe(1); // unchanged malformed files are cached, not repeatedly parsed
-        (await fixture.Auth.GetCopilotOAuthTokenAsync()).ShouldBeNull();
+        (await fixture.Auth.GetAccountOAuthTokenAsync("github-copilot")).ShouldBeNull();
         fixture.Handler.Requests.ShouldBeEmpty();
 
         fixture.Fs.File.WriteAllText(fixture.Path, "{\"github-copilot\":{\"refresh\":\"corrected-default-credential-4811\"},\"second-auth\":{\"refresh\":\"corrected-second-credential-4811\"}}");
-        (await fixture.Auth.GetCopilotOAuthTokenAsync()).ShouldBe("corrected-default-credential-4811");
+        (await fixture.Auth.GetAccountOAuthTokenAsync("github-copilot")).ShouldBe("corrected-default-credential-4811");
         fixture.Handler.Requests.ShouldBeEmpty();
         var refreshed = await fixture.Account.RefreshAsync();
         refreshed.Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(11m);
@@ -123,7 +124,7 @@ public sealed partial class CopilotQuotaControllerTests
         var fixture = MalformedAuthFixture(legacy);
         fixture.Fs.File.WriteAllText(fixture.Path, "{\"github-copilot\":{\"refresh\":\"previous-credential-4811\"}}");
         (await fixture.Account.RefreshAsync()).Snapshots.ShouldHaveSingleItem();
-        var credential = fixture.Auth.ResolveCopilotAccountCredential("github-copilot") ?? throw new InvalidOperationException();
+        var credential = fixture.Auth.ResolveAccountCredential("github-copilot") ?? throw new InvalidOperationException();
         fixture.Headers.Observe(new(new(credential.Instance, credential.Generation), CopilotQuotaDimension.Chat, 1, DateTimeOffset.UtcNow,
             new(100m, 50m, 50m, 0m, false, null, false)));
         (await fixture.Details.ReadAsync()).Headers.ShouldHaveSingleItem();
@@ -233,7 +234,7 @@ public sealed partial class CopilotQuotaControllerTests
             ["github-copilot"] = new(), ["second"] = new() { Type = "github-copilot", ApiKey = "auth:second-auth" }
         } });
         var logger = new AuthDiagnosticLogger();
-        var auth = new GatewayAuthManager(options, logger, fs);
+        var auth = new GatewayAuthManager(options, logger, fs, [new CopilotProviderAuthContributor()]);
         var handler = new RecordingHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(request.Headers.Authorization?.Parameter == "corrected-second-credential-4811" ?

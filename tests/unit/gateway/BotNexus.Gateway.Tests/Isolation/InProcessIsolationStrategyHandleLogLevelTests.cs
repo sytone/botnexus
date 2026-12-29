@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -120,7 +121,7 @@ public sealed class InProcessIsolationStrategyHandleLogLevelTests
             new GatewayAuthManager(
                 new LogLevelStaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                new FileSystem()),
+                new FileSystem(), [new CopilotProviderAuthContributor()]),
             new LogLevelPassthroughContextBuilder(),
             new LogLevelAgentToolFactory(),
             new LogLevelWorkspaceManager(),

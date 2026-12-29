@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Copilot.AccountUsage;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Gateway.Api.Services;
@@ -192,7 +193,7 @@ public sealed partial class CopilotQuotaControllerTests
         SetCredential("oauth-first");
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig());
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("{\"quota_snapshots\":{\"premium_interactions\":{\"quota_id\":\"premium_interactions\",\"entitlement\":10,\"quota_remaining\":5,\"percent_remaining\":50}}}", Encoding.UTF8, "application/json")
@@ -342,7 +343,7 @@ public sealed partial class CopilotQuotaControllerTests
             ["corp"] = new() { Type = "github-copilot", ApiKey = "auth:second-auth", BaseUrl = "https://enterprise.invalid" },
             ["wrong"] = new() { Type = "openai", ApiKey = "auth:second-auth" }
         } });
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs, [new CopilotProviderAuthContributor()]);
         var handler = new RecordingHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(request.Headers.Authorization?.Parameter == "first-secret" ?
@@ -352,12 +353,12 @@ public sealed partial class CopilotQuotaControllerTests
         var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         await service.RefreshAsync();
         await service.RefreshAsync("second");
-        (await auth.GetCopilotOAuthTokenAsync("copilot")).ShouldBe("first-secret");
-        (await auth.GetCopilotOAuthTokenAsync("github-copilot")).ShouldBe("first-secret");
-        (await auth.GetCopilotOAuthTokenAsync("second")).ShouldBe("second-secret");
-        (await auth.GetCopilotOAuthTokenAsync("wrong")).ShouldBeNull();
-        (await auth.GetCopilotOAuthTokenAsync("corp")).ShouldBeNull();
-        (await auth.GetCopilotOAuthTokenAsync("unknown")).ShouldBeNull();
+        (await auth.GetAccountOAuthTokenAsync("copilot")).ShouldBe("first-secret");
+        (await auth.GetAccountOAuthTokenAsync("github-copilot")).ShouldBe("first-secret");
+        (await auth.GetAccountOAuthTokenAsync("second")).ShouldBe("second-secret");
+        (await auth.GetAccountOAuthTokenAsync("wrong")).ShouldBeNull();
+        (await auth.GetAccountOAuthTokenAsync("corp")).ShouldBeNull();
+        (await auth.GetAccountOAuthTokenAsync("unknown")).ShouldBeNull();
         (await service.ReadAsync()).Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(1.25m);
         (await service.ReadAsync("second")).Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(2.75m);
         (await service.RefreshAsync("unknown")).Snapshots.ShouldBeEmpty();
@@ -374,7 +375,7 @@ public sealed partial class CopilotQuotaControllerTests
         fs.File.WriteAllText(path, """{"github-copilot":{"refresh":"old-secret"}}""");
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig());
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs, [new CopilotProviderAuthContributor()]);
         var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new RecordingHandler((_, ct) => release.Task.WaitAsync(ct));
         var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
@@ -400,7 +401,7 @@ public sealed partial class CopilotQuotaControllerTests
             _ => new ProviderConfig { Type = "github-copilot", ApiKey = "auth:shared" }) };
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(config);
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs, [new CopilotProviderAuthContributor()]);
         var logger = new CaptureLogger();
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -453,7 +454,7 @@ public sealed partial class CopilotQuotaControllerTests
         }));
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig());
-        return new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        return new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
     }
 
     private sealed class RecordingHandler : HttpMessageHandler

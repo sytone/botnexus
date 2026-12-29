@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Providers.Core;
@@ -168,7 +169,7 @@ public sealed class BackgroundAuthRetryCredentialTests
             Manager = new GatewayAuthManager(
                 new RetryStaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                _fileSystem);
+                _fileSystem, [new CopilotProviderAuthContributor()]);
         }
 
         public GatewayAuthManager Manager { get; }

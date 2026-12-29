@@ -64,9 +64,19 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
     /// <inheritdoc />
     public async Task<IProviderSetupSession?> BeginAsync(ProviderSetupRequest request, CancellationToken cancellationToken)
     {
-        var savedHost = await CopilotProviderInstance
-            .ReadSavedHostAsync(_configuration, request.Home, request.Instance, cancellationToken)
-            .ConfigureAwait(false);
+        var configuration = await _configuration.ReadAsync(request.Home, cancellationToken).ConfigureAwait(false);
+        // A sign-in rewrites the entry's type and auth key, so another provider's entry under this
+        // name is refused rather than taken over.
+        if (configuration.FindProviderKey(request.Instance) is { } existingKey
+            && !CopilotProviderInstance.IsCopilotTyped(configuration, existingKey))
+        {
+            _display.Console.MarkupLine(
+                $"[red]Provider '{_display.Safe(existingKey)}' is configured for another provider type. Sign in to Copilot with a different --instance.[/]");
+            return null;
+        }
+
+        var savedHost = CopilotProviderInstance.ReadHost(
+            configuration, CopilotProviderInstance.FindProviderKey(configuration, request.Instance));
         var authority = ResolveLoginAuthority(savedHost, request.Instance, _requestedHost, out var error);
         if (authority is not { } resolved)
         {
@@ -202,11 +212,14 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
             {
                 OfferCatalogueModels = authority.IsGitHubDotCom,
                 AdditionalSettings = settings,
+                CommitReceipt = "OAuth credentials saved to auth.json",
             };
         }
 
         // #4789: a Copilot sign-in is committed only after its host binding is, so cancelling
-        // the wizard or a failed config write leaves the previous working credentials in place.
+        // the wizard or a failed config write leaves the previous working credentials in place. The
+        // save is the last step, so a failure here always means nothing was persisted; the host
+        // reports the save through the result's commit receipt.
         public async Task CommitAsync(CancellationToken cancellationToken)
         {
             if (_pending is not { } credentials)
@@ -220,7 +233,6 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
                 Endpoint: credentials.ApiEndpoint,
                 Host: credentials.Authority is { IsGitHubDotCom: false } signedIn ? signedIn.Value : null);
             await setup._store.SaveAsync(request.Home, request.Instance, record, cancellationToken).ConfigureAwait(false);
-            setup._display.Console.MarkupLine("[green]✓[/] OAuth credentials saved to auth.json");
         }
     }
 }

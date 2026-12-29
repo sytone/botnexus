@@ -85,6 +85,17 @@ public sealed class CopilotProviderServiceContributorTests
         contributor.Bind("some-other-service", CopilotProviderInstances.Canonical, context).ShouldBeNull();
     }
 
+    [Fact]
+    public void Bind_CanonicalInstanceWhoseAliasIsConfiguredForAnotherProvider_StaysACopilotInstance()
+    {
+        ConfiguredProviderInstance[] configured = [new(CopilotProviderInstances.LegacyAlias, "openai", true, null, "https://llm.example.com")];
+
+        CopilotProviderInstances.FindConfiguration(configured, CopilotProviderInstances.Canonical).ShouldBeNull();
+        Bind(configured, CopilotProviderInstances.Canonical, endpoint: null)
+            .ShouldNotBeNull().Endpoint.ShouldBe(CopilotProviderServiceContributor.PublicMcpEndpoint);
+        Bind(configured, CopilotProviderInstances.LegacyAlias, endpoint: null).ShouldBeNull();
+    }
+
     private static ProviderServiceBinding? Bind(
         IReadOnlyList<ConfiguredProviderInstance> configured,
         string instance,

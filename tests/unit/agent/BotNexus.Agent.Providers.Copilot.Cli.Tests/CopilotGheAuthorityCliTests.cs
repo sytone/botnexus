@@ -39,6 +39,7 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         var contributor = new CopilotProviderCliContributor(
             setup,
             new CopilotDiagnostics(new ScriptedProviderCliDisplay(), _store, _configuration, Transport()),
+            _configuration,
             new FixedProviderCliHome(Home));
         var root = ProviderCliRoot.For(contributor, launcher);
 
@@ -52,6 +53,30 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         reloginLaunch.ProviderType.ShouldBe("github-copilot");
         await SignInWithLaunchAsync(reloginLaunch);
         signedInTo.ShouldBe(CopilotAuthority.From(Contoso.Host));
+    }
+
+    [Theory]
+    [InlineData("openai", "copilot")]
+    [InlineData("github-copilot", "github-copilot")]
+    [InlineData(null, "github-copilot")]
+    public async Task Login_shorthand_names_the_canonical_instance_only_while_no_other_provider_owns_it(
+        string? canonicalType,
+        string expectedInstance)
+    {
+        if (canonicalType is not null)
+            _configuration.Set("github-copilot", "type", canonicalType);
+        _configuration.Set("copilot", "type", "github-copilot");
+        var launcher = new CapturingSetupLauncher();
+        var contributor = new CopilotProviderCliContributor(
+            Setup(login: (_, _) => Task.FromResult<OAuthCredentials?>(null)),
+            new CopilotDiagnostics(new ScriptedProviderCliDisplay(), _store, _configuration, Transport()),
+            _configuration,
+            new FixedProviderCliHome(Home));
+        var root = ProviderCliRoot.For(contributor, launcher);
+
+        (await root.InvokeAsync(["copilot", "login", "--instance", "copilot", "--target", Home])).ShouldBe(0);
+
+        launcher.Launch.ShouldNotBeNull().Instance.ShouldBe(expectedInstance);
     }
 
     [Fact]
@@ -230,6 +255,42 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Canonical_key_owned_by_another_provider_is_refused_before_its_sign_in_is_read_or_sent()
+    {
+        WriteAuth(new() { ["github-copilot"] = Entry(GitHub, host: null, expired: true) });
+        _configuration.Set("github-copilot", "type", "openai").Set("github-copilot", "host", Acme.Host);
+
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => Resolver().LoadAsync(Home, "github-copilot", CancellationToken.None));
+
+        var transport = Transport();
+        (await Diagnostics(transport).ExecuteWhoamiAsync(Home, "github-copilot", CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteModelsAsync(Home, "github-copilot", CancellationToken.None)).ShouldBe(1);
+        _server.Requests.ShouldBeEmpty();
+        _store.Saves.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Unconfigured_shorthand_is_its_own_github_instance_while_another_provider_owns_the_canonical_key()
+    {
+        _configuration.Set("github-copilot", "type", "openai");
+        WriteAuth(new() { ["copilot"] = Entry(GitHub, host: null) });
+
+        var auth = await Resolver().LoadAsync(Home, "copilot", CancellationToken.None);
+
+        auth.ShouldNotBeNull().Authority.ShouldBe(CopilotAuthority.GitHub);
+        auth.GitHubToken.ShouldBe(GitHub.GitHubToken);
+    }
+
+    [Fact]
+    public async Task Canonical_instance_ignores_a_legacy_copilot_entry_owned_by_another_provider()
+    {
+        _configuration.Set("copilot", "type", "openai").Set("copilot", "host", Acme.Host);
+
+        (await SavedHostAsync("github-copilot")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Failed_relogin_leaves_existing_credentials_untouched()
     {
         WriteAuth(new() { ["copilot-acme"] = Entry(Acme, host: Acme.Host) });
@@ -273,6 +334,19 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Login_refuses_an_instance_configured_for_another_provider()
+    {
+        _configuration.Set("copilot-acme", "type", "openai").Set("copilot-acme", "apiKey", "sk-openai");
+
+        var session = await Setup().BeginAsync(new ProviderSetupRequest("copilot-acme", Home), CancellationToken.None);
+
+        session.ShouldBeNull();
+        _configuration.Get("copilot-acme", "type").ShouldBe("openai");
+        _store.Saves.ShouldBe(0);
+        _server.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task Sign_in_is_staged_and_not_written_until_the_host_binding_is_saved()
     {
         WriteAuth(new() { ["copilot-acme"] = Entry(Acme, host: Acme.Host) });
@@ -303,8 +377,11 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         _server.Requests.ShouldContain(r => r.Uri.Host == Contoso.Host);
     }
 
-    private Task<string?> SavedHostAsync(string instance)
-        => CopilotProviderInstance.ReadSavedHostAsync(_configuration, Home, instance, CancellationToken.None);
+    private async Task<string?> SavedHostAsync(string instance)
+    {
+        var configuration = await _configuration.ReadAsync(Home, CancellationToken.None);
+        return CopilotProviderInstance.ReadHost(configuration, CopilotProviderInstance.FindProviderKey(configuration, instance));
+    }
 
     private CopilotProviderSetup Setup(Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>>? login = null)
         => new(

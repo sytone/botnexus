@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using BotNexus.Gateway.Abstractions.Configuration;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
 using Spectre.Console;
 using BotNexus.Cli.Services;
 
@@ -170,7 +171,10 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// </summary>
     public static async Task<int> ExecuteStoreReconcileAsync(string configPath, bool apply, CancellationToken cancellationToken)
     {
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(configPath, cancellationToken);
+        // The union is checked against the provider-owned rules in preview and again under the
+        // writer lock, so neither backend can receive a binding the gateway would refuse to load.
+        var providerAuth = ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator();
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(configPath, cancellationToken, providerAuth);
         if (!preview.CanApply)
         {
             AnsiConsole.WriteLine("Reconciliation: refused");
@@ -186,7 +190,8 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         }
         try
         {
-            var writer = BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, new System.IO.Abstractions.FileSystem());
+            var writer = BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(
+                configPath, new System.IO.Abstractions.FileSystem(), providerAuth: providerAuth);
             var errors = await writer.ApplyReconciliationAsync(preview, cancellationToken);
             if (errors.Count > 0)
             {

@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -133,7 +134,7 @@ public sealed class SystemContextCaptureTests
             new GatewayAuthManager(
                 new OptionsMonitorStub<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                new FileSystem()),
+                new FileSystem(), [new CopilotProviderAuthContributor()]),
             new FixedPromptContextBuilder(systemContextContent),
             new NoOpAgentToolFactory(),
             new NoOpWorkspaceManager(),

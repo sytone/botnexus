@@ -62,7 +62,7 @@ public sealed class ConfigBackupRestoreServiceTests
         PlatformConfigWriter Writer,
         ConfigBackupRestoreService Service);
 
-    private static Harness CreateHarness(string liveConfig = LiveConfig)
+    private static Harness CreateHarness(string liveConfig = LiveConfig, ProviderAuthConfigurationValidator? providerAuth = null)
     {
         var fs = new MockFileSystem();
         var home = Path.Combine(Path.GetTempPath(), "botnexus-tests", Guid.NewGuid().ToString("N"));
@@ -74,7 +74,7 @@ public sealed class ConfigBackupRestoreServiceTests
         fs.File.WriteAllText(configPath, liveConfig);
 
         var backups = new ConfigBackupService(backupsDir, fs);
-        var writer = new PlatformConfigWriter(configPath, fs, backups);
+        var writer = new PlatformConfigWriter(configPath, fs, backups, writer: null, pristineStore: null, providerAuth);
         return new Harness(fs, configPath, backupsDir, backups, writer,
             new ConfigBackupRestoreService(backups, writer, fs));
     }
@@ -199,6 +199,41 @@ public sealed class ConfigBackupRestoreServiceTests
 
         var result = await h.Service.RestoreAsync(id, commit: true);
 
+        result.Restored.ShouldBeFalse();
+        result.Verdict.ShouldBe(ConfigBackupVerdict.Unloadable);
+        h.FileSystem.File.ReadAllText(h.ConfigPath).ShouldBe(before);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_BackupWithAHostItsProviderRefuses_IsRefusedOnlyByAProviderValidatingWriter(bool providerValidated)
+    {
+        var h = CreateHarness(providerAuth: providerValidated
+            ? new ProviderAuthConfigurationValidator([new BotNexus.Agent.Providers.Copilot.CopilotProviderAuthContributor()])
+            : null);
+        var id = SeedBackup(h, "20260101-101500", "lookalike-host", """
+            {
+              "version": 1,
+              "gateway": { "listenUrl": "http://localhost:5099", "defaultAgentId": "assistant" },
+              "providers": { "github-copilot": { "host": "github.com.attacker.example" } }
+            }
+            """);
+        var before = h.FileSystem.File.ReadAllText(h.ConfigPath);
+
+        var inspection = h.Service.ListWithVerdicts().ShouldHaveSingleItem();
+        var result = await h.Service.RestoreAsync(id, commit: true);
+
+        if (!providerValidated)
+        {
+            // The provider-neutral rules alone accept it, so the refusal below comes from the provider.
+            inspection.Verdict.ShouldBe(ConfigBackupVerdict.Valid);
+            result.Restored.ShouldBeTrue();
+            return;
+        }
+
+        inspection.Verdict.ShouldBe(ConfigBackupVerdict.Unloadable);
+        inspection.Errors.ShouldContain(error => error.StartsWith("providers.github-copilot.host must be github.com", StringComparison.Ordinal));
         result.Restored.ShouldBeFalse();
         result.Verdict.ShouldBe(ConfigBackupVerdict.Unloadable);
         h.FileSystem.File.ReadAllText(h.ConfigPath).ShouldBe(before);

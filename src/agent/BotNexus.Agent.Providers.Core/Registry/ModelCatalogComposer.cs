@@ -34,8 +34,38 @@ public sealed class ModelCatalogComposer
     public void RegisterCatalogs(ModelCatalogContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ApplyProviderAliases(context.Registry, context.ConfiguredInstances);
         foreach (var contributor in Contributors)
             contributor.RegisterCatalog(context);
+    }
+
+    /// <summary>
+    /// Replaces the registry's provider-key aliases with those every contributor claims under
+    /// <paramref name="configured"/>. Hosts call it again whenever the configuration reloads, so an
+    /// alias follows the instances' current ownership rather than the configuration at startup. When
+    /// two contributors claim the same alias, the earlier one in composition order wins. A claim that
+    /// would redirect a key that has models of its own to a key that has none is not applied: static
+    /// catalogues are composed once, so after a reload such an alias would hide working models.
+    /// </summary>
+    /// <param name="registry">The registry whose aliases are replaced.</param>
+    /// <param name="configured">Every configured provider instance, in configuration order.</param>
+    public void ApplyProviderAliases(ModelRegistry registry, IReadOnlyList<ConfiguredProviderInstance> configured)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(configured);
+        var withModels = registry.GetProviders().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var contributor in Contributors)
+        {
+            foreach (var (alias, canonical) in contributor.GetProviderAliases(configured))
+            {
+                if (withModels.Contains(alias) && !withModels.Contains(canonical))
+                    continue;
+                aliases.TryAdd(alias, canonical);
+            }
+        }
+
+        registry.ReplaceProviderAliases(aliases);
     }
 
     /// <summary>
@@ -53,6 +83,7 @@ public sealed class ModelCatalogComposer
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(discovery);
+        ApplyProviderAliases(catalog.Registry, catalog.ConfiguredInstances);
         var providers = new List<IModelDiscoveryProvider>();
         foreach (var contributor in Contributors)
         {

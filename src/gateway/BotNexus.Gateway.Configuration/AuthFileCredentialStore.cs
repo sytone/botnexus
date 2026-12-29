@@ -1,0 +1,265 @@
+using System.IO.Abstractions;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
+
+namespace BotNexus.Gateway.Configuration;
+
+/// <summary>
+/// Where the gateway reads stored sign-ins from: the home <c>auth.json</c>, which is also the only
+/// file written, and the legacy working-directory file, whose entries the home file overrides.
+/// </summary>
+/// <param name="Primary">The home auth file, read last and written on refresh.</param>
+/// <param name="Legacy">The legacy auth file, read first.</param>
+internal sealed record AuthFilePaths(string Primary, string Legacy)
+{
+    private const string AuthFileName = "auth.json";
+
+    /// <summary>The paths every gateway uses outside tests.</summary>
+    public static AuthFilePaths Default(IFileSystem fileSystem) => new(
+        Path.Combine(PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem), AuthFileName),
+        Path.Combine(Environment.CurrentDirectory, ".botnexus-agent", AuthFileName));
+}
+
+/// <summary>
+/// The provider-neutral cache of <c>auth.json</c> sign-ins. It notices out-of-process rewrites (for
+/// example <c>botnexus provider login</c>) without reading the file on every resolution, and replaces
+/// a refreshed entry only when no other writer replaced it first.
+/// </summary>
+internal sealed class AuthFileCredentialStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    // A refresh waits for the auth file lock while holding SyncRoot, which stalls every credential
+    // resolution, so it waits only briefly: a CLI sign-in holds the lock for one small rewrite.
+    private static readonly TimeSpan AuthFileLockTimeout = TimeSpan.FromSeconds(2);
+
+    private readonly IFileSystem _fileSystem;
+    private readonly ILogger _logger;
+    private readonly AuthFilePaths _paths;
+    private readonly AuthFileLock _authFileLock;
+    private readonly OwnerOnlyFileReplacer _replacer;
+    private Dictionary<string, AuthFileEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private bool _loaded;
+
+    /// <summary>
+    /// #3673: the observed on-disk state of the auth files at the moment the cache was populated.
+    ///
+    /// <para>
+    /// The cache used to be a one-shot latch, so a credential written <b>out of process</b> - which
+    /// is exactly what <c>botnexus provider login</c> does - was invisible to a running gateway. It
+    /// kept serving the revoked token and every call failed <c>HTTP 403</c> until someone restarted
+    /// the daemon. Recording the files' last-write stamp and size lets the next resolution notice
+    /// the rewrite and re-read.
+    /// </para>
+    /// <para>
+    /// A stat is deliberately used rather than a read: the steady state must not perform disk I/O on
+    /// every credential resolution, and an unchanged stamp is sufficient evidence that the cached
+    /// entries still match the file.
+    /// </para>
+    /// </summary>
+    private string? _loadedSignature;
+
+    public AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths)
+        : this(fileSystem, logger, paths, new AuthFileLock(fileSystem, AuthFileLockTimeout))
+    {
+    }
+
+    public AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths, AuthFileLock authFileLock)
+    {
+        _fileSystem = fileSystem;
+        _logger = logger;
+        _paths = paths;
+        _authFileLock = authFileLock;
+        _replacer = new OwnerOnlyFileReplacer(fileSystem);
+    }
+
+    /// <summary>
+    /// The lock that guards the entries. Callers that combine several reads into one decision (for
+    /// example selecting a supplier and then attributing it) hold it across the whole decision.
+    /// </summary>
+    public object SyncRoot { get; } = new();
+
+    /// <summary>
+    /// Re-reads the auth files when they changed on disk since the last read; otherwise does nothing
+    /// beyond a stat. Call once at the start of each credential decision.
+    /// </summary>
+    public void Synchronize()
+    {
+        lock (SyncRoot)
+            Load();
+    }
+
+    /// <summary>
+    /// Finds the entry stored under <paramref name="key"/>, then under each equivalent key in order,
+    /// in the entries read by the last <see cref="Synchronize"/>.
+    /// </summary>
+    /// <param name="key">The key to look up first.</param>
+    /// <param name="equivalentKeys">Keys that name the same instance, tried when the exact key is absent.</param>
+    /// <param name="authKey">The key the entry was found under.</param>
+    /// <param name="entry">The entry snapshot.</param>
+    public bool TryGet(string key, IReadOnlyList<string> equivalentKeys, out string authKey, out AuthFileEntry entry)
+    {
+        lock (SyncRoot)
+        {
+            authKey = key;
+            if (_entries.TryGetValue(key, out entry!))
+                return true;
+
+            foreach (var equivalent in equivalentKeys)
+            {
+                authKey = equivalent;
+                if (_entries.TryGetValue(equivalent, out entry!))
+                    return true;
+            }
+
+            authKey = key;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Persists <paramref name="replacement"/> under <paramref name="key"/> only if
+    /// <paramref name="expected"/> is still the stored snapshot, so a login or rotation that completed
+    /// while a refresh was in flight is never overwritten. Either way the expected snapshot stops
+    /// being attributable.
+    /// </summary>
+    /// <param name="key">The auth entry key.</param>
+    /// <param name="expected">The snapshot the replacement was derived from.</param>
+    /// <param name="replacement">The entry to store.</param>
+    /// <param name="canCommit">
+    /// Asked after the file is re-read and immediately before the write, so a decision that depends on
+    /// state outside the store (such as the provider configuration) is not overtaken by a blocking read.
+    /// Returning <c>false</c> stores nothing.
+    /// </param>
+    /// <returns>
+    /// <c>true</c> when the replacement was stored; <c>false</c> when the snapshot was superseded,
+    /// <paramref name="canCommit"/> declined, or another process kept the auth file locked.
+    /// </returns>
+    /// <remarks>
+    /// The re-read, the write and the change-detection baseline all happen under the cross-process
+    /// <see cref="AuthFileLock"/>, so a concurrent CLI sign-in is neither overwritten from a stale
+    /// read nor mistaken for this process's own write.
+    /// </remarks>
+    public bool Replace(string key, AuthFileEntry expected, AuthFileEntry replacement, Func<bool> canCommit)
+    {
+        ArgumentNullException.ThrowIfNull(canCommit);
+        lock (SyncRoot)
+        {
+            using var authFileLock = _authFileLock.TryAcquire(_paths.Primary);
+            if (authFileLock is null)
+            {
+                expected.AttributionUnavailable = true;
+                _logger.LogWarning("The auth file stayed locked by another writer; the refreshed sign-in was not stored.");
+                return false;
+            }
+
+            Load();
+            expected.AttributionUnavailable = true;
+            if (!_entries.TryGetValue(key, out var current) || !ReferenceEquals(current, expected) || !canCommit())
+                return false;
+
+            replacement.AttributionUnavailable = false;
+            _entries[key] = replacement;
+            Save();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Drops the cached entries so the next lookup re-reads from disk (#3673), for callers with
+    /// independent evidence the cache is wrong, such as a provider that just answered 401/403.
+    /// </summary>
+    public void Invalidate()
+    {
+        lock (SyncRoot)
+        {
+            _loaded = false;
+            _loadedSignature = null;
+        }
+    }
+
+    private void Load()
+    {
+        var signature = ComputeSignature();
+        if (_loaded && string.Equals(_loadedSignature, signature, StringComparison.Ordinal))
+            return;
+
+        _entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidatePath in new[] { _paths.Legacy, _paths.Primary })
+        {
+            if (!_fileSystem.File.Exists(candidatePath))
+                continue;
+
+            try
+            {
+                var json = _fileSystem.File.ReadAllText(candidatePath);
+                var deserialized = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, JsonOptions) ??
+                    new Dictionary<string, AuthFileEntry>();
+
+                foreach (var (key, value) in deserialized)
+                    _entries[key] = value;
+            }
+            catch (Exception)
+            {
+                // Auth paths and parser diagnostics can contain private data; log neither.
+                _logger.LogWarning("Failed to parse auth file.");
+            }
+        }
+
+        _loaded = true;
+        _loadedSignature = signature;
+    }
+
+    /// <summary>
+    /// Stats the candidate auth files and renders their observable state as a comparison token (#3673).
+    /// Last-write time alone is not enough on filesystems with coarse timestamp granularity, so the
+    /// length participates too - two rewrites within the same tick that changed the token almost
+    /// always differ in length, and the explicit <see cref="Invalidate"/> seam covers the rest.
+    /// A stat failure renders as a stable marker rather than a changing one: a transient error must
+    /// not be able to turn every subsequent resolution into a disk read.
+    /// </summary>
+    private string ComputeSignature()
+    {
+        var builder = new System.Text.StringBuilder();
+        foreach (var candidatePath in new[] { _paths.Legacy, _paths.Primary })
+        {
+            builder.Append(candidatePath).Append('|');
+            try
+            {
+                var info = _fileSystem.FileInfo.New(candidatePath);
+                if (info.Exists)
+                    builder.Append(info.LastWriteTimeUtc.Ticks).Append(':').Append(info.Length);
+                else
+                    builder.Append("absent");
+            }
+            catch (Exception)
+            {
+                // Auth paths and filesystem exceptions can contain private data; log neither.
+                _logger.LogDebug("Failed to stat auth file for staleness detection.");
+                builder.Append("unknown");
+            }
+
+            builder.Append(';');
+        }
+
+        return builder.ToString();
+    }
+
+    private void Save()
+    {
+        // #2392: auth.json holds every instance's OAuth tokens, so a refresh never truncates it in
+        // place and never leaves it readable by other accounts.
+        _replacer.Replace(_paths.Primary, JsonSerializer.Serialize(_entries, JsonOptions));
+
+        // #3673: this process just rewrote the file, so the cache already matches what is on disk.
+        // Re-baselining the signature keeps an in-process refresh from being mistaken for a foreign
+        // rotation and forcing a pointless re-read of our own write.
+        _loadedSignature = ComputeSignature();
+    }
+}

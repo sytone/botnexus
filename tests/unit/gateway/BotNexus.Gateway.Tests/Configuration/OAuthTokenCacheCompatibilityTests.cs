@@ -1,5 +1,6 @@
-using System.Reflection;
+using BotNexus.Agent.Providers.Copilot;
 using System.Text.Json;
+using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -155,14 +156,13 @@ public sealed class OAuthTokenCacheCompatibilityTests : IDisposable
     private GatewayAuthManager CreateManager(PlatformConfig platformConfig, bool usePrimaryAuthPath = true)
     {
         var monitor = new StaticOptionsMonitor<PlatformConfig>(platformConfig);
-        var manager = new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, _fileSystem);
-        var authPathField = typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        var legacyAuthPathField = typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        authPathField.ShouldNotBeNull();
-        legacyAuthPathField.ShouldNotBeNull();
-        authPathField!.SetValue(manager, usePrimaryAuthPath ? _authFilePath : Path.Combine(_rootPath, "missing-auth.json"));
-        legacyAuthPathField!.SetValue(manager, _legacyAuthFilePath);
-        return manager;
+        return new GatewayAuthManager(
+            monitor,
+            NullLogger<GatewayAuthManager>.Instance,
+            _fileSystem,
+            [new CopilotProviderAuthContributor()],
+            NullProviderHealthObserver.Instance,
+            new AuthFilePaths(usePrimaryAuthPath ? _authFilePath : Path.Combine(_rootPath, "missing-auth.json"), _legacyAuthFilePath));
     }
 }
 

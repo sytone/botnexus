@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BotNexus.Agent.Providers.Core.Cli;
@@ -14,6 +15,7 @@ namespace BotNexus.Cli.Commands.Provider;
 internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
 {
     private const string AuthFileName = "auth.json";
+    private static readonly TimeSpan AuthFileLockTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly JsonSerializerOptions WriteJsonOptions = new()
     {
@@ -26,6 +28,21 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
     {
         PropertyNameCaseInsensitive = true
     };
+
+    private readonly AuthFileLock _authFileLock;
+    private readonly OwnerOnlyFileReplacer _replacer;
+
+    /// <summary>Creates a store over the real file system.</summary>
+    public AuthFileCredentialStore()
+        : this(new FileSystem(), AuthFileLockTimeout)
+    {
+    }
+
+    internal AuthFileCredentialStore(IFileSystem fileSystem, TimeSpan lockTimeout)
+    {
+        _authFileLock = new AuthFileLock(fileSystem, lockTimeout);
+        _replacer = new OwnerOnlyFileReplacer(fileSystem);
+    }
 
     /// <summary>
     /// Returns the entry named <paramref name="entry"/>, or <see langword="null"/> when the file or
@@ -41,19 +58,25 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
     /// Writes <paramref name="record"/> as <paramref name="entry"/>, keeping every other entry. A
     /// corrupt existing file is replaced rather than blocking a fresh sign-in.
     /// </summary>
+    /// <remarks>
+    /// The read and the rewrite run under the <see cref="AuthFileLock"/> the gateway's token refresh
+    /// also holds, so neither loses the other's entry. The file is swapped in whole and owner-only
+    /// by <see cref="OwnerOnlyFileReplacer"/> (#2392).
+    /// </remarks>
+    /// <exception cref="IOException">Another writer kept the file locked, or the write failed.</exception>
     public async Task SaveAsync(string home, string entry, OAuthCredentialRecord record, CancellationToken cancellationToken)
     {
         var authPath = Path.Combine(home, AuthFileName);
+        using var authFileLock = await _authFileLock.TryAcquireAsync(authPath, cancellationToken).ConfigureAwait(false)
+            ?? throw new IOException("auth.json stayed locked by another writer; the sign-in was not saved.");
+
         var entries = await ReadEntriesAsync(authPath, cancellationToken).ConfigureAwait(false)
             ?? new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
         entries[entry] = AuthFileEntry.From(record);
 
-        Directory.CreateDirectory(home);
-        await File.WriteAllTextAsync(authPath, JsonSerializer.Serialize(entries, WriteJsonOptions), cancellationToken)
-            .ConfigureAwait(false);
-        SecureFilePermissions.RestrictToOwner(authPath);
+        cancellationToken.ThrowIfCancellationRequested();
+        _replacer.Replace(authPath, JsonSerializer.Serialize(entries, WriteJsonOptions));
     }
-
     private static async Task<Dictionary<string, AuthFileEntry>?> ReadEntriesAsync(string authPath, CancellationToken cancellationToken)
     {
         if (!File.Exists(authPath))

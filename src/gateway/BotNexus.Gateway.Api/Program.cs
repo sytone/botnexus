@@ -85,7 +85,8 @@ if (IsValidJsonFile(resolvedConfigPath))
             resolvedConfigPath,
             optional: true,
             reloadOnChange: true,
-            onLoadFailure: (message, ex) => Log.Error(ex, "{Message}", message));
+            onLoadFailure: (message, ex) => Log.Error(ex, "{Message}", message),
+            providerAuth: ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator());
     }
     catch (Exception ex)
     {

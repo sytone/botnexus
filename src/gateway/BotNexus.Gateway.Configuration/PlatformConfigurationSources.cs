@@ -73,13 +73,18 @@ public static class PlatformConfigurationSources
     /// commands under test do - must pass it, or the probe hits the real disk while everything else
     /// reads the mock, and the resulting configuration is neither.
     /// </param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a reloaded configuration file must also satisfy before it replaces the
+    /// last-known-good configuration; <c>null</c> applies none.
+    /// </param>
     public static IConfigurationBuilder AddPlatformConfiguration(
         this IConfigurationBuilder builder,
         string configPath,
         Action<string, Exception?>? onLoadFailure = null,
-        IFileSystem? fileSystem = null)
+        IFileSystem? fileSystem = null,
+        ProviderAuthConfigurationValidator? providerAuth = null)
     {
-        AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true);
+        AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true, providerAuth);
         return builder;
     }
 
@@ -92,7 +97,8 @@ public static class PlatformConfigurationSources
         Action<string, Exception?>? onProjectionLoadFailure,
         Action<string, Exception?>? onStoreLoadFailure,
         IFileSystem? fileSystem,
-        bool reloadOnChange)
+        bool reloadOnChange,
+        ProviderAuthConfigurationValidator? providerAuth = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
@@ -103,7 +109,8 @@ public static class PlatformConfigurationSources
             configPath,
             optional: true,
             reloadOnChange: reloadOnChange,
-            onLoadFailure: onProjectionLoadFailure);
+            onLoadFailure: onProjectionLoadFailure,
+            providerAuth: providerAuth);
 
         // #3514: registered whenever the store FILE exists, and the file is created by an explicit
         // operator action (`botnexus config store enable`) rather than by a startup side effect.

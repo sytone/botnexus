@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Agent.Providers.Core.Models;
+using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Configuration;
 using Spectre.Console;
@@ -22,17 +23,20 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     private readonly ModelCatalogComposer _composer;
     private readonly ProviderActivationReceipt _activationReceipt;
     private readonly IProviderCliDisplay _display;
+    private readonly ProviderSetupLock _saveLock;
 
     public ProviderSetupWizard(
         IEnumerable<IProviderSetupContributor> setups,
         ModelCatalogComposer composer,
         ProviderActivationReceipt activationReceipt,
-        IProviderCliDisplay display)
+        IProviderCliDisplay display,
+        ProviderSetupLock saveLock)
     {
         _setups = setups.OrderBy(s => s.Order).ThenBy(s => s.ProviderKey, StringComparer.Ordinal).ToArray();
         _composer = composer;
         _activationReceipt = activationReceipt;
         _display = display;
+        _saveLock = saveLock;
     }
 
     /// <summary>The provider keys the wizard can set up, in presentation order.</summary>
@@ -66,10 +70,11 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
                 .AddChoices(_setups)
                 .UseConverter(s => s.DisplayName));
         AnnounceConfiguring(chosen.ProviderKey);
+        var owner = await EntryOwner.CaptureAsync(home, chosen.ProviderKey, cancellationToken);
         var session = await chosen.BeginAsync(new ProviderSetupRequest(chosen.ProviderKey, home), cancellationToken);
         return session is null
             ? 1
-            : await CompleteAsync(session, chosen.ProviderKey, providerType: null, home, verbose, cancellationToken);
+            : await CompleteAsync(session, chosen.ProviderKey, providerType: null, home, owner, verbose, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -111,22 +116,66 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         bool verbose,
         CancellationToken cancellationToken)
     {
+        var owner = await EntryOwner.CaptureAsync(home, providerName, cancellationToken);
         var session = await setup.BeginAsync(new ProviderSetupRequest(providerName, home), cancellationToken);
         if (session is null)
             return 1;
 
         AnnounceConfiguring(providerName);
-        return await CompleteAsync(session, providerName, providerType, home, verbose, cancellationToken);
+        return await CompleteAsync(session, providerName, providerType, home, owner, verbose, cancellationToken);
     }
 
     private void AnnounceConfiguring(string providerName)
         => Console.MarkupLine($"\nConfiguring [green]{_display.Safe(providerName)}[/]...\n");
+
+    // Puts back the entry this setup replaced, or removes the one it created. Skipped when the entry
+    // no longer matches what this setup wrote, so a concurrent edit is never overwritten. Runs
+    // uncancellable because a cancelled setup is exactly the case that must not leave the write.
+    // A failed undo is reported rather than thrown, so the caller can still surface the commit failure.
+    private async Task TryRestoreEntryAsync(string home, string providerName, string? previousEntry, string? writtenEntry)
+    {
+        int exit;
+        try
+        {
+            exit = await CliConfigMutation.ApplyToHomeAsync(
+                home,
+                document =>
+                {
+                    if (!SameEntry(document.DescribeEntry(ProviderConfigSection.Name, providerName), writtenEntry))
+                        return null;
+                    if (previousEntry is null)
+                        return document.TryRemoveEntry(ProviderConfigSection.Name, providerName, out var removeError) ? null : removeError;
+                    return document.TrySetEntryFrom(ProviderConfigSection.Name, providerName, JsonNode.Parse(previousEntry), out var restoreError)
+                        ? null
+                        : restoreError;
+                },
+                "before-provider-rollback",
+                CancellationToken.None,
+                namedSections: [ProviderConfigSection.Name]);
+        }
+        catch (Exception)
+        {
+            exit = 1;
+        }
+
+        if (exit != 0)
+            Console.MarkupLine(
+                $"[yellow]Warning:[/] the provider [green]{_display.Safe(providerName)}[/] entry could not be restored and may " +
+                "reference a sign-in that was not saved. Run [green]botnexus provider setup[/] for it again.");
+    }
+
+    // The writer persists entries with its own property order, so entries are compared as JSON values.
+    private static bool SameEntry(string? left, string? right)
+        => left is null || right is null
+            ? left == right
+            : JsonNode.DeepEquals(JsonNode.Parse(left), JsonNode.Parse(right));
 
     private async Task<int> CompleteAsync(
         IProviderSetupSession session,
         string providerName,
         string? providerType,
         string home,
+        EntryOwner owner,
         bool verbose,
         CancellationToken cancellationToken)
     {
@@ -156,33 +205,87 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         foreach (var (name, value) in result.AdditionalSettings)
             patch.Set(name, ProviderSettingsProjection.ToConfigValue(value));
 
-        var exit = await CliConfigMutation.ApplyToHomeAsync(
-            home,
-            document => document.TryPatchEntry(ProviderConfigSection.Name, providerName, patch, out var error) ? null : error,
-            "before-provider-update",
-            cancellationToken,
-            namedSections: [ProviderConfigSection.Name]);
-        // The canonical writer has already reported the failure; the setup fails without
-        // committing anything the provider staged.
-        if (exit != 0)
-            return exit;
+        // The write, the commit and any rollback form one critical section per home, so a
+        // concurrent setup can neither roll back this one's success nor interleave auth.json writes.
+        using (var held = await _saveLock.TryAcquireAsync(home, cancellationToken))
+        {
+            if (held is null)
+            {
+                Console.MarkupLine(
+                    "[red]Error:[/] another provider setup is saving to this BotNexus home. Nothing was written. Retry the command.");
+                return 1;
+            }
 
-        await session.CommitAsync(cancellationToken);
+            var saved = await SaveAsync(session, providerName, home, owner, patch, cancellationToken);
+            // The canonical writer has already reported the failure; nothing was committed.
+            if (saved != 0)
+                return saved;
 
-        Console.MarkupLine($"[green]✓[/] Provider [green]{_display.Safe(providerName)}[/] configured successfully.");
-        exit.PrintReceipt();
+            if (result.CommitReceipt is { } receipt)
+                Console.MarkupLine($"[green]✓[/] {_display.Safe(receipt)}");
+            Console.MarkupLine($"[green]✓[/] Provider [green]{_display.Safe(providerName)}[/] configured successfully.");
+            saved.PrintReceipt();
+        }
+
         _activationReceipt.Print(providerType ?? providerName);
 
         if (verbose)
         {
-            var saved = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+            var entry = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
                 .DescribeRedactedEntry(ProviderConfigSection.Name, providerName);
-            Console.MarkupLine($"\n[dim]{_display.Safe(saved ?? "{}")}[/]");
+            Console.MarkupLine($"\n[dim]{_display.Safe(entry ?? "{}")}[/]");
         }
 
         return 0;
     }
 
+    // Patches the entry, then lets the session commit what it staged. Must run under the save lock.
+    private async Task<CliConfigMutationResult> SaveAsync(
+        IProviderSetupSession session,
+        string providerName,
+        string home,
+        EntryOwner owner,
+        ConfigValueMap patch,
+        CancellationToken cancellationToken)
+    {
+        string? previousEntry = null;
+        string? writtenEntry = null;
+        var exit = await CliConfigMutation.ApplyToHomeAsync(
+            home,
+            document =>
+            {
+                previousEntry = document.DescribeEntry(ProviderConfigSection.Name, providerName);
+                // The provider checked who owns the entry when it began; a sign-in can take minutes,
+                // so an entry created, removed or retyped since then is never overwritten.
+                if (EntryOwner.Of(previousEntry) != owner)
+                    return $"provider '{providerName}' was changed by another writer during setup. Nothing was written; run the setup again.";
+                if (!document.TryPatchEntry(ProviderConfigSection.Name, providerName, patch, out var error))
+                    return error;
+                writtenEntry = document.DescribeEntry(ProviderConfigSection.Name, providerName);
+                return null;
+            },
+            "before-provider-update",
+            cancellationToken,
+            namedSections: [ProviderConfigSection.Name]);
+        if (exit != 0)
+            return exit;
+
+        try
+        {
+            await session.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            // The entry may now reference state the session failed to persist (an `auth:` key
+            // whose credential was never saved), so the write is undone before the failure surfaces.
+            // The undo is best-effort: its own failure is reported, never allowed to replace the
+            // commit failure the operator needs to see.
+            await TryRestoreEntryAsync(home, providerName, previousEntry, writtenEntry);
+            throw;
+        }
+
+        return exit;
+    }
     private string? PickCatalogueModel(string providerName, string? providerType)
     {
         var availableModels = ModelChoicesForNewInstance(_composer, providerName, providerType);
@@ -204,6 +307,19 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
 
         Console.MarkupLine($"Default model: [green]{_display.Safe(defaultModel)}[/]\n");
         return defaultModel;
+    }
+
+    // Whether the entry existed and the provider type it declared when the provider's setup began.
+    private sealed record EntryOwner(bool Exists, string? Type)
+    {
+        public static async Task<EntryOwner> CaptureAsync(string home, string providerName, CancellationToken cancellationToken)
+            => Of((await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+                .DescribeEntry(ProviderConfigSection.Name, providerName));
+
+        public static EntryOwner Of(string? entry)
+            => entry is null
+                ? new EntryOwner(false, null)
+                : new EntryOwner(true, JsonNode.Parse(entry)?["type"] is JsonValue type && type.TryGetValue<string>(out var value) ? value : null);
     }
 
     // The wizard offers the public built-ins for an instance that is not saved yet, so there is no

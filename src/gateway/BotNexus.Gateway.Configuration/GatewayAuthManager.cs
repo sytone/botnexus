@@ -1,12 +1,12 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.IO.Abstractions;
-using BotNexus.Agent.Providers.Copilot;
+using System.Security.Cryptography;
+using System.Text;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Authentication;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.AccountUsage;
-using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Providers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -14,53 +14,34 @@ using Microsoft.Extensions.Options;
 namespace BotNexus.Gateway.Configuration;
 
 /// <summary>
-/// Resolves provider API keys for Gateway-hosted agents.
+/// Resolves provider credentials for Gateway-hosted agents. Credential storage, selection, refresh
+/// orchestration and account attribution are provider-neutral here; every provider-specific rule
+/// (instance aliases, authority binding, endpoint trust, refresh exchange) comes from the
+/// <see cref="IProviderAuthPolicy"/> of the provider package that owns the instance.
 /// </summary>
 public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCredentialSource, IProviderAccountCredentialSource
 {
-    private const string AuthFileName = "auth.json";
     private readonly IOptionsMonitor<PlatformConfig> _platformConfig;
     private readonly ILogger<GatewayAuthManager> _logger;
-    private readonly IFileSystem _fileSystem;
-    private readonly string _authFilePath;
-    private readonly string _legacyAuthFilePath;
     private readonly IProviderHealthObserver _healthObserver;
+    private readonly AuthFileCredentialStore _store;
+    private readonly ProviderAuthPolicyResolver _policies;
 
-    /// <summary>
-    /// The credential-refresh call, indirected so that a test can drive the upstream-failure path.
-    ///
-    /// <para>
-    /// The refresh goes through a static <c>CopilotOAuth</c> call, which cannot be made to return a
-    /// 502/503 from a test. Without this seam the entire refresh-failure branch - the branch the
-    /// whole of #3281 is about - would be unreachable by any test, and its coverage would be a claim
-    /// rather than a demonstration. Production wiring is unchanged: the default is the real call.
-    /// </para>
-    /// </summary>
-    private readonly Func<AuthEntry, CancellationToken, Task<AuthEntry>> _refreshEntry;
-    private readonly object _sync = new();
-    private Dictionary<string, AuthEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
-    private bool _loaded;
+    // Process-random key for account generations: a generation proves "same sign-in" within this
+    // process without being a reusable fingerprint of the refresh credential outside it.
+    private readonly byte[] _accountGenerationKey = RandomNumberGenerator.GetBytes(32);
 
-    /// <summary>
-    /// #3673: the observed on-disk state of the auth files at the moment the cache was populated.
-    ///
-    /// <para>
-    /// The cache used to be a one-shot latch (<see cref="_loaded"/> set once, never reset), so a
-    /// credential written <b>out of process</b> - which is exactly what <c>botnexus provider login</c>
-    /// does - was invisible to a running gateway. It kept serving the revoked token and every call
-    /// failed <c>HTTP 403</c> until someone restarted the daemon. Recording the files' last-write
-    /// stamp and size lets the next resolution notice the rewrite and re-read.
-    /// </para>
-    /// <para>
-    /// A stat is deliberately used rather than a read: the steady state must not perform disk I/O on
-    /// every credential resolution, and an unchanged stamp is sufficient evidence that the cached
-    /// entries still match the file.
-    /// </para>
-    /// </summary>
-    private string? _loadedSignature;
-
-    public GatewayAuthManager(IOptionsMonitor<PlatformConfig> platformConfig, ILogger<GatewayAuthManager> logger, IFileSystem fileSystem)
-        : this(platformConfig, logger, fileSystem, NullProviderHealthObserver.Instance)
+    /// <summary>Creates an auth manager that reports credential outcomes nowhere.</summary>
+    /// <param name="platformConfig">The live platform configuration.</param>
+    /// <param name="logger">Receives credential diagnostics; never credentials or auth paths.</param>
+    /// <param name="fileSystem">Reads and writes <c>auth.json</c>.</param>
+    /// <param name="contributors">Every provider package's authentication rules.</param>
+    public GatewayAuthManager(
+        IOptionsMonitor<PlatformConfig> platformConfig,
+        ILogger<GatewayAuthManager> logger,
+        IFileSystem fileSystem,
+        IEnumerable<IProviderAuthContributor> contributors)
+        : this(platformConfig, logger, fileSystem, contributors, NullProviderHealthObserver.Instance)
     {
     }
 
@@ -69,33 +50,35 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// The observer receives every refresh attempt so that repeated upstream failures can become a
     /// <c>health.degraded</c> event instead of a log line nobody sees.
     /// </summary>
+    /// <param name="platformConfig">The live platform configuration.</param>
+    /// <param name="logger">Receives credential diagnostics; never credentials or auth paths.</param>
+    /// <param name="fileSystem">Reads and writes <c>auth.json</c>.</param>
+    /// <param name="contributors">Every provider package's authentication rules.</param>
+    /// <param name="healthObserver">Receives every refresh outcome.</param>
     public GatewayAuthManager(
         IOptionsMonitor<PlatformConfig> platformConfig,
         ILogger<GatewayAuthManager> logger,
         IFileSystem fileSystem,
+        IEnumerable<IProviderAuthContributor> contributors,
         IProviderHealthObserver healthObserver)
-        : this(platformConfig, logger, fileSystem, healthObserver, RefreshEntryAsync)
+        : this(platformConfig, logger, fileSystem, contributors, healthObserver, AuthFilePaths.Default(fileSystem))
     {
     }
 
-    /// <summary>
-    /// Test-facing constructor that also substitutes the credential-refresh call so the
-    /// upstream-failure branch can be exercised deterministically (#3281).
-    /// </summary>
+    /// <summary>Creates an auth manager over explicit auth-file locations, so tests never touch the real home.</summary>
     internal GatewayAuthManager(
         IOptionsMonitor<PlatformConfig> platformConfig,
         ILogger<GatewayAuthManager> logger,
         IFileSystem fileSystem,
+        IEnumerable<IProviderAuthContributor> contributors,
         IProviderHealthObserver healthObserver,
-        Func<AuthEntry, CancellationToken, Task<AuthEntry>> refreshEntry)
+        AuthFilePaths authFiles)
     {
-        _refreshEntry = refreshEntry ?? throw new ArgumentNullException(nameof(refreshEntry));
         _platformConfig = platformConfig;
         _logger = logger;
-        _fileSystem = fileSystem;
         _healthObserver = healthObserver ?? NullProviderHealthObserver.Instance;
-        _authFilePath = Path.Combine(PlatformConfigLoader.GetDefaultConfigDirectory(_fileSystem), AuthFileName);
-        _legacyAuthFilePath = Path.Combine(Environment.CurrentDirectory, ".botnexus-agent", AuthFileName);
+        _store = new AuthFileCredentialStore(fileSystem, logger, authFiles);
+        _policies = new ProviderAuthPolicyResolver(contributors, logger);
     }
 
     /// <summary>
@@ -110,184 +93,80 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     public async Task<ProviderCredentialOutcome> ResolveCredentialAsync(string provider, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(provider))
-        {
             return ProviderCredentialOutcome.NotConfigured();
-        }
 
         var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken, stopOnRefreshFailure: true).ConfigureAwait(false);
         return resolved.Outcome;
     }
 
     /// <summary>
-    /// Returns the API endpoint override for a provider from auth.json or platform config.
-    /// Used to override model BaseUrl (e.g., enterprise vs individual Copilot endpoints).
+    /// Returns the API endpoint override for a provider from auth.json or platform config, used to
+    /// override a model's BaseUrl (for example a tenant or plan-specific endpoint). Returns
+    /// <c>null</c> when there is no override, or when the owning provider refuses the credential or
+    /// the candidate endpoint (fail closed).
     /// </summary>
     public string? GetApiEndpoint(string provider)
     {
         if (string.IsNullOrWhiteSpace(provider))
             return null;
 
-        var selection = SelectCredential(provider);
-        var providerConfig = SelectProviderConfig(provider);
-        if (!TryResolveCopilotAuthority(provider, selection.Entry, out var authority))
-            return null;
-
-        if (!authority.IsGitHubDotCom)
+        lock (_store.SyncRoot)
         {
-            // #4789: a GHE.com instance only ever routes inside its tenant. A stored or configured
-            // endpoint outside it yields no endpoint (fail closed), never the public default.
-            var candidate = !string.IsNullOrWhiteSpace(selection.Entry?.Endpoint)
-                ? selection.Entry.Endpoint
-                : !string.IsNullOrWhiteSpace(providerConfig?.BaseUrl)
-                    ? providerConfig.BaseUrl
-                    : CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
-            return CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, candidate) ? candidate : null;
+            if (SelectCurrent(provider) is not { Context: var context, Selection: var selection })
+                return null;
+
+            var stored = selection.Entry?.ToStoredCredential();
+            if (context.Policy.Bind(null) is not null || (stored is not null && context.Policy.Bind(stored) is not null))
+                return null;
+
+            var endpoint = context.Policy.ResolveApiEndpoint(stored);
+            return IsCurrent(context) ? endpoint : null;
         }
-
-        if (!string.IsNullOrWhiteSpace(selection.Entry?.Endpoint))
-            return selection.Entry.Endpoint;
-
-        return string.IsNullOrWhiteSpace(providerConfig?.BaseUrl) ? null : providerConfig.BaseUrl;
-    }
-
-
-    /// <summary>
-    /// Returns the authority the instance's configuration names, without consulting credentials:
-    /// github.com when no host is set, or <c>null</c> when the configured host is invalid. Used where
-    /// the binding must be known before any credential exists, such as choosing whether the public
-    /// built-in catalogue may be advertised for an instance.
-    /// </summary>
-    /// <param name="provider">The provider instance key.</param>
-    public CopilotAuthority? GetConfiguredCopilotAuthority(string provider)
-        => !string.IsNullOrWhiteSpace(provider) && TryParseHost(SelectProviderConfig(provider)?.Host, out var authority)
-            ? authority
-            : null;
-
-    // #4789: the instance's configured host and the host its credential was issued by must agree.
-    // A legacy entry or config without a host means github.com, so legacy installs are unaffected,
-    // while a github.com token can never be presented to a tenant (or vice versa) after the
-    // configuration or auth file is edited by hand.
-    private bool TryResolveCopilotAuthority(string provider, AuthEntry? entry, out CopilotAuthority authority)
-    {
-        authority = CopilotAuthority.GitHub;
-        if (!TryParseHost(SelectProviderConfig(provider)?.Host, out var configured))
-            return false;
-        if (entry is null)
-        {
-            authority = configured;
-            return true;
-        }
-
-        if (!TryParseHost(entry.Host, out var issued) || configured != issued)
-            return false;
-        authority = configured;
-        return true;
-    }
-
-    private static bool TryParseHost(string? host, out CopilotAuthority authority)
-    {
-        if (string.IsNullOrWhiteSpace(host))
-        {
-            authority = CopilotAuthority.GitHub;
-            return true;
-        }
-
-        return CopilotAuthority.TryFrom(host, out authority);
-    }
-
-    private const string AuthorityMismatchFailureClass = "CopilotAuthorityMismatch";
-
-    private ProviderCredentialOutcome AuthorityMismatch(string provider)
-    {
-        // The message is identical whichever side was edited and never echoes either host.
-        _logger.LogWarning(
-            "Copilot provider '{Provider}' has a GitHub host that does not match its stored credential; " +
-            "no credential was sent. Run 'botnexus provider copilot login --instance {Instance}' to reauthorize.",
-            provider, provider);
-        return ProviderCredentialOutcome.Failed(
-            AuthorityMismatchFailureClass, null,
-            $"Copilot provider '{provider}' is configured for a different GitHub host than its stored credential. Sign in again for this instance.");
     }
 
     /// <summary>
-    /// Returns the GitHub OAuth refresh credential for the Copilot account without refreshing it
-    /// or exposing the short-lived Copilot session access token. This is for read-only account
-    /// discovery endpoints that require the original OAuth credential.
+    /// Returns the OAuth credential of the instance's attributable account without refreshing it or
+    /// exposing the short-lived access token. This is for read-only account discovery endpoints that
+    /// require the original OAuth credential; unknown or unattributable instances return <c>null</c>.
     /// </summary>
-    public Task<string?> GetCopilotOAuthTokenAsync(CancellationToken cancellationToken = default)
-        => GetCopilotOAuthTokenAsync("github-copilot", cancellationToken);
-
-    /// <summary>Resolves only the selected configured Copilot account; unknown instances never use the default.</summary>
-    public Task<string?> GetCopilotOAuthTokenAsync(string instance, CancellationToken cancellationToken = default)
+    /// <param name="instance">The provider instance key.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task<string?> GetAccountOAuthTokenAsync(string instance, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(ResolveAccountCredential(instance)?.Token);
     }
 
-    private readonly byte[] _quotaGenerationKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
-
-    /// <summary>Reads local auth state without token exchange. Unsupported authorities are unavailable.</summary>
-    public CopilotAccountCredential? ResolveCopilotAccountCredential(string instance)
+    /// <summary>
+    /// Reads the instance's attributable account from local auth state without any token exchange.
+    /// Returns <c>null</c> when the owning provider cannot attribute the stored credential to a
+    /// single account of this instance (unsupported authority, ambiguous aliases, failed refresh).
+    /// </summary>
+    /// <param name="instance">The provider instance key.</param>
+    public ProviderAccountCredential? ResolveAccountCredential(string instance)
     {
-        if (string.IsNullOrWhiteSpace(instance) || instance.Length > 128) return null;
-        lock (_sync)
+        if (string.IsNullOrWhiteSpace(instance) || instance.Length > 128)
+            return null;
+
+        lock (_store.SyncRoot)
         {
-            return CreateCopilotAccountCredential(instance, SelectCredential(instance));
+            if (SelectCurrent(instance) is not { Context: var context, Selection: var selection })
+                return null;
+
+            var account = CreateAccountCredential(context, selection);
+            return IsCurrent(context) ? account : null;
         }
     }
 
-    /// <inheritdoc />
-    public ProviderAccountCredential? ResolveAccountCredential(string instance) =>
-        ResolveCopilotAccountCredential(instance) is { } credential
-            ? new ProviderAccountCredential(credential.Instance, credential.Generation, credential.OAuthToken,
-                credential.Authority.IsGitHubDotCom ? null : credential.Authority.Value)
-            : null;
-
-    private CopilotAccountCredential? CreateCopilotAccountCredential(string instance, CredentialSelection selection)
-    {
-        var selected = instance;
-        var config = SelectProviderConfig(selected);
-        var canonical = IsCopilotType(selected);
-        if (config is null && !canonical) return null;
-        var entry = selection.Entry;
-        if (!TryResolveCopilotAuthority(selected, entry, out var authority)) return null;
-        if (config is not null && (!config.Enabled ||
-            !IsCopilotType(config.Type ?? selected) || !IsAuthorityCopilotEndpoint(authority, config.BaseUrl))) return null;
-        if (entry is null || selection.AuthKey is null || entry.AttributionUnavailable ||
-            !string.Equals(entry.Type, "oauth", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(entry.Refresh) || !IsAuthorityCopilotEndpoint(authority, entry.Endpoint)) return null;
-        if (canonical)
-        {
-            var alias = string.Equals(selected, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : "copilot";
-            var other = SelectCredential(alias);
-            // Both aliases share one quota/header scope. Distinct OAuth snapshots cannot prove
-            // a single supplier, even with equal refresh text (their auth-key generations differ).
-            // Keep inference exact-first; only account/header attribution fails closed.
-            if (other.Entry is { } otherEntry && !ReferenceEquals(entry, otherEntry) &&
-                string.Equals(otherEntry.Type, "oauth", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(otherEntry.Refresh)) return null;
-        }
-        var scope = canonical ? "github-copilot" : selected.ToLowerInvariant();
-        var generation = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
-            _quotaGenerationKey, System.Text.Encoding.UTF8.GetBytes(selection.AuthKey.ToLowerInvariant() + "\n" + entry.Refresh)));
-        return new CopilotAccountCredential(scope, generation, entry.Refresh, authority.IsGitHubDotCom ? null : authority);
-    }
-
-    // github.com keeps its exact public-host list; a GHE.com authority accepts only its own tenant.
-    private static bool IsAuthorityCopilotEndpoint(CopilotAuthority authority, string? endpoint) =>
-        authority.IsGitHubDotCom
-            ? IsPublicCopilotEndpoint(endpoint)
-            : string.IsNullOrWhiteSpace(endpoint) || CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, endpoint);
-
-    private static bool IsCopilotType(string type) =>
-        string.Equals(type, "copilot", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(type, "github-copilot", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsPublicCopilotEndpoint(string? endpoint) => string.IsNullOrWhiteSpace(endpoint) ||
-        (Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
-         (uri.Host == "api.githubcopilot.com" || uri.Host == "api.individual.githubcopilot.com" ||
-          uri.Host == "api.business.githubcopilot.com" || uri.Host == "api.enterprise.githubcopilot.com") &&
-         uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo));
+    /// <summary>
+    /// Returns the other keys that name the same instance as <paramref name="instance"/> under the
+    /// current configuration and the owning provider's alias rules. Callers that key per-instance state
+    /// use it so that state follows an alias only while the alias still applies, never onto an instance
+    /// another provider now owns.
+    /// </summary>
+    /// <param name="instance">The provider instance key.</param>
+    public IReadOnlyList<string> GetEquivalentInstanceKeys(string instance)
+        => string.IsNullOrWhiteSpace(instance) ? [] : Context(instance).EquivalentKeys;
 
     /// <summary>
     /// Resolves an API key from <c>~/.botnexus/auth.json</c>, environment variables, or platform config.
@@ -329,113 +208,69 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken).ConfigureAwait(false);
-        var apiKey = resolved.ApiKey;
         var options = baseOptions ?? new ProviderExecutionOptions();
         if (options.StreamIdleTimeoutMs is null)
             options = options with { StreamIdleTimeoutMs = ResolveStreamIdleTimeoutMs(provider) };
-        if (apiKey is not null)
-            options = options with { ApiKey = apiKey };
-        var metadata = options.Metadata is null ? new Dictionary<string, object>() : new Dictionary<string, object>(options.Metadata);
-        // Never retain caller attribution after resolving a different credential. Unsupported or
-        // ambiguous paths are explicitly unavailable, not legacy calls attributed to the default.
-        metadata[BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope.MetadataKey] =
-            (object?)ResolveHeaderScope(provider, resolved) ??
-            BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderAttribution.Unavailable;
-        // #4789: models keep the endpoint their instance had when registered. Telling the transport
-        // which authority issued this credential lets it refuse a model registered for another host
-        // (for example after `login --host` until restart) before the token is sent anywhere.
-        // The authority is derived from the same credential entry that supplied the key, so the
-        // key and its authority are one snapshot; if they cannot be bound, no key is sent at all.
-        if (IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
-        {
-            // A host mismatch resolves no supplier, so the configured authority alone would look
-            // bindable; keep it a blank key so the transport cannot fall back to an ambient token.
-            if (resolved.Outcome.FailureClass != AuthorityMismatchFailureClass
-                && TryResolveCopilotAuthority(provider, resolved.Issuer, out var credentialAuthority))
-                metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
-            else
-                options = options with { ApiKey = string.Empty };
-        }
+
+        // Never retain caller attribution after resolving a different credential: every call starts
+        // explicitly unattributed and only the owning policy may bind it to the supplying account.
+        var unbound = options.Metadata is null ? new Dictionary<string, object>() : new Dictionary<string, object>(options.Metadata);
+        foreach (var (key, value) in _policies.UnboundExecutionMetadata)
+            unbound[key] = value;
+
+        // The key is bound and attributed under the context that selected it, never one read later.
+        var context = resolved.Context ?? Context(provider);
+        var metadata = new Dictionary<string, object>(unbound);
+        var binding = context.Policy.BindExecution(new ProviderExecutionEvidence(
+            resolved.CredentialRejected,
+            resolved.Issuer?.ToStoredCredential(),
+            ResolveSupplyingAccount(context, resolved)));
+        foreach (var (key, value) in binding.Metadata)
+            metadata[key] = value;
+        if (resolved.ApiKey is not null)
+            options = options with { ApiKey = resolved.ApiKey };
+        // A refused credential, or a missing one where the policy denies ambient credentials, keeps
+        // the blank sentinel so neither a caller key nor the transport's ambient lookup stands in.
+        if (binding.WithholdCredential || resolved.CredentialRejected
+            || (options.ApiKey is null && !context.Policy.AllowsAmbientCredentials))
+            options = options with { ApiKey = string.Empty };
+
+        var identity = ResolveExecutionIdentity(context, resolved);
         cancellationToken.ThrowIfCancellationRequested();
-        return options with { Metadata = metadata, AccountIdentity = ResolveExecutionIdentity(provider, resolved) };
+        // Configuration is not guarded by the store lock. If the instance was reconfigured since the key
+        // was selected, the key is withheld and the call is unattributed rather than released under an
+        // owner or declaration that never chose it.
+        if (resolved.Context is { } selectedUnder && !IsCurrent(selectedUnder))
+        {
+            _logger.LogWarning(
+                "Provider '{Provider}' was reconfigured while its credential was being resolved; no credential was sent.",
+                provider.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal));
+            return options with { ApiKey = string.Empty, Metadata = unbound, AccountIdentity = null };
+        }
+
+        return options with { Metadata = metadata, AccountIdentity = identity };
     }
+
     /// <summary>Checks whether a prepared invocation still belongs to the current authoritative selected supplier and policy.</summary>
     /// <param name="provider">Exact configured provider instance.</param>
     /// <param name="identity">Previously resolved typed identity; public labels are not authority.</param>
     /// <returns>True only for a currently attributable unchanged supplier and execution policy.</returns>
-    public bool IsExecutionIdentityCurrent(string provider, BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? identity)
+    public bool IsExecutionIdentityCurrent(string provider, ProviderAccountIdentity? identity)
     {
-        if (identity is null || identity.Instance != provider) return false;
-        lock (_sync)
+        if (identity is null || identity.Instance != provider)
+            return false;
+
+        lock (_store.SyncRoot)
         {
-            var selected = SelectCredential(provider);
-            var current = CreateExecutionIdentity(provider, selected);
+            if (SelectCurrent(provider) is not { Context: var context, Selection: var selection })
+                return false;
+
+            var current = CreateExecutionIdentity(context, selection);
             return current is not null && ReferenceEquals(identity.Supplier, current.Supplier)
                 && identity.Generation == current.Generation && identity.Endpoint == current.Endpoint
-                && identity.AuthenticationMode == current.AuthenticationMode;
+                && identity.AuthenticationMode == current.AuthenticationMode
+                && IsCurrent(context);
         }
-    }
-
-    private BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? ResolveExecutionIdentity(
-        string provider, CredentialResolution resolved)
-    {
-        if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null) return null;
-        lock (_sync)
-        {
-            var current = SelectCredential(provider);
-            if (!ReferenceEquals(current.Entry, resolved.Supplier.Entry)
-                || !string.Equals(current.AuthKey, resolved.Supplier.AuthKey, StringComparison.OrdinalIgnoreCase)) return null;
-            return CreateExecutionIdentity(provider, current);
-        }
-    }
-
-    // Only the already-supported exchanged Copilot mode is qualified here. Other providers keep
-    // their existing static execution path; missing attribution never inherits a caller identity.
-    private BotNexus.Agent.Providers.Core.ProviderExecution.ProviderAccountIdentity? CreateExecutionIdentity(
-        string provider, CredentialSelection selection)
-    {
-        var entry = selection.Entry;
-        var config = SelectProviderConfig(provider);
-        if (entry is null || entry.AttributionUnavailable || NeedsRefresh(entry)
-            || string.IsNullOrWhiteSpace(entry.Access) || string.IsNullOrWhiteSpace(entry.Endpoint)
-            || (config?.Authentication?.Type is { } mode && mode != "copilot-exchanged")) return null;
-        var account = CreateCopilotAccountCredential(provider, selection);
-        if (account is null || !Uri.TryCreate(entry.Endpoint, UriKind.Absolute, out var endpoint)
-            || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment)) return null;
-        if (!string.IsNullOrWhiteSpace(config?.BaseUrl)
-            && (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var configuredEndpoint)
-                || configuredEndpoint.AbsoluteUri.TrimEnd('/') != endpoint.AbsoluteUri.TrimEnd('/'))) return null;
-        return new(provider, entry.ExecutionSupplier, account.Generation, endpoint.AbsoluteUri, "copilot-exchanged");
-    }
-
-    private BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope? ResolveHeaderScope(string provider, CredentialResolution resolved)
-    {
-        if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null) return null;
-        lock (_sync)
-        {
-            var current = SelectCredential(provider);
-            // Identity, not equal token text, proves which auth snapshot supplied this call.
-            // A refresh superseded by an external rotation has no attributable supplier.
-            if (!ReferenceEquals(current.Entry, resolved.Supplier.Entry) ||
-                !string.Equals(current.AuthKey, resolved.Supplier.AuthKey, StringComparison.OrdinalIgnoreCase)) return null;
-            var account = CreateCopilotAccountCredential(provider, current);
-            return account is null ? null : new(account.Instance, account.Generation);
-        }
-    }
-
-    private int? ResolveStreamIdleTimeoutMs(string provider)
-    {
-        var providers = _platformConfig.CurrentValue.Providers;
-        if (providers is null)
-            return null;
-
-        foreach (var (name, providerConfig) in providers)
-        {
-            if (string.Equals(name, provider, StringComparison.OrdinalIgnoreCase))
-                return providerConfig.ResolveStreamIdleTimeoutMs();
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -474,242 +309,10 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     public static string DeriveAuthProfileId(string? apiKey)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
-        {
             return "default";
-        }
 
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(apiKey));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(apiKey));
         return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
-    }
-
-    // The supplier decision is shared by inference, account discovery and header attribution.
-    // An unusable exact entry may fall through, but a raw/blank declaration never becomes ambient.
-    private CredentialSelection SelectCredential(string provider, bool skipExact = false)
-    {
-        LoadAuthEntries();
-        lock (_sync)
-        {
-            if (!skipExact && TryGetAuthEntry(provider, out var exactKey, out var exact) && IsUsable(exact))
-                return new(exactKey, exact, true, null);
-
-            var config = SelectProviderConfig(provider);
-            if (config?.ApiKey is not { } declaration) return new(null, null, false, null);
-            if (!declaration.StartsWith("auth:", StringComparison.OrdinalIgnoreCase))
-                return new(null, null, true, declaration);
-            var reference = declaration[5..].Trim();
-            if (reference.Length > 0 && TryGetAuthEntry(reference, out var authKey, out var entry) && IsUsable(entry))
-                return new(authKey, entry, true, null);
-            return new(null, null, true, string.Empty);
-        }
-    }
-
-    // Exact config wins; only canonical Copilot names may fall back to each other's config.
-    // Credentials, endpoints and attribution must all apply the same policy.
-    private ProviderConfig? SelectProviderConfig(string provider)
-    {
-        var providers = _platformConfig.CurrentValue.Providers;
-        if (providers is null) return null;
-        TryGetProviderConfig(providers, provider, out var config);
-        if (config is null && IsCopilotType(provider))
-        {
-            var alias = string.Equals(provider, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : "copilot";
-            TryGetProviderConfig(providers, alias, out config);
-        }
-        return config;
-    }
-
-    private static bool IsUsable(AuthEntry entry) => !string.IsNullOrWhiteSpace(entry.Access) || NeedsRefresh(entry);
-
-    private sealed record CredentialSelection(string? AuthKey, AuthEntry? Entry, bool IsDeclared, string? ApiKey);
-    // Issuer is the auth entry whose host issued ApiKey. It is kept even when the result cannot be
-    // attributed (Supplier is null, for example a refresh superseded by a concurrent login), so the
-    // key is always bound to the authority that issued it and never to the configuration that replaced it.
-    private sealed record CredentialResolution(
-        string? ApiKey, CredentialSelection? Supplier, ProviderCredentialOutcome Outcome, AuthEntry? Issuer = null);
-
-    private async Task<CredentialResolution> ResolveSelectedCredentialAsync(
-        string provider, CancellationToken cancellationToken, bool stopOnRefreshFailure = false)
-    {
-        if (string.IsNullOrWhiteSpace(provider)) return new(null, null, ProviderCredentialOutcome.NotConfigured());
-        var selection = SelectCredential(provider);
-        if (!TryResolveCopilotAuthority(provider, null, out var configuredAuthority)
-            || (selection.Entry is not null && !TryResolveCopilotAuthority(provider, selection.Entry, out _)))
-            return new(null, null, AuthorityMismatch(provider));
-        if (selection.Entry is not null && selection.AuthKey is not null)
-        {
-            var resolved = await ResolveAuthEntryCredentialAsync(selection, cancellationToken).ConfigureAwait(false);
-            if (stopOnRefreshFailure || !string.IsNullOrWhiteSpace(resolved.ApiKey)) return resolved;
-            // GetApiKey falls through on both refresh failure and successful-but-blank refresh.
-            // ResolveCredential keeps the original refresh outcome, including successful blanks.
-            var attemptedEntry = selection.Entry;
-            selection = SelectCredential(provider, skipExact: true);
-            if (selection.Entry is not null && !TryResolveCopilotAuthority(provider, selection.Entry, out _))
-                return new(null, null, AuthorityMismatch(provider));
-            if (selection.Entry is not null && selection.AuthKey is not null && !ReferenceEquals(selection.Entry, attemptedEntry))
-            {
-                resolved = await ResolveAuthEntryCredentialAsync(selection, cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(resolved.ApiKey)) return resolved;
-            }
-        }
-        // #4789: a GHE.com instance never falls back to ambient github.com tokens
-        // (COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN); only its own declaration counts.
-        if (!configuredAuthority.IsGitHubDotCom && !selection.IsDeclared)
-            return new(null, null, ProviderCredentialOutcome.NotConfigured());
-        var credential = ProviderCredentialResolver.Resolve(provider,
-            selection.IsDeclared ? selection.ApiKey ?? string.Empty : null, _logger);
-        var apiKey = credential.Source == CredentialSource.Declared || credential.HasValue ? credential.Value : null;
-        return new(apiKey, null, string.IsNullOrWhiteSpace(apiKey)
-            ? ProviderCredentialOutcome.NotConfigured() : ProviderCredentialOutcome.Success(apiKey));
-    }
-
-    private async Task<CredentialResolution> ResolveAuthEntryCredentialAsync(CredentialSelection selection, CancellationToken cancellationToken)
-    {
-        var entry = selection.Entry ?? throw new InvalidOperationException("Missing credential supplier.");
-        var provider = selection.AuthKey ?? throw new InvalidOperationException("Missing credential supplier key.");
-        if (!NeedsRefresh(entry))
-            return new(entry.Access, selection, ProviderCredentialOutcome.Success(entry.Access), entry);
-        try
-        {
-            var refreshed = await _refreshEntry(entry, cancellationToken).ConfigureAwait(false);
-            var updated = UpdateEntry(provider, entry, refreshed);
-            var success = ProviderCredentialOutcome.Success(refreshed.Access);
-            await NotifyHealthObserverAsync(provider, success, cancellationToken).ConfigureAwait(false);
-            return new(refreshed.Access, updated ? selection with { Entry = refreshed } : null, success, refreshed);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // Keep inference retry/fallback semantics, but never expose this failed snapshot as
-            // the account behind a later call. State is bounded by the snapshot's own lifetime.
-            lock (_sync) entry.AttributionUnavailable = true;
-            _logger.LogWarning(ex, "Failed refreshing auth credentials for provider '{Provider}'.", provider);
-            var failure = ProviderCredentialOutcome.Failed(ex.GetType().Name, ExtractStatusCode(ex), ex.Message);
-            await NotifyHealthObserverAsync(provider, failure, cancellationToken).ConfigureAwait(false);
-            return new(null, null, failure);
-        }
-    }
-
-    /// <summary>
-    /// Reports an outcome to the health observer without ever letting it break credential
-    /// resolution. An observer fault must not escalate a recoverable provider outage into a
-    /// failure of the code attempting to report that outage.
-    /// </summary>
-    private async Task NotifyHealthObserverAsync(string provider, ProviderCredentialOutcome outcome, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _healthObserver.RecordAsync(provider, outcome, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Provider health observer failed for provider '{Provider}'.", provider);
-        }
-    }
-
-    /// <summary>
-    /// Best-effort extraction of the upstream HTTP status code from a refresh failure.
-    ///
-    /// <para>
-    /// <see cref="HttpRequestException.StatusCode"/> is populated when the failure came from
-    /// <c>EnsureSuccessStatusCode</c>, which is the path the observed outage took. It is left null
-    /// for transport-level faults (DNS, connection reset) where no status exists - null means "no
-    /// status observed", never zero, so that a missing measurement is not presented as a real one.
-    /// </para>
-    /// </summary>
-    private static int? ExtractStatusCode(Exception ex)
-    {
-        for (Exception? current = ex; current is not null; current = current.InnerException)
-        {
-            if (current is HttpRequestException { StatusCode: { } status })
-            {
-                return (int)status;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool NeedsRefresh(AuthEntry entry)
-    {
-        if (!string.Equals(entry.Type, "oauth", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        return nowMs >= entry.Expires - 60_000 || string.IsNullOrWhiteSpace(entry.Endpoint);
-    }
-
-    private static Task<AuthEntry> RefreshEntryAsync(AuthEntry entry, CancellationToken cancellationToken)
-        => RefreshEntryAsync(entry, CopilotOAuth.RefreshAsync, cancellationToken);
-
-    /// <summary>
-    /// Refreshes one auth entry through the supplied exchange. Exposed to tests so the real
-    /// entry-to-credentials mapping, including the host binding, runs against an in-memory transport.
-    /// </summary>
-    internal static async Task<AuthEntry> RefreshEntryAsync(
-        AuthEntry entry,
-        Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> refresh,
-        CancellationToken cancellationToken)
-    {
-        // The entry's own host decides where the refresh token is presented; the caller has already
-        // proved it matches the instance configuration before reaching this point.
-        var authority = CopilotAuthority.FromOptional(entry.Host);
-        var credentials = new OAuthCredentials(
-            AccessToken: entry.Access,
-            RefreshToken: entry.Refresh,
-            ExpiresAt: entry.Expires / 1000,
-            ApiEndpoint: entry.Endpoint,
-            Authority: authority.IsGitHubDotCom ? null : authority);
-
-        var refreshed = await refresh(credentials, cancellationToken).ConfigureAwait(false);
-
-        return new AuthEntry
-        {
-            Type = entry.Type,
-            Refresh = refreshed.RefreshToken,
-            Access = refreshed.AccessToken,
-            Expires = refreshed.ExpiresAt * 1000,
-            Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint,
-            Host = entry.Host
-        };
-    }
-
-    private bool TryGetAuthEntry(string provider, out string authKey, out AuthEntry entry)
-    {
-        lock (_sync)
-        {
-            authKey = provider;
-            if (_entries.TryGetValue(provider, out entry!)) return true;
-            if (IsCopilotType(provider))
-            {
-                authKey = string.Equals(provider, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : "copilot";
-                if (_entries.TryGetValue(authKey, out entry!)) return true;
-            }
-            return false;
-        }
-    }
-
-    private bool UpdateEntry(string provider, AuthEntry expected, AuthEntry entry)
-    {
-        lock (_sync)
-        {
-            LoadAuthEntries();
-            // Never overwrite a login/rotation that completed while the old refresh was in flight.
-            if (!_entries.TryGetValue(provider, out var current) || !ReferenceEquals(current, expected))
-            {
-                expected.AttributionUnavailable = true;
-                return false;
-            }
-            expected.AttributionUnavailable = true;
-            entry.AttributionUnavailable = false;
-            _entries[provider] = entry;
-            SaveAuthEntries();
-            return true;
-        }
     }
 
     /// <summary>
@@ -820,183 +423,378 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// Drops the cached <c>auth.json</c> entries so the next resolution re-reads from disk (#3673).
     ///
     /// <para>
-    /// The mtime check below already covers the ordinary rotation case. This is the explicit escape
+    /// The last-write check already covers the ordinary rotation case. This is the explicit escape
     /// hatch for a caller that has independent evidence the cache is wrong - most usefully a provider
     /// that just answered 401/403 - and does not want to depend on filesystem timestamp granularity
     /// to find out.
     /// </para>
     /// </summary>
-    public void InvalidateCache()
+    public void InvalidateCache() => _store.Invalidate();
+
+    private ProviderAuthContext Context(string provider) => _policies.Resolve(provider, _platformConfig.CurrentValue.Providers);
+
+    // The auth file is synchronized and locked before the context is resolved, so a selection never
+    // pairs a policy captured before a blocking reload with the credential that reload produced.
+    // Configuration is not guarded by the store lock, so callers confirm the pair with IsCurrent
+    // before they use what it decided. Null means the instance was reconfigured meanwhile.
+    private CredentialSnapshot? SelectCurrent(string provider, bool skipExact = false)
     {
-        lock (_sync)
+        _store.Synchronize();
+        lock (_store.SyncRoot)
         {
-            _loaded = false;
-            _loadedSignature = null;
+            var context = Context(provider);
+            var selection = SelectCredential(context, skipExact);
+            return IsCurrent(context) ? new(context, selection) : null;
         }
     }
 
-    private void LoadAuthEntries()
+    private bool IsCurrent(ProviderAuthContext context) => context.HasSameOwnership(Context(context.Key));
+
+    private sealed record CredentialSnapshot(ProviderAuthContext Context, CredentialSelection Selection);
+
+    // The supplier decision is shared by inference, account discovery and header attribution.
+    // An unusable exact entry may fall through, but a raw/blank declaration never becomes ambient.
+    private CredentialSelection SelectCredential(ProviderAuthContext context, bool skipExact = false)
     {
-        lock (_sync)
+        lock (_store.SyncRoot)
         {
-            var signature = ComputeAuthFileSignature();
-            if (_loaded && string.Equals(_loadedSignature, signature, StringComparison.Ordinal))
+            if (!skipExact
+                && _store.TryGet(context.Key, context.EquivalentKeys, out var exactKey, out var exact)
+                && IsUsable(context, exact))
+                return new(exactKey, exact, true, null);
+
+            if (context.Declaration is not { } declaration)
+                return new(null, null, false, null);
+            if (context.AuthReference is not { } reference)
+                return new(null, null, true, declaration);
+
+            if (reference.Length > 0
+                && _store.TryGet(reference, context.AuthReferenceKeys, out var authKey, out var entry)
+                && IsUsable(context, entry))
+                return new(authKey, entry, true, null);
+
+            return new(null, null, true, string.Empty);
+        }
+    }
+
+    // The owning policy decides whether the snapshot identifies one account; the gateway only
+    // supplies the evidence and keys the non-secret generation to this process. A credential the
+    // policy refuses to send is never exposed as an account either.
+    private ProviderAccountCredential? CreateAccountCredential(ProviderAuthContext context, CredentialSelection selection)
+    {
+        if (selection.Entry is not { AttributionUnavailable: false } entry || selection.AuthKey is null
+            || (context.Policy.Bind(null) ?? BindEntry(context, entry)) is not null)
+            return null;
+
+        var distinctEquivalents = new List<StoredProviderCredential>();
+        foreach (var equivalentKey in context.EquivalentKeys)
+        {
+            if (SelectCredential(Context(equivalentKey)).Entry is { } other && !ReferenceEquals(other, entry))
+                distinctEquivalents.Add(other.ToStoredCredential());
+        }
+
+        var scope = context.Policy.BindAccount(new ProviderAccountEvidence(entry.ToStoredCredential(), distinctEquivalents, context.EquivalentKeys));
+        if (scope is null)
+            return null;
+
+        var generation = Convert.ToHexString(HMACSHA256.HashData(
+            _accountGenerationKey, Encoding.UTF8.GetBytes(selection.AuthKey.ToLowerInvariant() + "\n" + entry.Refresh)));
+        return new ProviderAccountCredential(scope.Provider, scope.Scope, generation, entry.Refresh, scope.IssuerHost);
+    }
+
+    // Identity, not equal token text, proves which auth snapshot supplied this call. A refresh
+    // superseded by an external rotation has no attributable supplier.
+    private ProviderAccountCredential? ResolveSupplyingAccount(ProviderAuthContext context, CredentialResolution resolved)
+    {
+        if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null)
+            return null;
+
+        lock (_store.SyncRoot)
+        {
+            if (SelectCurrent(context.Key) is not { } current || !current.Context.HasSameOwnership(context)
+                || !IsSameSupplier(current.Selection, resolved.Supplier))
+                return null;
+
+            var account = CreateAccountCredential(current.Context, current.Selection);
+            return IsCurrent(current.Context) ? account : null;
+        }
+    }
+
+    private ProviderAccountIdentity? ResolveExecutionIdentity(ProviderAuthContext context, CredentialResolution resolved)
+    {
+        if (string.IsNullOrWhiteSpace(resolved.ApiKey) || resolved.Supplier?.Entry is null)
+            return null;
+
+        lock (_store.SyncRoot)
+        {
+            if (SelectCurrent(context.Key) is not { } current || !current.Context.HasSameOwnership(context)
+                || !IsSameSupplier(current.Selection, resolved.Supplier))
+                return null;
+
+            var identity = CreateExecutionIdentity(current.Context, current.Selection);
+            return IsCurrent(current.Context) ? identity : null;
+        }
+    }
+
+    private static bool IsSameSupplier(CredentialSelection current, CredentialSelection supplier)
+        => ReferenceEquals(current.Entry, supplier.Entry)
+            && string.Equals(current.AuthKey, supplier.AuthKey, StringComparison.OrdinalIgnoreCase);
+
+    // Only a provider that declares an exchanged authentication mode qualifies here. Other providers
+    // keep their static execution path; missing attribution never inherits a caller identity.
+    private ProviderAccountIdentity? CreateExecutionIdentity(ProviderAuthContext context, CredentialSelection selection)
+    {
+        var entry = selection.Entry;
+        var mode = context.Policy.ExchangedAuthenticationMode;
+        if (mode is null || entry is null || entry.AttributionUnavailable || NeedsRefresh(context, entry)
+            || string.IsNullOrWhiteSpace(entry.Access) || string.IsNullOrWhiteSpace(entry.Endpoint)
+            || (context.Config?.Authentication?.Type is { } configuredMode && configuredMode != mode))
+            return null;
+
+        var account = CreateAccountCredential(context, selection);
+        if (account is null || !Uri.TryCreate(entry.Endpoint, UriKind.Absolute, out var endpoint)
+            || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
+            return null;
+
+        var configuredBaseUrl = context.Config?.BaseUrl;
+        if (!string.IsNullOrWhiteSpace(configuredBaseUrl)
+            && (!Uri.TryCreate(configuredBaseUrl, UriKind.Absolute, out var configuredEndpoint)
+                || configuredEndpoint.AbsoluteUri.TrimEnd('/') != endpoint.AbsoluteUri.TrimEnd('/')))
+            return null;
+
+        return new(context.Key, entry.ExecutionSupplier, account.Generation, endpoint.AbsoluteUri, mode);
+    }
+
+    private int? ResolveStreamIdleTimeoutMs(string provider)
+    {
+        var providers = _platformConfig.CurrentValue.Providers;
+        if (providers is null)
+            return null;
+
+        foreach (var (name, providerConfig) in providers)
+        {
+            if (string.Equals(name, provider, StringComparison.OrdinalIgnoreCase))
+                return providerConfig.ResolveStreamIdleTimeoutMs();
+        }
+
+        return null;
+    }
+
+    private static bool IsUsable(ProviderAuthContext context, AuthFileEntry entry)
+        => !string.IsNullOrWhiteSpace(entry.Access) || NeedsRefresh(context, entry);
+
+    private sealed record CredentialSelection(string? AuthKey, AuthFileEntry? Entry, bool IsDeclared, string? ApiKey);
+
+    // Issuer is the auth entry whose host issued ApiKey. It is kept even when the result cannot be
+    // attributed (Supplier is null, for example a refresh superseded by a concurrent login), so the
+    // key is always bound to the authority that issued it and never to the configuration that replaced it.
+    // Context is the one the key was selected under (null when nothing was selected), so a caller that
+    // releases the key can confirm the instance is still governed that way.
+    private sealed record CredentialResolution(
+        string? ApiKey,
+        CredentialSelection? Supplier,
+        ProviderCredentialOutcome Outcome,
+        AuthFileEntry? Issuer = null,
+        bool CredentialRejected = false,
+        ProviderAuthContext? Context = null);
+
+    private async Task<CredentialResolution> ResolveSelectedCredentialAsync(
+        string provider, CancellationToken cancellationToken, bool stopOnRefreshFailure = false)
+    {
+        var resolved = await ResolveSelectedCredentialUncheckedAsync(provider, cancellationToken, stopOnRefreshFailure).ConfigureAwait(false);
+        // Binding runs provider code after the selection was confirmed current, so a key is rechecked
+        // against the context that selected it before it is released.
+        return resolved.ApiKey is not null && resolved.Context is { } selectedUnder && !IsCurrent(selectedUnder)
+            ? Rejected(provider, ReconfiguredDuringResolution(provider))
+            : resolved;
+    }
+
+    private async Task<CredentialResolution> ResolveSelectedCredentialUncheckedAsync(
+        string provider, CancellationToken cancellationToken, bool stopOnRefreshFailure)
+    {
+        if (string.IsNullOrWhiteSpace(provider))
+            return new(null, null, ProviderCredentialOutcome.NotConfigured());
+
+        if (SelectCurrent(provider) is not { Context: var context, Selection: var selection })
+            return Rejected(provider, ReconfiguredDuringResolution(provider));
+        if ((context.Policy.Bind(null) ?? BindEntry(context, selection.Entry)) is { } rejection)
+            return Rejected(provider, rejection);
+
+        if (selection.Entry is not null && selection.AuthKey is not null)
+        {
+            var resolved = await ResolveAuthEntryCredentialAsync(context, selection, cancellationToken).ConfigureAwait(false);
+            // A refusal is terminal, as it is before the refresh: falling through would let the
+            // configured authority alone look bindable with no credential behind it.
+            if (stopOnRefreshFailure || resolved.CredentialRejected || !string.IsNullOrWhiteSpace(resolved.ApiKey))
+                return resolved;
+
+            // GetApiKey falls through on both refresh failure and successful-but-blank refresh.
+            // ResolveCredential keeps the original refresh outcome, including successful blanks.
+            // The configuration may have been reloaded while the refresh was pending, so the
+            // fallback is chosen from the current context, never the one captured before it.
+            var attemptedEntry = selection.Entry;
+            if (SelectCurrent(provider, skipExact: true) is not { } fallback)
+                return Rejected(provider, ReconfiguredDuringResolution(provider));
+            (context, selection) = (fallback.Context, fallback.Selection);
+            if (context.Policy.Bind(null) is { } reloadedRejection)
+                return Rejected(provider, reloadedRejection);
+            if (BindEntry(context, selection.Entry) is { } fallbackRejection)
+                return Rejected(provider, fallbackRejection);
+            if (selection.Entry is not null && selection.AuthKey is not null && !ReferenceEquals(selection.Entry, attemptedEntry))
             {
-                return;
+                resolved = await ResolveAuthEntryCredentialAsync(context, selection, cancellationToken).ConfigureAwait(false);
+                if (resolved.CredentialRejected || !string.IsNullOrWhiteSpace(resolved.ApiKey))
+                    return resolved;
             }
+        }
 
-            _entries = new Dictionary<string, AuthEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (var candidatePath in new[] { _legacyAuthFilePath, _authFilePath })
-            {
-                if (!_fileSystem.File.Exists(candidatePath))
-                    continue;
+        // #4789: an instance bound to a private authority never falls back to ambient (environment)
+        // credentials issued for the public one; only its own declaration counts.
+        if (!context.Policy.AllowsAmbientCredentials && !selection.IsDeclared)
+            return new(null, null, ProviderCredentialOutcome.NotConfigured(), Context: context);
 
-                try
-                {
-                    var json = _fileSystem.File.ReadAllText(candidatePath);
-                    var deserialized = JsonSerializer.Deserialize<Dictionary<string, AuthEntry>>(json, JsonOptions) ??
-                        new Dictionary<string, AuthEntry>();
+        var credential = ProviderCredentialResolver.Resolve(provider,
+            selection.IsDeclared ? selection.ApiKey ?? string.Empty : null, _logger);
+        var apiKey = credential.Source == CredentialSource.Declared || credential.HasValue ? credential.Value : null;
+        return new(apiKey, null, string.IsNullOrWhiteSpace(apiKey)
+            ? ProviderCredentialOutcome.NotConfigured() : ProviderCredentialOutcome.Success(apiKey), Context: context);
+    }
 
-                    foreach (var (key, value) in deserialized)
-                    {
-                        _entries[key] = value;
-                    }
-                }
-                catch (Exception)
-                {
-                    // Auth paths and parser diagnostics can contain private data; log neither.
-                    _logger.LogWarning("Failed to parse auth file.");
-                }
-            }
+    private static ProviderCredentialRejection? BindEntry(ProviderAuthContext context, AuthFileEntry? entry)
+        => entry is null ? null : context.Policy.Bind(entry.ToStoredCredential());
 
-            _loaded = true;
-            _loadedSignature = signature;
+    private static ProviderCredentialRejection ReconfiguredDuringResolution(string provider) => new(
+        "ProviderConfigurationChanged",
+        $"Provider '{provider}' was reconfigured while its credential was being resolved; no credential was sent.",
+        "Retry the request; it resolves under the current configuration.");
+
+    // A refreshed credential is refused when the instance is no longer governed as it was when the
+    // refresh began, or when its current owner no longer binds it. Concurrent token rotation is not
+    // a configuration change, so it never trips this check.
+    private CredentialResolution? Superseded(ProviderAuthContext context, AuthFileEntry refreshed)
+    {
+        var current = Context(context.Key);
+        if (!context.HasSameOwnership(current))
+            return Rejected(context.Key, ReconfiguredDuringResolution(context.Key));
+        return (current.Policy.Bind(null) ?? BindEntry(current, refreshed)) is { } rejection
+            ? Rejected(context.Key, rejection)
+            : null;
+    }
+
+    private CredentialResolution Rejected(string provider, ProviderCredentialRejection rejection)
+    {
+        _logger.LogWarning(
+            "Provider '{Provider}' refused its stored credential ({FailureClass}); no credential was sent. To fix: {Remedy}",
+            provider, rejection.FailureClass, rejection.Remedy);
+        return new(null, null, ProviderCredentialOutcome.Failed(rejection.FailureClass, null, rejection.Message), CredentialRejected: true);
+    }
+
+    private async Task<CredentialResolution> ResolveAuthEntryCredentialAsync(
+        ProviderAuthContext context, CredentialSelection selection, CancellationToken cancellationToken)
+    {
+        var entry = selection.Entry ?? throw new InvalidOperationException("Missing credential supplier.");
+        var authKey = selection.AuthKey ?? throw new InvalidOperationException("Missing credential supplier key.");
+        if (!NeedsRefresh(context, entry))
+            return new(entry.Access, selection, ProviderCredentialOutcome.Success(entry.Access), entry, Context: context);
+
+        try
+        {
+            var refreshed = AuthFileEntry.FromStoredCredential(
+                await context.Policy.RefreshAsync(entry.ToStoredCredential(), cancellationToken).ConfigureAwait(false));
+
+            // The exchange was awaited, so the configuration may now hand the instance to another owner,
+            // alias set or credential declaration. The ownership check runs inside the replacement,
+            // after the auth file is re-read and immediately before the write, so a reload during that
+            // read is caught before anything is persisted. The refreshed key is stored only if the
+            // instance is still governed as it was and its current owner binds it.
+            CredentialResolution? refused = null;
+            var updated = _store.Replace(authKey, entry, refreshed, () => (refused = Superseded(context, refreshed)) is null);
+
+            if (refused is not null)
+                return refused;
+
+            // A concurrent login won the save. The configuration is not guarded by the store lock and
+            // may have moved since the check, so the unsaved key is rechecked before it is released.
+            if (!updated)
+                return Superseded(context, refreshed)
+                    ?? new(refreshed.Access, null, ProviderCredentialOutcome.Success(refreshed.Access), refreshed, Context: context);
+
+            // Only an accepted, persisted credential counts as a recovery. A reload during the write
+            // itself cannot be excluded without a configuration lock, so the checks run again before the
+            // observer and before the key is released; the stored entry stays bound to its own authority.
+            if (Superseded(context, refreshed) is { } supersededDuringWrite)
+                return supersededDuringWrite;
+            var success = ProviderCredentialOutcome.Success(refreshed.Access);
+            await NotifyHealthObserverAsync(authKey, success, cancellationToken).ConfigureAwait(false);
+            if (Superseded(context, refreshed) is { } superseded)
+                return superseded;
+
+            return new(refreshed.Access, selection with { Entry = refreshed }, success, refreshed, Context: context);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Keep inference retry/fallback semantics, but never expose this failed snapshot as
+            // the account behind a later call. State is bounded by the snapshot's own lifetime.
+            lock (_store.SyncRoot)
+                entry.AttributionUnavailable = true;
+            _logger.LogWarning(ex, "Failed refreshing auth credentials for provider '{Provider}'.", authKey);
+            var failure = ProviderCredentialOutcome.Failed(ex.GetType().Name, ExtractStatusCode(ex), ex.Message);
+            await NotifyHealthObserverAsync(authKey, failure, cancellationToken).ConfigureAwait(false);
+            return new(null, null, failure, Context: context);
         }
     }
 
     /// <summary>
-    /// Stats the candidate auth files and renders their observable state as a comparison token (#3673).
-    /// Last-write time alone is not enough on filesystems with coarse timestamp granularity, so the
-    /// length participates too - two rewrites within the same tick that changed the token almost
-    /// always differ in length, and the explicit <see cref="InvalidateCache"/> seam covers the rest.
-    /// A stat failure renders as a stable marker rather than a changing one: a transient error must
-    /// not be able to turn every subsequent resolution into a disk read.
+    /// Reports an outcome to the health observer without ever letting it break credential
+    /// resolution. An observer fault must not escalate a recoverable provider outage into a
+    /// failure of the code attempting to report that outage.
     /// </summary>
-    private string ComputeAuthFileSignature()
+    private async Task NotifyHealthObserverAsync(string provider, ProviderCredentialOutcome outcome, CancellationToken cancellationToken)
     {
-        var builder = new System.Text.StringBuilder();
-        foreach (var candidatePath in new[] { _legacyAuthFilePath, _authFilePath })
+        try
         {
-            builder.Append(candidatePath).Append('|');
-            try
-            {
-                var info = _fileSystem.FileInfo.New(candidatePath);
-                if (info.Exists)
-                {
-                    builder.Append(info.LastWriteTimeUtc.Ticks).Append(':').Append(info.Length);
-                }
-                else
-                {
-                    builder.Append("absent");
-                }
-            }
-            catch (Exception)
-            {
-                // Auth paths and filesystem exceptions can contain private data; log neither.
-                _logger.LogDebug("Failed to stat auth file for staleness detection.");
-                builder.Append("unknown");
-            }
-
-            builder.Append(';');
+            await _healthObserver.RecordAsync(provider, outcome, cancellationToken).ConfigureAwait(false);
         }
-
-        return builder.ToString();
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Provider health observer failed for provider '{Provider}'.", provider);
+        }
     }
-
-    private void SaveAuthEntries()
-    {
-        var directory = Path.GetDirectoryName(_authFilePath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            _fileSystem.Directory.CreateDirectory(directory);
-        }
-
-        var json = JsonSerializer.Serialize(_entries, JsonOptions);
-        _fileSystem.File.WriteAllText(_authFilePath, json);
-        // #2392: auth.json holds OAuth refresh/access tokens. Narrow it to the owner on every
-        // save, not just first create - a token refresh rewrites this file routinely.
-        SecureFilePermissions.RestrictToOwner(_fileSystem, _authFilePath);
-
-        // #3673: this process just rewrote the file, so the cache already matches what is on disk.
-        // Re-baselining the signature keeps an in-process refresh from being mistaken for a foreign
-        // rotation and forcing a pointless re-read of our own write.
-        _loadedSignature = ComputeAuthFileSignature();
-    }
-
-    private static bool TryGetProviderConfig(
-        IReadOnlyDictionary<string, ProviderConfig> providers,
-        string provider,
-        out ProviderConfig? providerConfig)
-    {
-        if (providers.TryGetValue(provider, out var exact))
-        {
-            providerConfig = exact;
-            return true;
-        }
-
-        foreach (var (key, value) in providers)
-        {
-            if (string.Equals(key, provider, StringComparison.OrdinalIgnoreCase))
-            {
-                providerConfig = value;
-                return true;
-            }
-        }
-
-        providerConfig = null;
-        return false;
-    }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
 
     /// <summary>
-    /// A single credential record from <c>auth.json</c>. Internal rather than private so the
-    /// refresh seam above can be substituted from tests (#3281); it is not part of the public API.
+    /// Best-effort extraction of the upstream HTTP status code from a refresh failure.
+    ///
+    /// <para>
+    /// <see cref="HttpRequestException.StatusCode"/> is populated when the failure came from
+    /// <c>EnsureSuccessStatusCode</c>, which is the path the observed outage took. It is left null
+    /// for transport-level faults (DNS, connection reset) where no status exists - null means "no
+    /// status observed", never zero, so that a missing measurement is not presented as a real one.
+    /// </para>
     /// </summary>
-    internal sealed class AuthEntry
+    private static int? ExtractStatusCode(Exception ex)
     {
-        // Opaque per-snapshot reference: never hand the credential-bearing AuthEntry to callers.
-        internal object ExecutionSupplier { get; } = new();
-        // Process-local provenance only: never persisted, never changes inference selection.
-        // Replacement/reload naturally discards it; successful refresh restores attribution.
-        [JsonIgnore]
-        internal bool AttributionUnavailable { get; set; }
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is HttpRequestException { StatusCode: { } status })
+                return (int)status;
+        }
 
-        [JsonPropertyName("type")]
-        public string Type { get; set; } = "oauth";
+        return null;
+    }
 
-        [JsonPropertyName("refresh")]
-        public string Refresh { get; set; } = string.Empty;
+    // An OAuth sign-in is refreshed a minute before expiry, and, when its owner requires an
+    // advertised endpoint, whenever none has been recorded yet (the first exchange advertises it).
+    private static bool NeedsRefresh(ProviderAuthContext context, AuthFileEntry entry)
+    {
+        if (!string.Equals(entry.Type, StoredProviderCredential.OAuthType, StringComparison.OrdinalIgnoreCase))
+            return false;
 
-        [JsonPropertyName("access")]
-        public string Access { get; set; } = string.Empty;
-
-        [JsonPropertyName("expires")]
-        public long Expires { get; set; }
-
-        [JsonPropertyName("endpoint")]
-        public string? Endpoint { get; set; }
-
-        /// <summary>
-        /// The GHE.com host that issued this credential; absent for github.com so legacy entries keep
-        /// their exact on-disk shape. Compared with the instance's configured host before any use.
-        /// </summary>
-        [JsonPropertyName("host")]
-        public string? Host { get; set; }
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return nowMs >= entry.Expires - 60_000
+            || (context.Policy.RequiresAdvertisedEndpoint && string.IsNullOrWhiteSpace(entry.Endpoint));
     }
 }

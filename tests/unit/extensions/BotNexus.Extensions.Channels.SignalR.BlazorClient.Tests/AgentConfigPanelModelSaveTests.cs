@@ -147,7 +147,7 @@ public sealed class AgentConfigPanelModelSaveTests : IDisposable
             "next", "Next", "completions", "github-copilot", "https://example.invalid",
             false, ["text"], new(0m, 0m, 0m, 0m), 128_000, 16_000));
         // The Copilot package declares this legacy alias in production; the registry no longer hard-codes it.
-        registry.RegisterProviderAlias("copilot", "github-copilot");
+        registry.ReplaceProviderAliases(new Dictionary<string, string> { ["copilot"] = "github-copilot" });
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<BotNexus.Gateway.Configuration.PlatformConfig>>();
         options.CurrentValue.Returns(new BotNexus.Gateway.Configuration.PlatformConfig());
         var filter = new BotNexus.Gateway.Configuration.ConfigModelFilter(registry, options);

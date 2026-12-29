@@ -69,29 +69,39 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
 
     /// <inheritdoc />
     /// <remarks>
-    /// Every enabled Copilot instance by normalized key, plus the canonical instance unless a
-    /// canonical key is configured (a disabled canonical key therefore hides it), ordinal-sorted and
-    /// capped at <see cref="MaxAccounts"/>. Only the implicit canonical instance is unconfigured.
+    /// Every enabled Copilot-typed instance by normalized key, ordinal-sorted and capped at
+    /// <see cref="MaxAccounts"/>. The canonical keys are listed as the canonical instance while they
+    /// name one instance, and the canonical instance is listed unconfigured while it is served and no
+    /// Copilot-typed canonical key is configured. While another provider owns the canonical key, an
+    /// enabled Copilot-typed legacy key is listed under its own name. Keys too long or containing
+    /// control characters to be echoed safely are left out.
     /// </remarks>
     public IReadOnlyList<AdvertisedUsageInstance> ListInstances()
     {
+        var configured = _instances.GetConfiguredProviderInstances();
+        var canonicalServed = CopilotProviderInstances.IsCopilotInstance(configured, CopilotProviderInstances.Canonical);
         var names = new HashSet<string>(StringComparer.Ordinal);
         var canonicalConfigured = false;
-        foreach (var instance in _instances.GetConfiguredProviderInstances())
+        foreach (var instance in configured)
         {
+            if (!CopilotProviderInstances.IsCopilotType(instance.Type ?? instance.Name))
+                continue;
+
             var canonical = CopilotProviderInstances.IsCopilotType(instance.Name);
             canonicalConfigured |= canonical;
-            if (!instance.Enabled || !CopilotProviderInstances.IsCopilotType(instance.Type ?? instance.Name) ||
-                instance.Name.Length > MaxInstanceLength || instance.Name.Any(char.IsControl)) continue;
-            names.Add(canonical ? CopilotProviderInstances.Canonical : instance.Name.Trim().ToLowerInvariant());
+            if (!instance.Enabled || instance.Name.Length > MaxInstanceLength || instance.Name.Any(char.IsControl))
+                continue;
+
+            names.Add(canonical && canonicalServed ? CopilotProviderInstances.Canonical : instance.Name.Trim().ToLowerInvariant());
         }
 
         var advertised = names.Select(name => new AdvertisedUsageInstance(name, IsConfigured: true)).ToList();
-        if (!canonicalConfigured)
+        // Another provider's entry under a canonical key does not configure the canonical instance,
+        // so it is still advertised while it is served.
+        if (canonicalServed && !canonicalConfigured)
             advertised.Add(new AdvertisedUsageInstance(CopilotProviderInstances.Canonical, IsConfigured: false));
         return advertised.OrderBy(a => a.Name, StringComparer.Ordinal).Take(MaxAccounts).ToList();
     }
-
     /// <inheritdoc />
     public bool Serves(string instance) =>
         !string.IsNullOrWhiteSpace(instance) && instance.Length <= MaxInstanceLength &&
@@ -102,7 +112,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
     {
         lock (_sync)
         {
-            var credential = _credentials.ResolveAccountCredential(instance);
+            var credential = ResolveOwnedAccount(instance);
             var entry = ResolveEntry(instance, credential);
             return entry is null ? Unavailable(credential) : Project(entry);
         }
@@ -115,7 +125,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
         for (var attempt = 0; attempt < 2; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var before = _credentials.ResolveAccountCredential(instance);
+            var before = ResolveOwnedAccount(instance);
             if (before is null) return null;
             var scope = new CopilotHeaderScope(before.Instance, before.Generation);
             var quota = ReadForScope(scope);
@@ -124,7 +134,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
                 .Where(x => x.Observation is not null)
                 .Select(x => Project(x.Id, x.Observation ?? throw new InvalidOperationException()))
                 .ToList();
-            var after = _credentials.ResolveAccountCredential(instance);
+            var after = ResolveOwnedAccount(instance);
             if (after?.Instance == before.Instance && after.Generation == before.Generation)
                 return new ProviderAccountUsage(before.Instance, quota, headers);
         }
@@ -140,7 +150,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
         Entry entry;
         lock (_sync)
         {
-            credential = _credentials.ResolveAccountCredential(instance);
+            credential = ResolveOwnedAccount(instance);
             var resolved = ResolveEntry(instance, credential);
             if (resolved is null || credential is null) return Unavailable(credential);
             entry = resolved;
@@ -168,7 +178,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
             var snapshots = await upstream.WaitAsync(UpstreamTimeout, _clock, cancellationToken).ConfigureAwait(false);
             lock (_sync)
             {
-                var current = _credentials.ResolveAccountCredential(instance);
+                var current = ResolveOwnedAccount(instance);
                 ResolveEntry(instance, current);
                 if (current?.Generation == credential.Generation && entry.Generation == credential.Generation)
                 {
@@ -189,7 +199,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
             _logger.LogWarning("Copilot account quota lookup unavailable.");
             lock (_sync)
             {
-                ResolveEntry(instance, _credentials.ResolveAccountCredential(instance));
+                ResolveEntry(instance, ResolveOwnedAccount(instance));
                 if (entry.Generation == credential.Generation) entry.AttemptState = "error";
             }
         }
@@ -205,11 +215,16 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
         }
         lock (_sync)
         {
-            var currentCredential = _credentials.ResolveAccountCredential(instance);
+            var currentCredential = ResolveOwnedAccount(instance);
             var current = ResolveEntry(instance, currentCredential);
             return current is null ? Unavailable(currentCredential) : Project(current);
         }
     }
+
+    // The account API and these caches belong to GitHub, so only an account Copilot attributed is sent to it or
+    // keys a cached observation; another provider's credential is never presented, whatever its authority.
+    private ProviderAccountCredential? ResolveOwnedAccount(string instance)
+        => _credentials.ResolveAccountCredential(instance) is { Provider: CopilotProviderInstances.Canonical } account ? account : null;
 
     // Composite reads capture credential attribution outside this cache and verify it again after
     // header reads. Read only that exact generation; never resolve a newer credential here.

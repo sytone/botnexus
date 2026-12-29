@@ -35,6 +35,7 @@ internal static class ProviderCliServiceCollectionExtensions
         services.TryAddSingleton<IPlatformConfigAccessor, PlatformConfigAccessor>();
 
         services.TryAddSingleton<ProviderActivationReceipt>();
+        services.TryAddSingleton<ProviderSetupLock>();
         services.TryAddSingleton<ProviderSetupWizard>();
         services.TryAddSingleton<IProviderSetupLauncher>(sp => sp.GetRequiredService<ProviderSetupWizard>());
         services.TryAddSingleton<ProviderCommand>();

@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Copilot.AccountUsage;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Gateway.Api.Services;
@@ -53,7 +54,7 @@ public sealed partial class CopilotQuotaControllerTests
         empty.Account.State.ShouldBe("unavailable");
         fixture.Handler.Requests.ShouldBeEmpty();
         await fixture.Account.RefreshAsync();
-        var credential = fixture.Auth.ResolveCopilotAccountCredential("github-copilot") ?? throw new InvalidOperationException();
+        var credential = fixture.Auth.ResolveAccountCredential("github-copilot") ?? throw new InvalidOperationException();
         fixture.Headers.Observe(new(new(credential.Instance, credential.Generation), CopilotQuotaDimension.PremiumInteractions, 1, DateTimeOffset.UtcNow,
             new(1000.5m, 25.125m, 17.75m, 0.25m, false, DateTimeOffset.Parse("2099-01-01T00:00:00Z"), false)));
         fixture.Headers.ObserveLegacyUnattributed();
@@ -110,8 +111,8 @@ public sealed partial class CopilotQuotaControllerTests
         var fixture = DetailsFixture();
         await fixture.Account.RefreshAsync();
         await fixture.Account.RefreshAsync("second");
-        var first = fixture.Auth.ResolveCopilotAccountCredential("github-copilot") ?? throw new InvalidOperationException();
-        var second = fixture.Auth.ResolveCopilotAccountCredential("second") ?? throw new InvalidOperationException();
+        var first = fixture.Auth.ResolveAccountCredential("github-copilot") ?? throw new InvalidOperationException();
+        var second = fixture.Auth.ResolveAccountCredential("second") ?? throw new InvalidOperationException();
         fixture.Headers.Observe(new(new(first.Instance, first.Generation), CopilotQuotaDimension.Chat, 1, DateTimeOffset.UtcNow, new(TotalRemainingCount: 11)));
         fixture.Headers.Observe(new(new(second.Instance, second.Generation), CopilotQuotaDimension.Chat, 2, DateTimeOffset.UtcNow, new(TotalRemainingCount: 22)));
         (await fixture.Service.ReadAsync()).Headers.ShouldHaveSingleItem().TotalRemainingCount.ShouldBe(11m);
@@ -134,7 +135,7 @@ public sealed partial class CopilotQuotaControllerTests
     {
         var fixture = DetailsFixture();
         await fixture.Account.RefreshAsync();
-        var credential = fixture.Auth.ResolveCopilotAccountCredential("github-copilot") ?? throw new InvalidOperationException();
+        var credential = fixture.Auth.ResolveAccountCredential("github-copilot") ?? throw new InvalidOperationException();
         fixture.Headers.Observe(new(new(credential.Instance, credential.Generation), CopilotQuotaDimension.Chat, 1,
             fixture.Clock.GetUtcNow(), new(TotalRemainingCount: 11)));
         var seeded = await fixture.Service.ReadAsync();
@@ -178,7 +179,7 @@ public sealed partial class CopilotQuotaControllerTests
     {
         var fixture = DetailsFixture();
         await fixture.Account.RefreshAsync();
-        var credential = fixture.Auth.ResolveCopilotAccountCredential("github-copilot") ?? throw new InvalidOperationException();
+        var credential = fixture.Auth.ResolveAccountCredential("github-copilot") ?? throw new InvalidOperationException();
         fixture.Headers.Observe(new(new(credential.Instance, credential.Generation), CopilotQuotaDimension.Chat, 1,
             fixture.Clock.GetUtcNow(), new(TotalRemainingCount: 11)));
         var entered = new TaskCompletionSource<CronRunActivityQuery>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -226,7 +227,7 @@ public sealed partial class CopilotQuotaControllerTests
         var fixture = DetailsFixture();
         await fixture.Account.RefreshAsync();
         fixture.Clock.Advance(TimeSpan.FromMinutes(6));
-        var credential = fixture.Auth.ResolveCopilotAccountCredential("github-copilot") ?? throw new InvalidOperationException();
+        var credential = fixture.Auth.ResolveAccountCredential("github-copilot") ?? throw new InvalidOperationException();
         fixture.Headers.Observe(new(new(credential.Instance, credential.Generation), CopilotQuotaDimension.Chat, 1, fixture.Clock.GetUtcNow().AddMinutes(-6), new(IsUnlimited: true)));
         var result = await fixture.Service.ReadAsync();
         result.Account.State.ShouldBe("stale");
@@ -407,7 +408,7 @@ public sealed partial class CopilotQuotaControllerTests
         } };
         var options = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(config);
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs, [new CopilotProviderAuthContributor()]);
         var clock = new TimerClock();
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""
             {"login":"profile-details-secret","organization":"org-details-secret","quota_snapshots":{

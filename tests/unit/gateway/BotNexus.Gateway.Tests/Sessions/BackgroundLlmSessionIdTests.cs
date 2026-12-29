@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
@@ -298,7 +299,7 @@ public sealed class BackgroundLlmSessionIdTests
             """);
 
         var monitor = new BackgroundLlmStaticOptionsMonitor<PlatformConfig>(new PlatformConfig());
-        return new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        return new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
     }
 
     private static GatewaySession CreateLargeSession(string sessionId, int entryCount)

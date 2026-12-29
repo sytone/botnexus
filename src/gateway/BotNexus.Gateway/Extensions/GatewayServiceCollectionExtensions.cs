@@ -583,7 +583,9 @@ public static class GatewayServiceCollectionExtensions
         // last-known-good. When no configuration was threaded in we now build the same pipeline
         // instead of reading the file, so every host binds identically.
         configuration ??= new ConfigurationBuilder()
-            .AddPlatformConfiguration(resolvedConfigPath)
+            .AddPlatformConfiguration(
+                resolvedConfigPath,
+                providerAuth: ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator())
             .Build();
 
         // Bind PlatformConfig from the IConfiguration root. IOptionsMonitor hot-reload comes free
@@ -598,6 +600,10 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<PlatformConfig>>(sp =>
             new PlatformConfigOptionsValidator(
                 sp.GetService<ILogger<PlatformConfigOptionsValidator>>()));
+        // #5287: provider-owned configuration rules (for example a provider's host binding) are
+        // validated by the provider package that owns the instance, never by the gateway.
+        services.AddSingleton<ProviderAuthConfigurationValidator>();
+        services.AddSingleton<IValidateOptions<PlatformConfig>>(sp => sp.GetRequiredService<ProviderAuthConfigurationValidator>());
 
         // #3281: the world event bus and the provider-health observer are registered together
         // because neither is useful alone. The bus had no publisher and no registration at all -
@@ -660,7 +666,8 @@ public static class GatewayServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton(serviceProvider =>
             CreatePlatformConfigWriter(
                 resolvedConfigPath,
-                serviceProvider.GetRequiredService<IFileSystem>())));
+                serviceProvider.GetRequiredService<IFileSystem>(),
+                serviceProvider.GetRequiredService<ProviderAuthConfigurationValidator>())));
 
         // #2834: the world identity is resolved EXACTLY ONCE, here, against the same resolved config
         // path the writer uses. Both the injected value and the bootstrap write below consume this
@@ -781,6 +788,8 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddSingleton<ModelRegistry>();
         services.TryAddSingleton<LlmClient>();
         services.TryAddSingleton<WithheldProviderInstances>();
+        // Provider-key aliases follow configuration reloads, not just the startup composition.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ProviderAliasRegistryReconciler>());
         services.TryAddSingleton<ProviderModelCatalogComposition>();
         // Auxiliary model selection applies provider-declared tenant boundaries (#4789).
         services.TryAddSingleton<AuxiliaryModelBoundary>();
@@ -911,11 +920,14 @@ public static class GatewayServiceCollectionExtensions
     /// copies of "which writers does this path need" is precisely how the gateway and the CLI would
     /// drift into disagreeing about where a write lands.
     /// </remarks>
-    private static PlatformConfigWriter CreatePlatformConfigWriter(string configPath, IFileSystem fileSystem)
+    private static PlatformConfigWriter CreatePlatformConfigWriter(
+        string configPath,
+        IFileSystem fileSystem,
+        ProviderAuthConfigurationValidator providerAuth)
     {
         var directory = Path.GetDirectoryName(configPath) ?? PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem);
         var backup = new ConfigBackupService(Path.Combine(directory, "backups"), fileSystem);
-        return BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, fileSystem, backup);
+        return BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, fileSystem, backup, providerAuth);
     }
 
     /// <summary>

@@ -31,6 +31,10 @@ public static class ConfigWriterFactory
     /// Backup service for the JSON backend. When null, one is created under <c>backups/</c> beside
     /// the config file; pass an instance to control that location.
     /// </param>
+    /// <param name="providerAuth">
+    /// Provider-owned authentication rules every validated write must also satisfy. Pass it from any
+    /// path that can write provider settings; <see langword="null"/> applies only the provider-neutral rules.
+    /// </param>
     /// <remarks>
     /// The SQLite backend is added only when <c>config.db</c> exists, matching the read side exactly -
     /// the file existing IS the opt-in, created by <c>botnexus config store enable</c> (#3514). With
@@ -39,7 +43,8 @@ public static class ConfigWriterFactory
     public static PlatformConfigWriter Create(
         string configPath,
         IFileSystem fileSystem,
-        ConfigBackupService? backup = null)
+        ConfigBackupService? backup = null,
+        ProviderAuthConfigurationValidator? providerAuth = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
         ArgumentNullException.ThrowIfNull(fileSystem);
@@ -69,7 +74,7 @@ public static class ConfigWriterFactory
         // and here as the pristine-document source. Without the second, a write on an installation
         // whose config.json is absent would diff against an empty document and produce a change set
         // spanning every stored key (#3823).
-        return new PlatformConfigWriter(configPath, fileSystem, backup, writer, store);
+        return new PlatformConfigWriter(configPath, fileSystem, backup, writer, store, providerAuth);
     }
 
     /// <summary>
@@ -80,12 +85,14 @@ public static class ConfigWriterFactory
     /// <param name="homePath">The BotNexus home whose configuration is written.</param>
     /// <param name="fileSystem">Filesystem abstraction.</param>
     /// <param name="backup">Backup service; when null one is created under <c>backups/</c> in the home.</param>
+    /// <param name="providerAuth">Provider-owned authentication rules, as for <see cref="Create"/>.</param>
     public static PlatformConfigWriter CreateForHome(
         string homePath,
         IFileSystem fileSystem,
-        ConfigBackupService? backup = null)
+        ConfigBackupService? backup = null,
+        ProviderAuthConfigurationValidator? providerAuth = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-        return Create(PlatformConfigurationSources.ProjectionPathForHome(homePath), fileSystem, backup);
+        return Create(PlatformConfigurationSources.ProjectionPathForHome(homePath), fileSystem, backup, providerAuth);
     }
 }

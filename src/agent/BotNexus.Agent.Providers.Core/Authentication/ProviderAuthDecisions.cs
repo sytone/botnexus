@@ -1,0 +1,55 @@
+using BotNexus.Agent.Providers.Core.AccountUsage;
+
+namespace BotNexus.Agent.Providers.Core.Authentication;
+
+/// <summary>
+/// Why a provider refused an instance's credential. The host reports it as a failed credential
+/// outcome and sends no credential.
+/// </summary>
+/// <param name="FailureClass">A stable, non-secret classification for health reporting.</param>
+/// <param name="Message">The operator-facing message; must not echo hosts or credentials.</param>
+/// <param name="Remedy">The action that resolves the rejection, logged for the operator.</param>
+public sealed record ProviderCredentialRejection(string FailureClass, string Message, string Remedy);
+
+/// <summary>What a policy needs to decide whether a stored credential identifies one account.</summary>
+/// <param name="Credential">The selected stored credential.</param>
+/// <param name="DistinctEquivalentCredentials">
+/// Other stored credentials selected for the instance's equivalent keys that are not the same
+/// snapshot as <paramref name="Credential"/>.
+/// </param>
+/// <param name="EquivalentKeys">
+/// The other keys the host currently treats as this instance, after its ownership rules. A key the
+/// provider declares equivalent but that another provider now owns is absent, so the policy never
+/// shares an account scope with it.
+/// </param>
+public sealed record ProviderAccountEvidence(
+    StoredProviderCredential Credential,
+    IReadOnlyList<StoredProviderCredential> DistinctEquivalentCredentials,
+    IReadOnlyList<string> EquivalentKeys);
+
+/// <summary>An attributable account: the provider that owns it, the scope it is reported under and the authority that issued it.</summary>
+/// <param name="Provider">
+/// The canonical type of the provider that attributed the account. Account discovery only presents the
+/// credential to that provider's own services, never to another provider's.
+/// </param>
+/// <param name="Scope">The account scope; equivalent keys share one scope.</param>
+/// <param name="IssuerHost">The issuing authority host, or <c>null</c> for the provider's default authority.</param>
+public sealed record ProviderAccountScope(string Provider, string Scope, string? IssuerHost);
+
+/// <summary>What the host resolved for one provider call.</summary>
+/// <param name="CredentialRejected"><c>true</c> when <see cref="IProviderAuthPolicy.Bind"/> refused the credential.</param>
+/// <param name="Issuer">The stored credential that issued the resolved key, or <c>null</c> for declared or ambient keys.</param>
+/// <param name="Account">The attributable account that supplied the key, or <c>null</c> when none is attributable.</param>
+public sealed record ProviderExecutionEvidence(
+    bool CredentialRejected,
+    StoredProviderCredential? Issuer,
+    ProviderAccountCredential? Account);
+
+/// <summary>A policy's execution decision for one provider call.</summary>
+/// <param name="Metadata">Metadata stamped on the call; overrides the unbound defaults.</param>
+/// <param name="WithholdCredential"><c>true</c> to send a blank key so no ambient fallback can apply.</param>
+public sealed record ProviderExecutionBinding(IReadOnlyDictionary<string, object> Metadata, bool WithholdCredential)
+{
+    /// <summary>A binding that stamps nothing and keeps the credential.</summary>
+    public static ProviderExecutionBinding Unchanged { get; } = new(new Dictionary<string, object>(), false);
+}

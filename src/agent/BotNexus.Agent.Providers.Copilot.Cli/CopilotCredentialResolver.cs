@@ -35,8 +35,9 @@ internal sealed class CopilotCredentialResolver
         string providerInstance,
         CancellationToken cancellationToken)
     {
-        providerInstance = CopilotProviderInstance.Normalize(providerInstance);
-        var configuredHost = await ReadConfiguredHostAsync(home, providerInstance, cancellationToken).ConfigureAwait(false);
+        var configuration = await _configuration.ReadAsync(home, cancellationToken).ConfigureAwait(false);
+        providerInstance = CopilotProviderInstance.Normalize(configuration, providerInstance);
+        var configuredHost = ReadConfiguredHost(configuration, providerInstance);
         var entry = await _store.ReadAsync(home, providerInstance, cancellationToken).ConfigureAwait(false);
         if (entry is null)
         {
@@ -114,23 +115,20 @@ internal sealed class CopilotCredentialResolver
     /// Validates the instance type and returns the GitHub host bound to the instance in
     /// configuration (#4789), or <see langword="null"/> when none is set (github.com).
     /// </summary>
-    private async Task<string?> ReadConfiguredHostAsync(
-        string home,
-        string providerInstance,
-        CancellationToken cancellationToken)
+    private static string? ReadConfiguredHost(IProviderConfigurationSnapshot configuration, string providerInstance)
     {
-        var configuration = await _configuration.ReadAsync(home, cancellationToken).ConfigureAwait(false);
         var configuredKey = CopilotProviderInstance.FindProviderKey(configuration, providerInstance);
 
-        if (!CopilotProviderInstance.IsDefault(providerInstance))
+        // A configured entry must be Copilot-typed whatever its name, so another provider's entry
+        // under a Copilot key is never read for a sign-in. Only the reserved Copilot keys may be
+        // used unconfigured, where they mean the github.com default.
+        var isCopilotInstance = configuredKey is null
+            ? CopilotProviderInstances.IsCopilotType(providerInstance)
+            : CopilotProviderInstance.IsCopilotTyped(configuration, configuredKey);
+        if (!isCopilotInstance)
         {
-            var hasCopilotType = configuredKey is not null &&
-                string.Equals(configuration.GetSetting(configuredKey, "type"), CopilotProviderInstance.DefaultKey, StringComparison.OrdinalIgnoreCase);
-            if (!hasCopilotType)
-            {
-                throw new InvalidOperationException(
-                    $"Provider instance '{providerInstance}' is not configured with type '{CopilotProviderInstance.DefaultKey}'.");
-            }
+            throw new InvalidOperationException(
+                $"Provider instance '{providerInstance}' is not configured with type '{CopilotProviderInstance.DefaultKey}'.");
         }
 
         return CopilotProviderInstance.ReadHost(configuration, configuredKey);
@@ -143,21 +141,21 @@ internal sealed class CopilotCredentialResolver
     /// </summary>
     internal static CopilotAuthority ResolveBoundAuthority(string providerInstance, string? configuredHost, string? credentialHost)
     {
-        if (!CopilotAuthority.TryFrom(string.IsNullOrWhiteSpace(configuredHost) ? "github.com" : configuredHost, out var configured))
+        if (!CopilotProviderInstances.TryParseHost(configuredHost, out _))
         {
             throw new InvalidOperationException(
                 $"Provider instance '{providerInstance}' has an invalid host. Use github.com or SUBDOMAIN.ghe.com.");
         }
 
-        if (!CopilotAuthority.TryFrom(string.IsNullOrWhiteSpace(credentialHost) ? "github.com" : credentialHost, out var stored)
-            || stored != configured)
+        if (!CopilotProviderInstances.TryBindCredentialHost(configuredHost, credentialHost, out var authority))
+
         {
             throw new InvalidOperationException(
                 $"The saved sign-in for provider instance '{providerInstance}' belongs to a different GitHub host than its configuration. " +
                 $"Run 'botnexus provider copilot login --instance {providerInstance}' to sign in again.");
         }
 
-        return configured;
+        return authority;
     }
 }
 
@@ -178,41 +176,63 @@ internal sealed record CopilotResolvedAuth(
 /// </summary>
 internal static class CopilotProviderInstance
 {
-    internal const string DefaultKey = "github-copilot";
-    private const string ShortKey = "copilot";
+    internal const string DefaultKey = CopilotProviderInstances.Canonical;
+    private const string ShortKey = CopilotProviderInstances.LegacyAlias;
 
     internal static bool IsDefault(string providerInstance)
         => string.Equals(providerInstance, DefaultKey, StringComparison.OrdinalIgnoreCase);
 
-    internal static string Normalize(string providerInstance)
+    /// <summary>
+    /// Names the instance an operator typed. The <c>copilot</c> shorthand means the canonical
+    /// instance only while the canonical key is unconfigured or configured as Copilot; while
+    /// another provider owns <c>github-copilot</c>, <c>copilot</c> is its own instance, so its
+    /// sign-in and configuration never land on the other provider's entry.
+    /// </summary>
+    internal static string Normalize(IProviderConfigurationSnapshot configuration, string providerInstance)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstance);
         var normalized = providerInstance.Trim();
-        return string.Equals(normalized, ShortKey, StringComparison.OrdinalIgnoreCase)
-            ? DefaultKey
-            : normalized;
+        if (!string.Equals(normalized, ShortKey, StringComparison.OrdinalIgnoreCase))
+            return normalized;
+
+        return configuration.FindProviderKey(DefaultKey) is { } canonicalKey && !IsCopilotTyped(configuration, canonicalKey)
+            ? normalized
+            : DefaultKey;
     }
 
-    internal static string? FindProviderKey(IProviderConfigurationSnapshot configuration, string providerInstance)
-        => configuration.FindProviderKey(providerInstance)
-           ?? (IsDefault(providerInstance) ? configuration.FindProviderKey(ShortKey) : null);
-
-    internal static string? ReadHost(IProviderConfigurationSnapshot configuration, string? providerKey)
-        => providerKey is null ? null : configuration.GetSetting(providerKey, "host");
-
     /// <summary>
-    /// Returns the GitHub host saved for <paramref name="providerInstance"/>, or
-    /// <see langword="null"/> when the instance is absent or has no host (github.com). Reads through
-    /// the host's configuration authority, so a SQLite-only home without a JSON projection still
-    /// reports its binding (#4789).
+    /// <see cref="Normalize(IProviderConfigurationSnapshot, string)"/> against the current
+    /// configuration of <paramref name="home"/>.
     /// </summary>
-    internal static async Task<string?> ReadSavedHostAsync(
+    internal static async Task<string> NormalizeAsync(
         IProviderConfigurationReader reader,
         string home,
         string providerInstance,
         CancellationToken cancellationToken)
     {
         var configuration = await reader.ReadAsync(home, cancellationToken).ConfigureAwait(false);
-        return ReadHost(configuration, FindProviderKey(configuration, providerInstance));
+        return Normalize(configuration, providerInstance);
     }
+
+    /// <summary>
+    /// <c>true</c> when the instance stored under <paramref name="providerKey"/> is a Copilot
+    /// instance: its type, or its key when no type is set, names Copilot.
+    /// </summary>
+    internal static bool IsCopilotTyped(IProviderConfigurationSnapshot configuration, string providerKey)
+        => CopilotProviderInstances.IsCopilotType(configuration.GetSetting(providerKey, "type") ?? providerKey);
+
+    /// <summary>
+    /// Finds the configured key of <paramref name="providerInstance"/>. The canonical instance falls
+    /// back to the legacy <c>copilot</c> entry only while that entry is a Copilot instance, matching
+    /// the gateway, so another provider's <c>copilot</c> entry never supplies the canonical host.
+    /// </summary>
+    internal static string? FindProviderKey(IProviderConfigurationSnapshot configuration, string providerInstance)
+        => configuration.FindProviderKey(providerInstance)
+           ?? (IsDefault(providerInstance) && configuration.FindProviderKey(ShortKey) is { } legacyKey
+               && IsCopilotTyped(configuration, legacyKey)
+                ? legacyKey
+                : null);
+
+    internal static string? ReadHost(IProviderConfigurationSnapshot configuration, string? providerKey)
+        => providerKey is null ? null : configuration.GetSetting(providerKey, "host");
 }

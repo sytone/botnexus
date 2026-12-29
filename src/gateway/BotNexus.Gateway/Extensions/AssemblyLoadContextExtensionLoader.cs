@@ -435,9 +435,19 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
             }
 
             // Provider contracts are discovered by their marker, so a new contract needs no entry in
-            // DiscoverableServiceContracts.
-            foreach (var contract in ProviderContributorServiceCollectionExtensions.ProviderContracts(implementationType))
+            // DiscoverableServiceContracts. A deployed-only contract is never taken from an extension.
+            var extensionContracts = ProviderContributorServiceCollectionExtensions.ExtensionProviderContracts(implementationType).ToArray();
+            foreach (var contract in extensionContracts)
                 implementations.Add((contract, implementationType));
+
+            foreach (var refused in ProviderContributorServiceCollectionExtensions.ProviderContracts(implementationType).Except(extensionContracts))
+            {
+                _logger.LogWarning(
+                    "Type '{Implementation}' implements '{Contract}', which only provider packages deployed with the host may supply; "
+                    + "the extension's implementation is ignored.",
+                    implementationType.FullName,
+                    refused.FullName);
+            }
 
             if (implementationType.GetInterfaces().FirstOrDefault(i =>
                     i != typeof(IProviderContract) && i.FullName == typeof(IProviderContract).FullName) is { } foreignMarker)

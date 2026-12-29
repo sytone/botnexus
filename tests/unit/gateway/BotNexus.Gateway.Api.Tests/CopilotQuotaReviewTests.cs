@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Copilot.AccountUsage;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Gateway.Api.Services;
@@ -115,9 +116,9 @@ public sealed partial class CopilotQuotaControllerTests
         var (fs, _, _) = MutableAuth();
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig { Providers = new() { [configured] = new ProviderConfig { Enabled = false } } });
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs);
-        auth.ResolveCopilotAccountCredential(configured).ShouldBeNull();
-        auth.ResolveCopilotAccountCredential(requested).ShouldBeNull();
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs, [new CopilotProviderAuthContributor()]);
+        auth.ResolveAccountCredential(configured).ShouldBeNull();
+        auth.ResolveAccountCredential(requested).ShouldBeNull();
         var handler = new RecordingHandler(_ => throw new InvalidOperationException("Disabled"));
         var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         (await service.RefreshAsync(requested)).Snapshots.ShouldBeEmpty();
@@ -198,6 +199,6 @@ public sealed partial class CopilotQuotaControllerTests
         fs.File.WriteAllText(path, """{"github-copilot":{"refresh":"account-A"}}""");
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig());
-        return (fs, path, new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs));
+        return (fs, path, new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs, [new CopilotProviderAuthContributor()]));
     }
 }

@@ -158,7 +158,7 @@ public sealed class QuickModelConfigurationPatchTests
             var models = new ModelRegistry();
             models.Register("github-copilot", new LlmModel("next", "Next", "completions", "github-copilot", "https://example.invalid",
                 false, ["text"], new(0m, 0m, 0m, 0m), 128_000, 16_000));
-            BotNexus.Agent.Providers.Copilot.CopilotModelCatalog.RegisterLegacyAlias(models);
+            models.ReplaceProviderAliases(new BotNexus.Agent.Providers.Copilot.CopilotModelCatalogContributor().GetProviderAliases([]));
             var errors = await AgentConfigurationEditor.ApplyAsync(writer, AgentId.From("sample"),
                 new AgentConfigurationPatch { Model = "next" }, CancellationToken.None, models);
             errors.ShouldBeEmpty();

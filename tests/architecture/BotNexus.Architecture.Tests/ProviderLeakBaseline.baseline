@@ -15,14 +15,11 @@ src/gateway/BotNexus.Cli/Commands/AgentCommands.cs|3
 src/gateway/BotNexus.Cli/Commands/PluginCommands.cs|1
 src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs|9
 src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj|7
-src/gateway/BotNexus.Gateway.Configuration/BotNexus.Gateway.Configuration.csproj|1
 src/gateway/BotNexus.Gateway.Configuration/ConfigDefinedModelRegistryReconciler.cs|5
-src/gateway/BotNexus.Gateway.Configuration/CopilotAccountCredential.cs|6
 src/gateway/BotNexus.Gateway.Configuration/FreshInstallAgentDefaults.cs|1
-src/gateway/BotNexus.Gateway.Configuration/GatewayAuthManager.cs|74
 src/gateway/BotNexus.Gateway.Configuration/MemoryEmbeddingsConfig.cs|3
 src/gateway/BotNexus.Gateway.Configuration/PlatformConfig.cs|15
-src/gateway/BotNexus.Gateway.Configuration/PlatformConfigValidator.cs|12
+src/gateway/BotNexus.Gateway.Configuration/PlatformConfigValidator.cs|5
 src/gateway/BotNexus.Gateway.Context/ModelFamilyDetector.cs|8
 src/gateway/BotNexus.Gateway.Context/Sections/ModelGuidanceSection.cs|2
 src/gateway/BotNexus.Gateway.Contracts/Sessions/CompactionOptions.cs|2

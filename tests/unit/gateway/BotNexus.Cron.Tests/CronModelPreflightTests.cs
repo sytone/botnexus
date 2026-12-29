@@ -161,7 +161,7 @@ public sealed class CronModelPreflightTests
         registry.Register("openai", Model("openai", "gpt-4.1-mini"));
         registry.Register("github-copilot", Model("github-copilot", "claude-opus-5"));
         // The Copilot package declares this legacy alias in production; the registry no longer hard-codes it.
-        registry.RegisterProviderAlias("copilot", "github-copilot");
+        registry.ReplaceProviderAliases(new Dictionary<string, string> { ["copilot"] = "github-copilot" });
         return registry;
     }
 
