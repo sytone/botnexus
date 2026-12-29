@@ -41,6 +41,6 @@ internal sealed class CliProviderConfigurationReader : IProviderConfigurationRea
         public string? FindProviderKey(string instance) => document.FindEntryKey(ProviderConfigSection.Name, instance);
 
         public string? GetSetting(string providerKey, string setting)
-            => document.TryGetString($"{ProviderConfigSection.Name}.{providerKey}.{setting}", out var value) ? value : null;
+            => document.GetEntryString(ProviderConfigSection.Name, providerKey, setting);
     }
 }

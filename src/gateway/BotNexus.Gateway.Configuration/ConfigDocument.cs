@@ -169,6 +169,25 @@ public sealed class ConfigDocument
         return _root.FindEntryKey(sectionPath, key);
     }
 
+    /// <summary>
+    /// Reads the string <paramref name="setting"/> of the entry <paramref name="key"/> in
+    /// <paramref name="sectionPath"/>, or null when the entry or setting is absent or is not a
+    /// string. The entry and setting are matched case-insensitively, as binding does, and addressed
+    /// literally, so a dotted entry name is not split into path segments. Only the section is checked
+    /// against the host schema: an entry's settings may belong to the package that owns the entry
+    /// (a provider package's own settings, for example) rather than to a host model.
+    /// </summary>
+    public string? GetEntryString(string sectionPath, string key, string setting)
+    {
+        RequireRecognised(sectionPath);
+
+        return _root.GetEntry(sectionPath, key) is JsonObject entry
+               && entry[entry.ResolveKey(setting)] is JsonValue node
+               && node.TryGetValue<string>(out var value)
+            ? value
+            : null;
+    }
+
     /// <summary>Renders the entry at <paramref name="sectionPath"/>/<paramref name="key"/> as
     /// indented JSON for display, or null when absent.</summary>
     public string? DescribeEntry(string sectionPath, string key)

@@ -30,6 +30,41 @@ public sealed class CliProviderConfigurationReaderTests : IDisposable
         snapshot.FindProviderKey("copilot-other").ShouldBeNull();
     }
 
+    [Fact]
+    public async Task ReadAsync_ProviderOwnedSetting_IsReadWithoutTheHostSchemaKnowingIt()
+    {
+        // Settings belong to the provider package, so the host reads them as the stored strings
+        // rather than through its own provider schema.
+        Directory.CreateDirectory(_home);
+        var root = JsonNode.Parse(
+            """{"providers":{"acme":{"type":"acme","region":"eu-west"}}}""").ShouldNotBeNull().AsObject();
+        await ConfigStoreBootstrap.PopulateAsync(StorePath, root);
+
+        var snapshot = await new CliProviderConfigurationReader().ReadAsync(_home, CancellationToken.None);
+
+        var key = snapshot.FindProviderKey("acme").ShouldNotBeNull();
+        snapshot.GetSetting(key, "region").ShouldBe("eu-west");
+        snapshot.GetSetting(key, "REGION").ShouldBe("eu-west");
+        snapshot.GetSetting(key, "zone").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReadAsync_DottedInstanceName_AddressesTheLiteralEntry()
+    {
+        // An operator-chosen instance name may contain a dot without being split into further
+        // path segments.
+        Directory.CreateDirectory(_home);
+        await File.WriteAllTextAsync(
+            Path.Combine(_home, "config.json"),
+            """{"providers":{"team.eu":{"type":"openai","baseUrl":"https://eu.example/v1"}}}""");
+
+        var snapshot = await new CliProviderConfigurationReader().ReadAsync(_home, CancellationToken.None);
+
+        var key = snapshot.FindProviderKey("TEAM.EU").ShouldNotBeNull();
+        key.ShouldBe("team.eu");
+        snapshot.GetSetting(key, "baseUrl").ShouldBe("https://eu.example/v1");
+    }
+
     private string StorePath => Path.Combine(_home, ConfigStoreBootstrap.StoreFileName);
 
     public void Dispose()
