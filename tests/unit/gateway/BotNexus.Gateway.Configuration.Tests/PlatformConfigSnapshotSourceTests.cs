@@ -109,6 +109,45 @@ public sealed class PlatformConfigSnapshotSourceTests
     }
 
     [Fact]
+    public void IsCurrent_AReloadThatPublishesTheSameInstance_StalesTheWholeConfigurationOnly()
+    {
+        var config = Providers(("copilot", "key"));
+        var monitor = new ReloadingMonitor(config);
+        using var source = new PlatformConfigSnapshotSource(monitor);
+        var snapshot = source.Current;
+
+        monitor.Reload(config);
+
+        source.IsCurrent(snapshot).ShouldBeFalse();
+        source.IsCurrent(snapshot, PlatformConfigScope.ProviderInstance("copilot")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void IsCurrent_ReorderingCaseVariantDeclarations_StalesThatInstance()
+    {
+        var monitor = new ReloadingMonitor(CaseVariants(("copilot", "lower"), ("Copilot", "upper")));
+        using var source = new PlatformConfigSnapshotSource(monitor);
+        var snapshot = source.Current;
+
+        monitor.Reload(CaseVariants(("Copilot", "upper"), ("copilot", "lower")));
+
+        source.IsCurrent(snapshot, PlatformConfigScope.ProviderInstance("COPILOT")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void IsCurrent_ReorderingAMapWithTheSameEntries_StaysCurrent()
+    {
+        var monitor = new ReloadingMonitor(WithCapacities("gpt-a", "gpt-b"));
+        using var source = new PlatformConfigSnapshotSource(monitor);
+        var snapshot = source.Current;
+
+        monitor.Reload(WithCapacities("gpt-b", "gpt-a"));
+
+        source.IsCurrent(snapshot, PlatformConfigScope.ProviderInstance("copilot")).ShouldBeTrue();
+        source.IsCurrent(snapshot).ShouldBeFalse();
+    }
+
+    [Fact]
     public void IsCurrent_ASnapshotFromAnotherSource_IsRejected()
     {
         using var source = new PlatformConfigSnapshotSource(new ReloadingMonitor(new PlatformConfig()));
@@ -122,6 +161,28 @@ public sealed class PlatformConfigSnapshotSourceTests
     {
         Providers = providers.ToDictionary(p => p.Name, p => new ProviderConfig { Type = p.Name, ApiKey = p.ApiKey }),
     };
+
+    private static PlatformConfig CaseVariants(params (string Name, string ApiKey)[] providers)
+    {
+        var declarations = new Dictionary<string, ProviderConfig>(StringComparer.Ordinal);
+        foreach (var (name, apiKey) in providers)
+            declarations.Add(name, new ProviderConfig { Type = "copilot", ApiKey = apiKey });
+        return new PlatformConfig { Providers = declarations };
+    }
+
+    private static PlatformConfig WithCapacities(params string[] models)
+    {
+        var capacities = new Dictionary<string, ProviderModelCapacityConfig>(StringComparer.Ordinal);
+        foreach (var model in models)
+            capacities.Add(model, new ProviderModelCapacityConfig { ContextWindow = model.Length * 1000 });
+        return new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>
+            {
+                ["copilot"] = new() { Type = "copilot", Chat = new ProviderChatConfig { ModelCapacities = capacities } },
+            },
+        };
+    }
 
     private sealed class ReloadingMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
     {

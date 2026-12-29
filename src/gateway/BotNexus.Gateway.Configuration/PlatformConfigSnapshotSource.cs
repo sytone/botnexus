@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Configuration;
@@ -10,9 +12,12 @@ namespace BotNexus.Gateway.Configuration;
 /// compare rather than a re-read of the configuration.
 /// </summary>
 /// <remarks>
-/// Every reload is observed through the monitor's change callback, and the live value is observed again
-/// whenever currency is asked about, so a monitor that raises no callbacks is still tracked and a change
-/// that a later reload reverts still advances the generations. Provider declarations are fingerprinted
+/// Every reload is observed through the monitor's change callback, in order and under one lock, so a
+/// change that a later reload reverts still advances the generations. The live value is also observed
+/// whenever currency is asked about, so a monitor that raises no callbacks is still tracked, but only the
+/// values it is read at: a change made and reverted between two reads of such a monitor is invisible.
+/// Provider-scoped currency answers whether the declaration is unchanged now; a reload whose callback is
+/// still queued behind the lock is counted when it runs. Provider declarations are fingerprinted
 /// only when a new configuration instance is observed, and a declaration's generation advances only when
 /// its values change, so rewriting identical values never invalidates a provider-scoped snapshot and an
 /// edit to one instance never invalidates another's.
@@ -103,7 +108,12 @@ public sealed class PlatformConfigSnapshotSource : IPlatformConfigSnapshotSource
         lock (_gate)
         {
             _reloads++;
-            Observe(config);
+            // A notification for the instance already observed is still a reload for whole-configuration
+            // currency; its declarations cannot have changed, so provider generations stay put.
+            if (ReferenceEquals(config, _last))
+                _generation++;
+            else
+                Observe(config);
         }
     }
 
@@ -126,7 +136,9 @@ public sealed class PlatformConfigSnapshotSource : IPlatformConfigSnapshotSource
         _last = config;
         _generation++;
 
-        var section = Fingerprint(config.Providers);
+        // Declarations are fingerprinted in enumeration order: provider lookup falls back to the first
+        // case-insensitive match, so reordering keys that differ only by case can change the answer.
+        var section = Fingerprint(config.Providers?.ToList());
         if (string.Equals(section, _section, StringComparison.Ordinal))
             return;
         _section = section;
@@ -135,7 +147,7 @@ public sealed class PlatformConfigSnapshotSource : IPlatformConfigSnapshotSource
             .GroupBy(declaration => declaration.Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 group => group.Key,
-                group => Fingerprint(group.OrderBy(declaration => declaration.Key, StringComparer.Ordinal).ToList()),
+                group => Fingerprint(group.ToList()),
                 StringComparer.OrdinalIgnoreCase);
         foreach (var key in declarations.Keys.Union(_declarations.Keys, StringComparer.OrdinalIgnoreCase).ToList())
         {
@@ -150,7 +162,43 @@ public sealed class PlatformConfigSnapshotSource : IPlatformConfigSnapshotSource
     }
 
     // Credentials included, so a change that only selects another credential is still a new generation.
-    // Hashed so the source never keeps another copy of the credentials.
+    // Hashed so the source never keeps another copy of the credentials. Object properties (including
+    // map keys) are written in ordinal order, so reordering a map with the same entries is no change;
+    // array order is kept because it is meaningful.
     private static string Fingerprint<T>(T value)
-        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+            WriteCanonical(writer, JsonSerializer.SerializeToNode(value));
+        return Convert.ToHexString(SHA256.HashData(buffer.WrittenSpan));
+    }
+
+    private static void WriteCanonical(Utf8JsonWriter writer, JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                writer.WriteNullValue();
+                break;
+            case JsonObject properties:
+                writer.WriteStartObject();
+                foreach (var property in properties.OrderBy(property => property.Key, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Key);
+                    WriteCanonical(writer, property.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonArray items:
+                writer.WriteStartArray();
+                foreach (var item in items)
+                    WriteCanonical(writer, item);
+                writer.WriteEndArray();
+                break;
+            default:
+                node.WriteTo(writer);
+                break;
+        }
+    }
 }
