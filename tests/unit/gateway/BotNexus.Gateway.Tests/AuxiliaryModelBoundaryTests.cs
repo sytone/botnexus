@@ -168,6 +168,25 @@ public sealed class AuxiliaryModelBoundaryTests
         boundary.IsTenantBound(Disputed).ShouldBeTrue();
     }
 
+    // The origin's own registered model must not bypass an ambiguous tenant decision.
+    [Fact]
+    public void AutoTitle_DisagreeingBoundariesOnTheOrigin_FailClosedEvenForTheOriginsOwnModel()
+    {
+        var service = new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateDisputedClient(), NullLogger.Instance,
+            modelBoundary: CreateDisagreeingBoundary());
+
+        Should.Throw<InvalidOperationException>(() => service.ResolveModel(SharedModel, Disputed));
+    }
+
+    [Fact]
+    public void Compaction_DisagreeingBoundariesOnTheOrigin_FailClosedEvenForTheOriginsOwnModel()
+    {
+        var compactor = new LlmSessionCompactor(CreateDisputedClient(), NullLogger<LlmSessionCompactor>.Instance,
+            modelBoundary: CreateDisagreeingBoundary());
+
+        Should.Throw<InvalidOperationException>(() => compactor.BuildCandidateModels(SharedModel, null, Disputed));
+    }
+
     [Fact]
     public void Boundaries_Agreeing_CaseInsensitively_BindTheInstanceToThatTenant()
     {
@@ -200,6 +219,14 @@ public sealed class AuxiliaryModelBoundaryTests
     private static AuxiliaryModelBoundary CreateDisagreeingBoundary()
         => new(new FixedInstanceSource([]),
             [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "tenant-b"), new FixedTenantBoundary("tenant-a", "tenant-a")], NullLogger<AuxiliaryModelBoundary>.Instance);
+
+    private static LlmClient CreateDisputedClient()
+    {
+        var models = new ModelRegistry();
+        models.Register(Disputed, Model(Disputed, SharedModel));
+        models.Register(Public, Model(Public, SharedModel));
+        return new LlmClient(new ApiProviderRegistry(), models);
+    }
 
     private sealed class FixedTenantBoundary(string instance, string tenant) : IProviderTenantBoundary
     {
