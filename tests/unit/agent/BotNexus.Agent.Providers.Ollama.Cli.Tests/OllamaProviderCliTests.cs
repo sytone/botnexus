@@ -1,13 +1,13 @@
 using System.Net;
 using BotNexus.Agent.Providers.Core.Cli;
-using BotNexus.Agent.Providers.Ollama.Cli;
-using BotNexus.Cli.Commands.Provider;
+using BotNexus.Agent.Providers.Core.Cli.Testing;
+using Shouldly;
 
-namespace BotNexus.Cli.Tests.Commands.Provider;
+namespace BotNexus.Agent.Providers.Ollama.Cli.Tests;
 
 /// <summary>
 /// The Ollama provider's CLI surface: <c>provider ollama status|models|test</c> diagnostics and the
-/// setup-wizard flow, exercised through the Ollama CLI package the way the CLI composes it.
+/// setup-wizard flow, exercised through the command the Ollama CLI package contributes.
 /// </summary>
 public sealed class OllamaProviderCliTests
 {
@@ -48,13 +48,9 @@ public sealed class OllamaProviderCliTests
     [InlineData("status")]
     [InlineData("models")]
     [InlineData("test")]
-    public void Build_registers_ollama_subcommand_under_provider(string name)
-    {
-        var provider = ProviderCliTestServices.Command().Build(
-            new System.CommandLine.Option<bool>("--verbose"), new System.CommandLine.Option<string?>("--target"));
-
-        provider.Subcommands.Single(c => c.Name == "ollama").Subcommands.ShouldContain(c => c.Name == name);
-    }
+    public void Build_registers_ollama_subcommand(string name)
+        => ProviderCliRoot.CommandOf(new OllamaProviderCliContributor(new ScriptedProviderCliDisplay()))
+            .Subcommands.ShouldContain(c => c.Name == name);
 
     [Fact]
     public async Task Setup_PointsTheInstanceAtTheOpenAiCompatibleEndpoint_AndLeavesModelUnsetWhenServerUnreachable()
@@ -80,7 +76,9 @@ public sealed class OllamaProviderCliTests
     [Fact]
     public void Ollama_command_surface_is_unchanged()
     {
-        var ollama = CommandSurfaceRenderer.ProviderCommand().Subcommands.Single(c => c.Name == "ollama");
+        var ollama = ProviderCliRoot.CommandOf(new OllamaProviderCliContributor(new ScriptedProviderCliDisplay()));
+
+        ollama.Name.ShouldBe("ollama");
 
         CommandSurfaceRenderer.Render(ollama).ShouldBe("""
             ollama: Ollama local model diagnostics and helpers.
@@ -96,7 +94,7 @@ public sealed class OllamaProviderCliTests
             """.ReplaceLineEndings("\n"));
     }
 
-    private static OllamaDiagnostics Diagnostics() => new(new SpectreProviderCliDisplay());
+    private static OllamaDiagnostics Diagnostics() => new(new ScriptedProviderCliDisplay());
 
     private sealed class UnreachableHandler : HttpMessageHandler
     {

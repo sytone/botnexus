@@ -1,8 +1,6 @@
 using System.CommandLine;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using BotNexus.Agent.Providers.Copilot;
-using BotNexus.Agent.Providers.Copilot.Cli;
 using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Commands.Provider;
@@ -360,6 +358,38 @@ public partial class ProviderCommandTests : IDisposable
             entries.GetProperty("github-copilot").GetProperty("access").GetString().ShouldBe("default-access");
             entries.GetProperty("copilot-work").GetProperty("access").GetString().ShouldBe("work-access");
             entries.GetProperty("copilot-work").GetProperty("refresh").GetString().ShouldBe("work-refresh");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    [Fact]
+    public async Task AuthFileCredentialStore_WritesHostOnlyForEntriesThatHaveOne()
+    {
+        // A github.com sign-in keeps the legacy entry shape, while a GHE.com sign-in round-trips
+        // its host so the gateway binds it to the right tenant (#4789).
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var store = new AuthFileCredentialStore();
+        try
+        {
+            await store.SaveAsync(
+                tempDir,
+                "github-copilot",
+                new OAuthCredentialRecord("oauth", "public-refresh", "public-access", 1800000000000, Endpoint: null, Host: null),
+                CancellationToken.None);
+            await store.SaveAsync(
+                tempDir,
+                "copilot-acme",
+                new OAuthCredentialRecord("oauth", "acme-refresh", "acme-access", 1800000000000, Endpoint: null, Host: "acme.ghe.com"),
+                CancellationToken.None);
+
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(tempDir, "auth.json")));
+            document.RootElement.GetProperty("github-copilot").TryGetProperty("host", out _).ShouldBeFalse();
+            document.RootElement.GetProperty("copilot-acme").GetProperty("host").GetString().ShouldBe("acme.ghe.com");
+            (await store.ReadAsync(tempDir, "copilot-acme", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBe("acme.ghe.com");
+            (await store.ReadAsync(tempDir, "github-copilot", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBeNull();
         }
         finally
         {
@@ -851,53 +881,11 @@ public partial class ProviderCommandTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task CopilotSetup_on_success_offers_catalogue_models_without_local_endpoint_settings()
-    {
-        // Regression: the OAuth path used to fall through into the Ollama setup, which overwrote
-        // baseUrl/api with local Ollama values. A Copilot sign-in must yield only its auth
-        // reference and go straight to model selection.
-        var result = await ConfigureCopilotAsync(
-            (_, _) => Task.FromResult<OAuthCredentials?>(new OAuthCredentials("access", "refresh", 1700000000)));
-
-        result.ShouldNotBeNull();
-        result.ApiKey.ShouldBe("auth:github-copilot");
-        result.BaseUrl.ShouldBeNull();
-        result.Api.ShouldBeNull();
-        result.OfferCatalogueModels.ShouldBeTrue();
-    }
-
     private static string NormalizeOutput(string value)
         => AnsiEscapeSequence().Replace(value, string.Empty);
 
     [GeneratedRegex("\\x1B\\[[0-?]*[ -/]*[@-~]")]
     private static partial Regex AnsiEscapeSequence();
-
-    [Fact]
-    public async Task CopilotSetup_on_failure_aborts()
-    {
-        var result = await ConfigureCopilotAsync((_, _) => Task.FromResult<OAuthCredentials?>(null));
-
-        result.ShouldBeNull();
-        _output.ToString().ShouldContain("OAuth flow failed");
-    }
-
-    private static async Task<ProviderSetupResult?> ConfigureCopilotAsync(
-        Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>> login)
-    {
-        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
-        var setup = new CopilotProviderSetup(
-            new AuthFileCredentialStore(),
-            new CliProviderConfigurationReader(),
-            new SpectreProviderCliDisplay(),
-            requestedHost: null,
-            login,
-            refresh: (credentials, _) => Task.FromResult(credentials));
-
-        var session = await setup.BeginAsync(new ProviderSetupRequest("github-copilot", home), CancellationToken.None);
-        session.ShouldNotBeNull();
-        return await session.ConfigureAsync(CancellationToken.None);
-    }
 
     private static string[] FoundryAddArgs(
         string name, string baseUrl, string authentication, string? clientId, string? apiKey, string model)

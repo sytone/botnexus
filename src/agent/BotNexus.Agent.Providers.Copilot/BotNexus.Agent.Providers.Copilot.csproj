@@ -8,7 +8,7 @@
     <InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Api.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
-    <InternalsVisibleTo Include="BotNexus.Cli.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

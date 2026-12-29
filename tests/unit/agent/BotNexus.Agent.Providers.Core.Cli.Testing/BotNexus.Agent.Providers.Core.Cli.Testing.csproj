@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Test doubles for the provider CLI contract (#5288): a scripted console, in-memory host ports,
+    a setup driver that honours the host's configure → persist → commit order, and a command-tree
+    renderer for characterisation tests. Depends only on the contract, so each provider package's
+    CLI tests run without the CLI host and a new provider adds no reference here.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BotNexus.Agent.Providers.Core.Cli.Testing</RootNamespace>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\src\agent\BotNexus.Agent.Providers.Core.Cli\BotNexus.Agent.Providers.Core.Cli.csproj" />
+  </ItemGroup>
+
+</Project>

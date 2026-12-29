@@ -11,7 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="BotNexus.Cli.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

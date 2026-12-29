@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using BotNexus.Agent.Providers.Core.Cli.Testing;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Tests.Commands.Provider;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,7 +30,7 @@ public sealed partial class ProviderCommandSurfaceTests
     [Fact]
     public void Provider_options_list_exactly_the_shipped_setup_providers_in_order()
     {
-        var rendered = CommandSurfaceRenderer.Render(CommandSurfaceRenderer.ProviderCommand());
+        var rendered = CommandSurfaceRenderer.Render(ProviderCliTestServices.ComposedByCliApp());
 
         var lists = SetupProviderList().Matches(rendered).Select(match => match.Groups["keys"].Value).ToList();
 
@@ -44,9 +45,27 @@ public sealed partial class ProviderCommandSurfaceTests
     [InlineData("    --type [default: null]: Built-in provider type. Use 'microsoft-foundry' for Microsoft Foundry Responses instances.")]
     public void Composed_tree_with_every_shipped_provider_keeps_the_pre_decomposition_help(string expectedLine)
     {
-        var rendered = CommandSurfaceRenderer.Render(CommandSurfaceRenderer.ProviderCommand());
+        var rendered = CommandSurfaceRenderer.Render(ProviderCliTestServices.ComposedByCliApp());
 
         rendered.Split('\n').ShouldContain(expectedLine);
+    }
+
+    [Theory]
+    [InlineData("copilot")]
+    [InlineData("ollama")]
+    public void Composed_tree_mounts_every_shipped_provider_command(string name)
+        => ProviderCliTestServices.ComposedByCliApp().Subcommands.ShouldContain(command => command.Name == name);
+
+    [Fact]
+    public void Composed_add_command_places_provider_form_options_after_the_api_key()
+    {
+        var add = ProviderCliTestServices.ComposedByCliApp().Subcommands.Single(c => c.Name == "add");
+
+        CommandSurfaceRenderer.Render(add).ShouldContain(
+            "  --api-key [default: null]: API key value, or 'auth:<name>' to reference an auth.json OAuth entry.\n" +
+            "  --authentication [default: null]: Authentication mode for Microsoft Foundry: entra-default, managed-identity, user-assigned-managed-identity, or api-key.\n" +
+            "  --client-id [default: null]: Client ID for user-assigned managed identity authentication.\n" +
+            "  --base-url [default: null]: Base URL for OpenAI-compatible endpoints, or catalog path for 'integration-mock'.\n");
     }
 
     [GeneratedRegex(@"Pre-select the provider to configure \((?<keys>[^)]*)\)")]

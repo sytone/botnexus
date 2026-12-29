@@ -2,29 +2,35 @@ using BotNexus.Agent.Providers.Core.Cli;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
-namespace BotNexus.Cli.Tests.Commands.Provider;
+namespace BotNexus.Agent.Providers.Core.Cli.Testing;
 
 /// <summary>
 /// A provider console whose keyboard replays a typed line followed by Enter, so setup prompts run
 /// as they do for an operator without a terminal attached or a swap of the static console.
 /// </summary>
-internal sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
+public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
 {
     private readonly ScriptedConsole _console;
 
+    /// <summary>Creates a console whose keyboard types <paramref name="typedLine"/> and then Enter.</summary>
     public ScriptedProviderCliDisplay(string typedLine = "")
     {
         _console = new ScriptedConsole(typedLine);
     }
 
+    /// <inheritdoc />
     public IAnsiConsole Console => _console;
 
+    /// <summary>Everything written so far, uncoloured.</summary>
     public string Output => _console.Output;
 
+    /// <inheritdoc />
     public string Safe(string value) => Markup.Escape(value);
 
+    /// <inheritdoc />
     public string ProjectUrl(string url) => url;
 
+    /// <inheritdoc />
     public string ProjectMessage(string message) => message;
 
     private sealed class ScriptedConsole : IAnsiConsole

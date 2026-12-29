@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="BotNexus.Cli.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Agent.Providers.Ollama.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

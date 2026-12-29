@@ -2,13 +2,13 @@ using System.CommandLine;
 using System.CommandLine.Binding;
 using System.Text;
 
-namespace BotNexus.Cli.Tests.Commands.Provider;
+namespace BotNexus.Agent.Providers.Core.Cli.Testing;
 
 /// <summary>
 /// Renders a command tree - every command and option name, description, default and visibility -
 /// as text, so characterisation tests pin what operators type or read in <c>--help</c>.
 /// </summary>
-internal static class CommandSurfaceRenderer
+public static class CommandSurfaceRenderer
 {
     /// <summary>Renders <paramref name="command"/>, skipping subcommands <paramref name="skip"/> selects.</summary>
     public static string Render(Command command, Func<Command, bool>? skip = null)
@@ -17,10 +17,6 @@ internal static class CommandSurfaceRenderer
         Render(command, string.Empty, skip ?? (static _ => false), builder);
         return builder.ToString().ReplaceLineEndings("\n");
     }
-
-    /// <summary>The <c>provider</c> command as <c>CliApp</c> composes it.</summary>
-    public static Command ProviderCommand()
-        => CliApp.CreateRootCommandForTesting().Subcommands.Single(command => command.Name == "provider");
 
     private static void Render(Command command, string indent, Func<Command, bool> skip, StringBuilder builder)
     {

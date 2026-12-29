@@ -16,6 +16,10 @@ internal static class ProviderCliTestServices
 
     public static ProviderCommand Command() => Create().GetRequiredService<ProviderCommand>();
 
+    /// <summary>The <c>provider</c> command exactly as <c>CliApp</c> composes it.</summary>
+    public static System.CommandLine.Command ComposedByCliApp()
+        => CliApp.CreateRootCommandForTesting().Subcommands.Single(command => command.Name == "provider");
+
     /// <summary>
     /// Composes the host with only <see cref="AcmeProviderCliFixture"/>'s contributions in place of
     /// the shipped provider packages' commands, setups and <c>provider add</c> forms.
