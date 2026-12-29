@@ -169,7 +169,7 @@
                     <button class="usage-select t-caption" data-testid="account-refresh" @onclick="ManualRefreshAsync"
                             disabled="@_refreshLoading">Refresh account</button>
                 </div>
-                <p class="usage-note t-caption">Account API · provider quota units · configured instance @(SelectedInstance ?? "default") · verified account instance @(_details?.Instance ?? "unknown / unavailable")</p>
+                <p class="usage-note t-caption">Account API · @(_details?.Account.Unit ?? DefaultQuotaUnit) · configured instance @(SelectedInstance ?? "default") · verified account instance @(_details?.Instance ?? "unknown / unavailable")</p>
                 <p class="usage-empty t-caption" data-testid="account-refresh-state">
                     @(_refreshLoading ? "loading" : RefreshStatus(_details?.Account)) · @Status(_details?.Account.State)
                     @if (_details?.Account.IsPartial == true) { <span> · partial</span> }
@@ -203,13 +203,13 @@
                             else
                             {
                                 <strong>@Dimension(q.QuotaId):</strong>
-                                <span> @Number(q.Remaining) of @Number(q.Entitlement) provider quota units remaining</span>
+                                <span> @Number(q.Remaining) of @Number(q.Entitlement) @q.Unit remaining</span>
                                 @if (Used(q) is { } used)
                                 {
-                                    <span> · @Number(used) provider quota units used (derived within account source)</span>
+                                    <span> · @Number(used) @q.Unit used (derived within account source)</span>
                                 }
                             }
-                            <p class="t-caption usage-dim">@Number(q.PercentRemaining)% remaining · overage @Number(q.OverageCount) provider quota units · overage permitted @Boolean(q.OveragePermitted) · unlimited @Boolean(q.IsUnlimited) · @(q.IsPartial ? "partial" : "complete")</p>
+                            <p class="t-caption usage-dim">@Number(q.PercentRemaining)% remaining · overage @Number(q.OverageCount) @q.Unit · overage permitted @Boolean(q.OveragePermitted) · unlimited @Boolean(q.IsUnlimited) · @(q.IsPartial ? "partial" : "complete")</p>
                             <p class="t-caption usage-dim">Quota resets @(q.ResetDate ?? "unknown") · observed @Utc(q.ObservedAtUtc)</p>
                         </div>
                     }
@@ -230,8 +230,8 @@
                     {
                         <div class="usage-empty t-body" data-testid="header-quota-dimension">
                             <strong>@Dimension(h.QuotaId)</strong> · @Status(h.State) · @(h.IsPartial ? "partial" : "complete")
-                            <p class="t-caption">rem: @Number(h.RemainingPercent)% remaining · totRem: @Number(h.TotalRemainingCount) provider quota units remaining</p>
-                            <p class="t-caption usage-dim">Entitlement @Number(h.Entitlement) provider quota units · overage @Number(h.OverageCount) provider quota units · overage permitted @Boolean(h.OveragePermitted) · unlimited @Boolean(h.IsUnlimited)</p>
+                            <p class="t-caption">rem: @Number(h.RemainingPercent)% remaining · totRem: @Number(h.TotalRemainingCount) @h.CountUnit remaining</p>
+                            <p class="t-caption usage-dim">Entitlement @Number(h.Entitlement) @h.CountUnit · overage @Number(h.OverageCount) @h.CountUnit · overage permitted @Boolean(h.OveragePermitted) · unlimited @Boolean(h.IsUnlimited)</p>
                             <p class="t-caption usage-dim">Observed @Utc(h.ObservedAtUtc) · reset @Utc(h.ResetAtUtc)</p>
                         </div>
                     }
@@ -762,7 +762,14 @@
         _ => null
     };
 
-    private static string Dimension(string id) => id switch { "premium_interactions" => "Premium interactions", "chat" => "Chat", "completions" => "Completions", _ => "Unknown quota dimension" };
+    private const string DefaultQuotaUnit = "provider quota units";
+
+    // Providers own their quota dimensions, so the label is derived from the identifier rather than a known-id table.
+    private static string Dimension(string id)
+    {
+        var words = id.Replace('_', ' ').Replace('-', ' ').Trim();
+        return words.Length == 0 ? "Unknown quota dimension" : char.ToUpperInvariant(words[0]) + words[1..];
+    }
     private static decimal? Used(AccountQuota q) => q.IsUnlimited == false && q.Entitlement is >= 0 && q.Remaining is >= 0 && q.Entitlement >= q.Remaining ? q.Entitlement - q.Remaining : null;
 
     private static string InstanceQuery(string instance) => instance.Length == 0 ? "" : $"instance={Uri.EscapeDataString(instance)}&";
@@ -780,6 +787,7 @@
     }
     private sealed record AccountDetails
     {
+        public string Unit { get; init; } = DefaultQuotaUnit;
         public string State { get; init; } = "unavailable";
         public string AttemptState { get; init; } = "unavailable";
         public string? RefreshState { get; init; }
@@ -793,6 +801,7 @@
     private sealed record AccountQuota
     {
         public string QuotaId { get; init; } = "";
+        public string Unit { get; init; } = DefaultQuotaUnit;
         public decimal? Entitlement { get; init; }
         public decimal? Remaining { get; init; }
         public decimal? PercentRemaining { get; init; }
@@ -806,6 +815,7 @@
     private sealed record HeaderDetails
     {
         public string QuotaId { get; init; } = "";
+        public string CountUnit { get; init; } = DefaultQuotaUnit;
         public string State { get; init; } = "unavailable";
         public decimal? Entitlement { get; init; }
         public decimal? RemainingPercent { get; init; }

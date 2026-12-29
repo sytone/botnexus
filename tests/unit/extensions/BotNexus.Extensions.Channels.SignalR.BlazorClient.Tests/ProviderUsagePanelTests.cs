@@ -266,6 +266,22 @@ public sealed class ProviderUsagePanelTests : IDisposable
     }
 
     [Fact]
+    public async Task Account_quota_from_any_provider_renders_its_own_dimension_label_and_unit()
+    {
+        _handler.QuotaSnapshots = """[{"quotaId":"monthly-credits","unit":"credits","entitlement":40,"remaining":30,"percentRemaining":75,"isUnlimited":false,"resetDate":"2099-01-01"}]""";
+        _handler.Enqueue(60, UsageJson(60, requests: 1));
+        var cut = _ctx.Render<ProviderUsagePanel>();
+
+        await cut.InvokeAsync(() => cut.Instance.OpenAsync());
+
+        Assert.Contains("Monthly credits:", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("30 of 40 credits remaining", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("10 credits used", cut.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unknown quota dimension", cut.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("40 provider quota units", cut.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Missing_copilot_quota_is_shown_as_unknown_not_zero()
     {
         _handler.QuotaNoData = true;
@@ -393,6 +409,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
         public bool QuotaFailure { get; set; }
         public bool QuotaNoData { get; set; }
         public bool QuotaUnlimited { get; set; }
+        public string? QuotaSnapshots { get; set; }
         public string QuotaObservedAtUtc { get; set; } = DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
         public Response Enqueue(
@@ -418,7 +435,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
         private string AccountJson()
         {
             var stale = DateTimeOffset.Parse(QuotaObservedAtUtc, System.Globalization.CultureInfo.InvariantCulture) < DateTimeOffset.UtcNow.AddMinutes(-5);
-            var snapshots = QuotaNoData ? "[]" : $"[{{\"quotaId\":\"premium_interactions\",\"entitlement\":500,\"remaining\":250,\"percentRemaining\":50,\"isUnlimited\":{QuotaUnlimited.ToString().ToLowerInvariant()},\"resetDate\":\"2099-01-01\",\"observedAtUtc\":\"{QuotaObservedAtUtc}\"}}]";
+            var snapshots = QuotaSnapshots ?? (QuotaNoData ? "[]" : $"[{{\"quotaId\":\"premium_interactions\",\"entitlement\":500,\"remaining\":250,\"percentRemaining\":50,\"isUnlimited\":{QuotaUnlimited.ToString().ToLowerInvariant()},\"resetDate\":\"2099-01-01\",\"observedAtUtc\":\"{QuotaObservedAtUtc}\"}}]");
             return $"{{\"instance\":\"github-copilot\",\"state\":\"{(QuotaNoData ? "unavailable" : stale ? "stale" : "fresh")}\",\"isStale\":{stale.ToString().ToLowerInvariant()},\"snapshots\":{snapshots},\"attemptState\":\"{(QuotaFailure ? "error" : "success")}\",\"lastSuccessAtUtc\":\"{QuotaObservedAtUtc}\"}}";
         }
 
