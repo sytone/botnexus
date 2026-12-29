@@ -185,7 +185,7 @@ public sealed class SqliteProviderAddLiveAssignmentTests
             var authManager = new GatewayAuthManager(
                 options,
                 NullLogger<GatewayAuthManager>.Instance,
-                new AuthFileCredentialStore(fileSystem, NullLogger<AuthFileCredentialStore>.Instance),
+                new AuthFileCredentialCache(fileSystem, NullLogger<AuthFileCredentialCache>.Instance),
                 new ProviderAuthPolicyResolver([new CopilotProviderAuthContributor()]),
                 NullProviderHealthObserver.Instance);
             var healthCheck = new DefaultProviderHealthCheck(

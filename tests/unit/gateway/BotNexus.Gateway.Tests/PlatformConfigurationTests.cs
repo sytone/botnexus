@@ -721,7 +721,7 @@ public sealed class PlatformConfigurationTests
         provider.GetServices<IValidateOptions<PlatformConfig>>().ShouldContain(validator);
         provider.GetRequiredService<ProviderAuthPolicyResolver>().ShouldBeSameAs(validator.Policies);
         provider.GetRequiredService<GatewayAuthManager>().ShouldBeSameAs(provider.GetRequiredService<GatewayAuthManager>());
-        provider.GetRequiredService<AuthFileCredentialStore>().ShouldBeSameAs(provider.GetRequiredService<AuthFileCredentialStore>());
+        provider.GetRequiredService<AuthFileCredentialCache>().ShouldBeSameAs(provider.GetRequiredService<AuthFileCredentialCache>());
     }
 
     [Fact]

@@ -784,14 +784,14 @@ public static class GatewayServiceCollectionExtensions
         // The credential store and policy resolver are process singletons. AddPlatformConfiguration
         // replaces the resolver with the configuration validator's, so writes and credentials are
         // judged by one set of contributors.
-        services.TryAddSingleton<AuthFileCredentialStore>();
+        services.TryAddSingleton<AuthFileCredentialCache>();
         services.TryAddSingleton<ProviderAuthPolicyResolver>();
         // The observer is optional: AddPlatformConfiguration registers the world-event observer, and
         // a host without it reports refresh outcomes nowhere.
         services.TryAddSingleton(sp => new GatewayAuthManager(
             sp.GetRequiredService<IOptionsMonitor<PlatformConfig>>(),
             sp.GetRequiredService<ILogger<GatewayAuthManager>>(),
-            sp.GetRequiredService<AuthFileCredentialStore>(),
+            sp.GetRequiredService<AuthFileCredentialCache>(),
             sp.GetRequiredService<ProviderAuthPolicyResolver>(),
             sp.GetService<IProviderHealthObserver>() ?? NullProviderHealthObserver.Instance));
         services.AddProviderContributors().AddProviderModules();

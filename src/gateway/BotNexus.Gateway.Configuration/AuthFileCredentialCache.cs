@@ -29,7 +29,7 @@ internal sealed record AuthFilePaths(string Primary, string Legacy)
 /// <remarks>
 /// One instance serves the process, so every credential decision shares one cache and one lock.
 /// </remarks>
-public sealed class AuthFileCredentialStore
+public sealed class AuthFileCredentialCache
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -40,12 +40,12 @@ public sealed class AuthFileCredentialStore
 
     // A refresh waits for the auth file lock while holding SyncRoot, which stalls every credential
     // resolution, so it waits only briefly: a CLI sign-in holds the lock for one small rewrite.
-    private static readonly TimeSpan AuthFileLockTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SidecarFileLockTimeout = TimeSpan.FromSeconds(2);
 
     private readonly IFileSystem _fileSystem;
     private readonly ILogger _logger;
     private readonly AuthFilePaths _paths;
-    private readonly AuthFileLock _authFileLock;
+    private readonly SidecarFileLock _authFileLock;
     private readonly OwnerOnlyFileReplacer _replacer;
     private Dictionary<string, AuthFileEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private bool _loaded;
@@ -71,17 +71,17 @@ public sealed class AuthFileCredentialStore
     /// <summary>Creates the store over the home <c>auth.json</c> and the legacy working-directory file.</summary>
     /// <param name="fileSystem">Reads and writes the auth files.</param>
     /// <param name="logger">Receives diagnostics; never credentials or auth paths.</param>
-    public AuthFileCredentialStore(IFileSystem fileSystem, ILogger<AuthFileCredentialStore> logger)
+    public AuthFileCredentialCache(IFileSystem fileSystem, ILogger<AuthFileCredentialCache> logger)
         : this(fileSystem, logger, AuthFilePaths.Default(fileSystem))
     {
     }
 
-    internal AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths)
-        : this(fileSystem, logger, paths, new AuthFileLock(fileSystem, AuthFileLockTimeout))
+    internal AuthFileCredentialCache(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths)
+        : this(fileSystem, logger, paths, new SidecarFileLock(fileSystem, SidecarFileLockTimeout))
     {
     }
 
-    internal AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths, AuthFileLock authFileLock)
+    internal AuthFileCredentialCache(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths, SidecarFileLock authFileLock)
     {
         _fileSystem = fileSystem;
         _logger = logger;
@@ -154,9 +154,12 @@ public sealed class AuthFileCredentialStore
     /// </returns>
     /// <remarks>
     /// The re-read, the write and the change-detection baseline all happen under the cross-process
-    /// <see cref="AuthFileLock"/>, so a concurrent CLI sign-in is neither overwritten from a stale
-    /// read nor mistaken for this process's own write.
+    /// <see cref="SidecarFileLock"/>, so a concurrent CLI sign-in is neither overwritten from a stale
+    /// read nor mistaken for this process's own write. The entry is compared with the file's actual
+    /// content rather than its stamp, which a coarse-grained filesystem can leave unchanged, and the
+    /// replacement is published to the cache only after it is persisted.
     /// </remarks>
+    /// <exception cref="IOException">The write failed; the file and the cache keep the previous entry.</exception>
     internal bool Replace(string key, AuthFileEntry expected, AuthFileEntry replacement, Func<bool> canCommit)
     {
         ArgumentNullException.ThrowIfNull(canCommit);
@@ -172,12 +175,26 @@ public sealed class AuthFileCredentialStore
 
             Load();
             expected.AttributionUnavailable = true;
-            if (!_entries.TryGetValue(key, out var current) || !ReferenceEquals(current, expected) || !canCommit())
+            if (!_entries.TryGetValue(key, out var current) || !ReferenceEquals(current, expected))
                 return false;
 
+            var signature = ComputeSignature();
+            var onDisk = ReadEntries();
+            if (!onDisk.TryGetValue(key, out var stored) || !SameContent(stored, expected))
+            {
+                // The stamp hid a rewrite: adopt what is on disk so the next resolution serves it.
+                _entries = onDisk;
+                _loadedSignature = signature;
+                return false;
+            }
+
+            if (!canCommit())
+                return false;
+
+            var entries = new Dictionary<string, AuthFileEntry>(_entries, StringComparer.OrdinalIgnoreCase) { [key] = replacement };
+            Save(entries);
             replacement.AttributionUnavailable = false;
-            _entries[key] = replacement;
-            Save();
+            _entries = entries;
             return true;
         }
     }
@@ -201,7 +218,15 @@ public sealed class AuthFileCredentialStore
         if (_loaded && string.Equals(_loadedSignature, signature, StringComparison.Ordinal))
             return;
 
-        _entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
+        _entries = ReadEntries();
+        _loaded = true;
+        _loadedSignature = signature;
+    }
+
+    // Legacy entries first, so the home file overrides them; an unreadable file contributes nothing.
+    private Dictionary<string, AuthFileEntry> ReadEntries()
+    {
+        var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var candidatePath in new[] { _paths.Legacy, _paths.Primary })
         {
             if (!_fileSystem.File.Exists(candidatePath))
@@ -214,7 +239,7 @@ public sealed class AuthFileCredentialStore
                     new Dictionary<string, AuthFileEntry>();
 
                 foreach (var (key, value) in deserialized)
-                    _entries[key] = value;
+                    entries[key] = value;
             }
             catch (Exception)
             {
@@ -223,9 +248,14 @@ public sealed class AuthFileCredentialStore
             }
         }
 
-        _loaded = true;
-        _loadedSignature = signature;
+        return entries;
     }
+
+    private static bool SameContent(AuthFileEntry left, AuthFileEntry right)
+        => string.Equals(
+            JsonSerializer.Serialize(left, JsonOptions),
+            JsonSerializer.Serialize(right, JsonOptions),
+            StringComparison.Ordinal);
 
     /// <summary>
     /// Stats the candidate auth files and renders their observable state as a comparison token (#3673).
@@ -262,11 +292,11 @@ public sealed class AuthFileCredentialStore
         return builder.ToString();
     }
 
-    private void Save()
+    private void Save(Dictionary<string, AuthFileEntry> entries)
     {
         // #2392: auth.json holds every instance's OAuth tokens, so a refresh never truncates it in
         // place and never leaves it readable by other accounts.
-        _replacer.Replace(_paths.Primary, JsonSerializer.Serialize(_entries, JsonOptions));
+        _replacer.Replace(_paths.Primary, JsonSerializer.Serialize(entries, JsonOptions));
 
         // #3673: this process just rewrote the file, so the cache already matches what is on disk.
         // Re-baselining the signature keeps an in-process refresh from being mistaken for a foreign

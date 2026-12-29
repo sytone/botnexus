@@ -8,7 +8,6 @@ using BotNexus.Cli.Tests.Commands.Provider;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
-using AuthFileCredentialStore = BotNexus.Cli.Commands.Provider.AuthFileCredentialStore;
 
 namespace BotNexus.Cli.Tests.Commands;
 

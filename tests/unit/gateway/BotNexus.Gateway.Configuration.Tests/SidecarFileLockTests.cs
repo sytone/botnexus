@@ -6,7 +6,7 @@ namespace BotNexus.Gateway.Configuration.Tests;
 /// The CLI sign-in and the gateway refresh serialise their <c>auth.json</c> rewrites on this lock,
 /// so contention must be reported as a timeout and other failures must surface.
 /// </summary>
-public sealed class AuthFileLockTests : IDisposable
+public sealed class SidecarFileLockTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "botnexus-auth-lock-" + Guid.NewGuid().ToString("N"));
     private readonly FileSystem _fileSystem = new();
@@ -15,7 +15,7 @@ public sealed class AuthFileLockTests : IDisposable
     public async Task TryAcquire_WhileAnotherHandleHoldsTheLock_TimesOutUntilItIsReleased()
     {
         var authPath = Path.Combine(_root, "auth.json");
-        var authFileLock = new AuthFileLock(_fileSystem, TimeSpan.Zero);
+        var authFileLock = new SidecarFileLock(_fileSystem, TimeSpan.Zero);
 
         using (authFileLock.TryAcquire(authPath).ShouldNotBeNull())
         {

@@ -1,4 +1,5 @@
-using System.Diagnostics;
+using System.IO.Abstractions;
+using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Cli.Commands.Provider;
 
@@ -9,61 +10,40 @@ namespace BotNexus.Cli.Commands.Provider;
 /// sign-ins rewrite <c>auth.json</c> from the same stale read and one is lost.
 /// </summary>
 /// <remarks>
-/// The lock is a sidecar file in the home's <c>locks/</c> directory opened with
-/// <see cref="FileShare.None"/>, which every platform .NET targets honours across processes (a named
-/// mutex is process-local on Linux). It is taken before the canonical writer's own configuration
-/// lock and never while that lock is held, so the two cannot deadlock. Acquisition is bounded: a
-/// setup that cannot get the lock fails instead of saving unserialised.
+/// It is the <see cref="SidecarFileLock"/> over the home's <c>locks/provider-setup.lock</c>. It is
+/// taken before the canonical writer's own configuration lock and the <c>auth.json</c> lock, and
+/// never while either is held, so they cannot deadlock. A setup that cannot get the lock in time
+/// fails instead of saving unserialised.
 /// </remarks>
 internal sealed class ProviderSetupLock
 {
-    private const string LockFileName = "provider-setup.lock";
+    private const string GuardedName = "provider-setup";
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan MaxBackoff = TimeSpan.FromMilliseconds(100);
 
-    private readonly TimeSpan _timeout;
+    private readonly IFileSystem _fileSystem;
+    private readonly SidecarFileLock _lock;
 
-    /// <summary>Creates the lock with the production acquisition budget.</summary>
+    /// <summary>Creates the lock over the real file system with the production acquisition budget.</summary>
     public ProviderSetupLock()
-        : this(DefaultTimeout)
+        : this(new FileSystem(), DefaultTimeout)
     {
     }
 
     internal ProviderSetupLock(TimeSpan timeout)
+        : this(new FileSystem(), timeout)
     {
-        _timeout = timeout;
+    }
+
+    internal ProviderSetupLock(IFileSystem fileSystem, TimeSpan timeout)
+    {
+        _fileSystem = fileSystem;
+        _lock = new SidecarFileLock(fileSystem, timeout);
     }
 
     /// <summary>
-    /// Takes the lock for <paramref name="home"/>, retrying with bounded backoff. Returns
-    /// <see langword="null"/> when another process still holds it after the timeout; dispose the
-    /// returned handle to release it.
+    /// Takes the lock for <paramref name="home"/>. Returns <see langword="null"/> when another
+    /// process still holds it after the timeout; dispose the returned handle to release it.
     /// </summary>
-    public async Task<IDisposable?> TryAcquireAsync(string home, CancellationToken cancellationToken)
-    {
-        var directory = Path.Combine(home, "locks");
-        Directory.CreateDirectory(directory);
-        var lockPath = Path.Combine(directory, LockFileName);
-
-        var startedAt = Stopwatch.GetTimestamp();
-        var backoff = TimeSpan.FromMilliseconds(5);
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            }
-            catch (IOException)
-            {
-                // Another process holds the lock; denied access or a bad path is not contention and
-                // surfaces instead of turning into a misleading timeout.
-                if (Stopwatch.GetElapsedTime(startedAt) >= _timeout)
-                    return null;
-            }
-
-            await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
-            backoff = backoff * 2 < MaxBackoff ? backoff * 2 : MaxBackoff;
-        }
-    }
+    public Task<IDisposable?> TryAcquireAsync(string home, CancellationToken cancellationToken)
+        => _lock.TryAcquireAsync(_fileSystem.Path.Combine(home, GuardedName), cancellationToken);
 }

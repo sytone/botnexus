@@ -8,13 +8,13 @@ namespace BotNexus.Gateway.Configuration.Tests;
 /// The gateway's token refresh rewrites <c>auth.json</c>, which holds every instance's sign-in, so
 /// it must neither truncate the file nor overwrite a CLI sign-in that holds the shared lock.
 /// </summary>
-public sealed class AuthFileCredentialStoreTests : IDisposable
+public sealed class AuthFileCredentialCacheTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "botnexus-gateway-auth-" + Guid.NewGuid().ToString("N"));
     private readonly string _authPath;
     private readonly FileSystem _fileSystem = new();
 
-    public AuthFileCredentialStoreTests()
+    public AuthFileCredentialCacheTests()
     {
         Directory.CreateDirectory(_root);
         _authPath = Path.Combine(_root, "auth.json");
@@ -48,7 +48,7 @@ public sealed class AuthFileCredentialStoreTests : IDisposable
         var expected = LoadEntry(store, "copilot-acme");
         var before = File.ReadAllText(_authPath);
 
-        using (new AuthFileLock(_fileSystem, TimeSpan.Zero).TryAcquire(_authPath).ShouldNotBeNull())
+        using (new SidecarFileLock(_fileSystem, TimeSpan.Zero).TryAcquire(_authPath).ShouldNotBeNull())
         {
             store.Replace("copilot-acme", expected, new AuthFileEntry { Access = "acme-new" }, () => true).ShouldBeFalse();
         }
@@ -57,12 +57,49 @@ public sealed class AuthFileCredentialStoreTests : IDisposable
         expected.AttributionUnavailable.ShouldBeTrue();
     }
 
+    [Fact]
+    public void Replace_AfterASignInThatKeptTheFileStamp_StoresNothing()
+    {
+        var store = NewStore();
+        var expected = LoadEntry(store, "copilot-acme");
+        var stamp = File.GetLastWriteTimeUtc(_authPath);
+
+        // A coarse-grained filesystem can report the same length and stamp after a concurrent sign-in.
+        File.WriteAllText(_authPath, File.ReadAllText(_authPath).Replace("acme-old", "acme-cli", StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(_authPath, stamp);
+
+        store.Replace("copilot-acme", expected, new AuthFileEntry { Refresh = "acme-refresh", Access = "acme-new", Expires = 3 }, () => true)
+            .ShouldBeFalse();
+
+        ReadAccessTokens()["copilot-acme"].ShouldBe("acme-cli");
+        LoadEntry(store, "copilot-acme").Access.ShouldBe("acme-cli");
+    }
+
+    [Fact]
+    public void Replace_WhenTheWriteFails_PublishesNothing()
+    {
+        var primary = Path.Combine(_root, "home-auth.json");
+        Directory.CreateDirectory(primary);
+        var store = NewStore(new AuthFilePaths(primary, _authPath));
+        var expected = LoadEntry(store, "copilot-acme");
+
+        Should.Throw<IOException>(() => store.Replace(
+            "copilot-acme", expected, new AuthFileEntry { Refresh = "acme-refresh", Access = "acme-new", Expires = 3 }, () => true));
+
+        var cached = LoadEntry(store, "copilot-acme");
+        cached.ShouldBeSameAs(expected);
+        cached.AttributionUnavailable.ShouldBeTrue();
+    }
+
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private AuthFileCredentialStore NewStore()
-        => new(_fileSystem, NullLogger.Instance, new AuthFilePaths(_authPath, _authPath + ".legacy-absent"), new AuthFileLock(_fileSystem, TimeSpan.Zero));
+    private AuthFileCredentialCache NewStore()
+        => NewStore(new AuthFilePaths(_authPath, _authPath + ".legacy-absent"));
 
-    private static AuthFileEntry LoadEntry(AuthFileCredentialStore store, string key)
+    private AuthFileCredentialCache NewStore(AuthFilePaths paths)
+        => new(_fileSystem, NullLogger.Instance, paths, new SidecarFileLock(_fileSystem, TimeSpan.Zero));
+
+    private static AuthFileEntry LoadEntry(AuthFileCredentialCache store, string key)
     {
         store.Synchronize();
         store.TryGet(key, [], out _, out var entry).ShouldBeTrue();
