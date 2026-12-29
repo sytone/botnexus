@@ -97,5 +97,16 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
 1. Create `src/agent/BotNexus.Agent.Providers.{Name}/`
 2. Reference only `BotNexus.Agent.Providers.Core` (sibling project)
 3. Implement `IApiProvider` (from `BotNexus.Agent.Providers.Core.Registry`) — declare an `Api` string that uniquely identifies the wire contract (e.g. `"openai-completions"`, `"anthropic-messages"`, `"integration-mock"`)
-4. Register the provider and its models in `src/gateway/BotNexus.Gateway.Api/Program.cs`. This host-side step is a known deviation from the root [Design Quality](../../AGENTS.md#design-quality) rule, tracked by epic #5291. Its replacement is a provider-owned registration contract discovered from DI, so that adding a provider touches only its own package. Until that lands, keep the `Program.cs` edit to a single registration call and put all provider logic in the provider package.
+4. Contribute the provider's model catalogue by implementing `IModelCatalogContributor` (from
+   `BotNexus.Agent.Providers.Core.Registry`) in the provider package, and any provider-hosted service
+   (for example the `web-search-mcp` endpoint) by implementing `IProviderServiceContributor`. The
+   gateway and CLI discover both from DI by scanning provider assemblies, so **never edit core or
+   gateway composition to add one**. Set `Precedence` to decide which provider an unqualified model
+   id resolves to: contributors register in ascending `Precedence` and `ModelRegistry.FindModel`
+   returns the first registered match.
 5. Do not reference gateway, extension, or domain projects
+
+**Provider-specific code lives only in its provider package.** Core, gateway, API, CLI and Portal
+work through provider contracts discovered from DI; adding a provider changes no file outside its
+package. Enforced by `ProviderLeakRatchetArchitectureTests`, whose per-file baseline is shrink-only
+while epic #5291 moves the remaining references into their packages.

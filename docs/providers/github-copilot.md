@@ -94,7 +94,7 @@ Limitations:
 
 ## Supported Models
 
-The following examples are a subset of BotNexus's built-in Copilot registrations in `BuiltInModels.RegisterCopilotModels`. The limits are registry metadata, not a guarantee of account entitlement or current upstream availability.
+The following examples are a subset of BotNexus's built-in Copilot registrations in `CopilotModelCatalog.RegisterInstance`, which the Copilot provider package contributes per configured instance through `CopilotModelCatalogContributor`. The limits are registry metadata, not a guarantee of account entitlement or current upstream availability.
 
 | Model | API path | Context Window | Max Output Tokens |
 |-------|----------|---------------:|------------------:|
