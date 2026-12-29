@@ -34,13 +34,13 @@ internal sealed class CliProviderHome : IProviderCliHome
 internal sealed class CliProviderConfigurationReader : IProviderConfigurationReader
 {
     public async Task<IProviderConfigurationSnapshot> ReadAsync(string home, CancellationToken cancellationToken)
-        => new Snapshot(await CliConfigMutation.ReadAsync(ProviderConfigPath.For(home), cancellationToken).ConfigureAwait(false));
+        => new Snapshot(await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken).ConfigureAwait(false));
 
     private sealed class Snapshot(ConfigDocument document) : IProviderConfigurationSnapshot
     {
-        public string? FindProviderKey(string instance) => document.FindEntryKey(ProviderConfigPath.ProvidersSection, instance);
+        public string? FindProviderKey(string instance) => document.FindEntryKey(ProviderConfigSection.Name, instance);
 
         public string? GetSetting(string providerKey, string setting)
-            => document.TryGetString($"{ProviderConfigPath.ProvidersSection}.{providerKey}.{setting}", out var value) ? value : null;
+            => document.TryGetString($"{ProviderConfigSection.Name}.{providerKey}.{setting}", out var value) ? value : null;
     }
 }

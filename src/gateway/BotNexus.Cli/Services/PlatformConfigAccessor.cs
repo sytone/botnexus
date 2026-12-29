@@ -31,6 +31,10 @@ public interface IPlatformConfigAccessor
     /// the central composition layer, so callers cannot accidentally promote a generated
     /// compatibility projection back into runtime authority.
     /// </remarks>
+    /// <exception cref="PlatformConfigUnreadableException">
+    /// The authoritative source could not be read. Callers that report configuration state must
+    /// surface this rather than treat the home as unconfigured.
+    /// </exception>
     PlatformConfig GetFromHome(string homePath);
 
     /// <summary>

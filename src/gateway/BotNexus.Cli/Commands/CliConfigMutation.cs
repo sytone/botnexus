@@ -62,9 +62,29 @@ internal static class CliConfigMutation
         bool verbose,
         CancellationToken cancellationToken,
         IReadOnlyCollection<string>? namedSections = null)
-    {
-        var writer = CreateWriter(configPath);
+        => await ApplyAsync(CreateWriter(configPath), mutation, reason, cancellationToken, namedSections);
 
+    /// <summary>
+    /// Applies <paramref name="mutation"/> to the configuration of the BotNexus home at
+    /// <paramref name="homePath"/>. Behaves exactly like
+    /// <see cref="ApplyAsync(string, Func{ConfigDocument, string?}, string, bool, CancellationToken, IReadOnlyCollection{string}?)"/>
+    /// but takes the home as the configuration identity, so the caller never names a backend file.
+    /// </summary>
+    public static async Task<CliConfigMutationResult> ApplyToHomeAsync(
+        string homePath,
+        Func<ConfigDocument, string?> mutation,
+        string reason,
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? namedSections = null)
+        => await ApplyAsync(CreateWriterForHome(homePath), mutation, reason, cancellationToken, namedSections);
+
+    private static async Task<CliConfigMutationResult> ApplyAsync(
+        PlatformConfigWriter writer,
+        Func<ConfigDocument, string?> mutation,
+        string reason,
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? namedSections)
+    {
         IReadOnlyList<string> errors;
         try
         {
@@ -124,6 +144,13 @@ internal static class CliConfigMutation
         => await CreateWriter(configPath).ReadDocumentAsync(cancellationToken);
 
     /// <summary>
+    /// Reads the configuration document of the BotNexus home at <paramref name="homePath"/>; the
+    /// home-keyed counterpart of <see cref="ReadAsync"/>, with the same advisory-only semantics.
+    /// </summary>
+    public static async Task<ConfigDocument> ReadFromHomeAsync(string homePath, CancellationToken cancellationToken)
+        => await CreateWriterForHome(homePath).ReadDocumentAsync(cancellationToken);
+
+    /// <summary>
     /// Creates the writer for <paramref name="configPath"/> with the backup service wired up.
     /// Exposed so the few commands that perform a whole-document write (<c>init</c>) or need the
     /// non-validating mutate overload go through the same construction rather than re-deriving the
@@ -137,6 +164,16 @@ internal static class CliConfigMutation
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backupsDir = Path.Combine(directory, "backups");
         return ConfigWriterFactory.Create(configPath, fileSystem, new ConfigBackupService(backupsDir, fileSystem));
+    }
+
+    private static PlatformConfigWriter CreateWriterForHome(string homePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
+        PlatformConfigLoader.EnsureConfigDirectory(homePath);
+
+        var fileSystem = new System.IO.Abstractions.FileSystem();
+        return ConfigWriterFactory.CreateForHome(
+            homePath, fileSystem, new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem));
     }
 
     /// <summary>

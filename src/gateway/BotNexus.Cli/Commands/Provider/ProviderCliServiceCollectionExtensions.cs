@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Core.Cli;
+using BotNexus.Cli.Services;
 using BotNexus.Gateway.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -31,6 +32,7 @@ internal static class ProviderCliServiceCollectionExtensions
         services.TryAddSingleton<IProviderCliHome, CliProviderHome>();
         services.TryAddSingleton<IProviderConfigurationReader, CliProviderConfigurationReader>();
         services.TryAddSingleton<IOAuthCredentialStore, AuthFileCredentialStore>();
+        services.TryAddSingleton<IPlatformConfigAccessor, PlatformConfigAccessor>();
 
         services.TryAddSingleton<ProviderActivationReceipt>();
         services.TryAddSingleton<ProviderSetupWizard>();

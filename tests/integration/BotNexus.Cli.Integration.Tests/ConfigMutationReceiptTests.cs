@@ -192,7 +192,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         }
 
         var exitCode = await Resolve<ProviderCommand>().ExecuteAddAsync(
-            _configPath, name, api: null, apiKey: Secret, baseUrl: null,
+            _home, name, api: null, apiKey: Secret, baseUrl: null,
             defaultModel: null, models: [], enabled: true, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -212,7 +212,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
         await ConfigStoreBootstrap.PopulateAsync(_storePath, seed);
 
         var exitCode = await Resolve<ProviderCommand>().ExecuteRemoveAsync(
-            _configPath, "receipt-test", verbose: false, CancellationToken.None);
+            _home, "receipt-test", verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
         var output = Normalize(_output.ToString());
@@ -236,7 +236,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
 
     private Task<int> AddProviderAsync()
         => Resolve<ProviderCommand>().ExecuteAddAsync(
-            _configPath,
+            _home,
             "receipt-test",
             api: "openai-completions",
             apiKey: Secret,

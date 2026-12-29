@@ -51,7 +51,6 @@ public partial class ProviderCommandTests : IDisposable
         Directory.CreateDirectory(tempDir);
         try
         {
-            var configPath = Path.Combine(tempDir, "config.json");
             var command = ProviderCliTestServices.Command();
             (await InvokeAddAsync(command, tempDir, FoundryAddArgs(
                 "foundry", "https://example.services.ai.azure.com/openai/v1", mode,
@@ -59,7 +58,7 @@ public partial class ProviderCommandTests : IDisposable
                 null, "deployment"))).ShouldBe(0);
             _output.GetStringBuilder().Clear();
 
-            (await command.ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+            (await command.ExecuteListAsync(tempDir, false, CancellationToken.None)).ShouldBe(0);
 
             _output.ToString().ShouldContain(mode);
             _output.ToString().ShouldContain("configured; not validated");
@@ -167,32 +166,89 @@ public partial class ProviderCommandTests : IDisposable
         entry.Expires.ShouldBe(1700000000000);
     }
 
-    [Fact]
-    public async Task ExecuteListAsync_SqliteStoreWithoutJsonProjection_ListsTheStoredProviders()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ this is not json")]
+    [InlineData("""{"providers":{"stored":{"enabled":false,"apiKey":"sk-json-projection-9999"}}}""")]
+    public async Task ExecuteListAsync_SqliteStore_ListsTheStoredProvidersWhateverTheProjectionHolds(string? projection)
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        var storePath = Path.Combine(tempDir, ConfigStoreBootstrap.StoreFileName);
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
         try
         {
             var root = System.Text.Json.Nodes.JsonNode.Parse(
-                """{"providers":{"stored-only":{"enabled":true,"apiKey":"sk-test"}}}""").ShouldNotBeNull().AsObject();
+                """{"providers":{"stored":{"enabled":true,"apiKey":"sk-sqlite-store-1234"}}}""").ShouldNotBeNull().AsObject();
             await ConfigStoreBootstrap.PopulateAsync(storePath, root);
-            var configPath = Path.Combine(tempDir, "config.json");
-            File.Exists(configPath).ShouldBeFalse();
+            if (projection is not null)
+                await File.WriteAllTextAsync(Path.Combine(home, "config.json"), projection);
 
-            (await ProviderCliTestServices.Command().ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+            (await ProviderCliTestServices.Command().ExecuteListAsync(home, false, CancellationToken.None)).ShouldBe(0);
 
-            _output.ToString().ShouldContain("stored-only");
+            var row = _output.ToString().ReplaceLineEndings("\n").Split('\n').Single(line => line.Contains("stored"));
+            row.ShouldContain("Yes");
+            row.ShouldContain("sk-s...1234");
+            _output.ToString().ShouldNotContain("sk-j...9999");
             _output.ToString().ShouldNotContain("No providers configured.");
         }
         finally
         {
             ConfigStoreBootstrap.ReleaseConnections(storePath);
-            Directory.Delete(tempDir, recursive: true);
+            Directory.Delete(home, recursive: true);
         }
     }
 
+    [Theory]
+    [InlineData("config.sqlite")]
+    [InlineData("config.json")]
+    public async Task ExecuteListAsync_UnreadableAuthority_FailsInsteadOfReportingNoProviders(string authority)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
+        try
+        {
+            // With a store the store is the authority; without one the projection is.
+            await File.WriteAllTextAsync(Path.Combine(home, authority), "{ this is neither sqlite nor json");
+
+            var exit = await ProviderCliTestServices.Command().ExecuteListAsync(home, false, CancellationToken.None);
+
+            exit.ShouldNotBe(0);
+            _output.ToString().ShouldContain("Could not read the provider configuration");
+            _output.ToString().ShouldNotContain("No providers configured.");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("config.sqlite")]
+    [InlineData("config.json")]
+    public async Task ExecuteDefaultAsync_UnreadableAuthority_FailsWithoutLaunchingTheSetupWizard(string authority)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
+        try
+        {
+            // With a store the store is the authority; without one the projection is.
+            await File.WriteAllTextAsync(Path.Combine(home, authority), "{ this is neither sqlite nor json");
+
+            var exit = await ProviderCliTestServices.Command().ExecuteDefaultAsync(home, false, CancellationToken.None);
+
+            exit.ShouldNotBe(0);
+            _output.ToString().ShouldContain("Could not read the provider configuration");
+            _output.ToString().ShouldNotContain("Starting provider setup wizard");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(home, recursive: true);
+        }
+    }
     [Fact]
     public async Task ExecuteSetupAsync_UnknownPreselectedProvider_ListsKnownProvidersAndFails()
     {
@@ -259,7 +315,7 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            (await ProviderCliTestServices.Command().ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+            (await ProviderCliTestServices.Command().ExecuteListAsync(tempDir, false, CancellationToken.None)).ShouldBe(0);
 
             var rows = _output.ToString().ReplaceLineEndings("\n").Split('\n');
             rows.Single(row => row.Contains("signed-in")).ShouldContain("OAuth");
@@ -388,7 +444,7 @@ public partial class ProviderCommandTests : IDisposable
             var cmd = ProviderCliTestServices.Command();
 
             var exit = await cmd.ExecuteAddAsync(
-                configPath,
+                tempDir,
                 name: "integration-mock",
                 api: "integration-mock",
                 apiKey: "n/a",
@@ -534,13 +590,13 @@ public partial class ProviderCommandTests : IDisposable
             var cmd = ProviderCliTestServices.Command();
 
             await cmd.ExecuteAddAsync(
-                configPath, "openai", api: "openai-completions", apiKey: "sk-original",
+                tempDir, "openai", api: "openai-completions", apiKey: "sk-original",
                 baseUrl: "https://example.test", defaultModel: "gpt-x", models: Array.Empty<string>(),
                 enabled: true, verbose: false, CancellationToken.None);
 
             // Update only the default model — other fields should remain.
             var exit = await cmd.ExecuteAddAsync(
-                configPath, "openai", api: null, apiKey: null,
+                tempDir, "openai", api: null, apiKey: null,
                 baseUrl: null, defaultModel: "gpt-y", models: Array.Empty<string>(),
                 enabled: true, verbose: false, CancellationToken.None);
 
@@ -570,7 +626,7 @@ public partial class ProviderCommandTests : IDisposable
             var cmd = ProviderCliTestServices.Command();
 
             await cmd.ExecuteAddAsync(
-                configPath, "foo", api: null, apiKey: "k",
+                tempDir, "foo", api: null, apiKey: "k",
                 baseUrl: null, defaultModel: null, models: Array.Empty<string>(),
                 enabled: false, verbose: false, CancellationToken.None);
 
@@ -609,7 +665,7 @@ public partial class ProviderCommandTests : IDisposable
             await File.WriteAllTextAsync(configPath, original);
 
             var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
-                configPath, "copilot-work", api: null, apiKey: null, baseUrl: null,
+                tempDir, "copilot-work", api: null, apiKey: null, baseUrl: null,
                 defaultModel: "changed", models: Array.Empty<string>(), enabled: false,
                 verbose: false, CancellationToken.None);
 
@@ -647,7 +703,7 @@ public partial class ProviderCommandTests : IDisposable
                 """);
 
             var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
-                configPath, "copilot-work", api: null, apiKey: null, baseUrl: null,
+                tempDir, "copilot-work", api: null, apiKey: null, baseUrl: null,
                 defaultModel: "updated", models: Array.Empty<string>(), enabled: false,
                 verbose: false, CancellationToken.None);
 
@@ -677,9 +733,9 @@ public partial class ProviderCommandTests : IDisposable
         {
             var configPath = Path.Combine(tempDir, "config.json");
             var cmd = ProviderCliTestServices.Command();
-            await cmd.ExecuteAddAsync(configPath, "to-remove", null, "k", null, null, Array.Empty<string>(), true, false, CancellationToken.None);
+            await cmd.ExecuteAddAsync(tempDir, "to-remove", null, "k", null, null, Array.Empty<string>(), true, false, CancellationToken.None);
 
-            var exit = await cmd.ExecuteRemoveAsync(configPath, "to-remove", verbose: false, CancellationToken.None);
+            var exit = await cmd.ExecuteRemoveAsync(tempDir, "to-remove", verbose: false, CancellationToken.None);
 
             exit.ShouldBe(0);
             var json = await File.ReadAllTextAsync(configPath);
@@ -726,7 +782,7 @@ public partial class ProviderCommandTests : IDisposable
                 """);
 
             var exit = await ProviderCliTestServices.Command().ExecuteRemoveAsync(
-                configPath, "copilot-work", verbose: false, CancellationToken.None);
+                tempDir, "copilot-work", verbose: false, CancellationToken.None);
 
             exit.ShouldBe(1);
             var json = await File.ReadAllTextAsync(configPath);
@@ -748,7 +804,7 @@ public partial class ProviderCommandTests : IDisposable
         {
             var configPath = Path.Combine(tempDir, "config.json");
             var cmd = ProviderCliTestServices.Command();
-            var exit = await cmd.ExecuteRemoveAsync(configPath, "never-existed", verbose: false, CancellationToken.None);
+            var exit = await cmd.ExecuteRemoveAsync(tempDir, "never-existed", verbose: false, CancellationToken.None);
             exit.ShouldBe(0);
         }
         finally
@@ -768,7 +824,7 @@ public partial class ProviderCommandTests : IDisposable
             var cmd = ProviderCliTestServices.Command();
 
             var exit = await cmd.ExecuteAddAsync(
-                configPath,
+                tempDir,
                 name: "ollama",
                 api: "openai-completions",
                 apiKey: "ollama",

@@ -142,7 +142,6 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
             ? PickCatalogueModel(providerName, providerType) ?? result.DefaultModel
             : result.DefaultModel;
 
-        var configPath = ProviderConfigPath.For(home);
         var patch = new ConfigValueMap()
             .Set("enabled", true)
             .Set("apiKey", result.ApiKey);
@@ -157,13 +156,12 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         foreach (var (name, value) in result.AdditionalSettings)
             patch.Set(name, ProviderSettingsProjection.ToConfigValue(value));
 
-        var exit = await CliConfigMutation.ApplyAsync(
-            configPath,
-            document => document.TryPatchEntry(ProviderConfigPath.ProvidersSection, providerName, patch, out var error) ? null : error,
+        var exit = await CliConfigMutation.ApplyToHomeAsync(
+            home,
+            document => document.TryPatchEntry(ProviderConfigSection.Name, providerName, patch, out var error) ? null : error,
             "before-provider-update",
-            verbose,
             cancellationToken,
-            namedSections: [ProviderConfigPath.ProvidersSection]);
+            namedSections: [ProviderConfigSection.Name]);
         // The canonical writer has already reported the failure; the setup fails without
         // committing anything the provider staged.
         if (exit != 0)
@@ -177,8 +175,8 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
 
         if (verbose)
         {
-            var saved = (await CliConfigMutation.ReadAsync(configPath, cancellationToken))
-                .DescribeEntry(ProviderConfigPath.ProvidersSection, providerName);
+            var saved = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+                .DescribeEntry(ProviderConfigSection.Name, providerName);
             Console.MarkupLine($"\n[dim]{_display.Safe(saved ?? "{}")}[/]");
         }
 

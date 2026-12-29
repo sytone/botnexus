@@ -111,7 +111,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     public async Task Provider_add_patches_only_supplied_fields_and_preserves_capabilities()
     {
         var exitCode = await ProviderCliTestServices.Command().ExecuteAddAsync(
-            ConfigPath,
+            RootPath,
             "copilot",
             api: null,
             apiKey: null,
@@ -147,7 +147,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         await File.WriteAllTextAsync(ConfigPath, seededRoot.ToJsonString());
 
         var exitCode = await ProviderCliTestServices.Command()
-            .ExecuteRemoveAsync(ConfigPath, "unused", verbose: false, CancellationToken.None);
+            .ExecuteRemoveAsync(RootPath, "unused", verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
 
@@ -320,7 +320,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
 
         (await agents.ExecuteAddAsync("librarian", "copilot", "gpt-4.1", true, ConfigPath, false, CancellationToken.None))
             .ShouldBe(0);
-        (await providers.ExecuteAddAsync(ConfigPath, "local", "openai-completions", "k", "http://localhost:11434", "llama3", [], true, false, CancellationToken.None))
+        (await providers.ExecuteAddAsync(RootPath, "local", "openai-completions", "k", "http://localhost:11434", "llama3", [], true, false, CancellationToken.None))
             .ShouldBe(0);
         (await new ConfigCommands(new ConfigPathResolver())
             .ExecuteSetAsync("gateway.listenUrl", "http://localhost:6003", ConfigPath, false, CancellationToken.None))

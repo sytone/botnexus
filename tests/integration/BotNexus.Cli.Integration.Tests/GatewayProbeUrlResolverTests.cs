@@ -47,6 +47,15 @@ public sealed class GatewayProbeUrlResolverTests : IDisposable
             .ShouldBe("http://192.0.2.20:7100");
     }
 
+    [Fact]
+    public void ResolveFromHome_UnreadableStore_FallsBackToLoopback()
+    {
+        File.WriteAllText(Path.Combine(_home, ConfigStoreBootstrap.StoreFileName), "{ not a sqlite database");
+
+        GatewayProbeUrlResolver.ResolveFromHome(5005, _home)
+            .ShouldBe("http://localhost:5005");
+    }
+
     private async Task SeedStoreAsync(string listenUrl)
     {
         var configPath = Path.Combine(_home, "config.json");

@@ -71,4 +71,21 @@ public static class ConfigWriterFactory
         // spanning every stored key (#3823).
         return new PlatformConfigWriter(configPath, fileSystem, backup, writer, store);
     }
+
+    /// <summary>
+    /// Creates the writer for the BotNexus home at <paramref name="homePath"/>, so callers that
+    /// target a home never derive a backend filename themselves. Backend selection is identical to
+    /// <see cref="Create"/>.
+    /// </summary>
+    /// <param name="homePath">The BotNexus home whose configuration is written.</param>
+    /// <param name="fileSystem">Filesystem abstraction.</param>
+    /// <param name="backup">Backup service; when null one is created under <c>backups/</c> in the home.</param>
+    public static PlatformConfigWriter CreateForHome(
+        string homePath,
+        IFileSystem fileSystem,
+        ConfigBackupService? backup = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
+        return Create(PlatformConfigurationSources.ProjectionPathForHome(homePath), fileSystem, backup);
+    }
 }

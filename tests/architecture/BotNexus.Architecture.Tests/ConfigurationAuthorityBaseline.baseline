@@ -25,7 +25,6 @@ config-json|src/gateway/BotNexus.Cli/Commands/LocationsCommand.cs|6
 config-json|src/gateway/BotNexus.Cli/Commands/MemoryCommands.cs|1
 config-json|src/gateway/BotNexus.Cli/Commands/PersistentAgentWorkspaceReconciler.cs|1
 config-json|src/gateway/BotNexus.Cli/Commands/PromptCommands.cs|2
-config-json|src/gateway/BotNexus.Cli/Commands/Provider/ProviderConfigPath.cs|1
 config-json|src/gateway/BotNexus.Cli/Commands/SatelliteCommand.cs|5
 config-json|src/gateway/BotNexus.Cli/Commands/ServeCommand.cs|2
 config-json|src/gateway/BotNexus.Cli/Commands/SessionCommands.cs|1

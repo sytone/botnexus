@@ -24,19 +24,22 @@ internal sealed class ProviderCommand
     private readonly IReadOnlyList<IProviderCliContributor> _commands;
     private readonly IReadOnlyList<IProviderAddContributor> _addForms;
     private readonly IReadOnlyList<IProviderAuthDisplayContributor> _authDisplays;
+    private readonly IPlatformConfigAccessor _configuration;
 
     public ProviderCommand(
         ProviderSetupWizard setup,
         ProviderActivationReceipt activationReceipt,
         IEnumerable<IProviderCliContributor> commands,
         IEnumerable<IProviderAddContributor> addForms,
-        IEnumerable<IProviderAuthDisplayContributor> authDisplays)
+        IEnumerable<IProviderAuthDisplayContributor> authDisplays,
+        IPlatformConfigAccessor configuration)
     {
         _setup = setup;
         _activationReceipt = activationReceipt;
         _commands = commands.OrderBy(c => c.Order).ToArray();
         _addForms = addForms.OrderBy(f => f.ProviderType, StringComparer.Ordinal).ToArray();
         _authDisplays = authDisplays.ToArray();
+        _configuration = configuration;
     }
 
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
@@ -61,7 +64,7 @@ internal sealed class ProviderCommand
         {
             var home = CliPaths.ResolveTarget(context.ParseResult.GetValueForOption(targetOption));
             var verbose = context.ParseResult.GetValueForOption(verboseOption);
-            context.ExitCode = await ExecuteListAsync(ProviderConfigPath.For(home), verbose, CancellationToken.None);
+            context.ExitCode = await ExecuteListAsync(home, verbose, CancellationToken.None);
         });
 
         command.AddCommand(setupCommand);
@@ -123,7 +126,7 @@ internal sealed class ProviderCommand
         {
             var parse = context.ParseResult;
             var verbose = parse.GetValueForOption(verboseOption);
-            var configPath = ProviderConfigPath.For(CliPaths.ResolveTarget(parse.GetValueForOption(targetOption)));
+            var home = CliPaths.ResolveTarget(parse.GetValueForOption(targetOption));
             var name = parse.GetValueForOption(nameOpt) ?? string.Empty;
             var type = parse.GetValueForOption(typeOpt);
             var apiKey = parse.GetValueForOption(apiKeyOpt);
@@ -135,10 +138,10 @@ internal sealed class ProviderCommand
             var (formType, form) = forms.FirstOrDefault(f => string.Equals(f.ProviderType, type, StringComparison.OrdinalIgnoreCase));
             context.ExitCode = form is not null
                 ? await ExecuteAddFormAsync(
-                    configPath, formType, form, new ProviderAddRequest(name, apiKey, baseUrl, defaultModel, models, enabled), parse,
+                    home, formType, form, new ProviderAddRequest(name, apiKey, baseUrl, defaultModel, models, enabled), parse,
                     verbose, CancellationToken.None)
                 : await ExecuteAddAsync(
-                    configPath, name, parse.GetValueForOption(apiOpt), apiKey, baseUrl, defaultModel, models,
+                    home, name, parse.GetValueForOption(apiOpt), apiKey, baseUrl, defaultModel, models,
                     enabled, verbose, CancellationToken.None);
         });
 
@@ -176,17 +179,17 @@ internal sealed class ProviderCommand
         cmd.SetHandler(async context =>
         {
             var verbose = context.ParseResult.GetValueForOption(verboseOption);
-            var configPath = ProviderConfigPath.For(CliPaths.ResolveTarget(context.ParseResult.GetValueForOption(targetOption)));
+            var home = CliPaths.ResolveTarget(context.ParseResult.GetValueForOption(targetOption));
             var name = context.ParseResult.GetValueForOption(nameOpt) ?? string.Empty;
 
-            context.ExitCode = await ExecuteRemoveAsync(configPath, name, verbose, CancellationToken.None);
+            context.ExitCode = await ExecuteRemoveAsync(home, name, verbose, CancellationToken.None);
         });
 
         return cmd;
     }
 
     internal async Task<int> ExecuteAddAsync(
-        string configPath,
+        string home,
         string name,
         string? api,
         string? apiKey,
@@ -203,7 +206,7 @@ internal sealed class ProviderCommand
             return 1;
         }
 
-        var existed = (await CliConfigMutation.ReadAsync(configPath, cancellationToken))
+        var existed = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
             .FindEntryKey(ProvidersPath, name) is not null;
 
         // PATCH semantics: only the flags the caller actually supplied are written. Fields the CLI
@@ -219,8 +222,8 @@ internal sealed class ProviderCommand
         if (models.Count > 0)
             patch.Set("models", models.ToArray());
 
-        var exitCode = await CliConfigMutation.ApplyAsync(
-            configPath,
+        var exitCode = await CliConfigMutation.ApplyToHomeAsync(
+            home,
             document =>
             {
                 if (!enabled)
@@ -233,7 +236,6 @@ internal sealed class ProviderCommand
                 return document.TryPatchEntry(ProvidersPath, name, patch, out var error) ? null : error;
             },
             "before-provider-update",
-            verbose,
             cancellationToken,
             // #2816: removing the last provider legitimately empties `providers`, so this command
             // names the one section it owns. It still cannot touch `channels`.
@@ -245,7 +247,7 @@ internal sealed class ProviderCommand
             ? $"[green]✓[/] Provider [green]{name}[/] updated."
             : $"[green]✓[/] Provider [green]{name}[/] added.");
         exitCode.PrintReceipt();
-        var effectiveDocument = await CliConfigMutation.ReadAsync(configPath, cancellationToken);
+        var effectiveDocument = await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken);
         var effectiveKey = effectiveDocument.FindEntryKey(ProvidersPath, name);
         string? effectiveType = null;
         if (effectiveKey is not null)
@@ -268,7 +270,7 @@ internal sealed class ProviderCommand
     /// host persists it and prints the receipts.
     /// </summary>
     internal async Task<int> ExecuteAddFormAsync(
-        string configPath,
+        string home,
         string providerType,
         IProviderAddForm form,
         ProviderAddRequest request,
@@ -284,13 +286,12 @@ internal sealed class ProviderCommand
             return WriteValidationError(binding.Error ?? "The provider settings are invalid.");
 
         var patch = ProviderSettingsProjection.ToConfigValueMap(binding.Settings);
-        var existed = (await CliConfigMutation.ReadAsync(configPath, cancellationToken))
+        var existed = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
             .FindEntryKey(ProvidersPath, request.Name) is not null;
-        var exitCode = await CliConfigMutation.ApplyAsync(
-            configPath,
+        var exitCode = await CliConfigMutation.ApplyToHomeAsync(
+            home,
             document => document.TryPatchEntry(ProvidersPath, request.Name, patch, out var error) ? null : error,
             "before-provider-update",
-            verbose,
             cancellationToken,
             namedSections: [ProvidersPath]);
         if (exitCode != 0)
@@ -394,7 +395,7 @@ internal sealed class ProviderCommand
     private sealed record ProviderHealthReceipt(string Status, int Models, bool HasCredentials, string? Error);
 
     /// <summary>Raw-document paths used by provider dependency checks and mutations.</summary>
-    private const string ProvidersPath = ProviderConfigPath.ProvidersSection;
+    private const string ProvidersPath = ProviderConfigSection.Name;
     private const string AgentsPath = "agents";
 
     private static IReadOnlyList<string> GetDependentAgents(ConfigDocument document, string providerName) =>
@@ -422,7 +423,7 @@ internal sealed class ProviderCommand
         return $"Provider '{CliText.SafeDisplay(providerName)}' is assigned to {dependentAgents.Count} agent(s): {agentList}. Reassign those agents before {operation} the provider.";
     }
 
-    internal async Task<int> ExecuteRemoveAsync(string configPath, string name, bool verbose, CancellationToken cancellationToken)
+    internal async Task<int> ExecuteRemoveAsync(string home, string name, bool verbose, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -430,15 +431,15 @@ internal sealed class ProviderCommand
             return 1;
         }
 
-        var document = await CliConfigMutation.ReadAsync(configPath, cancellationToken);
+        var document = await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken);
         if (document.FindEntryKey(ProvidersPath, name) is null)
         {
             AnsiConsole.MarkupLine($"[yellow]No provider named '{CliText.SafeDisplay(name)}' to remove.[/]");
             return 0;
         }
 
-        var exitCode = await CliConfigMutation.ApplyAsync(
-            configPath,
+        var exitCode = await CliConfigMutation.ApplyToHomeAsync(
+            home,
             candidate =>
             {
                 var dependentAgents = GetDependentAgents(candidate, name);
@@ -448,7 +449,6 @@ internal sealed class ProviderCommand
                 return candidate.TryRemoveEntry(ProvidersPath, name, out var error) ? null : error;
             },
             "before-provider-update",
-            verbose,
             cancellationToken,
             // #2816: removing the last provider legitimately empties `providers`, so this command
             // names the one section it owns. It still cannot touch `channels`.
@@ -460,7 +460,7 @@ internal sealed class ProviderCommand
         exitCode.PrintReceipt();
         if (verbose)
         {
-            var remaining = (await CliConfigMutation.ReadAsync(configPath, cancellationToken))
+            var remaining = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
                 .CountEntries(ProvidersPath);
             AnsiConsole.MarkupLine($"[dim]Remaining providers: {remaining}[/]");
         }
@@ -473,31 +473,32 @@ internal sealed class ProviderCommand
 
     internal async Task<int> ExecuteDefaultAsync(string home, bool verbose, CancellationToken cancellationToken)
     {
-        var configPath = ProviderConfigPath.For(home);
-        var config = LoadOrCreateConfig(configPath);
-        var existingProviders = config.Providers?
-            .Where(p => p.Value.Enabled)
-            .Select(p => p.Key)
-            .ToList() ?? [];
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryReadConfig(home, out var config))
+            return 1;
 
-        if (existingProviders.Count == 0)
+        if (!(config.Providers?.Values.Any(p => p.Enabled) ?? false))
         {
             AnsiConsole.MarkupLine("[yellow]No providers configured.[/]");
             AnsiConsole.MarkupLine("Starting provider setup wizard...\n");
             return await ExecuteSetupAsync(home, verbose, preselectedProvider: null, cancellationToken);
         }
 
-        return await ExecuteListAsync(configPath, verbose, cancellationToken);
+        return RenderList(config);
     }
 
-    internal Task<int> ExecuteListAsync(string configPath, bool verbose, CancellationToken cancellationToken)
+    internal Task<int> ExecuteListAsync(string home, bool verbose, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var config = LoadOrCreateConfig(configPath);
+        return Task.FromResult(TryReadConfig(home, out var config) ? RenderList(config) : 1);
+    }
+
+    private int RenderList(PlatformConfig config)
+    {
         if (config.Providers is null || config.Providers.Count == 0)
         {
             AnsiConsole.MarkupLine("[yellow]No providers configured.[/] Run [green]botnexus provider setup[/] to add one.");
-            return Task.FromResult(0);
+            return 0;
         }
 
         var table = new Table()
@@ -519,20 +520,24 @@ internal sealed class ProviderCommand
         }
 
         AnsiConsole.Write(table);
-        return Task.FromResult(0);
+        return 0;
     }
 
     // The accessor composes the SQLite store with the optional JSON projection, so a home without
-    // the projection still yields its stored providers.
-    private static PlatformConfig LoadOrCreateConfig(string configPath)
+    // the projection still yields its stored providers. An unreadable authority is reported rather
+    // than read as empty: "No providers configured" would launch the setup wizard over real config.
+    private bool TryReadConfig(string home, out PlatformConfig config)
     {
         try
         {
-            return PlatformConfigAccessor.Shared.Get(configPath);
+            config = _configuration.GetFromHome(home);
+            return true;
         }
-        catch
+        catch (PlatformConfigUnreadableException ex)
         {
-            return new PlatformConfig();
+            AnsiConsole.MarkupLine($"[red]Could not read the provider configuration:[/] {CliText.SafeDisplay(ex.Message)}");
+            config = new PlatformConfig();
+            return false;
         }
     }
 
