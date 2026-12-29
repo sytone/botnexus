@@ -20,6 +20,13 @@ namespace BotNexus.Architecture.Tests;
 /// Agent.Core.
 /// </para>
 /// <para>
+/// <b>Host project references.</b> Hosts discover contributors by loading the provider assemblies
+/// they ship with, so a ProjectReference to a concrete provider package from a non-test project
+/// under <c>src/</c> is also a per-provider edit outside the package. Each such
+/// <c>&lt;ProjectReference&gt;</c> counts once against the project file's baseline entry; XML
+/// comments are ignored and test projects are out of scope.
+/// </para>
+/// <para>
 /// <b>What counts as a reference.</b> Outside comments, any case-insensitive occurrence of a concrete
 /// provider name (<c>Copilot</c>, <c>Anthropic</c>, <c>OpenAI</c>, <c>Foundry</c>, <c>Ollama</c>,
 /// <c>GitHubModels</c>/<c>github-models</c>, <c>Gemini</c>, <c>IntegrationMock</c>) or of a vendor
@@ -52,6 +59,12 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         @"|copilot|anthropic|openai|foundry|ollama|github-?models|gemini|integration-?mock" +
         @"|models\.inference\.ai\.azure\.com|generativelanguage\.googleapis\.com",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ProviderProjectReference = new(
+        @"<ProjectReference\b[^>]*\bInclude\s*=\s*""[^""]*BotNexus\.Agent\.Providers\.(?!Core\b)[A-Za-z_]\w*\.csproj""",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly Regex XmlComment = new(@"<!--.*?-->", RegexOptions.Compiled | RegexOptions.Singleline);
 
     private static readonly Regex NeutralWireApiKind = new(
         @"""(?:openai-completions|openai-responses|openai-compat|anthropic-messages)""",
@@ -149,6 +162,26 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         Count("using BotNexus.Agent.Providers.Core.Registry;").ShouldBe(0);
     }
 
+    /// <summary>
+    /// Non-vacuity for host project references: a ProjectReference to a concrete provider package
+    /// counts, while Providers.Core, other projects and commented-out references do not.
+    /// </summary>
+    [Fact]
+    public void ProjectScanner_CountsConcreteProviderReferences_AndIgnoresCoreAndComments()
+    {
+        CountProject("""<ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Anthropic\BotNexus.Agent.Providers.Anthropic.csproj" />""").ShouldBe(1);
+        CountProject("""<ProjectReference Include="../../agent/BotNexus.Agent.Providers.Acme/BotNexus.Agent.Providers.Acme.csproj"></ProjectReference>""").ShouldBe(1);
+        CountProject("""
+            <ProjectReference Include="..\BotNexus.Agent.Providers.Copilot\BotNexus.Agent.Providers.Copilot.csproj" />
+            <ProjectReference Include="..\BotNexus.Agent.Providers.OpenAI\BotNexus.Agent.Providers.OpenAI.csproj" />
+            """).ShouldBe(2);
+
+        CountProject("""<ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />""").ShouldBe(0);
+        CountProject("""<ProjectReference Include="..\BotNexus.Gateway\BotNexus.Gateway.csproj" />""").ShouldBe(0);
+        CountProject("""<!-- <ProjectReference Include="..\BotNexus.Agent.Providers.Copilot\BotNexus.Agent.Providers.Copilot.csproj" /> -->""").ShouldBe(0);
+        CountProject("""<InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Tests" />""").ShouldBe(0);
+    }
+
     /// <summary>The scope excludes exactly the provider packages other than Providers.Core.</summary>
     [Fact]
     public void Scope_ExcludesOnlyConcreteProviderPackages()
@@ -159,6 +192,8 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         IsProviderPackage("src/agent/BotNexus.Agent.Core/Agent.cs").ShouldBeFalse();
         IsProviderPackage("src/gateway/BotNexus.Gateway.Api/Program.cs").ShouldBeFalse();
         IsProviderPackage("src/extensions/BotNexus.Extensions.WebTools/WebSearchTool.cs").ShouldBeFalse();
+        IsProviderPackage("src/agent/BotNexus.Agent.Providers.Copilot/BotNexus.Agent.Providers.Copilot.csproj").ShouldBeTrue();
+        IsProviderPackage("src/gateway/BotNexus.Cli/BotNexus.Cli.csproj").ShouldBeFalse();
     }
 
     /// <summary>The baseline is sorted and unique so its diff reads as the ratchet moving.</summary>
@@ -248,7 +283,9 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         foreach (var absolute in Directory.EnumerateFiles(repository.SourceRoot, "*.*", SearchOption.AllDirectories))
         {
             var razor = absolute.EndsWith(".razor", StringComparison.OrdinalIgnoreCase);
-            if (!razor && !absolute.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            var project = absolute.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                && !absolute.EndsWith(".Tests.csproj", StringComparison.OrdinalIgnoreCase);
+            if (!razor && !project && !absolute.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var relative = Path.GetRelativePath(repository.Root, absolute).Replace(Path.DirectorySeparatorChar, '/');
@@ -258,7 +295,8 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
                 continue;
             }
 
-            var sites = Sites(File.ReadAllText(absolute), razor);
+            var text = File.ReadAllText(absolute);
+            var sites = project ? ProjectSites(text) : Sites(text, razor);
             if (sites.Count > 0)
                 results[relative] = sites;
         }
@@ -271,6 +309,16 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         && !relativePath.StartsWith(ProviderCorePackage, StringComparison.Ordinal);
 
     private static int Count(string text) => Sites(text, razor: text.Contains("@*", StringComparison.Ordinal) || text.TrimStart().StartsWith('<')).Count;
+
+    private static int CountProject(string text) => ProjectSites(text).Count;
+
+    private static List<Site> ProjectSites(string text)
+    {
+        var code = XmlComment.Replace(text, match => new string('\n', match.Value.Count(c => c == '\n')));
+        return ProviderProjectReference.Matches(code)
+            .Select(match => new Site(1 + code.AsSpan(0, match.Index).Count('\n'), match.Value))
+            .ToList();
+    }
 
     private static List<Site> Sites(string text, bool razor)
     {
