@@ -8,31 +8,12 @@ using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Isolation;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
-using BotNexus.Agent.Providers.Core.Logging;
 using BotNexus.Gateway.Abstractions.Security;
 using Microsoft.Extensions.Logging;
-using BotNexus.Agent.Providers.Core.Resilience;
-using BotNexus.Agent.Providers.Anthropic;
-using BotNexus.Agent.Providers.Copilot.Headers;
-using BotNexus.Agent.Providers.Copilot.Messages;
-using BotNexus.Agent.Providers.Copilot.Responses;
-using BotNexus.Agent.Providers.Copilot.Completions;
-using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Core;
-using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Agent.Providers.Core.RequestHeaders;
-using BotNexus.Agent.Providers.Core.Compatibility;
-using BotNexus.Agent.Providers.Core.Streaming;
 using Microsoft.Extensions.Options;
-using BotNexus.Agent.Providers.OpenAI;
-using BotNexus.Agent.Providers.OpenAICompat;
-using BotNexus.Agent.Providers.Core.Embeddings;
-using BotNexus.Agent.Providers.Copilot;
-using BotNexus.Agent.Providers.Copilot.Discovery;
-using BotNexus.Agent.Providers.GitHubModels;
-using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Gateway.Models;
 using BotNexus.Cron;
 using BotNexus.Cron.Extensions;
@@ -59,7 +40,6 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args
 });
-builder.Services.AddSingleton<CopilotHeaderQuotaStore>();
 
 // Enable running as an OS service (no-op when running interactively)
 builder.Host.UseSystemd();
@@ -363,159 +343,9 @@ builder.Services.AddSwaggerGen(options =>
     if (File.Exists(xmlPath))
         options.IncludeXmlComments(xmlPath, includeControllerXmlComments: true);
 });
-builder.Services.AddSingleton<ApiProviderRegistry>();
-builder.Services.AddSingleton<ModelRegistry>();
-
-// Provider usage: rate-limit headroom captured off every provider response, plus the observed
-// burn derived from it. Singleton because the whole point is a live rolling view held across
-// requests; nothing here is persisted (see ProviderUsageStore for why).
-builder.Services.AddSingleton<IProviderUsageStore, ProviderUsageStore>();
-builder.Services.AddTransient<ProviderRateLimitHandler>();
-
-builder.Services.AddHttpClient();
-builder.Services.AddTransient<ProviderExceptionalDiagnosticsHandler>();
-builder.Services.AddTransient<ProviderLoggingHandler>(sp =>
-{
-    // Always wire the gateway's shared SecretRedactor into the handler so that any API key or
-    // token that leaks into a request/response body (not just the well-known auth headers) is
-    // scrubbed before it is written to the logs. Redaction is applied unconditionally whenever
-    // the handler logs; the config flag below only controls whether the handler logs at all.
-    var redactor = sp.GetService<ISecretRedactor>();
-    // #3282: the flag is captured as a PREDICATE over the live options monitor, not as a bool.
-    // Reading it here would freeze the operator's choice at DI-construction time, which is exactly
-    // the restart requirement this indirection removes.
-    var configMonitor = sp.GetService<IOptionsMonitor<PlatformConfig>>();
-    return new ProviderLoggingHandler(
-        sp.GetRequiredService<ILogger<ProviderLoggingHandler>>(),
-        redactor is null ? null : redactor.Redact,
-        () => configMonitor?.CurrentValue?.Gateway?.EnableProviderRequestLogging == true);
-});
-AddProviderHandlers(builder.Services.AddHttpClient("BotNexus", client =>
-{
-    client.Timeout = TimeSpan.FromMinutes(10);
-}));
-// #4789: Copilot traffic (transports, Fusion routing, discovery) shares the provider handlers but
-// never follows redirects, so a redirect from a trusted tenant endpoint cannot carry a conversation
-// or token-bearing request to another authority.
-AddProviderHandlers(builder.Services.AddHttpClient(CopilotProviderHttpClient.Name, client =>
-{
-    client.Timeout = TimeSpan.FromMinutes(10);
-}).UseNoRedirectPrimaryHandler());
-
-static IHttpClientBuilder AddProviderHandlers(IHttpClientBuilder client) => client
-.AddHttpMessageHandler<ProviderExceptionalDiagnosticsHandler>()
-.AddHttpMessageHandler(sp =>
-    // Retry transient provider transport failures (notably HTTP 421 Misdirected Request from
-    // Copilot endpoints) inside the terminal exceptional-diagnostics handler, so exhausted retries
-    // produce one payload-free event before they are converted into exceptions/empty responses.
-    // Benefits every provider that flows through
-    // the shared provider HttpClient, including the session compaction summary call.
-    new TransientHttpRetryHandler(
-        sp.GetService<ILoggerFactory>()?.CreateLogger<TransientHttpRetryHandler>()))
-.AddHttpMessageHandler(sp =>
-{
-    // #3282: attached UNCONDITIONALLY. IHttpClientFactory caches this pipeline for the named
-    // client's handler lifetime, so any branch taken here is permanent until restart. The handler
-    // itself re-reads the config flag and the Debug level on every request, which is what makes
-    // `botnexus config set gateway.enableProviderRequestLogging true` take effect on a live gateway.
-    return sp.GetRequiredService<ProviderLoggingHandler>();
-})
-.AddHttpMessageHandler(sp =>
-    // Innermost of the provider handlers, deliberately: the retry handler invokes this inner
-    // pipeline once per HTTP wire attempt, so usage records every response, including intermediate
-    // retriable failures. Transport exceptions have no response and are therefore not observed.
-    sp.GetRequiredService<ProviderRateLimitHandler>());
-
-builder.Services.AddSingleton<HttpClient>(sp =>
-{
-    var factory = sp.GetRequiredService<IHttpClientFactory>();
-    return factory.CreateClient("BotNexus");
-});
-builder.Services.AddSingleton<LlmClient>(serviceProvider =>
-{
-    var apiProviders = serviceProvider.GetRequiredService<ApiProviderRegistry>();
-    var models = serviceProvider.GetRequiredService<ModelRegistry>();
-    var httpClient = serviceProvider.GetRequiredService<HttpClient>();
-    var copilotHttpClient = serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient(CopilotProviderHttpClient.Name);
-    var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
-
-    // #2485: static provider message converters have no injected logger; give them the ambient
-    // factory so dropped image content parts are warned about instead of vanishing silently.
-    ProviderDiagnostics.LoggerFactory = loggerFactory;
-
-    // #2881: the SAME shared SecretRedactor already wired into ProviderLoggingHandler above is
-    // handed to every provider, so a credential a provider echoes back in a 401/403 body is
-    // scrubbed on the EXCEPTION path too, not just the logging path. Without this, the raw body is
-    // interpolated into an exception message that Agent.cs persists as the session-visible
-    // ErrorMessage and renders to the user. Resolved with GetService: the redactor is optional at
-    // this seam and a null one degrades to a no-op rather than dropping diagnostics.
-    var providerSecretRedactor = serviceProvider.GetService<ISecretRedactor>();
-
-    // Resolved once: the shared wire transports apply provider-declared headers on every request.
-    var requestHeaderContributors = serviceProvider.GetServices<IProviderRequestHeaderContributor>().ToArray();
-    var chatCompletionsCompatDefaults = serviceProvider.GetServices<IChatCompletionsCompatDefaults>().ToArray();
-    var toolCallIdLimits = serviceProvider.GetServices<IToolCallIdLengthLimit>().ToArray();
-
-    apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor, requestHeaderContributors));
-    var copilotHeaderSink = serviceProvider.GetRequiredService<CopilotHeaderQuotaStore>();
-    apiProviders.Register(new CopilotMessagesProvider(copilotHttpClient, providerSecretRedactor, copilotHeaderSink));
-    apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor, requestHeaderContributors, chatCompletionsCompatDefaults, toolCallIdLimits));
-    apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor, requestHeaderContributors));
-
-    apiProviders.Register(new CopilotCompletionsProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink, chatCompletionsCompatDefaults, toolCallIdLimits));
-    apiProviders.Register(new CopilotResponsesProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
-    // #5179: Fusion Standard resolves per run to a concrete model already registered by discovery.
-    // #4789: its routing endpoint is checked against the instance's configured authority, so a
-    // GHE.com instance only ever routes on its own tenant.
-    var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
-    apiProviders.Register(new CopilotFusionProvider(
-        copilotHttpClient,
-        models.GetModel,
-        loggerFactory.CreateLogger<CopilotFusionProvider>(),
-        authorityLookup: authManager.GetConfiguredCopilotAuthority));
-    apiProviders.Register(new OpenAICompatProvider(httpClient));
-    apiProviders.Register(new IntegrationMockProvider());
-
-    var platformConfig = serviceProvider.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;
-    MicrosoftFoundryProviderComposition.Register(
-        platformConfig,
-        apiProviders,
-        models,
-        loggerFactory,
-        providerSecretRedactor);
-
-    // #2855: register the OPTIONAL embeddings capability for the configured backend. This is a
-    // separate registry from apiProviders on purpose - embeddings and chat are different
-    // endpoints, and every provider above serves only the latter. When the section is absent or
-    // disabled nothing is registered, every lookup misses, and memory retrieval stays
-    // lexical-only exactly as it is today.
-    var embeddingsConfig = serviceProvider.GetService<IOptions<MemoryEmbeddingsConfig>>()?.Value;
-    if (embeddingsConfig?.IsComplete() == true)
-    {
-        serviceProvider.GetRequiredService<EmbeddingProviderRegistry>().Register(
-            new OpenAICompatEmbeddingProvider(
-                httpClient,
-                embeddingsConfig.Provider!,
-                embeddingsConfig.BaseUrl!,
-                [new EmbeddingModelDescriptor(embeddingsConfig.Model!, embeddingsConfig.Dimensions)],
-                embeddingsConfig.ApiKey,
-                providerSecretRedactor));
-    }
-
-    // #5286: every provider package contributes its own catalogue and discovery through
-    // IModelCatalogContributor, discovered from DI; this host names none of them. Contributors run
-    // in ascending precedence, which also decides which provider an unqualified model id resolves
-    // to (ModelRegistry.FindModel). Each model is born with its instance's correct BaseUrl (#1639),
-    // so no downstream consumer patches model.BaseUrl. Discovery is best-effort and overlays the
-    // static catalogues.
-    serviceProvider.GetRequiredService<ProviderModelCatalogComposition>()
-        .ComposeAsync(models).GetAwaiter().GetResult();
-
-    // Config-defined providers are projected by ConfigDefinedModelRegistryReconciler. It owns one
-    // atomic overlay and watches IOptionsMonitor, so startup and later reloads use the same path.
-
-    return new LlmClient(apiProviders, models);
-});
+// Provider transports, the provider HTTP pipeline, the model registry and its startup catalogue
+// composition are owned by AddProviderHost (#5289): every provider package contributes through
+// discovered contracts, so this host names none of them.
 
 // Boot-time extension load report (#2220): capture the raw load results so a failing
 // extension is not merely a bootstrap warning that leaves /health green. The report is

@@ -1,5 +1,8 @@
 using System.Net.Http;
+using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Gateway.Api;
+using BotNexus.Gateway.Models;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,11 +11,11 @@ using Microsoft.Extensions.Hosting;
 namespace BotNexus.Gateway.Tests.Api;
 
 /// <summary>
-/// #4789: gateway Copilot requests use a client that keeps the shared provider handlers but never
+/// #4789: the Copilot provider module registers a client that keeps the shared provider handlers but never
 /// follows redirects, so a redirect from a trusted endpoint cannot replay a conversation elsewhere.
 /// </summary>
 [Collection("IntegrationTests")]
-public sealed class CopilotProviderHttpClientTests
+public sealed class ProviderModuleHttpClientTests
 {
     [Fact]
     public async Task CopilotClient_SharesProviderHandlersAndRefusesRedirects()
@@ -20,8 +23,8 @@ public sealed class CopilotProviderHttpClientTests
         await using var factory = CreateFactory();
         var handlers = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>();
 
-        var (copilotChain, copilotPrimary) = Walk(handlers.CreateHandler(CopilotProviderHttpClient.Name));
-        var (sharedChain, sharedPrimary) = Walk(handlers.CreateHandler("BotNexus"));
+        var (copilotChain, copilotPrimary) = Walk(handlers.CreateHandler(CopilotHttpClient.Name));
+        var (sharedChain, sharedPrimary) = Walk(handlers.CreateHandler(IProviderHttpClientFactory.DefaultClientName));
 
         copilotChain.ShouldBe(sharedChain);
         AllowsRedirect(copilotPrimary).ShouldBeFalse();
@@ -59,7 +62,9 @@ public sealed class CopilotProviderHttpClientTests
             builder.UseUrls("http://127.0.0.1:0");
             builder.ConfigureServices(services =>
             {
-                foreach (var descriptor in services.Where(d => d.ServiceType == typeof(IHostedService)).ToList())
+                // The provider catalogue is composed by a hosted service, so it is the one kept.
+                foreach (var descriptor in services.Where(d => d.ServiceType == typeof(IHostedService)
+                    && d.ImplementationType != typeof(ProviderCatalogStartupService)).ToList())
                     services.Remove(descriptor);
             });
         });

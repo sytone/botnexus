@@ -18,6 +18,18 @@ public sealed record ConfiguredProviderInstance(
     string? BaseUrl)
 {
     /// <summary>
+    /// The chat API kind the operator selected for this instance, or <c>null</c> when none is set.
+    /// A provider that serves several API kinds uses it to refuse a configuration it cannot honour.
+    /// </summary>
+    public string? ChatApi { get; init; }
+
+    /// <summary>
+    /// The authentication the operator configured for this instance, or <c>null</c> when the
+    /// instance relies on the host's credential resolution.
+    /// </summary>
+    public ConfiguredProviderAuthentication? Authentication { get; init; }
+
+    /// <summary>
     /// Finds an instance by name, preferring an exact match and then a case-insensitive one: the
     /// same lookup the host's configuration uses, so a provider package and the host never disagree
     /// about which configuration an instance key names. Returns <c>null</c> when none matches.

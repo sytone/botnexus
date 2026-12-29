@@ -5,6 +5,11 @@ using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.ModelFamilies;
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Agent.Providers.Core.Composition;
+using BotNexus.Agent.Providers.Core.Embeddings;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.RateLimits;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -12,8 +17,11 @@ using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
+using BotNexus.Agent.Providers.MicrosoftFoundry;
 using BotNexus.Agent.Providers.OpenAI;
 using BotNexus.Agent.Providers.OpenAICompat;
+using Microsoft.Extensions.Hosting;
+using NSubstitute;
 using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
@@ -171,6 +179,88 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddProviderContributors_FindsEveryShippedTransportAndEmbeddingContract()
+    {
+        var services = new ServiceCollection().AddProviderContributors().AddProviderContributors();
+
+        services.Where(d => d.ServiceType == typeof(IApiProviderContributor)).Select(d => d.ImplementationType).ShouldBe(
+            [
+                typeof(AnthropicApiProviderContributor),
+                typeof(CopilotApiProviderContributor),
+                typeof(IntegrationMockApiProviderContributor),
+                typeof(MicrosoftFoundryApiProviderContributor),
+                typeof(OpenAIApiProviderContributor),
+                typeof(OpenAICompatApiProviderContributor),
+            ],
+            ignoreOrder: true);
+        services.Where(d => d.ServiceType == typeof(IEmbeddingProviderFactory)).Select(d => d.ImplementationType)
+            .ShouldBe([typeof(OpenAICompatEmbeddingProviderFactory)]);
+    }
+
+    /// <summary>
+    /// Hosts call the composition from more than one root; a module that ran twice would attach the
+    /// provider handlers to its HTTP clients twice and register its services twice.
+    /// </summary>
+    [Fact]
+    public void AddProviderContributors_AppliesEachProviderModuleOnce()
+    {
+        var services = new ServiceCollection().AddProviderContributors().AddProviderContributors();
+
+        services.Where(d => d.ServiceType == typeof(IProviderModule)).Select(d => d.ImplementationType)
+            .ShouldBe([typeof(CopilotProviderModule)]);
+        services.Count(d => d.ServiceType == typeof(IProviderAccountUsageSource)).ShouldBe(1);
+    }
+
+    [Fact]
+    public void AddProviderHost_ComposesEveryContributedTransport()
+    {
+        using var provider = ProviderHost().BuildServiceProvider();
+
+        var registry = provider.GetRequiredService<ApiProviderRegistry>();
+
+        registry.GetAll().Select(p => p.Api).ShouldContain("anthropic-messages");
+        registry.GetAll().Select(p => p.Api).ShouldContain("openai-completions");
+        registry.GetAll().Select(p => p.Api).ShouldBeUnique();
+    }
+
+    [Fact]
+    public void AddProviderHost_TwoContributorsClaimingOneApi_FailsComposition()
+    {
+        var services = ProviderHost();
+        services.AddSingleton<IApiProviderContributor>(new AcmeApiContributor());
+        services.AddSingleton<IApiProviderContributor>(new AcmeApiContributor());
+        using var provider = services.BuildServiceProvider();
+
+        Should.Throw<InvalidOperationException>(() => provider.GetRequiredService<ApiProviderRegistry>())
+            .Message.ShouldContain("'acme-chat'");
+    }
+
+    [Fact]
+    public async Task ProviderCatalogStartupService_ComposesCataloguesBeforeAnyServiceStarts()
+    {
+        using var provider = ProviderHost().BuildServiceProvider();
+        var startup = provider.GetServices<IHostedService>().OfType<ProviderCatalogStartupService>().ShouldHaveSingleItem();
+        var models = provider.GetRequiredService<ModelRegistry>();
+        models.GetProviders().ShouldBeEmpty();
+
+        await startup.StartingAsync(CancellationToken.None);
+
+        models.GetProviders().ShouldContain("github-copilot");
+        models.GetProviders().ShouldContain("anthropic");
+    }
+
+    private static ServiceCollection ProviderHost()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddOptions<PlatformConfig>();
+        services.AddSingleton<IFileSystem>(new MockFileSystem());
+        services.AddProviderHost();
+        services.AddProviderHost();
+        return services;
+    }
+
+    [Fact]
     public void TryLoad_AProviderAssemblyOutsideTheHostGraph_IsSkippedInsteadOfThrowing()
     {
         ProviderContributorServiceCollectionExtensions
@@ -283,6 +373,16 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         public int Precedence => 1000;
         public void RegisterCatalog(ModelCatalogContext context) { }
         public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
+    }
+
+    private sealed class AcmeApiContributor : IApiProviderContributor
+    {
+        public IReadOnlyList<IApiProvider> CreateApiProviders()
+        {
+            var provider = Substitute.For<IApiProvider>();
+            provider.Api.Returns("acme-chat");
+            return [provider];
+        }
     }
 
     private sealed class AcmeServiceContributor : IProviderServiceContributor
