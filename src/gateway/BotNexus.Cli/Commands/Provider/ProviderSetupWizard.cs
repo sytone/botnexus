@@ -120,7 +120,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     }
 
     private void AnnounceConfiguring(string providerName)
-        => Console.MarkupLine($"\nConfiguring [green]{providerName}[/]...\n");
+        => Console.MarkupLine($"\nConfiguring [green]{_display.Safe(providerName)}[/]...\n");
 
     private async Task<int> CompleteAsync(
         IProviderSetupSession session,
@@ -169,7 +169,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
 
         await session.CommitAsync(cancellationToken);
 
-        Console.MarkupLine($"[green]✓[/] Provider [green]{providerName}[/] configured successfully.");
+        Console.MarkupLine($"[green]✓[/] Provider [green]{_display.Safe(providerName)}[/] configured successfully.");
         exit.PrintReceipt();
         _activationReceipt.Print(providerType ?? providerName);
 
@@ -197,12 +197,12 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
                 .UseConverter(id =>
                 {
                     var model = availableModels.FirstOrDefault(m => m.Id == id);
-                    return model is not null
+                    return _display.Safe(model is not null
                         ? $"{model.Id} — {model.Name}"
-                        : id;
+                        : id);
                 }));
 
-        Console.MarkupLine($"Default model: [green]{defaultModel}[/]\n");
+        Console.MarkupLine($"Default model: [green]{_display.Safe(defaultModel)}[/]\n");
         return defaultModel;
     }
 
