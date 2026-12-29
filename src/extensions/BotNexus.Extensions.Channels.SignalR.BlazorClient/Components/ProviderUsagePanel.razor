@@ -169,7 +169,7 @@
                     <button class="usage-select t-caption" data-testid="account-refresh" @onclick="ManualRefreshAsync"
                             disabled="@_refreshLoading">Refresh account</button>
                 </div>
-                <p class="usage-note t-caption">Account API · @(_details?.Account.Unit ?? DefaultQuotaUnit) · configured instance @(SelectedInstance ?? "default") · verified account instance @(_details?.Instance ?? "unknown / unavailable")</p>
+                <p class="usage-note t-caption">Account API · configured instance @(SelectedInstance ?? "default") · verified account instance @(_details?.Instance ?? "unknown / unavailable")</p>
                 <p class="usage-empty t-caption" data-testid="account-refresh-state">
                     @(_refreshLoading ? "loading" : RefreshStatus(_details?.Account)) · @Status(_details?.Account.State)
                     @if (_details?.Account.IsPartial == true) { <span> · partial</span> }
@@ -787,7 +787,6 @@
     }
     private sealed record AccountDetails
     {
-        public string Unit { get; init; } = DefaultQuotaUnit;
         public string State { get; init; } = "unavailable";
         public string AttemptState { get; init; } = "unavailable";
         public string? RefreshState { get; init; }

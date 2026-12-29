@@ -279,6 +279,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
         Assert.Contains("10 credits used", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("Unknown quota dimension", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("40 provider quota units", cut.Markup, StringComparison.Ordinal);
+        Assert.All(cut.FindAll(".usage-note"), note => Assert.DoesNotContain("provider quota units", note.TextContent, StringComparison.Ordinal));
     }
 
     [Fact]
