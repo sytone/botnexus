@@ -97,5 +97,5 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
 1. Create `src/agent/BotNexus.Agent.Providers.{Name}/`
 2. Reference only `BotNexus.Agent.Providers.Core` (sibling project)
 3. Implement `IApiProvider` (from `BotNexus.Agent.Providers.Core.Registry`) — declare an `Api` string that uniquely identifies the wire contract (e.g. `"openai-completions"`, `"anthropic-messages"`, `"integration-mock"`)
-4. Register the provider and its models in `src/gateway/BotNexus.Gateway.Api/Program.cs`
+4. Register the provider and its models in `src/gateway/BotNexus.Gateway.Api/Program.cs`. This host-side step is a known deviation from the root [Design Quality](../../AGENTS.md#design-quality) rule, tracked by epic #5291. Its replacement is a provider-owned registration contract discovered from DI, so that adding a provider touches only its own package. Until that lands, keep the `Program.cs` edit to a single registration call and put all provider logic in the provider package.
 5. Do not reference gateway, extension, or domain projects

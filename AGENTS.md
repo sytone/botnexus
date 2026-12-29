@@ -219,6 +219,24 @@ Common properties and package versions are centralized — **do not duplicate th
 
 ## Code Practices
 
+### Design Quality
+
+**Design quality outranks a minimal diff.** Write object-oriented code with clean abstractions, and apply SOLID deliberately rather than by habit:
+
+- **Single responsibility.** A class has one reason to change. Split controllers, managers and `Program.cs` composition that accumulate unrelated concerns, rather than adding one more branch.
+- **Open/closed.** Adding a variant - a provider, channel, tool or extension - must not require edits across unrelated files. If a new variant means touching a gateway service, a controller, the CLI and the Portal, the abstraction is missing. Add the contract, do not add the branch.
+- **Liskov substitution.** Implementations honour their contract fully. Do not type-check for a concrete implementation, and do not throw `NotSupportedException` for members the contract promises.
+- **Interface segregation.** Keep contracts small and role-shaped. Do not add a capability that only one implementation has to a shared interface or context object; give it its own contract.
+- **Dependency inversion.** Core and gateway code depend on abstractions resolved from DI, never on a concrete package. Avoid static registries, service locators and hard-coded lists of known implementations.
+
+**Keep variant-specific code in its own package.** Provider-, channel- and extension-specific logic belongs in the package that owns that variant. Gateway, API, controllers, CLI and Portal consume contracts and stay ignorant of which implementations are registered. A `switch` or `if` on a provider id, channel name or concrete type outside its owning package is a design defect. Some existing host-side registration still requires such edits; provider registration in `Program.cs` is tracked by epic #5291. Follow those mechanisms until they are replaced, keep each to a single registration call, and never add new ones.
+
+**No shotgun coding.** When a change needs the same kind of edit in many files, stop and introduce the abstraction that makes it a single edit. Do not repeat the pattern.
+
+**Do not assume existing code is correct.** Existing code contains deviations from these rules, so it is not a template. When code in a change's scope violates them, fix it properly rather than wrapping or copying it. When it is out of scope, file an issue rather than extending the deviation.
+
+**Review for design, not just behaviour.** Green tests do not prove good structure. Reviewers block on missing abstractions, leaked implementation details, god classes, duplicated logic and compatibility shims as readily as on bugs.
+
 ### Strongly Typed IDs and Value Objects
 
 **A domain concept that has rules gets a type, not a `string`.** BotNexus uses [Vogen](https://github.com/SteveDunn/Vogen) source-generated value objects in `BotNexus.Domain.Primitives` for identifiers and constrained values. The canonical set is `AgentId`, `ConversationId`, `SessionId`, `UserId`, `RunId`, `JobId`, `ToolId`, `ToolName`, `WorkingDir`, `ConversationTitle`, and their siblings in that namespace.
