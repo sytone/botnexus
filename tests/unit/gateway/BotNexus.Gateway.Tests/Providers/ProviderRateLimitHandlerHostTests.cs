@@ -1,6 +1,6 @@
 using System.Net;
 using BotNexus.Gateway.Providers;
-using Microsoft.Extensions.Logging.Abstractions;
+using BotNexus.Gateway.Tests.Helpers;
 
 namespace BotNexus.Gateway.Tests.Providers;
 
@@ -37,7 +37,7 @@ public sealed class ProviderRateLimitHandlerHostTests
         string host,
         string expectedProvider)
     {
-        ProviderRateLimitHandler.ResolveProvider(new Uri($"https://{host}/v1/messages"))
+        ShippedProviderContracts.HostResolver.ResolveProvider(new Uri($"https://{host}/v1/messages"))
             .ShouldBe(expectedProvider);
     }
 
@@ -45,14 +45,14 @@ public sealed class ProviderRateLimitHandlerHostTests
     [MemberData(nameof(UnknownProviderHosts))]
     public void ResolveProvider_ConcatenatedLookalikeOrUnknownHost_ReturnsNull(string host)
     {
-        ProviderRateLimitHandler.ResolveProvider(new Uri($"https://{host}/v1/messages"))
+        ShippedProviderContracts.HostResolver.ResolveProvider(new Uri($"https://{host}/v1/messages"))
             .ShouldBeNull();
     }
 
     [Fact]
     public void ResolveProvider_NullUri_ReturnsNull()
     {
-        ProviderRateLimitHandler.ResolveProvider(null).ShouldBeNull();
+        ShippedProviderContracts.HostResolver.ResolveProvider(null).ShouldBeNull();
     }
 
     public static TheoryData<string, TimeSpan> ValidResetDurations => new()
@@ -80,7 +80,7 @@ public sealed class ProviderRateLimitHandlerHostTests
     {
         var now = new DateTimeOffset(2026, 9, 25, 7, 0, 0, TimeSpan.Zero);
 
-        ProviderRateLimitHandler.ParseReset(raw, now).ShouldBe(now + duration);
+        RateLimitHeaderReader.ParseReset(raw, now).ShouldBe(now + duration);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public sealed class ProviderRateLimitHandlerHostTests
         var now = new DateTimeOffset(2026, 9, 25, 7, 0, 0, TimeSpan.Zero);
         var expected = new DateTimeOffset(2026, 9, 25, 8, 2, 3, TimeSpan.Zero);
 
-        ProviderRateLimitHandler.ParseReset("2026-09-25T08:02:03Z", now).ShouldBe(expected);
+        RateLimitHeaderReader.ParseReset("2026-09-25T08:02:03Z", now).ShouldBe(expected);
     }
 
     [Theory]
@@ -98,17 +98,14 @@ public sealed class ProviderRateLimitHandlerHostTests
     {
         var now = new DateTimeOffset(2026, 9, 25, 7, 0, 0, TimeSpan.Zero);
 
-        ProviderRateLimitHandler.ParseReset(raw, now).ShouldBeNull();
+        RateLimitHeaderReader.ParseReset(raw, now).ShouldBeNull();
     }
 
     [Fact]
     public async Task SendAsync_MalformedResetHeader_ReturnsResponseAndRecordsUnknownReset()
     {
         var store = new ProviderUsageStore();
-        using var client = new HttpClient(new ProviderRateLimitHandler(store, NullLogger<ProviderRateLimitHandler>.Instance)
-        {
-            InnerHandler = new MalformedResetResponseHandler(),
-        });
+        using var client = new HttpClient(ShippedProviderContracts.RateLimitHandler(store, new MalformedResetResponseHandler()));
 
         using var response = await client.GetAsync(new Uri("https://api.anthropic.com/v1/messages"));
 
@@ -125,10 +122,7 @@ public sealed class ProviderRateLimitHandlerHostTests
         var original = new ProviderRateLimitSnapshot("anthropic", RequestsLimit: 100, RequestsRemaining: 90);
         store.Record(original, model: null);
 
-        using var client = new HttpClient(new ProviderRateLimitHandler(store, NullLogger<ProviderRateLimitHandler>.Instance)
-        {
-            InnerHandler = new RateLimitResponseHandler(),
-        });
+        using var client = new HttpClient(ShippedProviderContracts.RateLimitHandler(store, new RateLimitResponseHandler()));
 
         using var response = await client.GetAsync(new Uri("https://notanthropic.com/v1/messages"));
 

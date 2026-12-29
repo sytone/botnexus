@@ -12,7 +12,7 @@ namespace BotNexus.Agent.Providers.Core.ProviderServices;
 /// for instances this provider owns: if two contributors bind the same service on the same instance,
 /// the host treats it as a wiring fault and offers no binding at all.
 /// </remarks>
-public interface IProviderServiceContributor
+public interface IProviderServiceContributor : IProviderContract
 {
     /// <summary>
     /// Returns the binding for <paramref name="serviceKind"/> on <paramref name="providerInstance"/>,

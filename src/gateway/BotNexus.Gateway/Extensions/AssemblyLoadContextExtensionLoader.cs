@@ -4,8 +4,7 @@ using System.Text.Json;
 using BotNexus.Gateway.Configuration;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
-using BotNexus.Agent.Providers.Core.ProviderServices;
-using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core;
 using BotNexus.Gateway.Abstractions.Activity;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -55,9 +54,7 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
         typeof(IMediaHandler),
         typeof(IEndpointContributor),
         typeof(IApiContributor),
-        typeof(IHostedService),
-        typeof(IModelCatalogContributor),
-        typeof(IProviderServiceContributor)
+        typeof(IHostedService)
     ];
 
     private readonly IServiceCollection _services;
@@ -429,6 +426,23 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
                         contract.Assembly.GetName().Name);
                 }
             }
+
+            // Provider contracts are discovered by their marker, so a new contract needs no entry in
+            // DiscoverableServiceContracts.
+            foreach (var contract in ProviderContributorServiceCollectionExtensions.ProviderContracts(implementationType))
+                implementations.Add((contract, implementationType));
+
+            if (implementationType.GetInterfaces().FirstOrDefault(i =>
+                    i != typeof(IProviderContract) && i.FullName == typeof(IProviderContract).FullName) is { } foreignMarker)
+            {
+                _logger.LogWarning(
+                    "Type '{Implementation}' implements provider contracts from assembly '{ExtAssembly}' "
+                    + "but the host expects them from '{HostAssembly}'. Add the shared assembly to "
+                    + "ExtensionAssemblyLoadContext.HostAssemblies to fix type identity.",
+                    implementationType.FullName,
+                    foreignMarker.Assembly.GetName().Name,
+                    typeof(IProviderContract).Assembly.GetName().Name);
+            }
         }
 
         return implementations;
@@ -506,8 +520,7 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
                     contract == typeof(IMediaHandler) ||
                     contract == typeof(IEndpointContributor) ||
                     contract == typeof(IApiContributor) ||
-                    contract == typeof(IModelCatalogContributor) ||
-                    contract == typeof(IProviderServiceContributor) ||
+                    typeof(IProviderContract).IsAssignableFrom(contract) ||
                     contract == typeof(IHostedService);
 
                 if (contractsToRegister.Length > 1)

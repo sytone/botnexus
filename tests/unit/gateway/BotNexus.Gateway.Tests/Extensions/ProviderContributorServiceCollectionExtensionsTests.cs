@@ -4,6 +4,7 @@ using System.Reflection;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core.RateLimits;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
@@ -47,6 +48,24 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
             .ShouldBe([typeof(CopilotProviderServiceContributor)]);
     }
 
+    [Fact]
+    public void AddProviderContributors_FindsEveryShippedHostClaimAndRateLimitDialect()
+    {
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+
+        services.GetServices<IProviderHostClaim>().Select(c => c.GetType()).ShouldBe(
+            [typeof(AnthropicHostClaim), typeof(CopilotHostClaim), typeof(GitHubModelsHostClaim), typeof(OpenAIHostClaim)],
+            ignoreOrder: true);
+        services.GetServices<IRateLimitHeaderDialect>().Select(c => c.GetType())
+            .ShouldBe([typeof(AnthropicRateLimitHeaderDialect)]);
+    }
+
+    [Fact]
+    public void ProviderContracts_ReturnsEveryDerivedContractButNotTheMarker()
+    {
+        ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(MultiContractContributor))
+            .ShouldBe([typeof(IProviderHostClaim), typeof(IRateLimitHeaderDialect)], ignoreOrder: true);
+    }
     [Fact]
     public void AddProviderContributors_IsIdempotent()
     {
@@ -171,6 +190,14 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         provider.GetRequiredService<ModelCatalogComposer>().Contributors[^1].ShouldBeOfType<AcmeCatalogContributor>();
     }
 
+    private sealed class MultiContractContributor : IProviderHostClaim, IRateLimitHeaderDialect, IDisposable
+    {
+        public string ProviderId => "multi";
+        public IReadOnlyList<string> Domains => [];
+        public int Precedence => 0;
+        public RateLimitHeaderNames Names => RateLimitHeaderNames.Conventional;
+        public void Dispose() { }
+    }
     private sealed class HiddenContributor;
 
     private sealed class FixedEndpoint(string? endpoint) : IProviderEndpointResolver

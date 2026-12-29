@@ -9,7 +9,7 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// Implementations must be stateless and have a public parameterless constructor so hosts and
 /// extension load contexts can activate them without provider-specific wiring.
 /// </remarks>
-public interface IModelCatalogContributor
+public interface IModelCatalogContributor : IProviderContract
 {
     /// <summary>
     /// The contributor's position in registration order; lower registers first. Registration order

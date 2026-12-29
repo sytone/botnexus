@@ -99,9 +99,12 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
 3. Implement `IApiProvider` (from `BotNexus.Agent.Providers.Core.Registry`) — declare an `Api` string that uniquely identifies the wire contract (e.g. `"openai-completions"`, `"anthropic-messages"`, `"integration-mock"`)
 4. Contribute the provider's model catalogue by implementing `IModelCatalogContributor` (from
    `BotNexus.Agent.Providers.Core.Registry`) in the provider package, and any provider-hosted service
-   (for example the `web-search-mcp` endpoint) by implementing `IProviderServiceContributor`. The
-   gateway and CLI discover both from DI by scanning provider assemblies, so **never edit core or
-   gateway composition to add one**. Set `Precedence` to decide which provider an unqualified model
+   (for example the `web-search-mcp` endpoint) by implementing `IProviderServiceContributor`.
+   Declare the API hosts the provider serves with `IProviderHostClaim`, and any vendor-specific
+   rate-limit headers with `IRateLimitHeaderDialect` (`BotNexus.Agent.Providers.Core.RateLimits`).
+   Every provider contract derives from the `IProviderContract` marker; the gateway and CLI
+   discover each public parameterless implementation from DI by scanning provider assemblies, so
+   **never edit core or gateway composition to add one**, and a new contract needs no scanner edit. Set `Precedence` to decide which provider an unqualified model
    id resolves to: contributors register in ascending `Precedence` and `ModelRegistry.FindModel`
    returns the first registered match. Two host-side steps remain known deviations from the root
    [Design Quality](../../AGENTS.md#design-quality) rule, both tracked by #5289 under epic #5291:

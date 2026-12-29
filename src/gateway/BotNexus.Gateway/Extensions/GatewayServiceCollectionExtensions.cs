@@ -765,6 +765,9 @@ public static class GatewayServiceCollectionExtensions
         // Discovery uses the host's HTTP client factory so the host owns handler lifetimes.
         services.AddHttpClient();
         services.TryAddSingleton<ProviderModelCatalogComposition>();
+        // Rate-limit capture attributes hosts and reads headers through provider contracts.
+        services.TryAddSingleton<ProviderHostResolver>();
+        services.TryAddSingleton<RateLimitHeaderReader>();
         return services;
     }
 

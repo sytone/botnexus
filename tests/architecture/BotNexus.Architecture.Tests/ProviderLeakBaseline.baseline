@@ -52,7 +52,6 @@ src/gateway/BotNexus.Gateway.Contracts/Sessions/CompactionOptions.cs|2
 src/gateway/BotNexus.Gateway.Sessions/TranscriptSecretRedactor.cs|2
 src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj|1
 src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs|3
-src/gateway/BotNexus.Gateway/Providers/ProviderRateLimitHandler.cs|20
 src/gateway/BotNexus.Gateway/Security/SecretRedactor.cs|6
 src/gateway/BotNexus.Gateway/Services/AuxiliaryModelBoundary.cs|4
 src/gateway/BotNexus.Gateway/Sessions/LlmSessionCompactor.cs|1

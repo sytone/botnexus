@@ -367,9 +367,7 @@ builder.Services.AddSingleton<ModelRegistry>();
 // burn derived from it. Singleton because the whole point is a live rolling view held across
 // requests; nothing here is persisted (see ProviderUsageStore for why).
 builder.Services.AddSingleton<IProviderUsageStore, ProviderUsageStore>();
-builder.Services.AddTransient<ProviderRateLimitHandler>(sp => new ProviderRateLimitHandler(
-    sp.GetRequiredService<IProviderUsageStore>(),
-    sp.GetRequiredService<ILogger<ProviderRateLimitHandler>>()));
+builder.Services.AddTransient<ProviderRateLimitHandler>();
 
 builder.Services.AddHttpClient();
 builder.Services.AddTransient<ProviderExceptionalDiagnosticsHandler>();
