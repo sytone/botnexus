@@ -85,7 +85,7 @@ public sealed class ProviderAliasRegistryReconcilerTests
     }
 
     [Fact]
-    public async Task ReloadWhoseAliasClaimThrows_KeepsThePreviousAliasesAndLaterListeners()
+    public async Task ReloadWhoseAliasClaimThrows_DropsTheUnverifiableAliasesAndRunsLaterListeners()
     {
         var registry = new ModelRegistry();
         registry.Register("canonical", Model("canonical"));
@@ -104,8 +104,12 @@ public sealed class ProviderAliasRegistryReconcilerTests
         contributor.Fail = true;
         Should.NotThrow(() => monitor.Publish(Config(aliasType: "other")));
 
+        // The reload may have given the alias key to another provider, so it must not keep reaching
+        // the previous owner's models.
         laterListenerRan.ShouldBeTrue();
-        registry.ResolveProviderKey("alias").ShouldBe("canonical");
+        registry.ResolveProviderKey("alias").ShouldBe("alias");
+        registry.GetModel("alias", "m").ShouldBeNull();
+        registry.GetModel("canonical", "m").ShouldNotBeNull();
     }
 
     private static PlatformConfig Config(string aliasType, string canonicalType = "canonical-type") => new()

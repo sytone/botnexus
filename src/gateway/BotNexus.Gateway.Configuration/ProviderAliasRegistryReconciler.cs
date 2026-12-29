@@ -28,7 +28,7 @@ public sealed class ProviderAliasRegistryReconciler : IHostedService, IDisposabl
     /// <param name="instances">Projects the current configuration into provider instances.</param>
     /// <param name="composer">Collects every provider package's alias claims.</param>
     /// <param name="registry">The live registry whose aliases are replaced.</param>
-    /// <param name="logger">Reports a reconciliation that failed and kept the previous aliases.</param>
+    /// <param name="logger">Reports a reconciliation that failed and cleared the aliases.</param>
     public ProviderAliasRegistryReconciler(
         IOptionsMonitor<PlatformConfig> config,
         IProviderInstanceSource instances,
@@ -86,8 +86,12 @@ public sealed class ProviderAliasRegistryReconciler : IHostedService, IDisposabl
             catch (Exception ex)
             {
                 // Provider packages compute the aliases; a faulty one must not break the reload for
-                // every later listener, so the last applied aliases stay in place.
-                _logger.LogError(ex, "Failed to reconcile provider aliases; retaining the previous aliases.");
+                // every later listener. The reload may have given an alias key to another provider,
+                // so the previous aliases cannot be trusted either: every key falls back to its own
+                // models until a later reload reconciles.
+                if (generation == _reconcileGeneration)
+                    _registry.ReplaceProviderAliases(new Dictionary<string, string>());
+                _logger.LogError(ex, "Failed to reconcile provider aliases; cleared them until the next reload.");
             }
         }
     }
