@@ -73,6 +73,27 @@ public sealed class OllamaProviderCliTests
         result.Api.ShouldBe("openai-completions");
         result.DefaultModel.ShouldBeNull();
         display.Output.ShouldContain("Could not reach Ollama to discover models.");
+        display.Output.ShouldContain("botnexus config set providers.ollama.defaultModel <model>");
+    }
+
+    /// <summary>#5288: characterises the Ollama subtree operators see in <c>--help</c>.</summary>
+    [Fact]
+    public void Ollama_command_surface_is_unchanged()
+    {
+        var ollama = CommandSurfaceRenderer.ProviderCommand().Subcommands.Single(c => c.Name == "ollama");
+
+        CommandSurfaceRenderer.Render(ollama).ShouldBe("""
+            ollama: Ollama local model diagnostics and helpers.
+              status: Check Ollama server connectivity and version.
+                --url [default: null]: Ollama server URL (default: http://localhost:11434).
+              models: List models available on the local Ollama instance.
+                --url [default: null]: Ollama server URL (default: http://localhost:11434).
+              test: Round-trip a single request through Ollama to confirm end-to-end connectivity.
+                --url [default: null]: Ollama server URL (default: http://localhost:11434).
+                --model [default: null]: Model to test (default: first available model).
+                --prompt [default: Respond with the single word: ok.]: Prompt to send.
+
+            """.ReplaceLineEndings("\n"));
     }
 
     private static OllamaDiagnostics Diagnostics() => new(new SpectreProviderCliDisplay());

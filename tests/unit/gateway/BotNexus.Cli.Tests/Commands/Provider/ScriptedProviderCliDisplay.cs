@@ -44,6 +44,8 @@ internal sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
                 // CI enrichers (GitHub Actions, ...) would otherwise mark the console non-interactive.
                 Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false },
             });
+            // Keep long hint lines on one line so tests can match them whole.
+            _inner.Profile.Width = 300;
             Input = new ScriptedInput(typedLine);
         }
 

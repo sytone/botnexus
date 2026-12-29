@@ -39,9 +39,9 @@ public sealed class OllamaProviderSetup : IProviderSetupContributor
 
     /// <inheritdoc />
     public Task<IProviderSetupSession?> BeginAsync(ProviderSetupRequest request, CancellationToken cancellationToken)
-        => Task.FromResult<IProviderSetupSession?>(new Session(this));
+        => Task.FromResult<IProviderSetupSession?>(new Session(this, request.Instance));
 
-    private sealed class Session(OllamaProviderSetup setup) : IProviderSetupSession
+    private sealed class Session(OllamaProviderSetup setup, string instance) : IProviderSetupSession
     {
         public async Task<ProviderSetupResult?> ConfigureAsync(CancellationToken cancellationToken)
         {
@@ -79,7 +79,7 @@ public sealed class OllamaProviderSetup : IProviderSetupContributor
             catch (HttpRequestException)
             {
                 display.Console.MarkupLine("[yellow]Could not reach Ollama to discover models.[/]");
-                display.Console.MarkupLine("[dim]You can set the default model later in config.json.[/]");
+                display.Console.MarkupLine($"[dim]You can set the default model later with [green]botnexus config set providers.{display.Safe(instance)}.defaultModel <model>[/].[/]");
                 return null;
             }
 

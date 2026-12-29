@@ -1,6 +1,5 @@
 # #4567 shrink-only configuration authority debt: rule|repository-relative-path|occurrence-count
 backend-selector|src/gateway/BotNexus.Cli/Commands/DebugDbCommand.cs|4
-config-json|src/agent/BotNexus.Agent.Providers.Ollama.Cli/OllamaProviderSetup.cs|1
 config-json|src/domain/BotNexus.Domain/Gateway/Models/AgentDescriptor.cs|1
 config-json|src/domain/BotNexus.Domain/Security/SecretRef.cs|1
 config-json|src/extensions/BotNexus.Extensions.Channels.Agent365/Agent365ChannelAdapter.cs|1
