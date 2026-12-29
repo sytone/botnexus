@@ -1,0 +1,78 @@
+using BotNexus.Agent.Providers.Core.Cli;
+using Spectre.Console;
+using Spectre.Console.Rendering;
+
+namespace BotNexus.Cli.Tests.Commands.Provider;
+
+/// <summary>
+/// A provider console whose keyboard replays a typed line followed by Enter, so setup prompts run
+/// as they do for an operator without a terminal attached or a swap of the static console.
+/// </summary>
+internal sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
+{
+    private readonly ScriptedConsole _console;
+
+    public ScriptedProviderCliDisplay(string typedLine = "")
+    {
+        _console = new ScriptedConsole(typedLine);
+    }
+
+    public IAnsiConsole Console => _console;
+
+    public string Output => _console.Output;
+
+    public string Safe(string value) => Markup.Escape(value);
+
+    public string ProjectUrl(string url) => url;
+
+    public string ProjectMessage(string message) => message;
+
+    private sealed class ScriptedConsole : IAnsiConsole
+    {
+        private readonly StringWriter _writer = new();
+        private readonly IAnsiConsole _inner;
+
+        public ScriptedConsole(string typedLine)
+        {
+            _inner = AnsiConsole.Create(new AnsiConsoleSettings
+            {
+                // List prompts redraw in place, so they need ANSI cursor control even without colour.
+                Ansi = AnsiSupport.Yes,
+                ColorSystem = ColorSystemSupport.NoColors,
+                Interactive = InteractionSupport.Yes,
+                Out = new AnsiConsoleOutput(_writer),
+            });
+            Input = new ScriptedInput(typedLine);
+        }
+
+        public string Output => _writer.ToString();
+
+        public Profile Profile => _inner.Profile;
+
+        public IAnsiConsoleCursor Cursor => _inner.Cursor;
+
+        public IAnsiConsoleInput Input { get; }
+
+        public IExclusivityMode ExclusivityMode => _inner.ExclusivityMode;
+
+        public RenderPipeline Pipeline => _inner.Pipeline;
+
+        public void Clear(bool home) => _inner.Clear(home);
+
+        public void Write(IRenderable renderable) => _inner.Write(renderable);
+    }
+
+    private sealed class ScriptedInput(string typedLine) : IAnsiConsoleInput
+    {
+        private readonly Queue<ConsoleKeyInfo> _keys = new(
+            typedLine.Select(c => new ConsoleKeyInfo(c, ConsoleKey.NoName, false, false, false))
+                .Append(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false)));
+
+        public bool IsKeyAvailable() => _keys.Count > 0;
+
+        public ConsoleKeyInfo? ReadKey(bool intercept) => _keys.Count > 0 ? _keys.Dequeue() : null;
+
+        public Task<ConsoleKeyInfo?> ReadKeyAsync(bool intercept, CancellationToken cancellationToken)
+            => Task.FromResult(ReadKey(intercept));
+    }
+}

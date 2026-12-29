@@ -1,8 +1,12 @@
+using System.CommandLine;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Copilot.Cli;
+using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands;
-using BotNexus.Cli.Wizard;
+using BotNexus.Cli.Commands.Provider;
+using BotNexus.Cli.Tests.Commands.Provider;
 using Spectre.Console;
 
 namespace BotNexus.Cli.Tests.Commands;
@@ -44,11 +48,11 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var command = new ProviderCommand();
-            (await command.ExecuteAddMicrosoftFoundryAsync(
-                configPath, "foundry", "https://example.services.ai.azure.com/openai/v1", mode,
+            var command = ProviderCliTestServices.Command();
+            (await InvokeAddAsync(command, tempDir, FoundryAddArgs(
+                "foundry", "https://example.services.ai.azure.com/openai/v1", mode,
                 mode == "user-assigned-managed-identity" ? "00000000-0000-0000-0000-000000000001" : null,
-                null, "deployment", ["deployment"], true, false, CancellationToken.None)).ShouldBe(0);
+                null, "deployment"))).ShouldBe(0);
             _output.GetStringBuilder().Clear();
 
             (await command.ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
@@ -66,7 +70,7 @@ public partial class ProviderCommandTests : IDisposable
     [Fact]
     public void AuthFileEntry_serializes_in_GatewayAuthManager_compatible_format()
     {
-        var entry = new ProviderCommand.AuthFileEntry
+        var entry = new AuthFileCredentialStore.AuthFileEntry
         {
             Type = "oauth",
             Refresh = "ghu_refresh_token",
@@ -95,7 +99,7 @@ public partial class ProviderCommandTests : IDisposable
     [Fact]
     public void AuthFileEntry_roundtrips_through_dictionary_serialization()
     {
-        var entries = new Dictionary<string, ProviderCommand.AuthFileEntry>(StringComparer.OrdinalIgnoreCase)
+        var entries = new Dictionary<string, AuthFileCredentialStore.AuthFileEntry>(StringComparer.OrdinalIgnoreCase)
         {
             ["github-copilot"] = new()
             {
@@ -115,7 +119,7 @@ public partial class ProviderCommandTests : IDisposable
         };
 
         var json = JsonSerializer.Serialize(entries, options);
-        var deserialized = JsonSerializer.Deserialize<Dictionary<string, ProviderCommand.AuthFileEntry>>(
+        var deserialized = JsonSerializer.Deserialize<Dictionary<string, AuthFileCredentialStore.AuthFileEntry>>(
             json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
         deserialized.ShouldNotBeNull();
@@ -130,7 +134,7 @@ public partial class ProviderCommandTests : IDisposable
     [Fact]
     public void AuthFileEntry_omits_null_endpoint()
     {
-        var entry = new ProviderCommand.AuthFileEntry
+        var entry = new AuthFileCredentialStore.AuthFileEntry
         {
             Type = "oauth",
             Refresh = "r",
@@ -151,7 +155,7 @@ public partial class ProviderCommandTests : IDisposable
     {
         // CopilotOAuth returns ExpiresAt in seconds; auth.json stores milliseconds
         long expiresAtSeconds = 1700000000;
-        var entry = new ProviderCommand.AuthFileEntry
+        var entry = new AuthFileCredentialStore.AuthFileEntry
         {
             Expires = expiresAtSeconds * 1000
         };
@@ -166,13 +170,13 @@ public partial class ProviderCommandTests : IDisposable
         Directory.CreateDirectory(tempDir);
         try
         {
-            var exit = await new ProviderCommand().ExecuteSetupAsync(
-                Path.Combine(tempDir, "config.json"), tempDir, false, "nope", CancellationToken.None);
+            var exit = await ProviderCliTestServices.Command().ExecuteSetupAsync(
+                tempDir, false, "nope", CancellationToken.None);
 
             exit.ShouldBe(1);
             _output.ToString().ReplaceLineEndings("\n").ShouldBe(
                 "Unknown provider 'nope'. Known providers: github-copilot, openai, anthropic, ollama.\n" +
-                "For other providers (e.g. local OpenAI-compatible servers or 'integration-mock'), use botnexus provider add.\n");
+                "For any other provider, use botnexus provider add.\n");
         }
         finally
         {
@@ -192,8 +196,8 @@ public partial class ProviderCommandTests : IDisposable
                 { "providers": { "github-copilot": { "enabled": true, "apiKey": "auth:github-copilot", "host": "acme.ghe.com.evil" } } }
                 """);
 
-            var exit = await new ProviderCommand().ExecuteSetupAsync(
-                configPath, tempDir, false, "github-copilot", CancellationToken.None);
+            var exit = await ProviderCliTestServices.Command().ExecuteSetupAsync(
+                tempDir, false, "github-copilot", CancellationToken.None);
 
             exit.ShouldBe(1);
             _output.ToString().ReplaceLineEndings("\n").ShouldBe(
@@ -224,7 +228,7 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            (await new ProviderCommand().ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+            (await ProviderCliTestServices.Command().ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
 
             var rows = _output.ToString().ReplaceLineEndings("\n").Split('\n');
             rows.Single(row => row.Contains("signed-in")).ShouldContain("OAuth");
@@ -239,7 +243,7 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveAuthEntry_NamedInstance_PreservesOtherCredentialEntries()
+    public async Task AuthFileCredentialStore_NamedInstance_PreservesOtherCredentialEntries()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -258,10 +262,11 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            ProviderCommand.SaveAuthEntry(
+            await new AuthFileCredentialStore().SaveAsync(
+                tempDir,
                 "copilot-work",
-                new OAuthCredentials("work-access", "work-refresh", 1800000000, "https://api.enterprise.githubcopilot.com"),
-                tempDir);
+                new OAuthCredentialRecord("oauth", "work-refresh", "work-access", 1800000000000, "https://api.enterprise.githubcopilot.com", Host: null),
+                CancellationToken.None);
 
             using var document = JsonDocument.Parse(await File.ReadAllTextAsync(authPath));
             var entries = document.RootElement;
@@ -349,7 +354,7 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             var exit = await cmd.ExecuteAddAsync(
                 configPath,
@@ -387,7 +392,7 @@ public partial class ProviderCommandTests : IDisposable
     [InlineData("managed-identity", null)]
     [InlineData("user-assigned-managed-identity", "00000000-0000-0000-0000-000000000001")]
     [InlineData("api-key", null)]
-    public async Task ExecuteAddMicrosoftFoundryAsync_persists_explicit_provider_and_authentication(
+    public async Task AddMicrosoftFoundry_persists_explicit_provider_and_authentication(
         string authenticationType,
         string? clientId)
     {
@@ -397,18 +402,13 @@ public partial class ProviderCommandTests : IDisposable
         {
             var configPath = Path.Combine(tempDir, "config.json");
 
-            var exit = await new ProviderCommand().ExecuteAddMicrosoftFoundryAsync(
-                configPath,
-                name: "azure-foundry-test",
-                baseUrl: "https://example.services.ai.azure.com/openai/v1",
+            var exit = await InvokeAddAsync(ProviderCliTestServices.Command(), tempDir, FoundryAddArgs(
+                "azure-foundry-test",
+                "https://example.services.ai.azure.com/openai/v1",
                 authenticationType,
                 clientId,
-                apiKey: authenticationType == "api-key" ? "example-secret" : null,
-                defaultModel: "example-deployment",
-                models: ["example-deployment"],
-                enabled: true,
-                verbose: false,
-                CancellationToken.None);
+                authenticationType == "api-key" ? "example-secret" : null,
+                "example-deployment"));
 
             exit.ShouldBe(0);
             using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
@@ -427,23 +427,21 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteAddMicrosoftFoundryAsync_switching_from_api_key_to_entra_clears_stale_secret()
+    public async Task AddMicrosoftFoundry_switching_from_api_key_to_entra_clears_stale_secret()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var command = new ProviderCommand();
-            await command.ExecuteAddMicrosoftFoundryAsync(
-                configPath, "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
-                "api-key", null, "example-secret", "example-deployment", ["example-deployment"],
-                enabled: true, verbose: false, CancellationToken.None);
+            var command = ProviderCliTestServices.Command();
+            await InvokeAddAsync(command, tempDir, FoundryAddArgs(
+                "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
+                "api-key", null, "example-secret", "example-deployment"));
 
-            var exit = await command.ExecuteAddMicrosoftFoundryAsync(
-                configPath, "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
-                "entra-default", null, null, "example-deployment", ["example-deployment"],
-                enabled: true, verbose: false, CancellationToken.None);
+            var exit = await InvokeAddAsync(command, tempDir, FoundryAddArgs(
+                "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
+                "entra-default", null, null, "example-deployment"));
 
             exit.ShouldBe(0);
             using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
@@ -463,7 +461,7 @@ public partial class ProviderCommandTests : IDisposable
     [InlineData("user-assigned-managed-identity", null, null)]
     [InlineData("api-key", null, null)]
     [InlineData("unsupported", null, null)]
-    public async Task ExecuteAddMicrosoftFoundryAsync_rejects_incomplete_or_unsupported_authentication_without_writing(
+    public async Task AddMicrosoftFoundry_rejects_incomplete_or_unsupported_authentication_without_writing(
         string authenticationType,
         string? clientId,
         string? apiKey)
@@ -477,18 +475,13 @@ public partial class ProviderCommandTests : IDisposable
                 ? "http://example.services.ai.azure.com/openai/v1"
                 : "https://example.services.ai.azure.com/openai/v1";
 
-            var exit = await new ProviderCommand().ExecuteAddMicrosoftFoundryAsync(
-                configPath,
+            var exit = await InvokeAddAsync(ProviderCliTestServices.Command(), tempDir, FoundryAddArgs(
                 "azure-foundry-test",
                 invalidBaseUrl,
                 authenticationType,
                 clientId,
                 apiKey,
-                "example-deployment",
-                ["example-deployment"],
-                enabled: true,
-                verbose: false,
-                CancellationToken.None);
+                "example-deployment"));
 
             exit.ShouldBe(1);
             File.Exists(configPath).ShouldBeFalse();
@@ -507,7 +500,7 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             await cmd.ExecuteAddAsync(
                 configPath, "openai", api: "openai-completions", apiKey: "sk-original",
@@ -543,7 +536,7 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             await cmd.ExecuteAddAsync(
                 configPath, "foo", api: null, apiKey: "k",
@@ -584,7 +577,7 @@ public partial class ProviderCommandTests : IDisposable
                 """;
             await File.WriteAllTextAsync(configPath, original);
 
-            var exit = await new ProviderCommand().ExecuteAddAsync(
+            var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
                 configPath, "copilot-work", api: null, apiKey: null, baseUrl: null,
                 defaultModel: "changed", models: Array.Empty<string>(), enabled: false,
                 verbose: false, CancellationToken.None);
@@ -622,7 +615,7 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            var exit = await new ProviderCommand().ExecuteAddAsync(
+            var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
                 configPath, "copilot-work", api: null, apiKey: null, baseUrl: null,
                 defaultModel: "updated", models: Array.Empty<string>(), enabled: false,
                 verbose: false, CancellationToken.None);
@@ -652,7 +645,7 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
             await cmd.ExecuteAddAsync(configPath, "to-remove", null, "k", null, null, Array.Empty<string>(), true, false, CancellationToken.None);
 
             var exit = await cmd.ExecuteRemoveAsync(configPath, "to-remove", verbose: false, CancellationToken.None);
@@ -701,7 +694,7 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            var exit = await new ProviderCommand().ExecuteRemoveAsync(
+            var exit = await ProviderCliTestServices.Command().ExecuteRemoveAsync(
                 configPath, "copilot-work", verbose: false, CancellationToken.None);
 
             exit.ShouldBe(1);
@@ -723,7 +716,7 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
             var exit = await cmd.ExecuteRemoveAsync(configPath, "never-existed", verbose: false, CancellationToken.None);
             exit.ShouldBe(0);
         }
@@ -741,7 +734,7 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             var exit = await cmd.ExecuteAddAsync(
                 configPath,
@@ -772,23 +765,19 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task OAuthFlowStep_on_success_jumps_to_pick_model_not_ollama_setup()
+    public async Task CopilotSetup_on_success_offers_catalogue_models_without_local_endpoint_settings()
     {
-        // Regression: the OAuth path used to return Continue(), falling through
-        // into the Ollama setup step which overwrote baseUrl/api with local
-        // Ollama values. It must jump straight to model selection instead.
-        var step = new ProviderCommand.OAuthFlowStep(
-            (_, _) => Task.FromResult<OAuthCredentials?>(
-                new OAuthCredentials("access", "refresh", 1700000000)));
+        // Regression: the OAuth path used to fall through into the Ollama setup, which overwrote
+        // baseUrl/api with local Ollama values. A Copilot sign-in must yield only its auth
+        // reference and go straight to model selection.
+        var result = await ConfigureCopilotAsync(
+            (_, _) => Task.FromResult<OAuthCredentials?>(new OAuthCredentials("access", "refresh", 1700000000)));
 
-        var context = new WizardContext();
-        context.Set("provider", "github-copilot");
-        context.Set("home", Path.GetTempPath());
-
-        var result = await step.ExecuteAsync(context, CancellationToken.None);
-
-        result.Outcome.ShouldBe(StepOutcome.GoTo);
-        result.GoToStep.ShouldBe("pick-model");
+        result.ShouldNotBeNull();
+        result.ApiKey.ShouldBe("auth:github-copilot");
+        result.BaseUrl.ShouldBeNull();
+        result.Api.ShouldBeNull();
+        result.OfferCatalogueModels.ShouldBeTrue();
     }
 
     private static string NormalizeOutput(string value)
@@ -798,17 +787,56 @@ public partial class ProviderCommandTests : IDisposable
     private static partial Regex AnsiEscapeSequence();
 
     [Fact]
-    public async Task OAuthFlowStep_on_failure_aborts()
+    public async Task CopilotSetup_on_failure_aborts()
     {
-        var step = new ProviderCommand.OAuthFlowStep(
-            (_, _) => Task.FromResult<OAuthCredentials?>(null));
+        var result = await ConfigureCopilotAsync((_, _) => Task.FromResult<OAuthCredentials?>(null));
 
-        var context = new WizardContext();
-        context.Set("provider", "github-copilot");
-        context.Set("home", Path.GetTempPath());
+        result.ShouldBeNull();
+        _output.ToString().ShouldContain("OAuth flow failed");
+    }
 
-        var result = await step.ExecuteAsync(context, CancellationToken.None);
+    private static async Task<ProviderSetupResult?> ConfigureCopilotAsync(
+        Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>> login)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var setup = new CopilotProviderSetup(
+            new AuthFileCredentialStore(),
+            new CliProviderConfigurationReader(),
+            new SpectreProviderCliDisplay(),
+            requestedHost: null,
+            login,
+            refresh: (credentials, _) => Task.FromResult(credentials));
 
-        result.Outcome.ShouldBe(StepOutcome.Abort);
+        var session = await setup.BeginAsync(new ProviderSetupRequest("github-copilot", home), CancellationToken.None);
+        session.ShouldNotBeNull();
+        return await session.ConfigureAsync(CancellationToken.None);
+    }
+
+    private static string[] FoundryAddArgs(
+        string name, string baseUrl, string authentication, string? clientId, string? apiKey, string model)
+    {
+        var args = new List<string>
+        {
+            "--name", name, "--type", "microsoft-foundry", "--base-url", baseUrl,
+            "--authentication", authentication, "--default-model", model, "--model", model,
+        };
+        if (clientId is not null)
+            args.AddRange(["--client-id", clientId]);
+        if (apiKey is not null)
+            args.AddRange(["--api-key", apiKey]);
+        return [.. args];
+    }
+
+    // Runs `botnexus provider add ... --target <home>` through the composed command tree, the way
+    // an operator invokes it, so provider-contributed add forms are exercised end to end.
+    private static Task<int> InvokeAddAsync(ProviderCommand command, string home, string[] addArgs)
+    {
+        var verbose = new Option<bool>("--verbose");
+        var target = new Option<string?>("--target");
+        var root = new RootCommand();
+        root.AddGlobalOption(verbose);
+        root.AddGlobalOption(target);
+        root.AddCommand(command.Build(verbose, target));
+        return root.InvokeAsync(["provider", "add", .. addArgs, "--target", home]);
     }
 }

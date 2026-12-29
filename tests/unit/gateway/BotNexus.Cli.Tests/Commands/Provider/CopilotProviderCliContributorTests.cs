@@ -1,7 +1,8 @@
 using System.CommandLine;
 using System.Text.Json;
+using BotNexus.Agent.Providers.Copilot.Cli;
 using BotNexus.Agent.Providers.Copilot.Discovery;
-using BotNexus.Cli.Commands;
+using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands.Provider;
 using Shouldly;
 
@@ -13,13 +14,13 @@ namespace BotNexus.Cli.Tests.Commands.Provider;
 /// option topology stays stable so renaming a verb or dropping an option is
 /// caught here rather than by users in the field.
 /// </summary>
-public class CopilotProviderSubcommandTests
+public class CopilotProviderCliContributorTests
 {
     [Fact]
     public void Build_registers_copilot_command_under_provider()
     {
         var verbose = new Option<bool>("--verbose");
-        var providerCmd = new ProviderCommand().Build(verbose, new Option<string?>("--target"));
+        var providerCmd = ProviderCliTestServices.Command().Build(verbose, new Option<string?>("--target"));
 
         var copilot = providerCmd.Subcommands.SingleOrDefault(c => c.Name == "copilot");
         copilot.ShouldNotBeNull();
@@ -35,7 +36,7 @@ public class CopilotProviderSubcommandTests
     public void Build_registers_subcommand(string name)
     {
         var verbose = new Option<bool>("--verbose");
-        var providerCmd = new ProviderCommand().Build(verbose, new Option<string?>("--target"));
+        var providerCmd = ProviderCliTestServices.Command().Build(verbose, new Option<string?>("--target"));
         var copilot = providerCmd.Subcommands.Single(c => c.Name == "copilot");
 
         copilot.Subcommands.ShouldContain(c => c.Name == name);
@@ -45,7 +46,7 @@ public class CopilotProviderSubcommandTests
     public void Test_subcommand_exposes_model_and_prompt_options()
     {
         var verbose = new Option<bool>("--verbose");
-        var providerCmd = new ProviderCommand().Build(verbose, new Option<string?>("--target"));
+        var providerCmd = ProviderCliTestServices.Command().Build(verbose, new Option<string?>("--target"));
         var copilot = providerCmd.Subcommands.Single(c => c.Name == "copilot");
         var test = copilot.Subcommands.Single(c => c.Name == "test");
 
@@ -58,7 +59,7 @@ public class CopilotProviderSubcommandTests
     {
         var verbose = new Option<bool>("--verbose");
         var targetOption = new Option<string?>("--target");
-        var providerCmd = new ProviderCommand().Build(verbose, targetOption);
+        var providerCmd = ProviderCliTestServices.Command().Build(verbose, targetOption);
 
         // --target is now a root-level global option that all subcommands
         // (including copilot/login/whoami/models/quota/test) inherit.
@@ -76,7 +77,7 @@ public class CopilotProviderSubcommandTests
     [InlineData(true, "[green]yes[/]")]
     public void FormatPremium_preserves_provider_presence(bool? value, string expected)
     {
-        CopilotProviderSubcommand.FormatPremium(value).ShouldBe(expected);
+        CopilotDiagnostics.FormatPremium(value).ShouldBe(expected);
     }
 
     [Theory]
@@ -85,7 +86,7 @@ public class CopilotProviderSubcommandTests
     [InlineData(1.5d, "1.5×")]
     public void FormatMultiplier_preserves_provider_presence(double? value, string expected)
     {
-        CopilotProviderSubcommand.FormatMultiplier(value).ShouldBe(expected);
+        CopilotDiagnostics.FormatMultiplier(value).ShouldBe(expected);
     }
 
     [Fact]
@@ -97,7 +98,8 @@ public class CopilotProviderSubcommandTests
             SupportedEndpoints = ["/v1/future-contract"]
         };
 
-        CopilotProviderSubcommand.FormatInvocation(model)
+        new CopilotDiagnostics(new SpectreProviderCliDisplay(), new AuthFileCredentialStore(), new CliProviderConfigurationReader(), CopilotCliTransport.Default)
+            .FormatInvocation(model)
             .ShouldBe("[red]unsupported: /v1/future-contract[/]");
     }
 
@@ -128,7 +130,7 @@ public class CopilotProviderSubcommandTests
             ]
         };
 
-        var model = CopilotProviderSubcommand.ResolveEffectiveModel(
+        var model = CopilotDiagnostics.ResolveEffectiveModel(
             response,
             "https://api.enterprise.githubcopilot.com",
             "future-model-from-discovery");
@@ -159,7 +161,7 @@ public class CopilotProviderSubcommandTests
             ]
         };
 
-        CopilotProviderSubcommand.ResolveEffectiveModel(
+        CopilotDiagnostics.ResolveEffectiveModel(
             response,
             "https://api.enterprise.githubcopilot.com",
             "gpt-6-future").ShouldBeNull();
@@ -168,46 +170,29 @@ public class CopilotProviderSubcommandTests
     [Fact]
     public async Task Login_subcommand_defaults_to_canonical_github_copilot_instance()
     {
-        var verbose = new Option<bool>("--verbose");
-        var captured = new List<(string ConfigPath, string Home, bool Verbose, string Instance)>();
-        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (configPath, home, v, instance, _, _) =>
-        {
-            captured.Add((configPath, home, v, instance));
-            return Task.FromResult(0);
-        };
+        var launcher = new CapturingSetupLauncher();
+        var root = CopilotRoot(launcher);
 
-        var copilot = CopilotProviderSubcommand.Build(verbose, new Option<string?>("--target"), alias);
-
-        var root = new RootCommand();
-        root.AddCommand(copilot);
         var exit = await root.InvokeAsync(new[] { "copilot", "login" });
 
         exit.ShouldBe(0);
-        captured.Count.ShouldBe(1);
-        captured[0].ConfigPath.ShouldEndWith("config.json");
-        captured[0].Home.ShouldNotBeNullOrWhiteSpace();
-        captured[0].Instance.ShouldBe("github-copilot");
+        launcher.Launches.Count.ShouldBe(1);
+        launcher.Launches[0].Home.ShouldNotBeNullOrWhiteSpace();
+        launcher.Launches[0].Instance.ShouldBe("github-copilot");
+        launcher.Launches[0].ProviderType.ShouldBe("github-copilot");
+        launcher.Launches[0].Verbose.ShouldBeFalse();
     }
 
     [Fact]
     public async Task Login_subcommand_passes_selected_named_instance_to_setup()
     {
-        var verbose = new Option<bool>("--verbose");
-        string? capturedInstance = null;
-        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (_, _, _, instance, _, _) =>
-        {
-            capturedInstance = instance;
-            return Task.FromResult(0);
-        };
-
-        var copilot = CopilotProviderSubcommand.Build(verbose, new Option<string?>("--target"), alias);
-        var root = new RootCommand();
-        root.AddCommand(copilot);
+        var launcher = new CapturingSetupLauncher();
+        var root = CopilotRoot(launcher);
 
         var exit = await root.InvokeAsync(new[] { "copilot", "login", "--instance", "copilot-work" });
 
         exit.ShouldBe(0);
-        capturedInstance.ShouldBe("copilot-work");
+        launcher.Launches.ShouldHaveSingleItem().Instance.ShouldBe("copilot-work");
     }
 
     [Theory]
@@ -218,14 +203,37 @@ public class CopilotProviderSubcommandTests
     [InlineData("test")]
     public void Copilot_subcommands_accept_named_instance(string subcommand)
     {
-        var verbose = new Option<bool>("--verbose");
-        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (_, _, _, _, _, _) => Task.FromResult(0);
-        var copilot = CopilotProviderSubcommand.Build(verbose, new Option<string?>("--target"), alias);
-        var root = new RootCommand();
-        root.AddCommand(copilot);
+        var root = CopilotRoot(new CapturingSetupLauncher());
 
         var result = root.Parse($"copilot {subcommand} --instance copilot-work");
 
         result.Errors.ShouldBeEmpty();
+    }
+
+    private static RootCommand CopilotRoot(IProviderSetupLauncher launcher)
+    {
+        var verbose = new Option<bool>("--verbose");
+        var target = new Option<string?>("--target");
+        var contributor = new CopilotProviderCliContributor(
+            new AuthFileCredentialStore(),
+            new CliProviderConfigurationReader(),
+            new SpectreProviderCliDisplay(),
+            new CliProviderHome());
+        var root = new RootCommand();
+        root.AddGlobalOption(verbose);
+        root.AddGlobalOption(target);
+        root.AddCommand(contributor.BuildCommand(new ProviderCliContext(verbose, target, launcher)));
+        return root;
+    }
+
+    private sealed class CapturingSetupLauncher : IProviderSetupLauncher
+    {
+        public List<ProviderSetupLaunch> Launches { get; } = [];
+
+        public Task<int> RunAsync(ProviderSetupLaunch launch, CancellationToken cancellationToken)
+        {
+            Launches.Add(launch);
+            return Task.FromResult(0);
+        }
     }
 }

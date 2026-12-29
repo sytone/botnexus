@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Cli.Commands;
+using BotNexus.Cli.Tests.Commands.Provider;
 using BotNexus.Gateway.Configuration;
 using Shouldly;
 using Spectre.Console;
@@ -109,7 +110,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Provider_add_patches_only_supplied_fields_and_preserves_capabilities()
     {
-        var exitCode = await new ProviderCommand().ExecuteAddAsync(
+        var exitCode = await ProviderCliTestServices.Command().ExecuteAddAsync(
             ConfigPath,
             "copilot",
             api: null,
@@ -145,7 +146,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         providers["unused"] = providers["copilot"]!.DeepClone();
         await File.WriteAllTextAsync(ConfigPath, seededRoot.ToJsonString());
 
-        var exitCode = await new ProviderCommand()
+        var exitCode = await ProviderCliTestServices.Command()
             .ExecuteRemoveAsync(ConfigPath, "unused", verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -315,7 +316,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     public async Task Agent_defaults_survives_a_full_mutation_sequence()
     {
         var agents = new AgentCommands();
-        var providers = new ProviderCommand();
+        var providers = ProviderCliTestServices.Command();
 
         (await agents.ExecuteAddAsync("librarian", "copilot", "gpt-4.1", true, ConfigPath, false, CancellationToken.None))
             .ShouldBe(0);

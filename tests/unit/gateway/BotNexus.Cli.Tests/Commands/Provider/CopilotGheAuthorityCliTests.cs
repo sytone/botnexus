@@ -2,11 +2,12 @@ using System.CommandLine;
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Copilot.Cli;
 using BotNexus.Agent.Providers.Copilot.Tests.Fakes;
-using BotNexus.Cli.Commands;
+using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands.Provider;
-using BotNexus.Cli.Wizard;
 using BotNexus.Gateway.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 
@@ -32,20 +33,35 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     [Fact]
     public async Task Login_subcommand_passes_host_option_to_setup()
     {
-        string? capturedHost = "unset";
-        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (_, _, _, _, host, _) =>
+        await WriteConfigAsync(("copilot-acme", Contoso.Host));
+        CopilotAuthority? signedInTo = null;
+        var launcher = new CapturingSetupLauncher();
+        var setup = Setup(login: (authority, _) =>
         {
-            capturedHost = host;
-            return Task.FromResult(0);
-        };
+            signedInTo = authority;
+            return Task.FromResult<OAuthCredentials?>(null);
+        });
+        var contributor = new CopilotProviderCliContributor(
+            setup,
+            new CopilotDiagnostics(new SpectreProviderCliDisplay(), Store, Configuration, Transport()),
+            new CliProviderHome());
+        var verbose = new Option<bool>("--verbose");
+        var target = new Option<string?>("--target");
         var root = new RootCommand();
-        root.AddCommand(CopilotProviderSubcommand.Build(new Option<bool>("--verbose"), new Option<string?>("--target"), alias));
+        root.AddGlobalOption(verbose);
+        root.AddGlobalOption(target);
+        root.AddCommand(contributor.BuildCommand(new ProviderCliContext(verbose, target, launcher)));
 
-        (await root.InvokeAsync(["copilot", "login", "--instance", "copilot-acme", "--host", "acme.ghe.com"])).ShouldBe(0);
-        capturedHost.ShouldBe("acme.ghe.com");
+        (await root.InvokeAsync(["copilot", "login", "--instance", "copilot-acme", "--host", "acme.ghe.com", "--target", _home])).ShouldBe(0);
+        await SignInWithLaunchAsync(launcher.Launch.ShouldNotBeNull());
+        signedInTo.ShouldBe(CopilotAuthority.From(Acme.Host));
 
-        (await root.InvokeAsync(["copilot", "login", "--instance", "copilot-acme"])).ShouldBe(0);
-        capturedHost.ShouldBeNull();
+        (await root.InvokeAsync(["copilot", "login", "--instance", "copilot-acme", "--target", _home])).ShouldBe(0);
+        var reloginLaunch = launcher.Launch.ShouldNotBeNull();
+        reloginLaunch.Instance.ShouldBe("copilot-acme");
+        reloginLaunch.ProviderType.ShouldBe("github-copilot");
+        await SignInWithLaunchAsync(reloginLaunch);
+        signedInTo.ShouldBe(CopilotAuthority.From(Contoso.Host));
     }
 
     [Fact]
@@ -53,11 +69,11 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     {
         await WriteConfigAsync(("copilot-acme", "acme.ghe.com"));
 
-        ProviderCommand.ResolveCopilotLoginAuthority(await SavedHostAsync("copilot-acme"), "copilot-acme", "HTTPS://Contoso.GHE.com", out _)
+        CopilotProviderSetup.ResolveLoginAuthority(await SavedHostAsync("copilot-acme"), "copilot-acme", "HTTPS://Contoso.GHE.com", out _)
             .ShouldBe(CopilotAuthority.From("contoso.ghe.com"));
-        ProviderCommand.ResolveCopilotLoginAuthority(await SavedHostAsync("COPILOT-ACME"), "COPILOT-ACME", null, out _)
+        CopilotProviderSetup.ResolveLoginAuthority(await SavedHostAsync("COPILOT-ACME"), "COPILOT-ACME", null, out _)
             .ShouldBe(CopilotAuthority.From("acme.ghe.com"));
-        ProviderCommand.ResolveCopilotLoginAuthority(await SavedHostAsync("copilot-new"), "copilot-new", null, out _)
+        CopilotProviderSetup.ResolveLoginAuthority(await SavedHostAsync("copilot-new"), "copilot-new", null, out _)
             .ShouldBe(CopilotAuthority.GitHub);
     }
 
@@ -79,7 +95,7 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
 
         var savedHost = await SavedHostAsync("copilot-acme");
 
-        ProviderCommand.ResolveCopilotLoginAuthority(savedHost, "copilot-acme", null, out _)
+        CopilotProviderSetup.ResolveLoginAuthority(savedHost, "copilot-acme", null, out _)
             .ShouldBe(CopilotAuthority.From(Acme.Host));
     }
 
@@ -93,10 +109,10 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     [InlineData("acme.ghe.com:8443")]
     public void Login_authority_rejects_invalid_explicit_or_saved_host(string host)
     {
-        ProviderCommand.ResolveCopilotLoginAuthority(null, "copilot-acme", host, out var explicitError).ShouldBeNull();
+        CopilotProviderSetup.ResolveLoginAuthority(null, "copilot-acme", host, out var explicitError).ShouldBeNull();
         explicitError.ShouldNotBeNull().ShouldContain("--host");
 
-        ProviderCommand.ResolveCopilotLoginAuthority(host, "copilot-acme", null, out var savedError).ShouldBeNull();
+        CopilotProviderSetup.ResolveLoginAuthority(host, "copilot-acme", null, out var savedError).ShouldBeNull();
         savedError.ShouldNotBeNull().ShouldContain("copilot-acme");
     }
 
@@ -129,10 +145,10 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         entries["copilot-contoso"].ShouldBeEquivalentTo(originalOthers["copilot-contoso"]);
 
         var transport = Transport();
-        (await CopilotProviderSubcommand.ExecuteWhoamiAsync(_home, "copilot-acme", transport, CancellationToken.None)).ShouldBe(0);
-        (await CopilotProviderSubcommand.ExecuteQuotaAsync(_home, "copilot-acme", transport, CancellationToken.None)).ShouldBe(0);
-        (await CopilotProviderSubcommand.ExecuteModelsAsync(_home, "copilot-acme", transport, CancellationToken.None)).ShouldBe(0);
-        (await CopilotProviderSubcommand.ExecuteTestAsync(_home, "copilot-acme", null, "ping", transport, CancellationToken.None)).ShouldBe(0);
+        (await Diagnostics(transport).ExecuteWhoamiAsync(_home, "copilot-acme", CancellationToken.None)).ShouldBe(0);
+        (await Diagnostics(transport).ExecuteQuotaAsync(_home, "copilot-acme", CancellationToken.None)).ShouldBe(0);
+        (await Diagnostics(transport).ExecuteModelsAsync(_home, "copilot-acme", CancellationToken.None)).ShouldBe(0);
+        (await Diagnostics(transport).ExecuteTestAsync(_home, "copilot-acme", null, "ping", CancellationToken.None)).ShouldBe(0);
 
         _server.ShouldNotCrossTenants();
         _server.RequestsFor(GitHub).ShouldBeEmpty();
@@ -155,7 +171,7 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         await WriteConfigAsync(("copilot-acme", Acme.Host), ("copilot-contoso", Contoso.Host));
         var acmeBefore = (await ReadAuthAsync())["copilot-acme"];
 
-        var auth = await CopilotAuthLoader.LoadAsync(_home, "copilot-contoso", Transport().Refresh, CancellationToken.None);
+        var auth = await Resolver().LoadAsync(_home, "copilot-contoso", CancellationToken.None);
 
         auth.ShouldNotBeNull();
         auth.Authority.ShouldBe(CopilotAuthority.From(Contoso.Host));
@@ -173,7 +189,7 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     {
         await WriteAuthAsync(new() { ["github-copilot"] = Entry(GitHub, host: null, expired: true) });
 
-        var auth = await CopilotAuthLoader.LoadAsync(_home, "copilot", Transport().Refresh, CancellationToken.None);
+        var auth = await Resolver().LoadAsync(_home, "copilot", CancellationToken.None);
 
         auth.ShouldNotBeNull().Authority.ShouldBe(CopilotAuthority.GitHub);
         _server.Requests.Select(r => r.Uri.ToString()).ShouldBe(["https://api.github.com/copilot_internal/v2/token"]);
@@ -191,17 +207,17 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         await WriteConfigAsync(("copilot-work", configHost));
 
         var ex = await Should.ThrowAsync<InvalidOperationException>(
-            () => CopilotAuthLoader.LoadAsync(_home, "copilot-work", Transport().Refresh, CancellationToken.None));
+            () => Resolver().LoadAsync(_home, "copilot-work", CancellationToken.None));
 
         ex.Message.ShouldContain("provider copilot login --instance copilot-work");
         ex.Message.ShouldNotContain(Acme.GitHubToken);
         ex.Message.ShouldNotContain(Acme.CopilotToken);
 
         var transport = Transport();
-        (await CopilotProviderSubcommand.ExecuteWhoamiAsync(_home, "copilot-work", transport, CancellationToken.None)).ShouldBe(1);
-        (await CopilotProviderSubcommand.ExecuteQuotaAsync(_home, "copilot-work", transport, CancellationToken.None)).ShouldBe(1);
-        (await CopilotProviderSubcommand.ExecuteModelsAsync(_home, "copilot-work", transport, CancellationToken.None)).ShouldBe(1);
-        (await CopilotProviderSubcommand.ExecuteTestAsync(_home, "copilot-work", null, "ping", transport, CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteWhoamiAsync(_home, "copilot-work", CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteQuotaAsync(_home, "copilot-work", CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteModelsAsync(_home, "copilot-work", CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteTestAsync(_home, "copilot-work", null, "ping", CancellationToken.None)).ShouldBe(1);
         _server.Requests.ShouldBeEmpty();
     }
 
@@ -214,9 +230,9 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         await WriteConfigAsync(("copilot-acme", Acme.Host));
 
         await Should.ThrowAsync<CopilotEndpointValidationException>(
-            () => CopilotAuthLoader.LoadAsync(_home, "copilot-acme", Transport().Refresh, CancellationToken.None));
+            () => Resolver().LoadAsync(_home, "copilot-acme", CancellationToken.None));
 
-        (await CopilotProviderSubcommand.ExecuteModelsAsync(_home, "copilot-acme", Transport(), CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(Transport()).ExecuteModelsAsync(_home, "copilot-acme", CancellationToken.None)).ShouldBe(1);
         _server.Requests.ShouldBeEmpty();
     }
 
@@ -231,11 +247,11 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         await WriteAuthAsync(new() { ["github-copilot"] = entry });
 
         await Should.ThrowAsync<CopilotEndpointValidationException>(
-            () => CopilotAuthLoader.LoadAsync(_home, "github-copilot", Transport().Refresh, CancellationToken.None));
+            () => Resolver().LoadAsync(_home, "github-copilot", CancellationToken.None));
 
         var transport = Transport();
-        (await CopilotProviderSubcommand.ExecuteModelsAsync(_home, "github-copilot", transport, CancellationToken.None)).ShouldBe(1);
-        (await CopilotProviderSubcommand.ExecuteTestAsync(_home, "github-copilot", null, "ping", transport, CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteModelsAsync(_home, "github-copilot", CancellationToken.None)).ShouldBe(1);
+        (await Diagnostics(transport).ExecuteTestAsync(_home, "github-copilot", null, "ping", CancellationToken.None)).ShouldBe(1);
         _server.Requests.ShouldBeEmpty();
     }
 
@@ -287,11 +303,12 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     {
         await WriteAuthAsync(new() { ["copilot-acme"] = Entry(Acme, host: Acme.Host) });
         var before = await File.ReadAllBytesAsync(Path.Combine(_home, "auth.json"));
-        var context = WizardContextFor("copilot-acme", CopilotAuthority.From(Contoso.Host));
+        var session = await Setup().ForHost(Contoso.Host)
+            .BeginAsync(new ProviderSetupRequest("copilot-acme", _home), CancellationToken.None);
 
-        var result = await OAuthStep(static (_, _) => Task.CompletedTask).ExecuteAsync(context, CancellationToken.None);
+        var result = await session.ShouldNotBeNull().ConfigureAsync(CancellationToken.None);
 
-        result.Outcome.ShouldBe(StepOutcome.GoTo);
+        result.ShouldNotBeNull().AdditionalSettings.ShouldContain(s => s.Key == "host" && Equals(s.Value, Contoso.Host));
         (await File.ReadAllBytesAsync(Path.Combine(_home, "auth.json"))).ShouldBe(before);
     }
 
@@ -302,50 +319,63 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         var before = await File.ReadAllBytesAsync(Path.Combine(_home, "auth.json"));
         // An invalid host on another instance fails whole-document validation, so the write is rejected.
         await WriteConfigAsync(("copilot-acme", Acme.Host), ("copilot-other", "acme.ghe.com.evil"));
-        var context = WizardContextFor("copilot-acme", CopilotAuthority.From(Contoso.Host));
-        await OAuthStep(static (_, _) => Task.CompletedTask).ExecuteAsync(context, CancellationToken.None);
 
-        await ProviderCommand.SaveWizardProviderAsync(context, ConfigPath, CancellationToken.None);
+        await LoginThroughWizardAsync("copilot-acme", CopilotAuthority.From(Contoso.Host));
 
         (await File.ReadAllBytesAsync(Path.Combine(_home, "auth.json"))).ShouldBe(before);
+        _server.Requests.ShouldContain(r => r.Uri.Host == Contoso.Host);
     }
-
-    private string ConfigPath => Path.Combine(_home, "config.json");
 
     private string StorePath => Path.Combine(_home, ConfigStoreBootstrap.StoreFileName);
 
-    private Task<string?> SavedHostAsync(string instance)
-        => CopilotAuthLoader.ReadSavedHostAsync(ConfigPath, instance, CancellationToken.None);
+    private static readonly AuthFileCredentialStore Store = new();
 
-    private WizardContext WizardContextFor(string instance, CopilotAuthority authority)
+    private static readonly CliProviderConfigurationReader Configuration = new();
+
+    private Task<string?> SavedHostAsync(string instance)
+        => CopilotProviderInstance.ReadSavedHostAsync(Configuration, _home, instance, CancellationToken.None);
+
+    private CopilotProviderSetup Setup(Func<CopilotAuthority, CancellationToken, Task<OAuthCredentials?>>? login = null)
+        => new(
+            Store,
+            Configuration,
+            new SpectreProviderCliDisplay(),
+            requestedHost: null,
+            login ?? (async (authority, token) => await CopilotOAuth.LoginAsync(
+                Http(), authority, null, static (_, _) => Task.CompletedTask, static (_, _) => Task.CompletedTask, null, token)),
+            (credentials, token) => CopilotOAuth.RefreshAsync(Http(), credentials, token));
+
+    // Signs in through a launch the login subcommand handed to the host, as the wizard would.
+    private async Task SignInWithLaunchAsync(ProviderSetupLaunch launch)
     {
-        var context = new WizardContext();
-        context.Set("provider", instance);
-        context.Set("providerType", "github-copilot");
-        context.Set("authMode", "oauth");
-        context.Set("verbose", false);
-        context.Set("home", _home);
-        context.Set("copilotAuthority", authority);
-        return context;
+        var session = await launch.Setup.BeginAsync(new ProviderSetupRequest(launch.Instance, launch.Home), CancellationToken.None);
+        (await session.ShouldNotBeNull().ConfigureAsync(CancellationToken.None)).ShouldBeNull();
     }
 
-    private ProviderCommand.OAuthFlowStep OAuthStep(Func<string, string?, Task> onAuth) => new(
-        (authority, ct) => ProviderCommand.SignInAsync(
-            async token => await CopilotOAuth.LoginAsync(
-                Http(), authority, null, static (_, _) => Task.CompletedTask, onAuth, null, token),
-            (credentials, token) => CopilotOAuth.RefreshAsync(Http(), credentials, token),
-            ct));
-
-    // Drives the real wizard steps: sign-in is staged by the OAuth step and committed by the save
-    // step only after the host binding is written.
+    // Drives the real setup wizard: the Copilot session stages the sign-in and commits it only
+    // after the wizard has written the host binding. Returns the Copilot session it exchanged.
     private async Task<OAuthCredentials> LoginThroughWizardAsync(
         string instance, CopilotAuthority authority, Func<string, string?, Task>? onAuth = null)
     {
-        var context = WizardContextFor(instance, authority);
-        var result = await OAuthStep(onAuth ?? (static (_, _) => Task.CompletedTask)).ExecuteAsync(context, CancellationToken.None);
-        result.Outcome.ShouldBe(StepOutcome.GoTo);
-        await ProviderCommand.SaveWizardProviderAsync(context, ConfigPath, CancellationToken.None);
-        return context.Get<OAuthCredentials>("pendingCopilotCredentials");
+        OAuthCredentials? exchanged = null;
+        var setup = new CopilotProviderSetup(
+            Store,
+            Configuration,
+            new SpectreProviderCliDisplay(),
+            authority.Value,
+            async (signInAuthority, token) => await CopilotOAuth.LoginAsync(
+                Http(), signInAuthority, null, static (_, _) => Task.CompletedTask, onAuth ?? (static (_, _) => Task.CompletedTask), null, token),
+            async (credentials, token) => exchanged = await CopilotOAuth.RefreshAsync(Http(), credentials, token));
+        // Enter accepts the first catalogue model the github.com sign-in offers as the default.
+        using var services = new ServiceCollection()
+            .AddSingleton<IProviderCliDisplay>(new ScriptedProviderCliDisplay())
+            .AddProviderCli()
+            .BuildServiceProvider();
+        var wizard = services.GetRequiredService<ProviderSetupWizard>();
+
+        (await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, "github-copilot", _home, Verbose: false), CancellationToken.None))
+            .ShouldBe(0);
+        return exchanged.ShouldNotBeNull();
     }
 
     private HttpClient Http() => new(_server, disposeHandler: false);
@@ -354,8 +384,25 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         timeout => new HttpClient(_server, disposeHandler: false) { Timeout = timeout },
         (credentials, ct) => CopilotOAuth.RefreshAsync(Http(), credentials, ct));
 
+    private CopilotDiagnostics Diagnostics(CopilotCliTransport transport)
+        => new(new SpectreProviderCliDisplay(), Store, Configuration, transport);
 
-    private static ProviderCommand.AuthFileEntry Entry(FakeCopilotTenant tenant, string? host, bool expired = false) => new()
+    private CopilotCredentialResolver Resolver()
+        => new(Store, Configuration, (credentials, ct) => CopilotOAuth.RefreshAsync(Http(), credentials, ct));
+
+    private sealed class CapturingSetupLauncher : IProviderSetupLauncher
+    {
+        public ProviderSetupLaunch? Launch { get; private set; }
+
+        public Task<int> RunAsync(ProviderSetupLaunch launch, CancellationToken cancellationToken)
+        {
+            Launch = launch;
+            return Task.FromResult(0);
+        }
+    }
+
+
+    private static AuthFileCredentialStore.AuthFileEntry Entry(FakeCopilotTenant tenant, string? host, bool expired = false) => new()
     {
         Type = "oauth",
         Refresh = tenant.GitHubToken,
@@ -371,11 +418,11 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 
-    private Task WriteAuthAsync(Dictionary<string, ProviderCommand.AuthFileEntry> entries)
+    private Task WriteAuthAsync(Dictionary<string, AuthFileCredentialStore.AuthFileEntry> entries)
         => File.WriteAllTextAsync(Path.Combine(_home, "auth.json"), JsonSerializer.Serialize(entries, AuthJson));
 
-    private async Task<Dictionary<string, ProviderCommand.AuthFileEntry>> ReadAuthAsync()
-        => JsonSerializer.Deserialize<Dictionary<string, ProviderCommand.AuthFileEntry>>(
+    private async Task<Dictionary<string, AuthFileCredentialStore.AuthFileEntry>> ReadAuthAsync()
+        => JsonSerializer.Deserialize<Dictionary<string, AuthFileCredentialStore.AuthFileEntry>>(
                await File.ReadAllTextAsync(Path.Combine(_home, "auth.json")), AuthJson)
            ?? throw new InvalidOperationException("auth.json was empty.");
 

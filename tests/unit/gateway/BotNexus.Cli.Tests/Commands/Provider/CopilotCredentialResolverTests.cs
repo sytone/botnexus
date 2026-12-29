@@ -1,10 +1,10 @@
 using System.Text.Json;
-using BotNexus.Cli.Commands;
+using BotNexus.Agent.Providers.Copilot.Cli;
 using BotNexus.Cli.Commands.Provider;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 
-public sealed class CopilotAuthLoaderTests : IDisposable
+public sealed class CopilotCredentialResolverTests : IDisposable
 {
     private readonly string _home = Path.Combine(Path.GetTempPath(), $"botnexus-copilot-auth-{Guid.NewGuid():N}");
 
@@ -12,14 +12,14 @@ public sealed class CopilotAuthLoaderTests : IDisposable
     public async Task LoadAsync_NamedInstance_ReadsOnlySelectedEntry()
     {
         Directory.CreateDirectory(_home);
-        await WriteEntriesAsync(new Dictionary<string, ProviderCommand.AuthFileEntry>
+        await WriteEntriesAsync(new Dictionary<string, AuthFileCredentialStore.AuthFileEntry>
         {
             ["github-copilot"] = Entry("default-refresh", "default-access", "https://api.individual.githubcopilot.com"),
             ["copilot-work"] = Entry("work-refresh", "work-access", "https://api.enterprise.githubcopilot.com")
         });
         await WriteCopilotProviderAsync("copilot-work");
 
-        var auth = await CopilotAuthLoader.LoadAsync(_home, "copilot-work");
+        var auth = await Resolver().LoadAsync(_home, "copilot-work", CancellationToken.None);
 
         auth.ShouldNotBeNull();
         auth.GitHubToken.ShouldBe("work-refresh");
@@ -31,13 +31,13 @@ public sealed class CopilotAuthLoaderTests : IDisposable
     public async Task LoadAsync_CopilotAlias_UsesCanonicalDefaultEntry()
     {
         Directory.CreateDirectory(_home);
-        await WriteEntriesAsync(new Dictionary<string, ProviderCommand.AuthFileEntry>
+        await WriteEntriesAsync(new Dictionary<string, AuthFileCredentialStore.AuthFileEntry>
         {
             ["github-copilot"] = Entry("default-refresh", "default-access", "https://api.individual.githubcopilot.com"),
             ["copilot"] = Entry("wrong-refresh", "wrong-access", "https://api.enterprise.githubcopilot.com")
         });
 
-        var auth = await CopilotAuthLoader.LoadAsync(_home, "copilot");
+        var auth = await Resolver().LoadAsync(_home, "copilot", CancellationToken.None);
 
         auth.ShouldNotBeNull();
         auth.GitHubToken.ShouldBe("default-refresh");
@@ -48,7 +48,7 @@ public sealed class CopilotAuthLoaderTests : IDisposable
     public async Task LoadAsync_NamedInstance_RequiresConfiguredCopilotProviderType()
     {
         Directory.CreateDirectory(_home);
-        await WriteEntriesAsync(new Dictionary<string, ProviderCommand.AuthFileEntry>
+        await WriteEntriesAsync(new Dictionary<string, AuthFileCredentialStore.AuthFileEntry>
         {
             ["work-account"] = Entry("work-refresh", "work-access", "https://api.enterprise.githubcopilot.com")
         });
@@ -65,7 +65,7 @@ public sealed class CopilotAuthLoaderTests : IDisposable
             """);
 
         var exception = await Should.ThrowAsync<InvalidOperationException>(
-            () => CopilotAuthLoader.LoadAsync(_home, "work-account"));
+            () => Resolver().LoadAsync(_home, "work-account", CancellationToken.None));
 
         exception.Message.ShouldContain("work-account");
         exception.Message.ShouldContain("github-copilot");
@@ -77,20 +77,26 @@ public sealed class CopilotAuthLoaderTests : IDisposable
     public async Task LoadAsync_NamedInstance_AcceptsConfiguredCopilotProviderType()
     {
         Directory.CreateDirectory(_home);
-        await WriteEntriesAsync(new Dictionary<string, ProviderCommand.AuthFileEntry>
+        await WriteEntriesAsync(new Dictionary<string, AuthFileCredentialStore.AuthFileEntry>
         {
             ["copilot-work"] = Entry("work-refresh", "work-access", "https://api.enterprise.githubcopilot.com")
         });
         await WriteCopilotProviderAsync("copilot-work");
 
-        var auth = await CopilotAuthLoader.LoadAsync(_home, "copilot-work");
+        var auth = await Resolver().LoadAsync(_home, "copilot-work", CancellationToken.None);
 
         auth.ShouldNotBeNull();
         auth.GitHubToken.ShouldBe("work-refresh");
         auth.CopilotSessionToken.ShouldBe("work-access");
     }
 
-    private async Task WriteEntriesAsync(Dictionary<string, ProviderCommand.AuthFileEntry> entries)
+    // Every entry here is fresh, so a refresh would mean the resolver ignored the stored session.
+    private static CopilotCredentialResolver Resolver() => new(
+        new AuthFileCredentialStore(),
+        new CliProviderConfigurationReader(),
+        (_, _) => throw new InvalidOperationException("No refresh expected."));
+
+    private async Task WriteEntriesAsync(Dictionary<string, AuthFileCredentialStore.AuthFileEntry> entries)
     {
         var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions
         {
@@ -112,7 +118,7 @@ public sealed class CopilotAuthLoaderTests : IDisposable
             }
             """);
 
-    private static ProviderCommand.AuthFileEntry Entry(string refresh, string access, string endpoint) => new()
+    private static AuthFileCredentialStore.AuthFileEntry Entry(string refresh, string access, string endpoint) => new()
     {
         Type = "token",
         Refresh = refresh,
