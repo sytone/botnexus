@@ -128,11 +128,19 @@ public static class ProviderContributorServiceCollectionExtensions
     // A module runs once per container even though hosts call AddProviderContributors from several
     // composition roots and the extension loader applies extension modules through the same path:
     // its descriptor marks it as applied, because running it twice would attach the provider handlers
-    // to its HTTP clients twice. Returns whether this call applied the module.
+    // to its HTTP clients twice. Returns whether this call applied the module. A module that cannot be
+    // activated fails loudly: skipping it would load its provider without the clients and options it
+    // configures (such as redirect refusal), and the extension loader rolls back on the exception.
     internal static bool TryApplyProviderModule(IServiceCollection services, Type moduleType)
     {
-        if (!typeof(IProviderModule).IsAssignableFrom(moduleType) || moduleType.GetConstructor(Type.EmptyTypes) is null)
+        if (!typeof(IProviderModule).IsAssignableFrom(moduleType))
             return false;
+
+        if (moduleType.GetConstructor(Type.EmptyTypes) is null)
+        {
+            throw new InvalidOperationException(
+                $"Provider module '{moduleType.FullName}' has no public parameterless constructor, so it cannot configure its services.");
+        }
 
         if (services.Any(d => d.ServiceType == typeof(IProviderModule) && d.ImplementationType == moduleType))
             return false;

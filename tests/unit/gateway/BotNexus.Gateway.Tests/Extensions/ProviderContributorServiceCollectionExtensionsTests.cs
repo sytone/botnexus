@@ -367,6 +367,17 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void TryApplyProviderModule_AModuleWithoutAParameterlessConstructor_FailsInsteadOfBeingSkipped()
+    {
+        var services = new ServiceCollection();
+
+        Should.Throw<InvalidOperationException>(
+                () => ProviderContributorServiceCollectionExtensions.TryApplyProviderModule(services, typeof(PortedModule)))
+            .Message.ShouldContain(typeof(PortedModule).FullName ?? nameof(PortedModule));
+        services.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void TryApplyProviderModule_AppliesAnExtensionModuleOnceAndIgnoresOtherTypes()
     {
         var services = new ServiceCollection();
@@ -513,6 +524,11 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     private sealed class AcmeModule : IProviderModule
     {
         public void ConfigureServices(IProviderModuleBuilder builder) => builder.Services.AddSingleton<AcmeModuleMarker>();
+    }
+
+    private sealed class PortedModule(AcmeModuleMarker marker) : IProviderModule
+    {
+        public void ConfigureServices(IProviderModuleBuilder builder) => builder.Services.AddSingleton(marker);
     }
 
     private sealed class AcmeServiceContributor : IProviderServiceContributor
