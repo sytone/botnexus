@@ -169,21 +169,29 @@ public static class ProviderContributorServiceCollectionExtensions
     public static IReadOnlyList<Type> ProviderContracts(Type implementation)
     {
         ArgumentNullException.ThrowIfNull(implementation);
-        var contracts = implementation.GetInterfaces().Where(contract =>
+        var contracts = ImplementedProviderContracts(implementation);
+        if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation))
+            RequireStatelessConstructor(implementation);
+        if (typeof(IDeployedProviderContract).IsAssignableFrom(implementation))
+            RequireParameterlessConstructor(implementation);
+
+        return contracts;
+    }
+
+    private static IReadOnlyList<Type> ImplementedProviderContracts(Type implementation)
+        => implementation.GetInterfaces().Where(contract =>
             contract != typeof(IProviderContract) && contract != typeof(IStatelessProviderContract)
             && contract != typeof(IDeployedProviderContract)
-            && typeof(IProviderContract).IsAssignableFrom(contract)).ToList();
-        if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation) && implementation.GetConstructor(Type.EmptyTypes) is null)
+            && typeof(IProviderContract).IsAssignableFrom(contract)).ToArray();
+
+    private static void RequireStatelessConstructor(Type implementation)
+    {
+        if (implementation.GetConstructor(Type.EmptyTypes) is null)
         {
             throw new InvalidOperationException(
                 $"'{implementation.FullName}' implements a stateless provider contract but has no public parameterless constructor. "
                 + "Hosts such as the CLI activate these contracts without the gateway's ports.");
         }
-
-        if (typeof(IDeployedProviderContract).IsAssignableFrom(implementation))
-            RequireParameterlessConstructor(implementation);
-
-        return contracts;
     }
 
     private static Type RequireParameterlessConstructor(Type implementation)
@@ -240,12 +248,37 @@ public static class ProviderContributorServiceCollectionExtensions
 
     /// <summary>
     /// The provider contracts an extension-loaded <paramref name="implementation"/> may supply: every
-    /// contract from <see cref="ProviderContracts"/> except an <see cref="IDeployedProviderContract"/>,
-    /// which the host has already consulted before extensions load.
+    /// provider contract except an <see cref="IDeployedProviderContract"/>, which the host has already
+    /// consulted before extensions load. Only the contracts that will be registered are held to the
+    /// constructor rules, so a refused deployed-only contract never fails the extension's load.
     /// </summary>
     /// <param name="implementation">A candidate implementation type from an extension assembly.</param>
-    public static IEnumerable<Type> ExtensionProviderContracts(Type implementation)
-        => ProviderContracts(implementation).Where(contract => !typeof(IDeployedProviderContract).IsAssignableFrom(contract));
+    /// <exception cref="InvalidOperationException">
+    /// A supplied contract is an <see cref="IStatelessProviderContract"/> but <paramref name="implementation"/>
+    /// has no public parameterless constructor.
+    /// </exception>
+    public static IReadOnlyList<Type> ExtensionProviderContracts(Type implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        var contracts = ImplementedProviderContracts(implementation)
+            .Where(contract => !typeof(IDeployedProviderContract).IsAssignableFrom(contract)).ToArray();
+        if (contracts.Any(contract => typeof(IStatelessProviderContract).IsAssignableFrom(contract)))
+            RequireStatelessConstructor(implementation);
+
+        return contracts;
+    }
+
+    /// <summary>
+    /// The deployed-only provider contracts <paramref name="implementation"/> implements. An extension's
+    /// implementation of these is refused, never activated, so no constructor rule applies.
+    /// </summary>
+    /// <param name="implementation">A candidate implementation type from an extension assembly.</param>
+    public static IReadOnlyList<Type> HostOnlyProviderContracts(Type implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        return ImplementedProviderContracts(implementation)
+            .Where(contract => typeof(IDeployedProviderContract).IsAssignableFrom(contract)).ToArray();
+    }
 
     // The provider packages are ordinary project references of the host, so they sit next to it in
     // the application base directory and are resolvable by name from the default load context.

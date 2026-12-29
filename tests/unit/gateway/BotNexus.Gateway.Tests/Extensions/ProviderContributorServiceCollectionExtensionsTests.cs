@@ -131,6 +131,17 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void ExtensionProviderContracts_DeployedOnlyContractWithConstructorDependencies_IsRefusedWithoutFailingTheLoad()
+    {
+        // Shaped like an extension's IProviderAuthContributor: deployed-only and stateless, but taking a dependency.
+        Should.Throw<InvalidOperationException>(() => ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(PortedDeployedOnlyContributor)));
+
+        ProviderContributorServiceCollectionExtensions.ExtensionProviderContracts(typeof(PortedDeployedOnlyContributor)).ShouldBeEmpty();
+        ProviderContributorServiceCollectionExtensions.HostOnlyProviderContracts(typeof(PortedDeployedOnlyContributor))
+            .ShouldBe([typeof(IStatelessDeployedOnlyContract)]);
+    }
+
+    [Fact]
     public void AddProviderContributors_IsIdempotent()
     {
         var services = new ServiceCollection().AddProviderContributors().AddProviderContributors();
@@ -509,6 +520,13 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     private sealed class HiddenContributor;
 
     public interface IDeployedOnlyContract : IDeployedProviderContract;
+
+    public interface IStatelessDeployedOnlyContract : IDeployedProviderContract, IStatelessProviderContract;
+
+    private sealed class PortedDeployedOnlyContributor(FixedEndpoint endpoint) : IStatelessDeployedOnlyContract
+    {
+        public string? Endpoint => endpoint.GetApiEndpoint("ported");
+    }
 
     private sealed class DeployedOnlyContributor : IProviderHostClaim, IDeployedOnlyContract
     {
