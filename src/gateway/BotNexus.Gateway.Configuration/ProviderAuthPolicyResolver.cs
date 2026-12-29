@@ -1,3 +1,4 @@
+using System.Text;
 using BotNexus.Agent.Providers.Core.Authentication;
 using BotNexus.Agent.Providers.Core.Registry;
 
@@ -73,11 +74,27 @@ internal sealed record ProviderAuthContext(
 
     private static bool SameKeys(IReadOnlyList<string> keys, IReadOnlyList<string> others)
         => keys.Count == others.Count && keys.All(key => others.Contains(key, StringComparer.OrdinalIgnoreCase));
+
+    // A declaration can be a raw API key and every entry stamp carries one, so diagnostic text names
+    // only the instance, its selected configuration key and the auth entry it references.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Key = ").Append(Key)
+            .Append(", ConfigKey = ").Append(ConfigKey)
+            .Append(", AuthReference = ").Append(AuthReference);
+        return true;
+    }
 }
 
 /// <summary>The ownership-relevant settings of one provider entry: its key, credential declaration and provider-facing instance.</summary>
 internal sealed record ProviderEntryStamp(string Key, string? Declaration, ConfiguredProviderInstance? Instance)
 {
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Key = ").Append(Key);
+        return true;
+    }
+
     public static IReadOnlyList<ProviderEntryStamp> Of(PlatformConfig config)
         => config.Providers is not { } providers
             ? []
