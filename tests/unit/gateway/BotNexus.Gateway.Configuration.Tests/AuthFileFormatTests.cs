@@ -1,0 +1,36 @@
+namespace BotNexus.Gateway.Configuration.Tests;
+
+/// <summary>
+/// The gateway refresh and the CLI sign-in rewrite <c>auth.json</c> through one codec, so both read
+/// the same entries from the same file and keep every field the other wrote.
+/// </summary>
+public sealed class AuthFileFormatTests
+{
+    [Fact]
+    public void Parse_ReadsAnyPropertyCasingAndLetsALaterCasingOnlyDuplicateWin()
+    {
+        var entries = AuthFileFormat.Parse("""
+            { "Mine": { "Access": "first" }, "mine": { "access": "second", "HOST": "acme.ghe.com" } }
+            """);
+
+        entries.Count.ShouldBe(1);
+        entries["MINE"].Access.ShouldBe("second");
+        entries["MINE"].Host.ShouldBe("acme.ghe.com");
+    }
+
+    [Fact]
+    public void Serialize_KeepsEveryPersistedField()
+    {
+        var entry = new AuthFileEntry { Type = "oauth", Refresh = "r", Access = "a", Expires = 7, Endpoint = "https://api.example", Host = "acme.ghe.com" };
+
+        var roundTripped = AuthFileFormat.Parse(AuthFileFormat.Serialize(new Dictionary<string, AuthFileEntry> { ["mine"] = entry }))["mine"];
+
+        AuthFileFormat.SameContent(roundTripped, entry).ShouldBeTrue();
+        roundTripped.Host.ShouldBe("acme.ghe.com");
+        roundTripped.Endpoint.ShouldBe("https://api.example");
+    }
+
+    [Fact]
+    public void Parse_JsonNull_IsEmpty()
+        => AuthFileFormat.Parse("null").ShouldBeEmpty();
+}

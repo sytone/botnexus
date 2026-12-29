@@ -1,14 +1,13 @@
 using System.IO.Abstractions;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Gateway.Configuration;
 
 namespace BotNexus.Cli.Commands.Provider;
 
 /// <summary>
-/// Stores provider OAuth sign-ins in <c>auth.json</c> under the BotNexus home, in the entry shape
-/// the gateway's own credential manager reads, so a sign-in made by the CLI is used by the running
+/// Stores provider OAuth sign-ins in <c>auth.json</c> under the BotNexus home, in the shared
+/// <see cref="AuthFileFormat"/> the gateway's own credential manager reads, so a sign-in made by the CLI is used by the running
 /// gateway unchanged. The file holds refresh and access tokens and is restricted to its owner
 /// whenever it is written (#2392).
 /// </summary>
@@ -16,18 +15,6 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
 {
     private const string AuthFileName = "auth.json";
     private static readonly TimeSpan SidecarFileLockTimeout = TimeSpan.FromSeconds(10);
-
-    private static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
-    private static readonly JsonSerializerOptions ReadJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
 
     private readonly IFileSystem _fileSystem;
     private readonly SidecarFileLock _authFileLock;
@@ -53,7 +40,7 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
     public async Task<OAuthCredentialRecord?> ReadAsync(string home, string entry, CancellationToken cancellationToken)
     {
         var entries = await ReadEntriesAsync(Path.Combine(home, AuthFileName), cancellationToken).ConfigureAwait(false);
-        return entries is not null && entries.TryGetValue(entry, out var stored) ? stored.ToRecord() : null;
+        return entries is not null && entries.TryGetValue(entry, out var stored) ? ToRecord(stored) : null;
     }
 
     /// <summary>
@@ -96,12 +83,12 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
 
         var entries = await ReadEntriesAsync(authPath, cancellationToken).ConfigureAwait(false)
             ?? new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
-        if (!accepts(entries.TryGetValue(entry, out var current) ? current.ToRecord() : null))
+        if (!accepts(entries.TryGetValue(entry, out var current) ? ToRecord(current) : null))
             return false;
 
-        entries[entry] = AuthFileEntry.From(record);
+        entries[entry] = ToEntry(record);
         cancellationToken.ThrowIfCancellationRequested();
-        _replacer.Replace(authPath, JsonSerializer.Serialize(entries, WriteJsonOptions));
+        _replacer.Replace(authPath, AuthFileFormat.Serialize(entries));
         return true;
     }
 
@@ -113,16 +100,7 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
         try
         {
             var json = await _fileSystem.File.ReadAllTextAsync(authPath, cancellationToken).ConfigureAwait(false);
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, ReadJsonOptions);
-            if (parsed is null)
-                return null;
-
-            // Entry names are case-insensitive, as in GatewayAuthManager: a later casing-only
-            // duplicate wins, and re-signing in under another casing replaces the entry.
-            var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (name, entry) in parsed)
-                entries[name] = entry;
-            return entries;
+            return AuthFileFormat.Parse(json);
         }
         catch (JsonException)
         {
@@ -130,44 +108,16 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
         }
     }
 
-    /// <summary>
-    /// Auth entry matching GatewayAuthManager's internal format for auth.json compatibility.
-    /// </summary>
-    internal sealed class AuthFileEntry
+    private static OAuthCredentialRecord ToRecord(AuthFileEntry entry)
+        => new(entry.Type, entry.Refresh, entry.Access, entry.Expires, entry.Endpoint, entry.Host);
+
+    private static AuthFileEntry ToEntry(OAuthCredentialRecord record) => new()
     {
-        [JsonPropertyName("type")]
-        public string Type { get; set; } = "oauth";
-
-        [JsonPropertyName("refresh")]
-        public string Refresh { get; set; } = string.Empty;
-
-        [JsonPropertyName("access")]
-        public string Access { get; set; } = string.Empty;
-
-        [JsonPropertyName("expires")]
-        public long Expires { get; set; }
-
-        [JsonPropertyName("endpoint")]
-        public string? Endpoint { get; set; }
-
-        /// <summary>
-        /// The GHE.com host that issued the credential (#4789); absent for github.com so legacy
-        /// entries keep their exact shape. Round-tripping it keeps other instances' bindings intact
-        /// whenever the CLI rewrites the file.
-        /// </summary>
-        [JsonPropertyName("host")]
-        public string? Host { get; set; }
-
-        public OAuthCredentialRecord ToRecord() => new(Type, Refresh, Access, Expires, Endpoint, Host);
-
-        public static AuthFileEntry From(OAuthCredentialRecord record) => new()
-        {
-            Type = record.Type,
-            Refresh = record.Refresh,
-            Access = record.Access,
-            Expires = record.ExpiresUnixMs,
-            Endpoint = record.Endpoint,
-            Host = record.Host
-        };
-    }
+        Type = record.Type,
+        Refresh = record.Refresh,
+        Access = record.Access,
+        Expires = record.ExpiresUnixMs,
+        Endpoint = record.Endpoint,
+        Host = record.Host
+    };
 }

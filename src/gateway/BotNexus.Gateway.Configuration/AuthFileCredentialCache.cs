@@ -1,6 +1,4 @@
 using System.IO.Abstractions;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Gateway.Configuration;
@@ -31,13 +29,6 @@ internal sealed record AuthFilePaths(string Primary, string Legacy)
 /// </remarks>
 public sealed class AuthFileCredentialCache
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
     // A refresh waits for the auth file lock while holding SyncRoot, which stalls every credential
     // resolution, so it waits only briefly: a CLI sign-in holds the lock for one small rewrite.
     private static readonly TimeSpan SidecarFileLockTimeout = TimeSpan.FromSeconds(2);
@@ -161,7 +152,8 @@ public sealed class AuthFileCredentialCache
     /// kept, and it is published to the cache only after it is persisted.
     /// </remarks>
     /// <exception cref="IOException">
-    /// Another process kept the auth file locked, or the write failed; the file and the cache keep the
+    /// Another process kept the auth file locked, the home file exists but could not be read, or the
+    /// write failed; the file and the cache keep the
     /// previous entry. Unlike a superseded snapshot, the replacement exists nowhere else.
     /// </exception>
     internal bool Replace(string key, AuthFileEntry expected, AuthFileEntry replacement, Func<bool> canCommit)
@@ -182,8 +174,12 @@ public sealed class AuthFileCredentialCache
                 return false;
 
             var signature = ComputeSignature();
-            var onDisk = ReadEntries();
-            if (!onDisk.TryGetValue(key, out var stored) || !SameContent(stored, expected))
+            var onDisk = ReadEntries(out var primaryReadable);
+            // The write replaces the whole home file, so one that exists but cannot be read would lose
+            // every sign-in it holds even when the legacy file still supplies the expected entry.
+            if (!primaryReadable)
+                throw new IOException("The auth file could not be read; the refreshed sign-in was not stored.");
+            if (!onDisk.TryGetValue(key, out var stored) || !AuthFileFormat.SameContent(stored, expected))
             {
                 // The stamp hid a rewrite: adopt what is on disk so the next resolution serves it.
                 _entries = onDisk;
@@ -197,7 +193,7 @@ public sealed class AuthFileCredentialCache
             // Unchanged entries keep their cached snapshot identity, which in-flight decisions compare by reference.
             var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, entry) in onDisk)
-                entries[name] = _entries.TryGetValue(name, out var cached) && SameContent(cached, entry) ? cached : entry;
+                entries[name] = _entries.TryGetValue(name, out var cached) && AuthFileFormat.SameContent(cached, entry) ? cached : entry;
             entries[key] = replacement;
             Save(entries);
             replacement.AttributionUnavailable = false;
@@ -225,14 +221,16 @@ public sealed class AuthFileCredentialCache
         if (_loaded && string.Equals(_loadedSignature, signature, StringComparison.Ordinal))
             return;
 
-        _entries = ReadEntries();
+        _entries = ReadEntries(out _);
         _loaded = true;
         _loadedSignature = signature;
     }
 
     // Legacy entries first, so the home file overrides them; an unreadable file contributes nothing.
-    private Dictionary<string, AuthFileEntry> ReadEntries()
+    // primaryReadable is false only when the home file exists and could not be read.
+    private Dictionary<string, AuthFileEntry> ReadEntries(out bool primaryReadable)
     {
+        primaryReadable = true;
         var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var candidatePath in new[] { _paths.Legacy, _paths.Primary })
         {
@@ -241,28 +239,20 @@ public sealed class AuthFileCredentialCache
 
             try
             {
-                var json = _fileSystem.File.ReadAllText(candidatePath);
-                var deserialized = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, JsonOptions) ??
-                    new Dictionary<string, AuthFileEntry>();
-
-                foreach (var (key, value) in deserialized)
+                foreach (var (key, value) in AuthFileFormat.Parse(_fileSystem.File.ReadAllText(candidatePath)))
                     entries[key] = value;
             }
             catch (Exception)
             {
                 // Auth paths and parser diagnostics can contain private data; log neither.
                 _logger.LogWarning("Failed to parse auth file.");
+                if (string.Equals(candidatePath, _paths.Primary, StringComparison.Ordinal))
+                    primaryReadable = false;
             }
         }
 
         return entries;
     }
-
-    private static bool SameContent(AuthFileEntry left, AuthFileEntry right)
-        => string.Equals(
-            JsonSerializer.Serialize(left, JsonOptions),
-            JsonSerializer.Serialize(right, JsonOptions),
-            StringComparison.Ordinal);
 
     /// <summary>
     /// Stats the candidate auth files and renders their observable state as a comparison token (#3673).
@@ -303,7 +293,7 @@ public sealed class AuthFileCredentialCache
     {
         // #2392: auth.json holds every instance's OAuth tokens, so a refresh never truncates it in
         // place and never leaves it readable by other accounts.
-        _replacer.Replace(_paths.Primary, JsonSerializer.Serialize(entries, JsonOptions));
+        _replacer.Replace(_paths.Primary, AuthFileFormat.Serialize(entries));
 
         // #3673: this process just rewrote the file, so the cache already matches what is on disk.
         // Re-baselining the signature keeps an in-process refresh from being mistaken for a foreign

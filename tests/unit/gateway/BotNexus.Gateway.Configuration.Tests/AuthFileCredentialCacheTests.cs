@@ -111,6 +111,23 @@ public sealed class AuthFileCredentialCacheTests : IDisposable
         cached.AttributionUnavailable.ShouldBeTrue();
     }
 
+    [Fact]
+    public void Replace_WhileTheHomeFileIsUnreadable_FailsAndKeepsItsSignIns()
+    {
+        var primary = Path.Combine(_root, "home-auth.json");
+        const string Unreadable = "{ \"other-signin\": { \"access\": \"keep-me\" ";
+        File.WriteAllText(primary, Unreadable);
+        var store = NewStore(new AuthFilePaths(primary, _authPath));
+        var expected = LoadEntry(store, "copilot-acme");
+
+        // Only the legacy file was readable; writing its entries over the home file would destroy the home sign-ins.
+        Should.Throw<IOException>(() => store.Replace(
+            "copilot-acme", expected, new AuthFileEntry { Refresh = "acme-refresh", Access = "acme-new", Expires = 3 }, () => true));
+
+        File.ReadAllText(primary).ShouldBe(Unreadable);
+        expected.AttributionUnavailable.ShouldBeTrue();
+    }
+
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     private AuthFileCredentialCache NewStore()

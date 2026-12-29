@@ -4,10 +4,11 @@ using BotNexus.Agent.Providers.Core.Authentication;
 namespace BotNexus.Gateway.Configuration;
 
 /// <summary>
-/// A single credential record from <c>auth.json</c>. Each instance is one snapshot: a reload or a
+/// A single credential record from <c>auth.json</c>, in the shape every writer persists (see
+/// <see cref="AuthFileFormat"/>). Inside the gateway each instance is one snapshot: a reload or a
 /// refresh replaces it, and reference identity is what proves which snapshot supplied a call.
 /// </summary>
-internal sealed class AuthFileEntry
+public sealed class AuthFileEntry
 {
     // Opaque per-snapshot reference: never hand the credential-bearing entry to callers.
     internal object ExecutionSupplier { get; } = new();
@@ -17,18 +18,23 @@ internal sealed class AuthFileEntry
     [JsonIgnore]
     internal bool AttributionUnavailable { get; set; }
 
+    /// <summary>The credential kind, such as <c>oauth</c> or <c>token</c>.</summary>
     [JsonPropertyName("type")]
     public string Type { get; set; } = StoredProviderCredential.OAuthType;
 
+    /// <summary>The long-lived token used to obtain a new access token; blank when the kind has none.</summary>
     [JsonPropertyName("refresh")]
     public string Refresh { get; set; } = string.Empty;
 
+    /// <summary>The token sent to the provider.</summary>
     [JsonPropertyName("access")]
     public string Access { get; set; } = string.Empty;
 
+    /// <summary>When <see cref="Access"/> expires, in Unix milliseconds; zero or less when unknown.</summary>
     [JsonPropertyName("expires")]
     public long Expires { get; set; }
 
+    /// <summary>The API endpoint the issuing authority advertised for this credential, when it advertised one.</summary>
     [JsonPropertyName("endpoint")]
     public string? Endpoint { get; set; }
 
