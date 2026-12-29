@@ -141,7 +141,7 @@ public sealed class ProviderUsageRefreshPanelTests : IDisposable
         _handler.FailFirstPost = true;
         var cut = await OpenAsync();
         await RefreshTask(cut);
-        Assert.Contains("Provider account quota is currently unavailable", Account(cut));
+        Account(cut).ShouldContain("Provider account quota is currently unavailable", Case.Sensitive);
         Assert.DoesNotContain("PRIVATE_DIAGNOSTIC", cut.Markup);
         Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled"));
         await cut.Find("[data-testid='account-refresh']").ClickAsync(new());
@@ -158,7 +158,7 @@ public sealed class ProviderUsageRefreshPanelTests : IDisposable
         var scope = cut.Find("[data-testid='http-activity-scope']").TextContent;
         Assert.Contains("HTTP", scope);
         Assert.Contains("WebSocket", scope);
-        Assert.Contains("not total provider activity", scope);
+        scope.ShouldContain("not total provider activity", Case.Sensitive);
         Assert.DoesNotContain("No provider calls observed yet", cut.Markup);
         Assert.Contains("No HTTP responses observed", cut.Markup);
     }
