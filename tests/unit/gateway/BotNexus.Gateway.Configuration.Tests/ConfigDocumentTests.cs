@@ -24,6 +24,28 @@ public sealed class ConfigDocumentTests
     private const string ListenUrlPath = "gateway.listenUrl";
     private const string SummarizationModelPath = "gateway.compaction.summarizationModel";
 
+    // ── Display-only entry rendering ───────────────────────────────────────────────────
+
+    [Fact]
+    public void DescribeRedactedEntry_MasksSecretFields_AndLeavesTheDocumentIntact()
+    {
+        // Verbose CLI receipts print a saved entry; the API key an operator just typed must not
+        // reach the terminal, while the document itself keeps the real value.
+        var config = ConfigDocument.Empty();
+        config.TrySet("providers.acme.apiKey", "sk-live-secret-123", out _).ShouldBeTrue();
+        config.TrySet("providers.acme.baseUrl", "https://acme.example/v1", out _).ShouldBeTrue();
+
+        var shown = config.DescribeRedactedEntry("providers", "acme");
+
+        shown.ShouldNotBeNull();
+        shown.ShouldNotContain("sk-live-secret-123");
+        shown.ShouldContain($"\"apiKey\": \"{ConfigSecretMerge.Placeholder}\"");
+        shown.ShouldContain("https://acme.example/v1");
+        config.TryGetString("providers.acme.apiKey", out var stored).ShouldBeTrue();
+        stored.ShouldBe("sk-live-secret-123");
+        config.DescribeRedactedEntry("providers", "absent").ShouldBeNull();
+    }
+
     // ── AC3: unrecognised paths fail explicitly ────────────────────────────────────────
 
     [Theory]

@@ -257,7 +257,7 @@ internal sealed class ProviderCommand
 
         if (verbose)
         {
-            var saved = effectiveDocument.DescribeEntry(ProvidersPath, name);
+            var saved = effectiveDocument.DescribeRedactedEntry(ProvidersPath, name);
             AnsiConsole.MarkupLine($"\n[dim]{CliText.SafeDisplay(saved ?? "{}")}[/]");
         }
 

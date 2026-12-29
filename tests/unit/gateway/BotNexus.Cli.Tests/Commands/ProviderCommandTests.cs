@@ -684,6 +684,30 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAddAsync_verbose_shows_the_saved_entry_with_its_api_key_redacted()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
+                tempDir, "acme", api: "openai-completions", apiKey: "sk-live-secret-123",
+                baseUrl: "https://acme.example/v1", defaultModel: null, models: Array.Empty<string>(),
+                enabled: true, verbose: true, CancellationToken.None);
+
+            exit.ShouldBe(0);
+            _output.ToString().ShouldNotContain("sk-live-secret-123");
+            _output.ToString().ShouldContain("\"apiKey\": \"***\"");
+            _output.ToString().ShouldContain("https://acme.example/v1");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAddAsync_updates_existing_provider_preserving_unspecified_fields()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));

@@ -176,7 +176,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         if (verbose)
         {
             var saved = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
-                .DescribeEntry(ProviderConfigSection.Name, providerName);
+                .DescribeRedactedEntry(ProviderConfigSection.Name, providerName);
             Console.MarkupLine($"\n[dim]{_display.Safe(saved ?? "{}")}[/]");
         }
 

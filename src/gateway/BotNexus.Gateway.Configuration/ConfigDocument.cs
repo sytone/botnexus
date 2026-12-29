@@ -198,6 +198,29 @@ public sealed class ConfigDocument
             ?.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    /// <summary>
+    /// Renders the entry at <paramref name="sectionPath"/>/<paramref name="key"/> as indented JSON
+    /// with every secret field replaced by <see cref="ConfigSecretMerge.Placeholder"/>, or null
+    /// when absent. Use it for operator-facing output such as a verbose CLI receipt, which would
+    /// otherwise echo a key the operator has just typed. The document itself is not changed.
+    /// </summary>
+    public string? DescribeRedactedEntry(string sectionPath, string key)
+    {
+        RequireRecognised(sectionPath);
+
+        if (_root.GetEntry(sectionPath, key)?.DeepClone() is not { } entry)
+            return null;
+
+        // Redaction walks whole-config paths, so rebuild the entry's ancestry around a copy and
+        // let it mask the copy in place.
+        var wrapper = new JsonObject { [key] = entry };
+        foreach (var segment in sectionPath.Split('.').Reverse())
+            wrapper = new JsonObject { [segment] = wrapper };
+        wrapper.Redact();
+
+        return entry.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     // --------------------------------------------------------------- writes
 
     /// <summary>

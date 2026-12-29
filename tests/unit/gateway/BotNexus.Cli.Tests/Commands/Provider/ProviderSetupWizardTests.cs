@@ -185,12 +185,39 @@ public sealed class ProviderSetupWizardTests
         }
     }
 
+    [Fact]
+    public async Task RunAsync_Verbose_ShowsTheSavedEntryWithItsApiKeyRedacted()
+    {
+        // `provider setup --verbose` prints the saved entry; the key typed at the secret prompt
+        // must not be echoed back to the terminal.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var display = new ScriptedProviderCliDisplay();
+        var setup = new RecordingSetup(new ProviderSetupResult("sk-live-secret-123")
+        {
+            BaseUrl = "https://acme.example/v1",
+            OfferCatalogueModels = false,
+        });
+        try
+        {
+            (await RunAsync(setup, home, display: display, verbose: true)).ShouldBe(0);
+
+            display.Output.ShouldNotContain("sk-live-secret-123");
+            display.Output.ShouldContain("\"apiKey\": \"***\"");
+            display.Output.ShouldContain("https://acme.example/v1");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
     private static async Task<int> RunAsync(
         IProviderSetup setup,
         string home,
         string instance = "acme",
         string providerType = "openai",
-        ScriptedProviderCliDisplay? display = null)
+        ScriptedProviderCliDisplay? display = null,
+        bool verbose = false)
     {
         using var services = new ServiceCollection()
             .AddSingleton<IProviderCliDisplay>(display ?? new ScriptedProviderCliDisplay())
@@ -198,7 +225,7 @@ public sealed class ProviderSetupWizardTests
             .AddProviderCli()
             .BuildServiceProvider();
         var wizard = services.GetRequiredService<ProviderSetupWizard>();
-        return await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, providerType, home, Verbose: false), CancellationToken.None);
+        return await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, providerType, home, verbose), CancellationToken.None);
     }
 
     private static async Task<string?> SavedSettingAsync(string home, string instance, string setting)
