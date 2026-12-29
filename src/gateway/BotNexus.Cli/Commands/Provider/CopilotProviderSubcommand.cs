@@ -452,7 +452,7 @@ internal static class CopilotProviderSubcommand
         // models its own tenant advertised.
         if (effectiveAuthority.IsGitHubDotCom)
         {
-            new BuiltInModels().RegisterCopilotInstance(registry, providerInstance, providerKey =>
+            CopilotModelCatalog.RegisterInstance(registry, providerInstance, providerKey =>
                 string.Equals(providerKey, providerInstance, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(apiEndpoint)
                     ? apiEndpoint
                     : null);

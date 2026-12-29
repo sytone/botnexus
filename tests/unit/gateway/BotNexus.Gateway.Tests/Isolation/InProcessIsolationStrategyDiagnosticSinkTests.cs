@@ -181,6 +181,7 @@ public sealed class InProcessIsolationStrategyDiagnosticSinkTests
             Array.Empty<IAgentToolContributor>(),
             new DiagnosticMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             logger);
     }

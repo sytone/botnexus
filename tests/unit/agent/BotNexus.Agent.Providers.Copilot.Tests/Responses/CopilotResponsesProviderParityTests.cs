@@ -265,7 +265,7 @@ public class CopilotResponsesProviderParityTests
 
     // NB: Api stays "openai-responses" intentionally — Phase 2a is additive and the
     // built-in routing has not flipped yet. The parity proof pins the wire contract
-    // *as it exists today* so Phase 2b can change BuiltInModels without drift.
+    // *as it exists today* so Phase 2b can change CopilotModelCatalog without drift.
     private static LlmModel BuildModel() => new(
         Id: "gpt-5.5",
         Name: "gpt-5.5",

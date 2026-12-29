@@ -1,0 +1,261 @@
+using System.IO.Abstractions.TestingHelpers;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using BotNexus.Agent.Providers.Copilot.Tests.Fakes;
+using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Gateway.Abstractions.Providers;
+using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
+using BotNexus.Gateway.Models;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace BotNexus.Gateway.Tests.Models;
+
+/// <summary>
+/// #5286: characterises the complete model registry the gateway composes at startup, so moving
+/// each provider's catalogue behind a provider contract can be proven to change nothing. Each
+/// snapshot records every registered model's identity, route, headers, compatibility flags,
+/// limits and capability flags in registry order, plus the provider an unqualified model id
+/// resolves to (registry order decides that, so it is part of the contract).
+/// </summary>
+public sealed class ProviderCatalogCompositionCharacterisationTests
+{
+    private static readonly FakeCopilotTenant GitHub = new("github.com", "gho_public", "cop_public", "https://api.individual.githubcopilot.com", "public-user");
+    private static readonly FakeCopilotTenant Acme = new("acme.ghe.com", "gho_acme", "cop_acme", "https://copilot-api.acme.ghe.com", "acme-user");
+
+    [Fact]
+    public async Task DefaultConfiguration_RegistrySnapshotIsUnchanged()
+    {
+        var snapshot = await SnapshotAsync(new PlatformConfig(), authEntries: []);
+
+        AssertMatchesGolden("default", snapshot);
+    }
+
+    [Fact]
+    public async Task NamedCopilotInstancesWithEnterpriseEndpointOverride_RegistrySnapshotIsUnchanged()
+    {
+        var config = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["github-copilot"] = new() { Type = "github-copilot" },
+                ["copilot-work"] = new() { Type = "github-copilot" },
+                ["copilot-enterprise"] = new() { Type = "github-copilot", BaseUrl = "https://api.enterprise.githubcopilot.com" },
+                ["copilot-disabled"] = new() { Type = "github-copilot", Enabled = false },
+                ["openai"] = new() { Type = "openai" },
+            }
+        };
+
+        var snapshot = await SnapshotAsync(config, authEntries: []);
+
+        AssertMatchesGolden("named-instances", snapshot);
+    }
+
+    [Fact]
+    public async Task GheDotComInstance_GetsDiscoveryOnlyAndFusionStandard_RegistrySnapshotIsUnchanged()
+    {
+        var config = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["github-copilot"] = new() { Type = "github-copilot" },
+                ["copilot-acme"] = new() { Type = "github-copilot", Host = Acme.Host },
+            }
+        };
+
+        var snapshot = await SnapshotAsync(
+            config,
+            authEntries: [("copilot-acme", Entry(Acme, Acme.Host))],
+            standardTierEnabled: true);
+
+        snapshot.ShouldContain("copilot-acme|");
+        AssertMatchesGolden("ghe-instance", snapshot);
+    }
+
+    private static async Task<string> SnapshotAsync(
+        PlatformConfig config,
+        (string Key, Dictionary<string, object?> Entry)[] authEntries,
+        bool standardTierEnabled = false)
+    {
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme) { StandardTierEnabled = standardTierEnabled };
+        using var http = new HttpClient(server);
+        var manager = CreateManager(config, authEntries);
+
+        var models = await ComposeAsync(config, manager, http);
+
+        server.ShouldNotCrossTenants();
+        return Render(models);
+    }
+
+    // The gateway's startup sequence for model catalogues, minus the config-driven Microsoft
+    // Foundry composition (which registers before it and is not moved by #5286). The contributors
+    // come from the same DI scan the gateway uses, so this names no provider catalogue. Instances
+    // come from the real configuration; endpoints and credentials from the isolated auth manager.
+    private static async Task<ModelRegistry> ComposeAsync(PlatformConfig config, GatewayAuthManager manager, HttpClient http)
+    {
+        var models = new ModelRegistry();
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+        var composition = new ProviderModelCatalogComposition(
+            services.GetRequiredService<ModelCatalogComposer>(),
+            new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor(config)),
+            manager,
+            manager,
+            new SingleClientFactory(http),
+            NullLoggerFactory.Instance);
+
+        await composition.ComposeAsync(models);
+        return models;
+    }
+
+    private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private static string Render(ModelRegistry models)
+    {
+        var builder = new StringBuilder();
+        var providers = models.GetProviders();
+        builder.Append("providers: ").AppendJoin(", ", providers).Append('\n');
+        foreach (var provider in providers)
+        {
+            foreach (var model in models.GetModels(provider))
+                builder.Append(provider).Append('|').Append(Describe(model)).Append('\n');
+        }
+
+        builder.Append("unqualified resolution:\n");
+        var ids = providers
+            .SelectMany(p => models.GetModels(p).Select(m => m.Id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            var owner = providers.First(p => models.GetModels(p)
+                .Any(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)));
+            builder.Append(id).Append(" -> ").Append(owner).Append('\n');
+        }
+
+        return builder.ToString();
+    }
+
+    private static string Describe(LlmModel model)
+    {
+        var headers = model.Headers is null
+            ? "-"
+            : string.Join(";", model.Headers.OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => $"{h.Key}={NormalizeHeader(h.Key, h.Value)}"));
+        var compat = model.Compat is null ? "-" : JsonSerializer.Serialize(model.Compat);
+        return string.Join('|',
+            model.Id,
+            model.Name,
+            model.Api,
+            model.Provider,
+            model.BaseUrl,
+            $"reasoning={model.Reasoning}",
+            $"input={string.Join(",", model.Input)}",
+            $"cost={model.Cost.Input}/{model.Cost.Output}/{model.Cost.CacheRead}/{model.Cost.CacheWrite}",
+            $"ctx={model.ContextWindow}({model.ContextWindowSource})",
+            $"max={model.MaxTokens}({model.MaxTokensSource})",
+            $"xhigh={model.SupportsExtraHighThinking}",
+            $"extctx={model.SupportsExtendedContextWindow}",
+            $"headers={headers}",
+            $"compat={compat}");
+    }
+
+    // The discovery headers carry a per-process interaction id and the host OS token; both vary
+    // between runs and runners, so they are masked rather than letting the snapshot flake.
+    private static string NormalizeHeader(string key, string value)
+        => key switch
+        {
+            "X-Interaction-Id" => "<interaction-id>",
+            "User-Agent" => System.Text.RegularExpressions.Regex.Replace(value, @"\((win32|linux|darwin) ", "(<os> "),
+            _ => value
+        };
+
+    private static void AssertMatchesGolden(string scenario, string actual)
+    {
+        var goldenPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "ProviderCatalog", $"{scenario}.snapshot.txt");
+        var expected = File.Exists(goldenPath) ? File.ReadAllText(goldenPath).ReplaceLineEndings("\n") : string.Empty;
+        if (!string.Equals(expected, actual, StringComparison.Ordinal))
+        {
+            // Written beside the golden copy so a reviewer can diff it; never written over the source.
+            Directory.CreateDirectory(Path.GetDirectoryName(goldenPath) ?? AppContext.BaseDirectory);
+            File.WriteAllText(Path.ChangeExtension(goldenPath, ".actual.txt"), actual);
+        }
+
+        actual.ShouldBe(expected, $"Registry snapshot '{scenario}' changed. See {Path.ChangeExtension(goldenPath, ".actual.txt")}.");
+    }
+
+    private static Dictionary<string, object?> Entry(FakeCopilotTenant tenant, string? host)
+    {
+        var entry = new Dictionary<string, object?>
+        {
+            ["type"] = "oauth",
+            ["refresh"] = tenant.GitHubToken,
+            ["access"] = tenant.CopilotToken,
+            ["expires"] = 4_102_444_800_000L,
+            ["endpoint"] = tenant.ApiEndpoint,
+        };
+        if (host is not null)
+            entry["host"] = host;
+        return entry;
+    }
+
+    private static GatewayAuthManager CreateManager(
+        PlatformConfig config,
+        (string Key, Dictionary<string, object?> Entry)[] authEntries)
+    {
+        var fileSystem = new MockFileSystem();
+        var root = Path.Combine(Path.GetTempPath(), "botnexus", "provider-catalog-characterisation");
+        fileSystem.Directory.CreateDirectory(root);
+        var authFilePath = Path.Combine(root, "auth.json");
+        fileSystem.File.WriteAllText(authFilePath, JsonSerializer.Serialize(authEntries.ToDictionary(e => e.Key, e => e.Entry)));
+
+        var manager = new GatewayAuthManager(
+            new StaticOptionsMonitor(WithoutAmbientCredentials(config)),
+            NullLogger<GatewayAuthManager>.Instance,
+            fileSystem,
+            NullProviderHealthObserver.Instance);
+        SetField(manager, "_authFilePath", authFilePath);
+        SetField(manager, "_legacyAuthFilePath", Path.Combine(root, "missing-legacy.json"));
+        return manager;
+    }
+
+    // Every provider the composition could ask for a key gets an explicit blank declaration, so an
+    // ambient key on the machine (ANTHROPIC_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, ...) can never
+    // start a live discovery call. Only the credential view changes: the composition still sees the
+    // original configuration, and a declared blank resolves to the same "no key" as a clean machine.
+    private static readonly string[] CanonicalProviderKeys =
+        ["github-copilot", "copilot", "anthropic", "openai", "github-models", "integration-mock"];
+
+    private static PlatformConfig WithoutAmbientCredentials(PlatformConfig config)
+    {
+        var providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, provider) in config.Providers ?? [])
+        {
+            var copy = JsonSerializer.Deserialize<ProviderConfig>(JsonSerializer.Serialize(provider)) ?? new ProviderConfig();
+            copy.ApiKey ??= string.Empty;
+            providers[name] = copy;
+        }
+        foreach (var key in CanonicalProviderKeys)
+            providers.TryAdd(key, new ProviderConfig { ApiKey = string.Empty });
+        return new PlatformConfig { Providers = providers };
+    }
+
+    private static void SetField(GatewayAuthManager manager, string field, string value)
+    {
+        var info = typeof(GatewayAuthManager).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance);
+        info.ShouldNotBeNull();
+        info.SetValue(manager, value);
+    }
+
+    private sealed class StaticOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
+    {
+        public PlatformConfig CurrentValue => value;
+        public PlatformConfig Get(string? name) => value;
+        public IDisposable? OnChange(Action<PlatformConfig, string?> listener) => null;
+    }
+}

@@ -156,12 +156,6 @@ public sealed class VirtualWorld : IAsyncDisposable
         if (!options.ReconcileBundledAgents)
             services.AddOptions<PlatformConfig>();
 
-        // GatewayAuthManager is registered by AddPlatformConfiguration in production, NOT by
-        // AddBotNexusGateway. Scenarios don't call AddPlatformConfiguration (it touches the
-        // real ~/.botnexus/config.json), so we must register it ourselves before the gateway
-        // wires up InProcessIsolationStrategy which depends on it.
-        services.AddSingleton<GatewayAuthManager>();
-
         // Empty in-memory agent config source so AddBotNexusGateway's default file-based
         // source is skipped. Scenarios register agents programmatically via GivenAgentAsync.
         if (!options.ReconcileBundledAgents)

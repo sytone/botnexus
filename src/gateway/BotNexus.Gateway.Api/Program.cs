@@ -362,7 +362,6 @@ builder.Services.AddSwaggerGen(options =>
 });
 builder.Services.AddSingleton<ApiProviderRegistry>();
 builder.Services.AddSingleton<ModelRegistry>();
-builder.Services.AddSingleton<BuiltInModels>();
 
 // Provider usage: rate-limit headroom captured off every provider response, plus the observed
 // burn derived from it. Singleton because the whole point is a live rolling view held across
@@ -497,37 +496,14 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
                 providerSecretRedactor));
     }
 
-    // #1639: resolve the per-provider API endpoint (enterprise vs individual GitHub Copilot
-    // host from auth.json) up-front and hand it to RegisterAll so every Copilot model is born
-    // with the CORRECT BaseUrl. No downstream consumer patches model.BaseUrl anymore.
-    var builtInModels = serviceProvider.GetRequiredService<BuiltInModels>();
-    // Copilot instances (including the canonical github-copilot) are registered first, bound to
-    // their configured authority (#4789). The registry iterates in insertion order, so an
-    // unqualified model lookup (for example a titling model id shared with OpenAI) keeps resolving
-    // to Copilot exactly as it did before instances were registered separately.
-    // Dynamic model discovery: overlay live API models independently for every configured Copilot
-    // instance. Discovery is best-effort — failures retain a github.com instance's built-in
-    // catalogue; a GHE.com instance has no public built-ins to fall back to.
-    var discoveryClient = new CopilotDiscoveryClient(copilotHttpClient);
-    var copilotDiscoveries = CopilotInstanceCatalog.Register(
-        models, builtInModels, platformConfig, authManager, discoveryClient, loggerFactory);
-    builtInModels.RegisterAll(models, authManager.GetApiEndpoint, registerCopilot: false);
-    new IntegrationMockModels().RegisterAll(models);
-    GitHubModelsProvider.RegisterModels(models);
-
-    // The Anthropic-direct list was hardcoded in BuiltInModels, so a retired model id stayed
-    // selectable in the portal until someone traced a 404 that surfaced only as an empty run.
-    // Overlay the account's real models exactly as the Copilot path above already does.
-    var anthropicDiscovery = new AnthropicModelDiscoveryProvider(
-        httpClient,
-        ct => authManager.GetApiKeyAsync("anthropic", ct),
-        loggerFactory.CreateLogger<AnthropicModelDiscoveryProvider>());
-
-    var discoveryService = new ModelDiscoveryService(
-        models,
-        copilotDiscoveries.Append(anthropicDiscovery),
-        loggerFactory.CreateLogger<ModelDiscoveryService>());
-    discoveryService.DiscoverAndRegisterAsync().GetAwaiter().GetResult();
+    // #5286: every provider package contributes its own catalogue and discovery through
+    // IModelCatalogContributor, discovered from DI; this host names none of them. Contributors run
+    // in ascending precedence, which also decides which provider an unqualified model id resolves
+    // to (ModelRegistry.FindModel). Each model is born with its instance's correct BaseUrl (#1639),
+    // so no downstream consumer patches model.BaseUrl. Discovery is best-effort and overlays the
+    // static catalogues.
+    serviceProvider.GetRequiredService<ProviderModelCatalogComposition>()
+        .ComposeAsync(models).GetAwaiter().GetResult();
 
     // Config-defined providers are projected by ConfigDefinedModelRegistryReconciler. It owns one
     // atomic overlay and watches IOptionsMonitor, so startup and later reloads use the same path.

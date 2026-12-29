@@ -491,6 +491,7 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
 
@@ -553,6 +554,7 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
 

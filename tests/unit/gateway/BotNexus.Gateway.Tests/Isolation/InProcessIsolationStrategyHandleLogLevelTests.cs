@@ -128,6 +128,7 @@ public sealed class InProcessIsolationStrategyHandleLogLevelTests
             Array.Empty<IAgentToolContributor>(),
             new LogLevelMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             logger);
     }

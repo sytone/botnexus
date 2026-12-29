@@ -1,13 +1,15 @@
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.Registry;
 
-namespace BotNexus.Agent.Providers.Core.Registry;
+namespace BotNexus.Agent.Providers.Copilot;
 
 /// <summary>
-/// Built-in model definitions ported from pi-mono's models.generated.ts.
-/// Registered at startup by calling RegisterAll().
+/// The GitHub Copilot built-in model catalogue (ported from pi-mono's models.generated.ts). It is the
+/// fallback a github.com instance keeps when live discovery fails; GHE.com instances never get it,
+/// because the public catalogue says nothing about what a tenant is entitled to (#4789).
 /// </summary>
-public sealed class BuiltInModels
+public static class CopilotModelCatalog
 {
     private static readonly IReadOnlyDictionary<string, string> CopilotHeaders = new Dictionary<string, string>
     {
@@ -28,31 +30,7 @@ public sealed class BuiltInModels
     /// resolved for the account (#1639).
     /// </summary>
     private const string CopilotBaseUrl = "https://api.individual.githubcopilot.com";
-    private const string AnthropicBaseUrl = "https://api.anthropic.com";
-    private const string OpenAiBaseUrl = "https://api.openai.com/v1";
     private static readonly ModelCost FreeCost = new(0, 0, 0, 0);
-
-    /// <summary>
-    /// Register all built-in models with the global ModelRegistry.
-    /// </summary>
-    /// <param name="modelRegistry">The registry to populate.</param>
-    /// <param name="endpointResolver">
-    /// #1639: resolves the per-provider API endpoint (e.g. enterprise vs individual GitHub
-    /// Copilot host from <c>auth.json</c>) so the Copilot models are born with the CORRECT
-    /// <see cref="LlmModel.BaseUrl"/> and no consumer has to patch it afterwards. When null, or when
-    /// it yields no endpoint for <c>github-copilot</c>, the individual host is used as before.
-    /// </param>
-    /// <param name="registerCopilot">
-    /// Whether to register the canonical <c>github-copilot</c> catalogue. A GHE.com-bound canonical
-    /// instance passes <c>false</c>: the public catalogue is not evidence of what that tenant serves.
-    /// </param>
-    public void RegisterAll(ModelRegistry modelRegistry, Func<string, string?>? endpointResolver = null, bool registerCopilot = true)
-    {
-        if (registerCopilot)
-            RegisterCopilotInstance(modelRegistry, "github-copilot", endpointResolver);
-        RegisterAnthropicModels(modelRegistry);
-        RegisterOpenAIModels(modelRegistry);
-    }
 
     /// <summary>
     /// Registers the complete GitHub Copilot built-in catalogue under a provider-instance key while
@@ -62,11 +40,12 @@ public sealed class BuiltInModels
     /// <param name="modelRegistry">The registry to populate.</param>
     /// <param name="providerInstance">Operator-owned provider-instance key.</param>
     /// <param name="endpointResolver">Optional instance-aware endpoint resolver.</param>
-    public void RegisterCopilotInstance(
+    public static void RegisterInstance(
         ModelRegistry modelRegistry,
         string providerInstance,
         Func<string, string?>? endpointResolver = null)
     {
+        ArgumentNullException.ThrowIfNull(modelRegistry);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerInstance);
         // #1639: resolve the Copilot host once, at registration, so every model below is correct by
         // construction (enterprise vs individual). Falls back to the individual host when no
@@ -135,33 +114,6 @@ public sealed class BuiltInModels
     {
         var resolved = endpointResolver?.Invoke(providerInstance);
         return string.IsNullOrWhiteSpace(resolved) ? CopilotBaseUrl : resolved;
-    }
-
-    private static void RegisterAnthropicModels(ModelRegistry modelRegistry)
-    {
-        // Verified against GET /v1/models. Three ids here previously did not resolve at all:
-        // claude-3-5-haiku-20241022 and claude-sonnet-4-20250514 returned 404 not_found_error, and
-        // claude-opus-4-5-20250929 carried the wrong date (the release is -20251101). Discovery
-        // overlays this table but only ADDS and UPDATES, so a retired id stayed selectable in the
-        // portal and a user picking it got a 404 on send.
-        //
-        // ContextWindow is the DEFAULT tier, not the advertised maximum: the 1M window on the
-        // long-context models is opt-in per request and costs a beta header, so it is expressed
-        // through SupportsExtendedContextWindow instead. See AnthropicModelDiscoveryProvider.
-        Register(modelRegistry, "anthropic", "claude-opus-5", "Claude Opus 5", "anthropic-messages", AnthropicBaseUrl, true, ["text", "image"], 200000, 128000, supportsExtraHighThinking: true, supportsExtendedContextWindow: true);
-        Register(modelRegistry, "anthropic", "claude-sonnet-5", "Claude Sonnet 5", "anthropic-messages", AnthropicBaseUrl, true, ["text", "image"], 200000, 128000, supportsExtraHighThinking: true, supportsExtendedContextWindow: true);
-        Register(modelRegistry, "anthropic", "claude-haiku-4-5-20251001", "Claude Haiku 4.5", "anthropic-messages", AnthropicBaseUrl, true, ["text", "image"], 200000, 64000);
-        Register(modelRegistry, "anthropic", "claude-sonnet-4-5-20250929", "Claude Sonnet 4.5", "anthropic-messages", AnthropicBaseUrl, true, ["text", "image"], 200000, 64000, supportsExtendedContextWindow: true);
-        Register(modelRegistry, "anthropic", "claude-opus-4-5-20251101", "Claude Opus 4.5", "anthropic-messages", AnthropicBaseUrl, true, ["text", "image"], 200000, 64000);
-    }
-
-    private static void RegisterOpenAIModels(ModelRegistry modelRegistry)
-    {
-        Register(modelRegistry, "openai", "gpt-4.1", "GPT-4.1", "openai-completions", OpenAiBaseUrl, false, ["text", "image"], 1047576, 32768);
-        Register(modelRegistry, "openai", "gpt-4.1-mini", "GPT-4.1 Mini", "openai-completions", OpenAiBaseUrl, false, ["text", "image"], 1047576, 32768);
-        Register(modelRegistry, "openai", "gpt-4o", "GPT-4o", "openai-completions", OpenAiBaseUrl, false, ["text", "image"], 128000, 16384);
-        Register(modelRegistry, "openai", "o3", "o3", "openai-responses", OpenAiBaseUrl, true, ["text", "image"], 200000, 100000);
-        Register(modelRegistry, "openai", "o4-mini", "o4-mini", "openai-responses", OpenAiBaseUrl, true, ["text", "image"], 200000, 100000);
     }
 
     private static void Register(

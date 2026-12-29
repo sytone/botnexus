@@ -4,6 +4,8 @@ using System.Text.Json;
 using BotNexus.Gateway.Configuration;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
+using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Abstractions.Activity;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -53,7 +55,9 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
         typeof(IMediaHandler),
         typeof(IEndpointContributor),
         typeof(IApiContributor),
-        typeof(IHostedService)
+        typeof(IHostedService),
+        typeof(IModelCatalogContributor),
+        typeof(IProviderServiceContributor)
     ];
 
     private readonly IServiceCollection _services;
@@ -502,6 +506,8 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
                     contract == typeof(IMediaHandler) ||
                     contract == typeof(IEndpointContributor) ||
                     contract == typeof(IApiContributor) ||
+                    contract == typeof(IModelCatalogContributor) ||
+                    contract == typeof(IProviderServiceContributor) ||
                     contract == typeof(IHostedService);
 
                 if (contractsToRegister.Length > 1)

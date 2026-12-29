@@ -83,7 +83,7 @@ public sealed class AgentManagementToolTests
             var context = new AgentToolContributionContext(
                 descriptor, new AgentExecutionContext { SessionId = SessionId.Create() },
                 Path.Combine(directory.FullName, "workspace"), Mock.Of<IPathValidator>(),
-                null, (_, _) => Task.FromResult<string?>(null));
+                (_, _) => Task.FromResult<string?>(null));
             var writeContribution = await new SkillManagerToolContributor(home: home).ContributeAsync(context);
             var writeTool = writeContribution.Tools.ShouldHaveSingleItem();
             var readContribution = await new SkillsToolContributor(home: home).ContributeAsync(context);

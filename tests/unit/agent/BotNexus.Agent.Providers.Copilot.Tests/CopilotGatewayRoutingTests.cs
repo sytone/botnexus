@@ -111,10 +111,12 @@ public class CopilotGatewayRoutingTests
     private static (LlmClient Client, LlmModel Model, RecordingHandler Handler) BuildStack(string providerKey, string modelId)
     {
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        CopilotModelCatalog.RegisterInstance(modelRegistry, "github-copilot");
+        AnthropicModelCatalog.Register(modelRegistry);
+        OpenAIModelCatalog.Register(modelRegistry);
 
         var model = modelRegistry.GetModel(providerKey, modelId);
-        model.ShouldNotBeNull($"BuiltInModels must register {providerKey}/{modelId}");
+        model.ShouldNotBeNull($"The built-in catalogues must register {providerKey}/{modelId}");
 
         var handler = new RecordingHandler(MakeResponseFactory());
         var httpClient = new HttpClient(handler);

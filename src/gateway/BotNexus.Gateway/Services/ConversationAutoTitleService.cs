@@ -683,7 +683,7 @@ public sealed class ConversationAutoTitleService
         if (!string.IsNullOrWhiteSpace(preferredModelId))
         {
             var preferred = (string.IsNullOrWhiteSpace(originProvider) ? null : _llmClient.Models.GetModel(originProvider, preferredModelId))
-                ?? FindModel(preferredModelId, isAllowed);
+                ?? _llmClient.Models.FindModel(preferredModelId, isAllowed);
             if (preferred is not null)
                 return preferred;
 
@@ -706,17 +706,5 @@ public sealed class ConversationAutoTitleService
         // #1639: the fallback model is correct by construction (endpoint resolved at registration),
         // so it is returned as-is with no BaseUrl patch.
         return fallback;
-    }
-
-    private LlmModel? FindModel(string modelId, Func<string, bool> isAllowed)
-    {
-        foreach (var provider in _llmClient.Models.GetProviders().Where(isAllowed))
-        {
-            var m = _llmClient.Models.GetModels(provider)
-                .FirstOrDefault(candidate => string.Equals(candidate.Id, modelId, StringComparison.OrdinalIgnoreCase));
-            if (m is not null)
-                return m;
-        }
-        return null;
     }
 }

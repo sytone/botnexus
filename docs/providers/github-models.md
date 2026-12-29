@@ -54,7 +54,7 @@ Then point an agent at a registered GitHub Models model:
 
 ## Supported Models
 
-`GitHubModelsProvider.RegisterModels` registers the following seven built-in entries automatically. All declare `text` input, zero cost metadata and the `openai-compat` API. These are source-defined defaults, not verified service pricing, entitlement or current upstream availability.
+`GitHubModelsProvider.RegisterModels` registers the following seven built-in entries automatically, contributed through `GitHubModelsModelCatalogContributor`. All declare `text` input, zero cost metadata and the `openai-compat` API. These are source-defined defaults, not verified service pricing, entitlement or current upstream availability.
 
 | Model | Identifier | Context Window | Max Output Tokens |
 |-------|-----------|---------------:|------------------:|

@@ -47,7 +47,7 @@ Alternatively, configure a literal key or an `auth:<entry>` reference on the pro
 
 ## Supported Models
 
-The following models are registered by `BuiltInModels.RegisterOpenAIModels`. The limits are built-in registry metadata, not a statement about every model available from OpenAI.
+The following models are registered by `OpenAIModelCatalog.Register`, which the OpenAI provider package contributes through `OpenAIModelCatalogContributor`. The limits are built-in registry metadata, not a statement about every model available from OpenAI.
 
 | Model | Identifier | API path | Context Window | Max Output Tokens |
 |-------|------------|----------|---------------:|------------------:|

@@ -1,6 +1,9 @@
 using System.Reflection;
+using BotNexus.Agent.Providers.Anthropic;
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.OpenAI;
 
 namespace BotNexus.Gateway.Context.Tests;
 
@@ -209,7 +212,7 @@ public sealed class ContextVariantConformanceTests
         violations.ShouldContain(v => v.Contains("identical", StringComparison.Ordinal));
     }
 
-    // ---- the acceptance test: total resolution over BuiltInModels ----
+    // ---- the acceptance test: total resolution over the shipped built-in catalogues ----
 
     [Fact]
     public void EveryBuiltInModel_ResolvesACompleteNonEmptyInstructionSet()
@@ -459,7 +462,9 @@ public sealed class ContextVariantConformanceTests
     private static IReadOnlyList<(string Provider, LlmModel Model)> AllBuiltInModels()
     {
         var registry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(registry);
+        CopilotModelCatalog.RegisterInstance(registry, CopilotProviderInstances.Canonical);
+        AnthropicModelCatalog.Register(registry);
+        OpenAIModelCatalog.Register(registry);
 
         return
         [

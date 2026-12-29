@@ -1,0 +1,60 @@
+# Provider-leak ratchet baseline (epic #5291), read by ProviderLeakRatchetArchitectureTests.
+# Format: <repo-relative path>|<count of non-comment concrete-provider references>, sorted ordinally.
+# Project files count each <ProjectReference> to a concrete provider package (host deviation, #5289).
+# SHRINK-ONLY: never add a file or raise a count. Move provider-specific code into its provider
+# package behind a contract discovered from DI, then lower or delete the entry in the same change.
+src/agent/BotNexus.Agent.Providers.Core/Compatibility/CompatResolver.cs|4
+src/agent/BotNexus.Agent.Providers.Core/Compatibility/OpenAICompletionsCompat.cs|2
+src/agent/BotNexus.Agent.Providers.Core/EnvironmentApiKeys.cs|15
+src/agent/BotNexus.Agent.Providers.Core/Models/LlmModel.cs|1
+src/agent/BotNexus.Agent.Providers.Core/Registry/DynamicModelCapabilities.cs|1
+src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCapabilityHeuristics.cs|3
+src/agent/BotNexus.Agent.Providers.Core/Registry/ModelRegistry.cs|2
+src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsMessageConverter.cs|4
+src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsStreamEngine.cs|4
+src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsTransportProfile.cs|1
+src/agent/BotNexus.Agent.Providers.Core/Streaming/OpenAIStreamProcessor.cs|3
+src/agent/BotNexus.Agent.Providers.Core/Utilities/CopilotHeaderOptions.cs|1
+src/agent/BotNexus.Agent.Providers.Core/Utilities/CopilotHeaders.cs|5
+src/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient/Components/ProviderUsagePanel.razor|16
+src/extensions/BotNexus.Extensions.Plugins/Lifecycle/ClaudeMarketplaceSelection.cs|6
+src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginComponentPolicy.cs|1
+src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginImportAdapter.cs|1
+src/extensions/BotNexus.Extensions.WebTools/Search/CopilotMcpSearchProvider.cs|27
+src/extensions/BotNexus.Extensions.WebTools/WebSearchTool.cs|19
+src/extensions/BotNexus.Extensions.WebTools/WebToolsContributor.cs|3
+src/gateway/BotNexus.Cli/BotNexus.Cli.csproj|2
+src/gateway/BotNexus.Cli/Commands/AgentCommands.cs|3
+src/gateway/BotNexus.Cli/Commands/PluginCommands.cs|1
+src/gateway/BotNexus.Cli/Commands/Provider/CopilotAuthLoader.cs|23
+src/gateway/BotNexus.Cli/Commands/Provider/CopilotProviderSubcommand.cs|95
+src/gateway/BotNexus.Cli/Commands/Provider/OllamaProviderSubcommand.cs|49
+src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs|107
+src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj|7
+src/gateway/BotNexus.Gateway.Api/Controllers/CopilotQuotaController.cs|36
+src/gateway/BotNexus.Gateway.Api/Controllers/ProviderUsageDetailsController.cs|23
+src/gateway/BotNexus.Gateway.Api/Controllers/ProvidersController.cs|2
+src/gateway/BotNexus.Gateway.Api/CopilotProviderHttpClient.cs|4
+src/gateway/BotNexus.Gateway.Api/Extensions/GatewayApiServiceCollectionExtensions.cs|5
+src/gateway/BotNexus.Gateway.Api/MicrosoftFoundryProviderComposition.cs|20
+src/gateway/BotNexus.Gateway.Api/Program.cs|42
+src/gateway/BotNexus.Gateway.Configuration/BotNexus.Gateway.Configuration.csproj|1
+src/gateway/BotNexus.Gateway.Configuration/ConfigDefinedModelRegistryReconciler.cs|5
+src/gateway/BotNexus.Gateway.Configuration/CopilotAccountCredential.cs|6
+src/gateway/BotNexus.Gateway.Configuration/FreshInstallAgentDefaults.cs|1
+src/gateway/BotNexus.Gateway.Configuration/GatewayAuthManager.cs|77
+src/gateway/BotNexus.Gateway.Configuration/MemoryEmbeddingsConfig.cs|3
+src/gateway/BotNexus.Gateway.Configuration/PlatformConfig.cs|15
+src/gateway/BotNexus.Gateway.Configuration/PlatformConfigValidator.cs|12
+src/gateway/BotNexus.Gateway.Context/ModelFamilyDetector.cs|18
+src/gateway/BotNexus.Gateway.Context/Sections/ModelGuidanceSection.cs|2
+src/gateway/BotNexus.Gateway.Contracts/Sessions/CompactionOptions.cs|2
+src/gateway/BotNexus.Gateway.Sessions/TranscriptSecretRedactor.cs|2
+src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj|1
+src/gateway/BotNexus.Gateway/Isolation/InProcessIsolationStrategy.cs|3
+src/gateway/BotNexus.Gateway/Providers/ProviderRateLimitHandler.cs|20
+src/gateway/BotNexus.Gateway/Security/SecretRedactor.cs|6
+src/gateway/BotNexus.Gateway/Services/AuxiliaryModelBoundary.cs|4
+src/gateway/BotNexus.Gateway/Sessions/LlmSessionCompactor.cs|1
+src/gateway/BotNexus.Gateway/Tools/CreateAgentTool.cs|3
+src/gateway/BotNexus.Gateway/Tools/UpdateAgentTool.cs|3

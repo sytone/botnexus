@@ -339,7 +339,6 @@ public sealed class GitHubToolSurfaceTests
             new BotNexus.Gateway.Abstractions.Models.AgentExecutionContext { SessionId = SessionId.From("session-2627") },
             WorkspacePath: Path.GetTempPath(),
             PathValidator: null!,
-            CopilotMcpEndpoint: null,
             GetProviderApiKeyAsync: (_, _) => Task.FromResult<string?>(null));
 
     /// <summary>A token source that always returns the same token, for leak-scan tests.</summary>

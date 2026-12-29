@@ -39,6 +39,7 @@ using BotNexus.Gateway.Telemetry;
 using BotNexus.Gateway.Tools;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Contracts.Memory;
 using BotNexus.Memory;
@@ -77,6 +78,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
     private readonly IEnumerable<IAgentToolContributor> _toolContributors;
     private readonly IMemoryStoreFactory _memoryStoreFactory;
     private readonly IAgentMemoryFactory _agentMemoryFactory;
+    private readonly IProviderServiceResolver _providerServices;
     private readonly ISharedMemoryStoreRegistry? _sharedMemoryRegistry;
     private readonly IAgentRegistry? _agentRegistry;
     private readonly IServiceProvider _serviceProvider;
@@ -92,6 +94,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         IEnumerable<IAgentToolContributor> toolContributors,
         IMemoryStoreFactory memoryStoreFactory,
         IAgentMemoryFactory agentMemoryFactory,
+        IProviderServiceResolver providerServices,
         IServiceProvider serviceProvider,
         ILogger<InProcessIsolationStrategy> logger,
         ISharedMemoryStoreRegistry? sharedMemoryRegistry = null,
@@ -106,6 +109,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         _toolContributors = toolContributors;
         _memoryStoreFactory = memoryStoreFactory;
         _agentMemoryFactory = agentMemoryFactory;
+        _providerServices = providerServices;
         _sharedMemoryRegistry = sharedMemoryRegistry;
         _agentRegistry = agentRegistry;
         _serviceProvider = serviceProvider;
@@ -184,9 +188,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             conversation: conversationOverrideLayer);
         var resolvedModelId = effectiveModel.Model ?? descriptor.ModelId;
 
-        // #1639: the model is already registered with the correct per-provider endpoint (enterprise
-        // vs individual GitHub Copilot resolved at registration in BuiltInModels/discovery), so no
-        // consumer-side BaseUrl patch is needed here anymore.
+        // #1639: the model is already registered with the correct per-provider endpoint (resolved by
+        // the provider's catalogue contributor at registration or by discovery), so no consumer-side
+        // BaseUrl patch is needed here anymore.
         var model = _llmClient.Models.GetModel(descriptor.ApiProvider, resolvedModelId)
             ?? throw new InvalidOperationException($"Model '{resolvedModelId}' for provider '{descriptor.ApiProvider}' is not registered.");
 
@@ -340,16 +344,17 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<object> extensionResourcesToDispose = [];
-        var copilotMcpEndpoint = _authManager.GetCopilotMcpEndpoint(descriptor.ApiProvider);
         var toolContributionContext = new AgentToolContributionContext(
             descriptor,
             context,
             workspacePath,
             pathValidator,
-            copilotMcpEndpoint,
             (provider, ct) => _authManager.GetApiKeyAsync(provider, ct))
         {
-            GetCopilotMcpApiKeyAsync = ct => _authManager.GetCopilotMcpApiKeyAsync(descriptor.ApiProvider, copilotMcpEndpoint, ct)
+            ResolveProviderServiceAsync = (serviceKind, _) =>
+                Task.FromResult(_providerServices.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
+                    ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync)
+                    : null)
         };
 
         foreach (var contributor in _toolContributors)

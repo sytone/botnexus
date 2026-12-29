@@ -17,7 +17,7 @@ namespace BotNexus.Gateway.Tests.Sessions;
 /// re-apply the per-provider API-endpoint override (enterprise vs individual GitHub Copilot) to the
 /// resolved candidate model, because the model was registered with the static individual BaseUrl.
 /// After #1639 the model is BORN with the correct host (resolved at registration in
-/// BuiltInModels/discovery), so the compactor applies no override. This guard proves the end-to-end
+/// the Copilot catalogue/discovery), so the compactor applies no override. This guard proves the end-to-end
 /// property that still matters: the model that actually reaches the provider carries the ENTERPRISE
 /// host - now purely by construction, with NO consumer-side <c>with { BaseUrl }</c> patch in the
 /// compaction path.
@@ -28,7 +28,7 @@ public sealed class LlmSessionCompactorEndpointOverrideTests
     private const string IndividualEndpoint = "https://api.individual.githubcopilot.com";
 
     // A copilot-shaped model registered ALREADY carrying the enterprise BaseUrl, exactly as
-    // BuiltInModels/discovery would produce it on an enterprise account after #1639.
+    // the Copilot catalogue/discovery would produce it on an enterprise account after #1639.
     private static readonly LlmModel EnterpriseModel = new(
         Id: "claude-opus-4.8", Name: "Opus", Api: "copilot-api", Provider: "github-copilot",
         BaseUrl: EnterpriseEndpoint, Reasoning: false, Input: ["text"],

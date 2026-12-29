@@ -394,6 +394,7 @@ public sealed class SubAgentIntegrationTests
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             services.BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }

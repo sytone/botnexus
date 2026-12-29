@@ -390,6 +390,7 @@ public sealed class SubAgentKindTests
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            BotNexus.Gateway.Tests.TestInfrastructure.NoProviderServices.Instance,
             services.BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }

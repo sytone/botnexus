@@ -154,6 +154,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
             [],
             Mock.Of<IMemoryStoreFactory>(),
             Mock.Of<BotNexus.Gateway.Contracts.Memory.IAgentMemoryFactory>(),
+            BotNexus.Gateway.Tests.TestInfrastructure.NoProviderServices.Instance,
             serviceProvider,
             NullLogger<InProcessIsolationStrategy>.Instance);
         var supervisor = new DefaultAgentSupervisor(

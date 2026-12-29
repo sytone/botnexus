@@ -73,32 +73,41 @@ public interface IAgentToolContributor
 /// <param name="ExecutionContext">Execution context containing session metadata/history.</param>
 /// <param name="WorkspacePath">Resolved workspace directory for the agent.</param>
 /// <param name="PathValidator">Path policy validator for workspace-safe file access.</param>
-/// <param name="CopilotMcpEndpoint">
-/// The fully resolved GitHub Copilot MCP endpoint for this agent: the enterprise MCP host when an
-/// endpoint override is configured for the provider, otherwise the individual/fallback host
-/// (<c>https://api.githubcopilot.com/mcp</c>). Resolved once at the registration seam so extensions
-/// consume a ready-to-use value instead of re-deriving it from a raw provider-endpoint override (#1797).
-/// <c>null</c> when the agent's provider has no Copilot MCP endpoint.
-/// </param>
 /// <param name="GetProviderApiKeyAsync">Resolves an API key for a provider key.</param>
 public sealed record AgentToolContributionContext(
     AgentDescriptor Descriptor,
     AgentExecutionContext ExecutionContext,
     string WorkspacePath,
     IPathValidator PathValidator,
-    string? CopilotMcpEndpoint,
     Func<string, CancellationToken, Task<string?>> GetProviderApiKeyAsync)
 {
     /// <summary>
-    /// Resolves the agent provider's Copilot token for <see cref="CopilotMcpEndpoint"/>, or <c>null</c>
-    /// when the current credential's authority no longer trusts that endpoint. The endpoint is
-    /// captured when tools are built while the token is resolved at first use, so an instance that
-    /// moves to another GHE.com tenant in between must not send the new tenant's token to the old
-    /// tenant's endpoint (#4789). <c>null</c> when the host supplies no such binding; contributors
-    /// then fall back to <see cref="GetProviderApiKeyAsync"/>.
+    /// Resolves a provider-hosted service (identified by a provider-neutral service kind such as
+    /// <c>web-search-mcp</c>) for the agent's
+    /// provider instance, or returns <c>null</c> when that provider does not offer it. The binding's
+    /// endpoint is fixed when this is called and its credential function is bound to that endpoint,
+    /// so contributors call it while building tools and invoke the credential at first use. The
+    /// default (no host binding) offers no services. A missing binding never authorizes sending
+    /// <see cref="GetProviderApiKeyAsync"/> to a fallback or public endpoint: that key belongs to
+    /// the provider's own authority, so a contributor using a fallback endpoint sends no credential.
     /// </summary>
-    public Func<CancellationToken, Task<string?>>? GetCopilotMcpApiKeyAsync { get; init; }
+    public Func<string, CancellationToken, Task<ProviderServiceEndpoint?>> ResolveProviderServiceAsync { get; init; }
+        = static (_, _) => Task.FromResult<ProviderServiceEndpoint?>(null);
 }
+
+/// <summary>
+/// A provider-hosted service resolved for the agent's provider instance, exposed to tool
+/// contributors without publishing the provider layer's own binding type from this abstraction.
+/// </summary>
+/// <param name="Endpoint">The absolute endpoint, fixed at resolution. Send requests only here.</param>
+/// <param name="GetCredentialAsync">
+/// Resolves the credential for <see cref="Endpoint"/> at the time of use. <c>null</c> means "send
+/// nothing" (for example the instance was re-authorised against another tenant), never "fall back
+/// to another credential".
+/// </param>
+public sealed record ProviderServiceEndpoint(
+    string Endpoint,
+    Func<CancellationToken, Task<string?>> GetCredentialAsync);
 
 /// <summary>
 /// Result returned by an <see cref="IAgentToolContributor"/> containing tools and

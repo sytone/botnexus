@@ -136,12 +136,41 @@ public sealed class ModelRegistry
     }
 
     /// <summary>
-    /// Executes get providers.
+    /// Returns the registered provider keys in registration order: the order in which each
+    /// provider's first model was registered. <see cref="FindModel"/> depends on this order.
     /// </summary>
-    /// <returns>The get providers result.</returns>
+    /// <returns>The provider keys, first-registered first.</returns>
     public IReadOnlyList<string> GetProviders()
     {
         return _registry.Keys.ToList();
+    }
+
+    /// <summary>
+    /// Resolves an unqualified model id (no provider prefix) to a registered model. The id is matched
+    /// case-insensitively and the FIRST provider in registration order (see <see cref="GetProviders"/>)
+    /// that registers it wins. Hosts register catalogues through <see cref="ModelCatalogComposer"/>,
+    /// which orders contributors by <see cref="IModelCatalogContributor.Precedence"/>, so this is how a
+    /// shared id such as <c>gpt-4o</c> deterministically picks one provider. Returns <c>null</c> when no
+    /// allowed provider registers the id.
+    /// </summary>
+    /// <param name="modelId">The unqualified model id.</param>
+    /// <param name="isAllowed">Optional provider filter; providers it rejects are skipped.</param>
+    public LlmModel? FindModel(string modelId, Func<string, bool>? isAllowed = null)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+            return null;
+
+        foreach (var (provider, models) in _registry)
+        {
+            if (isAllowed is not null && !isAllowed(provider))
+                continue;
+
+            var match = models.Values.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+                return match;
+        }
+
+        return null;
     }
 
     /// <summary>

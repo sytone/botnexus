@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Tests.Helpers;
 
 namespace BotNexus.Gateway.Tests.Configuration;
 
@@ -91,7 +92,7 @@ public sealed class ConfigCompatibilityTests
     {
         var providers = PlatformConfigLoader.Load(FixturePath).Providers!;
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        ShippedModelCatalogs.Register(modelRegistry);
 
         // S2 invariant: the "copilot" alias must keep resolving to Copilot built-ins.
         foreach (var modelId in CollectModelIds(providers["copilot"]))
@@ -112,7 +113,7 @@ public sealed class ConfigCompatibilityTests
     public void PreCarveOutConfig_AliasAndCanonical_ResolveToTheSameModel()
     {
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        ShippedModelCatalogs.Register(modelRegistry);
 
         var viaAlias = modelRegistry.GetModel("copilot", "claude-sonnet-4");
         var viaCanonical = modelRegistry.GetModel("github-copilot", "claude-sonnet-4");
@@ -127,7 +128,7 @@ public sealed class ConfigCompatibilityTests
     {
         var providers = PlatformConfigLoader.Load(FixturePath).Providers!;
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        ShippedModelCatalogs.Register(modelRegistry);
 
         foreach (var modelId in CollectModelIds(providers["anthropic"]))
         {
@@ -170,7 +171,7 @@ public sealed class ConfigCompatibilityTests
         var registry = new ModelRegistry();
         string? resolvedProvider = null;
 
-        new BuiltInModels().RegisterCopilotInstance(
+        BotNexus.Agent.Providers.Copilot.CopilotModelCatalog.RegisterInstance(
             registry,
             "copilot-work",
             provider =>

@@ -257,6 +257,7 @@ public sealed class EffectiveRuntimeContextTests
             Array.Empty<IAgentToolContributor>(),
             new NoOpMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             provider,
             NullLogger<InProcessIsolationStrategy>.Instance);
 
