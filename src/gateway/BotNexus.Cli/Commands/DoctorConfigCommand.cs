@@ -214,7 +214,7 @@ internal sealed class DoctorConfigCommand(CliConfigMutation configMutation)
                 return 1;
             }
 
-            var previewErrors = PlatformConfigLoader.ValidateRawJson(preview.ToJsonString());
+            var previewErrors = configMutation.Validate(preview.ToJsonString());
             if (previewErrors.Count > 0)
             {
                 AnsiConsole.MarkupLine("[red]Config validation failed; the existing config was not modified:[/]");

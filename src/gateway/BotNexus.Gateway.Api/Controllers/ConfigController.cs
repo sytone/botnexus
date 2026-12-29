@@ -421,6 +421,10 @@ public sealed class ConfigController : ControllerBase
     /// <param name="path">Optional explicit path to a config file. Defaults to <c>~/.botnexus/config.json</c>.</param>
     /// <param name="configOptions">Current runtime configuration bound through the host options pipeline.</param>
     /// <param name="configuration">Host configuration used to resolve the active config path.</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules the gateway enforces, so a binding it refuses (a lookalike authority
+    /// host, or a host on a provider that has none) is never reported as valid.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The config validation result.</returns>
     [HttpGet("validate")]
@@ -428,6 +432,7 @@ public sealed class ConfigController : ControllerBase
         [FromQuery] string? path,
         [FromServices] IOptionsMonitor<PlatformConfig> configOptions,
         [FromServices] IConfiguration configuration,
+        [FromServices] ProviderAuthConfigurationValidator providerAuth,
         CancellationToken cancellationToken)
     {
         var resolvedPath = string.IsNullOrWhiteSpace(path)
@@ -450,11 +455,7 @@ public sealed class ConfigController : ControllerBase
             }
 
             var current = configOptions.CurrentValue;
-            var errors = PlatformConfigLoader.Validate(current)
-                .Where(error => !string.IsNullOrWhiteSpace(error))
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(error => error, StringComparer.Ordinal)
-                .ToArray();
+            var errors = CollectValidationErrors(current, providerAuth);
             var warnings = PlatformConfigLoader.ValidateWarnings(current);
             return Ok(new ConfigValidationResponse(errors.Length == 0, resolvedPath, warnings, errors));
         }
@@ -477,11 +478,7 @@ public sealed class ConfigController : ControllerBase
             cancellationToken.ThrowIfCancellationRequested();
             var config = LoadConfigFromPath(resolvedPath);
             var warnings = PlatformConfigLoader.ValidateWarnings(config);
-            var errors = PlatformConfigLoader.Validate(config)
-                .Where(error => !string.IsNullOrWhiteSpace(error))
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(error => error, StringComparer.Ordinal)
-                .ToArray();
+            var errors = CollectValidationErrors(config, providerAuth);
             return Ok(new ConfigValidationResponse(errors.Length == 0, resolvedPath, warnings, errors));
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or FormatException or OptionsValidationException)
@@ -492,6 +489,16 @@ public sealed class ConfigController : ControllerBase
             return Ok(new ConfigValidationResponse(false, resolvedPath, [], [$"Invalid JSON in config file: {parseMessage}"]));
         }
     }
+
+    // The provider-neutral rules and the provider-owned binding rules together are what the gateway
+    // enforces at load, so validation must report both or it would call a refused config valid.
+    private static string[] CollectValidationErrors(PlatformConfig config, ProviderAuthConfigurationValidator providerAuth)
+        => PlatformConfigLoader.Validate(config)
+            .Concat(providerAuth.CollectErrors(config))
+            .Where(error => !string.IsNullOrWhiteSpace(error))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(error => error, StringComparer.Ordinal)
+            .ToArray();
 
     private static string ResolveConfiguredPath(IConfiguration configuration)
     {

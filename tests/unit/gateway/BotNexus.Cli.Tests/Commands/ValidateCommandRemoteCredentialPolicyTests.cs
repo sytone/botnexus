@@ -17,7 +17,7 @@ public sealed class ValidateCommandRemoteCredentialPolicyTests
         // 203.0.113.0/24 is TEST-NET-3 (RFC 5737) - reserved for documentation and guaranteed not
         // routable, so a regression that actually sends the request fails on connect rather than
         // touching a real host. The refusal must happen BEFORE any socket is opened.
-        var exitCode = await new ValidateCommand().ExecuteRemoteAsync(
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteRemoteAsync(
             "http://203.0.113.10:5005",
             verbose: false,
             CancellationToken.None,
@@ -32,7 +32,7 @@ public sealed class ValidateCommandRemoteCredentialPolicyTests
     [Fact]
     public async Task ExecuteRemoteAsync_RejectsUnparseableGatewayUrl()
     {
-        var exitCode = await new ValidateCommand().ExecuteRemoteAsync(
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteRemoteAsync(
             "not-a-url",
             verbose: false,
             CancellationToken.None,

@@ -112,6 +112,31 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         }
     }
 
+    [Theory]
+    [InlineData("copilot-x", "github-copilot", "acme.ghe.com.evil")]
+    [InlineData("openai", "openai", "acme.ghe.com")]
+    public async Task DoctorConfig_DryRun_RefusesAHostTheProviderRefuses(string instance, string type, string host)
+    {
+        var configPath = await WriteTempConfigAsync(
+            $$$"""{"gateway":{"listenUrl":"http://0.0.0.0:5005"},"providers":{"{{{instance}}}":{"type":"{{{type}}}","host":"{{{host}}}" } } }""");
+        try
+        {
+            var original = await File.ReadAllTextAsync(configPath);
+
+            var result = await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
+                configPath,
+                autoApply: true, dryRun: true, verbose: false,
+                CancellationToken.None);
+
+            result.ShouldBe(1);
+            (await File.ReadAllTextAsync(configPath)).ShouldBe(original);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(configPath) ?? configPath, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task DoctorConfig_NonInteractive_WithApplicableCheck_DoesNotHang_AndSkips()
     {
