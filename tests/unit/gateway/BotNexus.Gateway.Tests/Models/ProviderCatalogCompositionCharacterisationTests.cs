@@ -210,13 +210,34 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         fileSystem.File.WriteAllText(authFilePath, JsonSerializer.Serialize(authEntries.ToDictionary(e => e.Key, e => e.Entry)));
 
         var manager = new GatewayAuthManager(
-            new StaticOptionsMonitor(config),
+            new StaticOptionsMonitor(WithoutAmbientCredentials(config)),
             NullLogger<GatewayAuthManager>.Instance,
             fileSystem,
             NullProviderHealthObserver.Instance);
         SetField(manager, "_authFilePath", authFilePath);
         SetField(manager, "_legacyAuthFilePath", Path.Combine(root, "missing-legacy.json"));
         return manager;
+    }
+
+    // Every provider the composition could ask for a key gets an explicit blank declaration, so an
+    // ambient key on the machine (ANTHROPIC_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, ...) can never
+    // start a live discovery call. Only the credential view changes: the composition still sees the
+    // original configuration, and a declared blank resolves to the same "no key" as a clean machine.
+    private static readonly string[] CanonicalProviderKeys =
+        ["github-copilot", "copilot", "anthropic", "openai", "github-models", "integration-mock"];
+
+    private static PlatformConfig WithoutAmbientCredentials(PlatformConfig config)
+    {
+        var providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, provider) in config.Providers ?? [])
+        {
+            var copy = JsonSerializer.Deserialize<ProviderConfig>(JsonSerializer.Serialize(provider)) ?? new ProviderConfig();
+            copy.ApiKey ??= string.Empty;
+            providers[name] = copy;
+        }
+        foreach (var key in CanonicalProviderKeys)
+            providers.TryAdd(key, new ProviderConfig { ApiKey = string.Empty });
+        return new PlatformConfig { Providers = providers };
     }
 
     private static void SetField(GatewayAuthManager manager, string field, string value)
