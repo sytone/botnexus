@@ -144,6 +144,20 @@ public sealed class SecureFilePermissionsTests : IDisposable
     /// its own config is a worse outage than the exposure it prevents.
     /// </summary>
     [Fact]
+    public void OwnerOnlyFileReplacer_ReplacingABroadlyReadableFile_RemovesTheBroadAccess()
+    {
+        // File.Replace keeps the replaced file's ACL on Windows, so the replacer must narrow the
+        // existing file rather than rely on the staged file's owner-only ACL.
+        var path = NewFile("auth.json");
+        MakeBroadlyReadable(path);
+
+        new OwnerOnlyFileReplacer(new FileSystem()).Replace(path, "{\"mine\":{\"access\":\"new-secret\"}}");
+
+        File.ReadAllText(path).ShouldContain("new-secret");
+        AssertOwnerOnlyOnDisk(path);
+    }
+
+    [Fact]
     public void RestrictToOwner_LeavesFileReadableAndWritableByOwner()
     {
         var path = NewFile();
