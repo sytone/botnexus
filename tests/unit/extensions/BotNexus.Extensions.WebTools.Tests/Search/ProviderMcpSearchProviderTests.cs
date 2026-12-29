@@ -5,11 +5,12 @@ using BotNexus.Extensions.Mcp.Protocol;
 using BotNexus.Extensions.Mcp.Transport;
 using BotNexus.Extensions.WebTools.Search;
 using BotNexus.Extensions.WebTools.Tests.Helpers;
+using BotNexus.Gateway.Abstractions.Agents;
 
 namespace BotNexus.Extensions.WebTools.Tests.Search;
 
 [Trait("Category", "Unit")]
-public class CopilotMcpSearchProviderTests
+public class ProviderMcpSearchProviderTests
 {
     [Fact]
     public async Task SearchAsync_InitializesClientCallsWebSearch_AndParsesJsonResults()
@@ -32,7 +33,7 @@ public class CopilotMcpSearchProviderTests
                 {
                     protocolVersion = "2024-11-05",
                     capabilities = new { tools = new { listChanged = false } },
-                    serverInfo = new { name = "copilot", version = "1.0" }
+                    serverInfo = new { name = "provider-web-search", version = "1.0" }
                 }),
                 "notifications/initialized" => new HttpResponseMessage(System.Net.HttpStatusCode.OK),
                 "tools/call" => JsonRpcResult(new
@@ -53,10 +54,9 @@ public class CopilotMcpSearchProviderTests
             });
         });
 
-        await using var provider = new CopilotMcpSearchProvider(
-            _ => Task.FromResult<string?>("copilot-token"),
-            new HttpClient(handler),
-            "https://unit.test/mcp");
+        await using var provider = new ProviderMcpSearchProvider(
+            Binding("provider-token", "https://unit.test/mcp"),
+            new HttpClient(handler));
 
         var results = await provider.SearchAsync("botnexus", 5, CancellationToken.None);
 
@@ -71,8 +71,8 @@ public class CopilotMcpSearchProviderTests
     [Fact]
     public async Task SearchAsync_WhenJsonParsingFails_FallsBackToMarkdownLinks()
     {
-        var provider = new CopilotMcpSearchProvider(
-            _ => Task.FromResult<string?>("token"),
+        var provider = new ProviderMcpSearchProvider(
+            Binding("token"),
             new HttpClient(new MockHttpMessageHandler()));
         SetClient(provider, await CreateInitializedClientAsync(new FakeMcpTransport
         {
@@ -103,21 +103,21 @@ public class CopilotMcpSearchProviderTests
     [Fact]
     public async Task SearchAsync_WhenInitializationFails_ThrowsClearError()
     {
-        await using var provider = new CopilotMcpSearchProvider(
-            _ => Task.FromResult<string?>(null),
+        await using var provider = new ProviderMcpSearchProvider(
+            Binding(null),
             new HttpClient(new MockHttpMessageHandler()));
 
         var act = () => provider.SearchAsync("query", 5, CancellationToken.None);
 
         (await act.ShouldThrowAsync<InvalidOperationException>())
-            .Message.ShouldContain("Copilot token unavailable");
+            .Message.ShouldContain("Provider credential unavailable");
     }
 
     [Fact]
     public async Task SearchAsync_WhenToolCallReturnsError_ThrowsClearError()
     {
-        var provider = new CopilotMcpSearchProvider(
-            _ => Task.FromResult<string?>("token"),
+        var provider = new ProviderMcpSearchProvider(
+            Binding("token"),
             new HttpClient(new MockHttpMessageHandler()));
         SetClient(provider, await CreateInitializedClientAsync(new FakeMcpTransport
         {
@@ -149,8 +149,8 @@ public class CopilotMcpSearchProviderTests
                 IsError = false
             }))]
         };
-        var provider = new CopilotMcpSearchProvider(
-            _ => Task.FromResult<string?>("token"),
+        var provider = new ProviderMcpSearchProvider(
+            Binding("token"),
             new HttpClient(new MockHttpMessageHandler()));
         SetClient(provider, await CreateInitializedClientAsync(transport));
 
@@ -168,8 +168,8 @@ public class CopilotMcpSearchProviderTests
     public async Task DisposeAsync_DisposesMcpClient()
     {
         var transport = new FakeMcpTransport();
-        var provider = new CopilotMcpSearchProvider(
-            _ => Task.FromResult<string?>("token"),
+        var provider = new ProviderMcpSearchProvider(
+            Binding("token"),
             new HttpClient(new MockHttpMessageHandler()));
         SetClient(provider, await CreateInitializedClientAsync(transport));
 
@@ -221,7 +221,7 @@ public class CopilotMcpSearchProviderTests
             .. transport.QueuedResponses
         ];
 
-        var client = new McpClient(transport, "copilot");
+        var client = new McpClient(transport, "provider-web-search");
         await client.InitializeAsync();
         return client;
     }
@@ -233,9 +233,12 @@ public class CopilotMcpSearchProviderTests
             Result = JsonSerializer.SerializeToElement(result)
         };
 
-    private static void SetClient(CopilotMcpSearchProvider provider, McpClient client)
+    private static ProviderServiceEndpoint Binding(string? credential, string endpoint = "https://search.unit.test/mcp")
+        => new(endpoint, _ => Task.FromResult(credential));
+
+    private static void SetClient(ProviderMcpSearchProvider provider, McpClient client)
     {
-        typeof(CopilotMcpSearchProvider)
+        typeof(ProviderMcpSearchProvider)
             .GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(provider, client);
     }

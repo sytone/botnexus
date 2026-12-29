@@ -15,7 +15,7 @@
       "required": false,
       "default": "brave",
       "sensitive": false,
-      "description": "Search provider to use: 'brave', 'tavily', 'bing', or 'copilot'."
+      "description": "Search provider to use: 'brave', 'tavily', 'bing', 'microsoft', or 'provider' (search served by the agent's own model provider; 'copilot' is accepted for it too)."
     },
     {
       "id": "search.apiKey",

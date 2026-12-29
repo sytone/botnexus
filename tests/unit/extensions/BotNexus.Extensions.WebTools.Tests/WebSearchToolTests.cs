@@ -2,6 +2,7 @@ using System.Reflection;
 using BotNexus.Agent.Core.Types;
 using BotNexus.Extensions.WebTools.Search;
 using BotNexus.Extensions.WebTools.Tests.Helpers;
+using BotNexus.Gateway.Abstractions.Agents;
 
 namespace BotNexus.Extensions.WebTools.Tests;
 
@@ -61,21 +62,38 @@ public class WebSearchToolTests
         provider!.GetType().Name.ToLowerInvariant().ShouldContain(providerName);
     }
 
-    [Fact]
-    public async Task ExecuteAsync_WithCopilotProvider_SkipsApiKeyValidation()
+    [Theory]
+    [InlineData(WebSearchConfig.ProviderHostedSearch)]
+    [InlineData("PROVIDER")]
+    public async Task ExecuteAsync_WithProviderHostedSearch_SkipsApiKeyValidation(string providerName)
     {
         using var tool = new WebSearchTool(
-            new WebSearchConfig { Provider = "copilot", ApiKey = null, MaxResults = 3 },
+            new WebSearchConfig { Provider = providerName, ApiKey = null, MaxResults = 3 },
             new HttpClient(new MockHttpMessageHandler()),
-            _ => Task.FromResult<string?>("resolver-token"));
+            new ProviderServiceEndpoint("https://search.unit.test/mcp", _ => Task.FromResult<string?>("resolver-token")));
 
         SetProvider(tool, new StubSearchProvider([new SearchResult("Title", "https://example.com", "Snippet")]));
-        var args = await tool.PrepareArgumentsAsync(new Dictionary<string, object?> { ["query"] = "copilot" });
+        var args = await tool.PrepareArgumentsAsync(new Dictionary<string, object?> { ["query"] = "news" });
 
         var result = await tool.ExecuteAsync("call-1", args);
 
         result.Content[0].Value.ShouldContain("Title");
         result.Content[0].Value.ShouldNotContain("requires an API key");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithProviderHostedSearchBinding_SearchesThroughTheBinding()
+    {
+        await using var tool = new WebSearchTool(
+            new WebSearchConfig { Provider = WebSearchConfig.ProviderHostedSearch, MaxResults = 3 },
+            new HttpClient(new MockHttpMessageHandler()),
+            new ProviderServiceEndpoint("https://search.unit.test/mcp", _ => Task.FromResult<string?>(null)));
+        var args = await tool.PrepareArgumentsAsync(new Dictionary<string, object?> { ["query"] = "news" });
+
+        var result = await tool.ExecuteAsync("call-1", args);
+
+        GetProvider(tool).ShouldBeOfType<ProviderMcpSearchProvider>();
+        result.Content[0].Value.ShouldContain("Provider credential unavailable");
     }
 
     [Fact]
