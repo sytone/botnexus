@@ -107,7 +107,15 @@ public sealed record AgentToolContributionContext(
 /// </param>
 public sealed record ProviderServiceEndpoint(
     string Endpoint,
-    Func<CancellationToken, Task<string?>> GetCredentialAsync);
+    Func<CancellationToken, Task<string?>> GetCredentialAsync)
+{
+    /// <summary>
+    /// Extra request headers the provider's service requires besides the credential. Send them only
+    /// to <see cref="Endpoint"/>, and never let them replace the credential header. Empty when the
+    /// service needs none, so a contributor applies whatever the provider supplies without knowing it.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty;
+}
 
 /// <summary>
 /// Result returned by an <see cref="IAgentToolContributor"/> containing tools and

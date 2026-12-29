@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot.Discovery;
@@ -410,14 +413,14 @@ public sealed partial class CopilotQuotaControllerTests
             {"login":"profile-details-secret","organization":"org-details-secret","quota_snapshots":{
             "premium_interactions":{"quota_remaining":800.25,"percent_remaining":79.975,"entitlement":1000.5,"overage_count":0.25},"private-raw":{"quota_remaining":999}}}
             """) });
-        var account = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, clock);
         var headers = new CopilotHeaderQuotaStore();
+        var account = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, clock, headers, options);
         var cron = Substitute.For<ICronStore>();
         cron.GetRunActivityAsync(Arg.Any<CronRunActivityQuery>(), Arg.Any<CancellationToken>()).Returns(call => EmptyActivity(call.Arg<CronRunActivityQuery>()));
-        return new(new(auth, account, headers, cron, options, clock), account, auth, headers, cron, handler, clock, options, config, Rotate, () => fs.File.Delete(path));
+        return new(CopilotAccountUsageTesting.Details(account, cron, clock), account, auth, headers, cron, handler, clock, options, config, Rotate, () => fs.File.Delete(path));
     }
 
-    private sealed record DetailsTestFixture(ProviderUsageDetailsService Service, CopilotQuotaService Account, GatewayAuthManager Auth,
+    private sealed record DetailsTestFixture(ProviderUsageDetailsService Service, CopilotAccountUsageSource Account, GatewayAuthManager Auth,
         CopilotHeaderQuotaStore Headers, ICronStore Cron, RecordingHandler Handler, TimerClock Clock,
         IOptionsMonitor<PlatformConfig> Options, PlatformConfig Config, Action<string> SetCredential, Action RemoveCredential)
     {

@@ -91,7 +91,7 @@ public sealed class UnresolvedRegistrationFenceTests : ArchitectureTest
             // GatewayHub and nowhere else. Omitting this root reported it as orphaned, which would
             // have deleted a live seam.
             Path.Combine(Repository.SourceRoot, "extensions"),
-        };
+        }.Concat(ProviderPackageRoots());
 
         foreach (var root in roots.Where(Directory.Exists))
         {
@@ -111,6 +111,17 @@ public sealed class UnresolvedRegistrationFenceTests : ArchitectureTest
                 yield return file;
             }
         }
+    }
+
+    // The gateway registers configuration and credential ports that only provider packages consume -
+    // the provider contributors it discovers take them through their constructors. Without these roots
+    // every such port is reported as orphaned although its consumer is live.
+    private IEnumerable<string> ProviderPackageRoots()
+    {
+        var agentRoot = Path.Combine(Repository.SourceRoot, "agent");
+        return Directory.Exists(agentRoot)
+            ? Directory.EnumerateDirectories(agentRoot, "BotNexus.Agent.Providers.*", SearchOption.TopDirectoryOnly)
+            : [];
     }
 
     [Fact]

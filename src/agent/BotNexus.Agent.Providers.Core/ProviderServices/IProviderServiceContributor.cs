@@ -7,12 +7,12 @@ namespace BotNexus.Agent.Providers.Core.ProviderServices;
 /// never names a provider.
 /// </summary>
 /// <remarks>
-/// Implementations must be stateless and have a public parameterless constructor so hosts and
-/// extension load contexts can activate them without provider-specific wiring. Return a binding only
+/// Implementations must be stateless and have a public parameterless constructor; discovery rejects an
+/// implementation that needs host ports. Return a binding only
 /// for instances this provider owns: if two contributors bind the same service on the same instance,
 /// the host treats it as a wiring fault and offers no binding at all.
 /// </remarks>
-public interface IProviderServiceContributor : IProviderContract
+public interface IProviderServiceContributor : IStatelessProviderContract
 {
     /// <summary>
     /// Returns the binding for <paramref name="serviceKind"/> on <paramref name="providerInstance"/>,

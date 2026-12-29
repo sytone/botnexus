@@ -2,37 +2,43 @@ using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BotNexus.Extensions.Mcp;
+using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Extensions.Mcp.Protocol;
 using BotNexus.Extensions.Mcp.Transport;
 
 namespace BotNexus.Extensions.WebTools.Search;
 
-internal sealed class CopilotMcpSearchProvider : ISearchProvider, IAsyncDisposable
+/// <summary>
+/// Calls the <c>web_search</c> tool of the MCP server the agent's model provider binds for web search,
+/// presenting the credential that binding issues for its own endpoint and nothing else.
+/// </summary>
+internal sealed class ProviderMcpSearchProvider : ISearchProvider, IAsyncDisposable
 {
-    private const string DefaultEndpoint = "https://api.githubcopilot.com/mcp";
-    private const string ServerId = "copilot";
+    private const string ServerId = "provider-web-search";
     private static readonly Regex MarkdownLinkRegex = new(@"\[(?<title>[^\]]+)\]\((?<url>https?://[^)]+)\)", RegexOptions.Compiled);
     private static readonly Regex UrlRegex = new(@"https?://[^\s\)>]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex JsonCodeBlockRegex = new("```(?:json)?\\s*(?<json>[\\s\\S]*?)```", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private readonly Func<CancellationToken, Task<string?>> _copilotApiKeyResolver;
+    private readonly Func<CancellationToken, Task<string?>> _credential;
     private readonly HttpClient _httpClient;
     private readonly string _endpoint;
-    private readonly ILogger<CopilotMcpSearchProvider> _logger;
+    private readonly IReadOnlyDictionary<string, string> _bindingHeaders;
+    private readonly ILogger<ProviderMcpSearchProvider> _logger;
     private readonly SemaphoreSlim _clientGate = new(1, 1);
     private McpClient? _client;
     private bool _disposed;
 
-    public CopilotMcpSearchProvider(
-        Func<CancellationToken, Task<string?>> copilotApiKeyResolver,
+    public ProviderMcpSearchProvider(
+        ProviderServiceEndpoint binding,
         HttpClient httpClient,
-        string? endpoint = null,
-        ILogger<CopilotMcpSearchProvider>? logger = null)
+        ILogger<ProviderMcpSearchProvider>? logger = null)
     {
-        _copilotApiKeyResolver = copilotApiKeyResolver;
+        ArgumentNullException.ThrowIfNull(binding);
+        _credential = binding.GetCredentialAsync;
         _httpClient = httpClient;
-        _endpoint = string.IsNullOrWhiteSpace(endpoint) ? DefaultEndpoint : endpoint;
-        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<CopilotMcpSearchProvider>.Instance;
+        _endpoint = binding.Endpoint;
+        _bindingHeaders = binding.Headers;
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderMcpSearchProvider>.Instance;
     }
 
     public async Task<IReadOnlyList<SearchResult>> SearchAsync(string query, int maxResults, CancellationToken ct)
@@ -43,7 +49,7 @@ internal sealed class CopilotMcpSearchProvider : ISearchProvider, IAsyncDisposab
 
     private async Task<IReadOnlyList<SearchResult>> SearchWithRetryAsync(string query, int maxResults, bool isRetry, CancellationToken ct)
     {
-        _logger.LogInformation("CopilotMcpSearch: querying endpoint={Endpoint} query={Query} isRetry={IsRetry}", _endpoint, query, isRetry);
+        _logger.LogInformation("ProviderMcpSearch: querying endpoint={Endpoint} query={Query} isRetry={IsRetry}", _endpoint, query, isRetry);
         var client = await GetOrCreateClientAsync(ct).ConfigureAwait(false);
         var arguments = JsonSerializer.SerializeToElement(new { query });
 
@@ -54,21 +60,21 @@ internal sealed class CopilotMcpSearchProvider : ISearchProvider, IAsyncDisposab
         }
         catch (McpException ex) when (!isRetry)
         {
-            _logger.LogWarning(ex, "CopilotMcpSearch: MCP error on first attempt, invalidating client and retrying. Error={Error}", ex.Message);
+            _logger.LogWarning(ex, "ProviderMcpSearch: MCP error on first attempt, invalidating client and retrying. Error={Error}", ex.Message);
             await InvalidateClientAsync().ConfigureAwait(false);
             if (ex.Message.Contains("401", StringComparison.Ordinal) ||
                 ex.Message.Contains("400", StringComparison.Ordinal) ||
                 ex.Message.Contains("unauthorized", StringComparison.OrdinalIgnoreCase))
                 return await SearchWithRetryAsync(query, maxResults, isRetry: true, ct).ConfigureAwait(false);
-            throw new InvalidOperationException($"Copilot MCP web_search failed: {ex.Message}", ex);
+            throw new InvalidOperationException($"Provider MCP web_search failed: {ex.Message}", ex);
         }
         catch (McpException ex)
         {
-            throw new InvalidOperationException($"Copilot MCP web_search failed: {ex.Message}", ex);
+            throw new InvalidOperationException($"Provider MCP web_search failed: {ex.Message}", ex);
         }
         catch (HttpRequestException ex) when (!isRetry && (ex.StatusCode == System.Net.HttpStatusCode.BadRequest || ex.StatusCode == System.Net.HttpStatusCode.Unauthorized))
         {
-            _logger.LogWarning(ex, "CopilotMcpSearch: HTTP {Status} on first attempt, invalidating client and retrying", ex.StatusCode);
+            _logger.LogWarning(ex, "ProviderMcpSearch: HTTP {Status} on first attempt, invalidating client and retrying", ex.StatusCode);
             await InvalidateClientAsync().ConfigureAwait(false);
             return await SearchWithRetryAsync(query, maxResults, isRetry: true, ct).ConfigureAwait(false);
         }
@@ -83,13 +89,13 @@ internal sealed class CopilotMcpSearchProvider : ISearchProvider, IAsyncDisposab
                     .Where(static text => !string.IsNullOrWhiteSpace(text)));
 
             var detail = string.IsNullOrWhiteSpace(errorText) ? "no additional details." : errorText;
-            _logger.LogError("CopilotMcpSearch: tool returned error: {Detail}", detail);
-            throw new InvalidOperationException($"Copilot MCP web_search returned an error: {detail}");
+            _logger.LogError("ProviderMcpSearch: tool returned error: {Detail}", detail);
+            throw new InvalidOperationException($"Provider MCP web_search returned an error: {detail}");
         }
 
-        _logger.LogDebug("CopilotMcpSearch: raw response contentItems={Count}", callResult.Content.Count);
+        _logger.LogDebug("ProviderMcpSearch: raw response contentItems={Count}", callResult.Content.Count);
         var parsed = ParseResults(callResult.Content, maxResults);
-        _logger.LogInformation("CopilotMcpSearch: parsed {ResultCount} results for query={Query}", parsed.Count, query);
+        _logger.LogInformation("ProviderMcpSearch: parsed {ResultCount} results for query={Query}", parsed.Count, query);
         return parsed;
     }
 
@@ -135,22 +141,21 @@ internal sealed class CopilotMcpSearchProvider : ISearchProvider, IAsyncDisposab
             if (_client is not null)
                 return _client;
 
-            _logger.LogDebug("CopilotMcpSearch: resolving Copilot API token");
-            var apiKey = await _copilotApiKeyResolver(ct).ConfigureAwait(false);
+            _logger.LogDebug("ProviderMcpSearch: resolving the provider credential");
+            var apiKey = await _credential(ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(apiKey))
             {
-                _logger.LogError("CopilotMcpSearch: no Copilot token available");
-                throw new InvalidOperationException("Copilot token unavailable. Sign in again to refresh authentication.");
+                _logger.LogError("ProviderMcpSearch: no provider credential available");
+                throw new InvalidOperationException("Provider credential unavailable. Sign in again to refresh authentication.");
             }
-            _logger.LogDebug("CopilotMcpSearch: initialising MCP client at {Endpoint}", _endpoint);
+            _logger.LogDebug("ProviderMcpSearch: initialising MCP client at {Endpoint}", _endpoint);
 
-            var headers = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["Authorization"] = $"Bearer {apiKey}",
-                ["X-MCP-Toolsets"] = "web_search",
-                ["X-MCP-Host"] = "github-coding-agent",
-                ["X-Initiator"] = "agent"
-            };
+            // The binding's headers are the provider's own service selectors; the credential header is
+            // set last so a binding can never replace the credential the endpoint is bound to.
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, value) in _bindingHeaders)
+                headers[name] = value;
+            headers["Authorization"] = $"Bearer {apiKey}";
 
             var transport = new HttpSseMcpTransport(new Uri(_endpoint, UriKind.Absolute), headers, _httpClient);
             var client = new McpClient(transport, ServerId);

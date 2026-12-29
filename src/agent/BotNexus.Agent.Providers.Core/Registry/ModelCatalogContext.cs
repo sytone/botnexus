@@ -13,4 +13,18 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 public sealed record ModelCatalogContext(
     ModelRegistry Registry,
     IReadOnlyList<ConfiguredProviderInstance> ConfiguredInstances,
-    IProviderEndpointResolver Endpoints);
+    IProviderEndpointResolver Endpoints)
+{
+    /// <summary>
+    /// The chat models the operator declared per instance. Hosts that compose only the built-in
+    /// catalogues (the CLI's model picker, for example) leave the default, which declares none.
+    /// </summary>
+    public IConfiguredModelSource ConfiguredModels { get; init; } = NoConfiguredModels.Instance;
+
+    private sealed class NoConfiguredModels : IConfiguredModelSource
+    {
+        public static readonly NoConfiguredModels Instance = new();
+
+        public IReadOnlyList<Models.LlmModel> GetConfiguredModels(string instanceName) => [];
+    }
+}

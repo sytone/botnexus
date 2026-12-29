@@ -5,6 +5,7 @@ using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Providers;
 using Microsoft.Extensions.Logging;
@@ -15,7 +16,7 @@ namespace BotNexus.Gateway.Configuration;
 /// <summary>
 /// Resolves provider API keys for Gateway-hosted agents.
 /// </summary>
-public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCredentialSource
+public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCredentialSource, IProviderAccountCredentialSource
 {
     private const string AuthFileName = "auth.json";
     private readonly IOptionsMonitor<PlatformConfig> _platformConfig;
@@ -220,7 +221,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     public Task<string?> GetCopilotOAuthTokenAsync(string instance, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(ResolveCopilotAccountCredential(instance)?.OAuthToken);
+        return Task.FromResult(ResolveAccountCredential(instance)?.Token);
     }
 
     private readonly byte[] _quotaGenerationKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
@@ -234,6 +235,13 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             return CreateCopilotAccountCredential(instance, SelectCredential(instance));
         }
     }
+
+    /// <inheritdoc />
+    public ProviderAccountCredential? ResolveAccountCredential(string instance) =>
+        ResolveCopilotAccountCredential(instance) is { } credential
+            ? new ProviderAccountCredential(credential.Instance, credential.Generation, credential.OAuthToken,
+                credential.Authority.IsGitHubDotCom ? null : credential.Authority.Value)
+            : null;
 
     private CopilotAccountCredential? CreateCopilotAccountCredential(string instance, CredentialSelection selection)
     {

@@ -21,9 +21,26 @@ public sealed class WebToolsConfig
 /// </summary>
 public sealed class WebSearchConfig
 {
-    /// <summary>Search provider: "brave", "tavily", "bing", "microsoft", or "copilot". Default: "brave".</summary>
+    /// <summary>
+    /// The <see cref="Provider"/> value that selects web search served by the agent's own model
+    /// provider, authenticated with that provider's credential, instead of a separately keyed engine.
+    /// </summary>
+    public const string ProviderHostedSearch = "provider";
+
+    /// <summary>
+    /// Search provider: "brave", "tavily", "bing", "microsoft", or <see cref="ProviderHostedSearch"/>.
+    /// Default: "brave".
+    /// </summary>
     [JsonPropertyName("provider")]
     public string Provider { get; set; } = "brave";
+
+    /// <summary>
+    /// Whether <see cref="Provider"/> selects search served by the agent's provider, which needs no
+    /// API key of its own and never follows redirects with the provider's credential.
+    /// </summary>
+    [JsonIgnore]
+    public bool UsesProviderHostedSearch
+        => string.Equals(Provider, ProviderHostedSearch, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>API key for the search provider. Supports ${env:VAR} syntax.</summary>
     [JsonPropertyName("apiKey")]

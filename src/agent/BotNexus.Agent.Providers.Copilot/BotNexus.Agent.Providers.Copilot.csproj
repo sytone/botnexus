@@ -14,6 +14,8 @@
   <ItemGroup>
     <ProjectReference Include="..\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
     <PackageReference Include="Vogen" />
+    <!-- CopilotProviderModule registers the redirect-refusing account API client. -->
+    <PackageReference Include="Microsoft.Extensions.Http" />
   </ItemGroup>
 
 </Project>

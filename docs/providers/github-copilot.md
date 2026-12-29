@@ -180,7 +180,7 @@ Copilot supports prompt caching for compatible models. The `<!-- BOTNEXUS_CACHE_
 
 **CLI:** `botnexus provider copilot quota` reads quota for the canonical stored account. It does not select a named Portal instance or report gateway-wide scheduled activity.
 
-**Portal:** Open **Usage**, then choose the configured Copilot instance in **Copilot account quota**. Account API quota and response-header observations appear separately, with their units and observation times. **Refresh account** requests a throttled refresh; ordinary panel reads do not contact GitHub. Closing the panel stops its polling and cancels panel-owned requests.
+**Portal:** Open **Usage**, then choose the configured Copilot instance in **Provider account quota**. Account API quota and response-header observations appear separately, with their units and observation times. **Refresh account** requests a throttled refresh; ordinary panel reads do not contact GitHub. Closing the panel stops its polling and cancels panel-owned requests.
 
 Fractional quota values are preserved. Unknown, partial, stale and unlimited states are explicit. The latest header may disagree with the account API; do not add those observations together. Header percentage and count fields are distinct. Neither quota nor local tokens is converted into a bill.
 

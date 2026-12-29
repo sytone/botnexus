@@ -31,8 +31,8 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     public void Default_is_closed_and_does_not_request_data()
     {
         var cut = _ctx.Render<ProviderUsagePanel>();
-        Assert.Empty(cut.FindAll("[data-testid='provider-usage-panel']"));
-        Assert.Empty(_handler.Requests);
+        cut.FindAll("[data-testid='provider-usage-panel']").ShouldBeEmpty();
+        _handler.Requests.ShouldBeEmpty();
     }
 
     [Fact]
@@ -40,15 +40,15 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     public async Task Fractional_account_and_disagreeing_header_fields_remain_independent()
     {
         var cut = await OpenAsync();
-        var account = cut.Find("[data-testid='copilot-account-quota']").TextContent;
-        Assert.Contains("0.125 of 1.5 provider quota units remaining", account);
-        Assert.Contains("1.375 provider quota units used", account);
-        var headers = cut.Find("[data-testid='copilot-header-quota']").TextContent;
-        Assert.Contains("12.5% remaining", headers);
-        Assert.Contains("0.75 provider quota units remaining", headers);
-        Assert.Contains("independent observations", cut.Markup);
-        Assert.DoesNotContain("tokens used", account);
-        Assert.DoesNotContain("$", account);
+        var account = cut.Find("[data-testid='provider-account-quota']").TextContent;
+        account.ShouldContain("0.125 of 1.5 provider quota units remaining", Case.Sensitive);
+        account.ShouldContain("1.375 provider quota units used", Case.Sensitive);
+        var headers = cut.Find("[data-testid='provider-header-quota']").TextContent;
+        headers.ShouldContain("12.5% remaining", Case.Sensitive);
+        headers.ShouldContain("0.75 provider quota units remaining", Case.Sensitive);
+        cut.Markup.ShouldContain("independent observations", Case.Sensitive);
+        account.ShouldNotContain("tokens used", Case.Sensitive);
+        account.ShouldNotContain("$", Case.Sensitive);
     }
 
     [Theory]
@@ -60,9 +60,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.Account = Account(entitlement, remaining, unlimited);
         var cut = await OpenAsync();
-        var text = cut.Find("[data-testid='copilot-account-quota']").TextContent;
-        Assert.Contains(expected, text);
-        Assert.DoesNotContain("provider quota units used", text);
+        var text = cut.Find("[data-testid='provider-account-quota']").TextContent;
+        text.ShouldContain(expected);
+        text.ShouldNotContain("provider quota units used", Case.Sensitive);
     }
 
     [Fact]
@@ -71,8 +71,8 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.Account = Account("1.5", "0", "false");
         var cut = await OpenAsync();
-        Assert.Contains("0 of 1.5 provider quota units remaining", cut.Markup);
-        Assert.Contains("1.5 provider quota units used", cut.Markup);
+        cut.Markup.ShouldContain("0 of 1.5 provider quota units remaining", Case.Sensitive);
+        cut.Markup.ShouldContain("1.5 provider quota units used", Case.Sensitive);
     }
 
     [Fact]
@@ -81,20 +81,20 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         var cut = await OpenAsync();
         var scheduled = cut.Find("[data-testid='scheduled-usage']");
-        Assert.Null(scheduled.ParentElement?.Closest("[data-testid='copilot-account-quota']"));
+        scheduled.ParentElement?.Closest("[data-testid='provider-account-quota']").ShouldBeNull();
         var text = scheduled.TextContent;
-        Assert.Contains("100 runs", text);
-        Assert.Contains("900 total tokens", text);
-        Assert.Contains("80 measured / 20 unmeasured", text);
-        Assert.Contains("2 running / 3 unfinalized", text);
-        Assert.Contains("70/100", text);
-        Assert.Contains("60/100", text);
-        Assert.Contains("retention", text);
-        Assert.Contains("Cache tokens: unsupported", text);
-        Assert.Contains("All-conversation burn: unsupported", text);
-        Assert.Contains("delegated overlap", text);
-        Assert.Contains("harmless-job-id", text);
-        Assert.Contains("2026-10-01", text);
+        text.ShouldContain("100 runs", Case.Sensitive);
+        text.ShouldContain("900 total tokens", Case.Sensitive);
+        text.ShouldContain("80 measured / 20 unmeasured", Case.Sensitive);
+        text.ShouldContain("2 running / 3 unfinalized", Case.Sensitive);
+        text.ShouldContain("70/100", Case.Sensitive);
+        text.ShouldContain("60/100", Case.Sensitive);
+        text.ShouldContain("retention", Case.Sensitive);
+        text.ShouldContain("Cache tokens: unsupported", Case.Sensitive);
+        text.ShouldContain("All-conversation burn: unsupported", Case.Sensitive);
+        text.ShouldContain("delegated overlap", Case.Sensitive);
+        text.ShouldContain("harmless-job-id", Case.Sensitive);
+        text.ShouldContain("2026-10-01", Case.Sensitive);
     }
 
     [Fact]
@@ -104,10 +104,10 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         _handler.Scheduled = Scheduled.Replace("\"runCount\":100", "\"runCount\":0", StringComparison.Ordinal)
             .Replace("\"topJobs\":[{\"jobId\":\"harmless-job-id\",\"totals\":{\"runCount\":1,\"totalTokens\":5}}]", "\"topJobs\":[]", StringComparison.Ordinal);
         var cut = await OpenAsync();
-        Assert.Contains("0 runs", cut.Find("[data-testid='scheduled-totals']").TextContent);
-        Assert.Contains("No scheduled jobs in this interval", cut.Markup);
-        Assert.DoesNotContain("Scheduled activity is currently unavailable", cut.Markup);
-        Assert.Equal("24h", cut.Find("[data-testid='scheduled-window-select']").GetAttribute("value"));
+        cut.Find("[data-testid='scheduled-totals']").TextContent.ShouldContain("0 runs", Case.Sensitive);
+        cut.Markup.ShouldContain("No scheduled jobs in this interval", Case.Sensitive);
+        cut.Markup.ShouldNotContain("Scheduled activity is currently unavailable", Case.Sensitive);
+        cut.Find("[data-testid='scheduled-window-select']").GetAttribute("value").ShouldBe("24h");
     }
 
     [Fact]
@@ -117,12 +117,33 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         _handler.Account = Account().Replace("\"fresh\"", "\"stale\"", StringComparison.Ordinal)
             .Replace("\"success\"", "\"error\"", StringComparison.Ordinal);
         var cut = await OpenAsync();
-        Assert.Contains("0.125 of 1.5", cut.Markup);
-        Assert.Contains("stale", cut.Find("[data-testid='account-refresh-state']").TextContent);
-        Assert.Contains("error", cut.Find("[data-testid='account-refresh-state']").TextContent);
-        Assert.Contains("partial", cut.Find("[data-testid='account-refresh-state']").TextContent);
-        Assert.Contains("Last success 2026-10-01 12:00:00 UTC", cut.Markup);
-        Assert.Contains("Last attempt 2026-10-01 12:01:00 UTC", cut.Markup);
+        cut.Markup.ShouldContain("0.125 of 1.5", Case.Sensitive);
+        cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldContain("stale", Case.Sensitive);
+        cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldContain("error", Case.Sensitive);
+        cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldContain("partial", Case.Sensitive);
+        cut.Markup.ShouldContain("Last success 2026-10-01 12:00:00 UTC", Case.Sensitive);
+        cut.Markup.ShouldContain("Last attempt 2026-10-01 12:01:00 UTC", Case.Sensitive);
+    }
+
+    [Fact]
+    /// <summary>
+    /// Verifies the panel lets the gateway choose the default instance and lists every instance the
+    /// gateway serves, whatever its provider type, so a new provider needs no Portal change.
+    /// </summary>
+    public async Task Any_provider_instance_renders_from_the_neutral_contract()
+    {
+        _handler.DefaultInstance = "acme-work";
+        _handler.AvailableInstances = """[{"instance":"acme-work","type":"acme"},{"instance":"acme-home","type":"acme"}]""";
+        var cut = await OpenAsync();
+        var select = cut.Find("[data-testid='provider-instance-select']");
+        select.GetAttribute("value").ShouldBe("acme-work");
+        select.TextContent.ShouldContain("acme-home (acme)", Case.Sensitive);
+        _handler.Requests.ShouldContain(x => x.StartsWith("POST http://localhost/api/providers/quota/refresh?force=false", StringComparison.Ordinal));
+        _handler.Requests.ShouldNotContain(x => x.Contains("instance=", StringComparison.Ordinal));
+
+        await select.ChangeAsync(new ChangeEventArgs { Value = "acme-home" });
+
+        cut.WaitForAssertion(() => _handler.Requests.ShouldContain(x => x.StartsWith("POST", StringComparison.Ordinal) && x.Contains("instance=acme-home", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -131,10 +152,10 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.UnknownAccount = true;
         var cut = await OpenAsync();
-        Assert.Contains("verified account instance unknown / unavailable", cut.Markup);
-        Assert.Contains("Account identity and quota are unknown or unavailable", cut.Markup);
-        Assert.Contains("github-copilot", cut.Find("[data-testid='copilot-instance-select']").TextContent);
-        Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
+        cut.Markup.ShouldContain("verified account instance unknown / unavailable", Case.Sensitive);
+        cut.Markup.ShouldContain("Account identity and quota are unknown or unavailable", Case.Sensitive);
+        cut.Find("[data-testid='provider-instance-select']").TextContent.ShouldContain("github-copilot", Case.Sensitive);
+        cut.Markup.ShouldNotContain("0.125 of 1.5", Case.Sensitive);
     }
 
     [Fact]
@@ -144,10 +165,10 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         _handler.HoldRefresh = true;
         var cut = await OpenAsync();
         await _handler.RefreshEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Contains("loading", cut.Find("[data-testid='account-refresh-state']").TextContent);
+        cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldContain("loading", Case.Sensitive);
         cut.Find("[data-testid='usage-close']").Click();
         await _handler.RefreshCancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Empty(cut.FindAll("[data-testid='provider-usage-panel']"));
+        cut.FindAll("[data-testid='provider-usage-panel']").ShouldBeEmpty();
     }
 
     [Fact]
@@ -155,14 +176,14 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     public async Task Manual_refresh_forces_once_and_reports_server_throttle_state()
     {
         var cut = await OpenAsync();
-        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled")));
+        cut.WaitForAssertion(() => cut.Find("[data-testid='account-refresh']").HasAttribute("disabled").ShouldBeFalse());
         _handler.Account = Account().Replace("\"success\"", "\"error\"", StringComparison.Ordinal);
         await cut.Find("[data-testid='account-refresh']").ClickAsync(new());
-        Assert.Equal(2, _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal)));
-        Assert.Contains(_handler.Requests, x => x.Contains("force=true", StringComparison.Ordinal));
-        Assert.Contains("error", cut.Find("[data-testid='account-refresh-state']").TextContent);
-        Assert.Contains("Next refresh", cut.Markup);
-        Assert.Contains("0.125 of 1.5", cut.Markup);
+        _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal)).ShouldBe(2);
+        _handler.Requests.ShouldContain(x => x.Contains("force=true", StringComparison.Ordinal));
+        cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldContain("error", Case.Sensitive);
+        cut.Markup.ShouldContain("Next refresh", Case.Sensitive);
+        cut.Markup.ShouldContain("0.125 of 1.5", Case.Sensitive);
     }
 
     [Fact]
@@ -170,17 +191,17 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     public async Task Ordinary_poll_is_serial_coalesced_and_never_posts()
     {
         var cut = await OpenAsync();
-        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled")));
+        cut.WaitForAssertion(() => cut.Find("[data-testid='account-refresh']").HasAttribute("disabled").ShouldBeFalse());
         var posts = _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal));
         _handler.HoldDetails = true;
         var first = InvokePrivate(cut, "PollOnceAsync");
         await _handler.DetailsEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         for (var i = 0; i < 100; i++) await InvokePrivate(cut, "PollOnceAsync");
-        Assert.Equal(1, _handler.ActiveDetails);
-        Assert.Equal(1, _handler.MaxActiveDetails);
+        _handler.ActiveDetails.ShouldBe(1);
+        _handler.MaxActiveDetails.ShouldBe(1);
         _handler.ReleaseDetails.TrySetResult();
         await first;
-        Assert.Equal(posts, _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal)));
+        _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal)).ShouldBe(posts);
     }
 
     [Fact]
@@ -193,20 +214,20 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         await _handler.DetailsEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         _handler.HoldDetails = false;
         _handler.Account = Account("500", "99", "false");
-        await cut.Find("[data-testid='copilot-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "work-copilot" });
-        Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
-        Assert.DoesNotContain("12.5% remaining", cut.Markup);
-        Assert.Equal(1, _handler.ActiveDetails);
-        Assert.DoesNotContain(_handler.Requests, x => x.StartsWith("GET", StringComparison.Ordinal) && x.Contains("instance=work-copilot", StringComparison.Ordinal));
-        Assert.Contains(_handler.Requests, x => x.StartsWith("POST", StringComparison.Ordinal) && x.Contains("instance=work-copilot", StringComparison.Ordinal) && x.Contains("force=false", StringComparison.Ordinal));
+        await cut.Find("[data-testid='provider-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "work-copilot" });
+        cut.Markup.ShouldNotContain("0.125 of 1.5", Case.Sensitive);
+        cut.Markup.ShouldNotContain("12.5% remaining", Case.Sensitive);
+        _handler.ActiveDetails.ShouldBe(1);
+        _handler.Requests.ShouldNotContain(x => x.StartsWith("GET", StringComparison.Ordinal) && x.Contains("instance=work-copilot", StringComparison.Ordinal));
+        _handler.Requests.ShouldContain(x => x.StartsWith("POST", StringComparison.Ordinal) && x.Contains("instance=work-copilot", StringComparison.Ordinal) && x.Contains("force=false", StringComparison.Ordinal));
         _handler.ReleaseDetails.TrySetResult();
         await oldPoll.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Contains("0.125", _handler.HeldBodyReturned);
-        Assert.Contains("\"instance\":\"github-copilot\"", _handler.HeldBodyReturned);
-        Assert.Equal(1, _handler.MaxActiveDetails);
-        cut.WaitForAssertion(() => Assert.Contains("99 of 500", cut.Find("[data-testid='copilot-account-quota']").TextContent));
-        Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
-        Assert.Contains(_handler.Requests, x => x.Contains("instance=work-copilot", StringComparison.Ordinal));
+        _handler.HeldBodyReturned.ShouldContain("0.125", Case.Sensitive);
+        _handler.HeldBodyReturned.ShouldContain("\"instance\":\"github-copilot\"", Case.Sensitive);
+        _handler.MaxActiveDetails.ShouldBe(1);
+        cut.WaitForAssertion(() => cut.Find("[data-testid='provider-account-quota']").TextContent.ShouldContain("99 of 500", Case.Sensitive));
+        cut.Markup.ShouldNotContain("0.125 of 1.5", Case.Sensitive);
+        _handler.Requests.ShouldContain(x => x.Contains("instance=work-copilot", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -222,9 +243,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         await cut.Find("[data-testid='scheduled-window-select']").ChangeAsync(new ChangeEventArgs { Value = "utc-day" });
         _handler.ReleaseDetails.TrySetResult();
         await oldPoll;
-        Assert.Contains("1.2k total tokens", cut.Find("[data-testid='scheduled-usage']").TextContent);
-        Assert.Contains(_handler.Requests, x => x.Contains("startUtc=", StringComparison.Ordinal) && x.Contains("endUtc=", StringComparison.Ordinal));
-        Assert.Equal("utc-day", cut.Find("[data-testid='scheduled-window-select']").GetAttribute("value"));
+        cut.Find("[data-testid='scheduled-usage']").TextContent.ShouldContain("1.2k total tokens", Case.Sensitive);
+        _handler.Requests.ShouldContain(x => x.Contains("startUtc=", StringComparison.Ordinal) && x.Contains("endUtc=", StringComparison.Ordinal));
+        cut.Find("[data-testid='scheduled-window-select']").GetAttribute("value").ShouldBe("utc-day");
     }
 
     [Fact]
@@ -233,9 +254,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.FailDetails = true;
         var cut = await OpenAsync();
-        Assert.Contains("Copilot account quota is currently unavailable", cut.Markup);
-        Assert.DoesNotContain("PRIVATE_DIAGNOSTIC", cut.Markup);
-        Assert.Contains("Scheduled activity is currently unavailable", cut.Markup);
+        cut.Markup.ShouldContain("Provider account quota is currently unavailable", Case.Sensitive);
+        cut.Markup.ShouldNotContain("PRIVATE_DIAGNOSTIC", Case.Sensitive);
+        cut.Markup.ShouldContain("Scheduled activity is currently unavailable", Case.Sensitive);
     }
 
     [Fact]
@@ -249,7 +270,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         await _handler.RefreshCancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
         var before = _handler.Requests.Count;
         await InvokePrivate(cut, "PollOnceAsync");
-        Assert.Equal(before, _handler.Requests.Count);
+        _handler.Requests.Count.ShouldBe(before);
     }
 
     [Theory]
@@ -265,9 +286,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         _clock.Now = _clock.Now.AddHours(2);
         await InvokePrivate(cut, "PollOnceAsync");
         var after = LastInterval();
-        Assert.Equal(window == "24h" ? _clock.Now : new DateTimeOffset(2026, 10, 3, 0, 0, 0, TimeSpan.Zero), after.End);
-        Assert.Equal(after.End.AddDays(-1), after.Start);
-        Assert.True(after.End > before.End);
+        after.End.ShouldBe(window == "24h" ? _clock.Now : new DateTimeOffset(2026, 10, 3, 0, 0, 0, TimeSpan.Zero));
+        after.Start.ShouldBe(after.End.AddDays(-1));
+        (after.End > before.End).ShouldBeTrue();
     }
 
     [Theory]
@@ -284,7 +305,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         if (manual)
         {
             await opening.WaitAsync(TimeSpan.FromSeconds(30));
-            cut.WaitForAssertion(() => Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled")));
+            cut.WaitForAssertion(() => cut.Find("[data-testid='account-refresh']").HasAttribute("disabled").ShouldBeFalse());
             _handler.HoldDetails = true;
             held = InvokePrivate(cut, "PollOnceAsync");
         }
@@ -296,18 +317,18 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         {
             _handler.ReleaseRefresh.TrySetResult();
             var field = typeof(ProviderUsagePanel).GetField("_refreshTask", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.NotNull(field);
-            var refresh = Assert.IsAssignableFrom<Task>(field.GetValue(cut.Instance));
+            field.ShouldNotBeNull();
+            var refresh = field.GetValue(cut.Instance).ShouldBeAssignableTo<Task>().ShouldNotBeNull();
             await refresh.WaitAsync(TimeSpan.FromSeconds(30));
         }
         for (var i = 0; i < 100; i++) await InvokePrivate(cut, "PollOnceAsync");
-        Assert.Equal(reads, _handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal)));
-        Assert.Equal(1, _handler.ActiveDetails);
+        _handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal)).ShouldBe(reads);
+        _handler.ActiveDetails.ShouldBe(1);
         _handler.HoldDetails = false;
         _handler.ReleaseDetails.TrySetResult();
         await held.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal(reads + 1, _handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal)));
-        Assert.Equal(1, _handler.MaxActiveDetails);
+        _handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal)).ShouldBe(reads + 1);
+        _handler.MaxActiveDetails.ShouldBe(1);
     }
 
     [Theory]
@@ -327,9 +348,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         _handler.ReleaseDetails.TrySetResult();
         await held.WaitAsync(TimeSpan.FromSeconds(30));
         await InvokePrivate(cut, "PollOnceAsync");
-        Assert.Equal(before, _handler.Requests.Count);
-        Assert.Equal(0, _handler.ActiveDetails);
-        if (!dispose) Assert.Empty(cut.FindAll("[data-testid='provider-usage-panel']"));
+        _handler.Requests.Count.ShouldBe(before);
+        _handler.ActiveDetails.ShouldBe(0);
+        if (!dispose) cut.FindAll("[data-testid='provider-usage-panel']").ShouldBeEmpty();
     }
 
     [Fact]
@@ -343,13 +364,13 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         await _handler.DetailsEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         _handler.Account = Account("500", "99", "false");
         await cut.InvokeAsync(() => cut.Instance.OpenAsync()).WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal(1, _handler.ActiveDetails);
-        Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
+        _handler.ActiveDetails.ShouldBe(1);
+        cut.Markup.ShouldNotContain("0.125 of 1.5", Case.Sensitive);
         _handler.HoldDetails = false;
         _handler.ReleaseDetails.TrySetResult();
         await oldOpen.WaitAsync(TimeSpan.FromSeconds(30));
-        cut.WaitForAssertion(() => Assert.Contains("99 of 500", cut.Markup));
-        Assert.Equal(1, _handler.MaxActiveDetails);
+        cut.WaitForAssertion(() => cut.Markup.ShouldContain("99 of 500", Case.Sensitive));
+        _handler.MaxActiveDetails.ShouldBe(1);
     }
 
     [Fact]
@@ -358,10 +379,10 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         var cut = await OpenAsync();
         var before = _handler.Requests.Count;
-        await cut.Find("[data-testid='copilot-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "PRIVATE_UNKNOWN_SCOPE" });
-        Assert.Equal(before, _handler.Requests.Count);
-        Assert.DoesNotContain("PRIVATE_UNKNOWN_SCOPE", cut.Markup);
-        Assert.Equal("github-copilot", cut.Find("[data-testid='copilot-instance-select']").GetAttribute("value"));
+        await cut.Find("[data-testid='provider-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "PRIVATE_UNKNOWN_SCOPE" });
+        _handler.Requests.Count.ShouldBe(before);
+        cut.Markup.ShouldNotContain("PRIVATE_UNKNOWN_SCOPE", Case.Sensitive);
+        cut.Find("[data-testid='provider-instance-select']").GetAttribute("value").ShouldBe("github-copilot");
     }
 
     [Theory]
@@ -381,8 +402,8 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         // Last attempt deliberately stays success even when local refresh disposition differs.
         _handler.Account = $$"""{"state":"{{state}}","attemptState":"success","refreshState":"{{refreshState}}","reason":"{{reason}}","isPartial":true,"snapshots":[]}""";
         var cut = await OpenAsync();
-        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled")));
-        Assert.Equal(expected, cut.Find("[data-testid='account-diagnostic']").TextContent.Trim());
+        cut.WaitForAssertion(() => cut.Find("[data-testid='account-refresh']").HasAttribute("disabled").ShouldBeFalse());
+        cut.Find("[data-testid='account-diagnostic']").TextContent.Trim().ShouldBe(expected);
         var expectedStatus = refreshState switch
         {
             "not-requested" => "not yet requested",
@@ -390,12 +411,12 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
             _ => refreshState
         };
         var displayedStatus = cut.Find("[data-testid='account-refresh-state']").TextContent;
-        Assert.Contains($"{expectedStatus} · {state}", displayedStatus);
-        if (refreshState != "success") Assert.DoesNotContain("success", displayedStatus);
+        displayedStatus.ShouldContain($"{expectedStatus} · {state}", Case.Sensitive);
+        if (refreshState != "success") displayedStatus.ShouldNotContain("success", Case.Sensitive);
         if (reason == "success-empty")
         {
-            Assert.DoesNotContain("Account identity and quota are unknown or unavailable", cut.Markup);
-            Assert.DoesNotContain("Local account identity is unavailable", cut.Markup);
+            cut.Markup.ShouldNotContain("Account identity and quota are unknown or unavailable", Case.Sensitive);
+            cut.Markup.ShouldNotContain("Local account identity is unavailable", Case.Sensitive);
         }
     }
 
@@ -407,11 +428,11 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.Account = $$"""{"state":"unavailable","attemptState":"PRIVATE_ATTEMPT","refreshState":"{{refreshState}}","reason":"{{reason}}","snapshots":[]}""";
         var cut = await OpenAsync();
-        Assert.Equal("Account refresh diagnostic is unavailable.", cut.Find("[data-testid='account-diagnostic']").TextContent.Trim());
-        Assert.DoesNotContain("PRIVATE_", cut.Markup);
-        Assert.DoesNotContain("secret", cut.Markup);
-        Assert.DoesNotContain("no upstream refresh was performed", cut.Markup);
-        Assert.Contains("Account identity and quota are unknown or unavailable", cut.Markup);
+        cut.Find("[data-testid='account-diagnostic']").TextContent.Trim().ShouldBe("Account refresh diagnostic is unavailable.");
+        cut.Markup.ShouldNotContain("PRIVATE_", Case.Sensitive);
+        cut.Markup.ShouldNotContain("secret", Case.Sensitive);
+        cut.Markup.ShouldNotContain("no upstream refresh was performed", Case.Sensitive);
+        cut.Markup.ShouldContain("Account identity and quota are unknown or unavailable", Case.Sensitive);
     }
 
     [Theory]
@@ -420,24 +441,24 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     public async Task Manual_local_rejection_is_visible_after_post_and_composite_reread(string state, string reason, string expected)
     {
         var cut = await OpenAsync();
-        cut.WaitForAssertion(() => Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled")));
+        cut.WaitForAssertion(() => cut.Find("[data-testid='account-refresh']").HasAttribute("disabled").ShouldBeFalse());
         _handler.AccountAfterPost = state == "throttled"
             ? Account().Replace("\"state\":\"fresh\"", $"\"state\":\"stale\",\"refreshState\":\"{state}\",\"reason\":\"{reason}\"", StringComparison.Ordinal)
             : $$"""{"state":"unavailable","attemptState":"unavailable","refreshState":"{{state}}","reason":"{{reason}}","snapshots":[]}""";
         var reads = _handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal));
         await cut.Find("[data-testid='account-refresh']").ClickAsync(new());
-        Assert.Equal(2, _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal)));
-        Assert.True(_handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal)) > reads);
-        Assert.Equal(expected, cut.Find("[data-testid='account-diagnostic']").TextContent.Trim());
-        Assert.DoesNotContain("refresh succeeded", cut.Find("[data-testid='account-diagnostic']").TextContent);
+        _handler.Requests.Count(x => x.StartsWith("POST", StringComparison.Ordinal)).ShouldBe(2);
+        (_handler.Requests.Count(x => x.Contains("/usage/details", StringComparison.Ordinal)) > reads).ShouldBeTrue();
+        cut.Find("[data-testid='account-diagnostic']").TextContent.Trim().ShouldBe(expected);
+        cut.Find("[data-testid='account-diagnostic']").TextContent.ShouldNotContain("refresh succeeded", Case.Sensitive);
         if (state == "throttled")
         {
-            Assert.Contains("0.125 of 1.5", cut.Markup);
-            Assert.Contains("throttled · stale", cut.Find("[data-testid='account-refresh-state']").TextContent);
-            Assert.DoesNotContain("success", cut.Find("[data-testid='account-refresh-state']").TextContent);
-            Assert.Contains("Last success 2026-10-01 12:00:00 UTC", cut.Markup);
+            cut.Markup.ShouldContain("0.125 of 1.5", Case.Sensitive);
+            cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldContain("throttled · stale", Case.Sensitive);
+            cut.Find("[data-testid='account-refresh-state']").TextContent.ShouldNotContain("success", Case.Sensitive);
+            cut.Markup.ShouldContain("Last success 2026-10-01 12:00:00 UTC", Case.Sensitive);
         }
-        else Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
+        else cut.Markup.ShouldNotContain("0.125 of 1.5", Case.Sensitive);
     }
 
     [Fact]
@@ -447,9 +468,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         _handler.Account = Account().Replace("\"attemptState\":\"success\"", "\"attemptState\":\"success\",\"refreshState\":\"success\",\"reason\":\"success\"", StringComparison.Ordinal);
         var cut = await OpenAsync();
         await _handler.RefreshEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal("Account refresh is in progress.", cut.Find("[data-testid='account-diagnostic']").TextContent.Trim());
-        Assert.True(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled"));
-        Assert.Contains("0.125 of 1.5", cut.Markup);
+        cut.Find("[data-testid='account-diagnostic']").TextContent.Trim().ShouldBe("Account refresh is in progress.");
+        cut.Find("[data-testid='account-refresh']").HasAttribute("disabled").ShouldBeTrue();
+        cut.Markup.ShouldContain("0.125 of 1.5", Case.Sensitive);
     }
 
     private (DateTimeOffset Start, DateTimeOffset End) LastInterval()
@@ -477,7 +498,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     private static Task InvokePrivate(IRenderedComponent<ProviderUsagePanel> cut, string name)
     {
         var method = typeof(ProviderUsagePanel).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
+        method.ShouldNotBeNull();
         return cut.InvokeAsync(() => method.Invoke(cut.Instance, null) is Task task ? task : throw new InvalidOperationException("Expected async seam."));
     }
 
@@ -499,6 +520,8 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         public bool HoldDetails { get; set; }
         public bool FailDetails { get; set; }
         public bool UnknownAccount { get; set; }
+        public string DefaultInstance { get; set; } = "github-copilot";
+        public string AvailableInstances { get; set; } = """[{"instance":"github-copilot","type":"github-copilot"},{"instance":"work-copilot","type":"github-copilot"}]""";
         public int ActiveDetails { get; private set; }
         public int MaxActiveDetails { get; private set; }
         public string HeldBodyReturned { get; private set; } = "";
@@ -525,9 +548,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
             if (request.RequestUri?.AbsolutePath == "/api/providers/usage/details")
             {
                 if (FailDetails) return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("PRIVATE_DIAGNOSTIC") };
-                var instance = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["instance"] ?? "github-copilot";
+                var instance = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["instance"] ?? DefaultInstance;
                 var body = $$"""
-                    {"instance":"{{instance}}","availableInstances":[{"instance":"github-copilot","type":"github-copilot"},{"instance":"work-copilot","type":"github-copilot"}],"account":{{Account}},"headers":[{"quotaId":"premium_interactions","state":"fresh","observedAtUtc":"2026-10-01T12:01:00Z","remainingPercent":12.5,"totalRemainingCount":0.75,"isPartial":true}],"scheduled":{{Scheduled}}}
+                    {"instance":"{{instance}}","defaultInstance":"{{DefaultInstance}}","availableInstances":{{AvailableInstances}},"account":{{Account}},"headers":[{"quotaId":"premium_interactions","state":"fresh","observedAtUtc":"2026-10-01T12:01:00Z","remainingPercent":12.5,"totalRemainingCount":0.75,"isPartial":true}],"scheduled":{{Scheduled}}}
                     """;
                 if (UnknownAccount)
                     body = body.Replace(Account, "{\"state\":\"unavailable\",\"snapshots\":[]}", StringComparison.Ordinal)

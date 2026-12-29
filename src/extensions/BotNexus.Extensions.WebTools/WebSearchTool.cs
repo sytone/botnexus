@@ -5,13 +5,15 @@ using BotNexus.Agent.Core.Types;
 using BotNexus.Domain.Text;
 using BotNexus.Extensions.WebTools.Search;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Security;
 using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Extensions.WebTools;
 
 /// <summary>
-/// Web search tool with multi-provider support (Brave, Tavily, Bing, Copilot MCP).
+/// Web search tool with multi-engine support (Brave, Tavily, Bing, Microsoft) and search served by
+/// the agent's own model provider.
 /// Returns formatted markdown results.
 /// </summary>
 public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
@@ -19,8 +21,7 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
     private readonly WebSearchConfig _config;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
-    private readonly Func<CancellationToken, Task<string?>>? _copilotApiKeyResolver;
-    private readonly string? _copilotApiEndpoint;
+    private readonly ProviderServiceEndpoint? _providerSearch;
     private readonly ILogger<WebSearchTool> _logger;
     private readonly ILoggerFactory? _loggerFactory;
 
@@ -40,16 +41,14 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
     public WebSearchTool(
         WebSearchConfig config,
         HttpClient? httpClient = null,
-        Func<CancellationToken, Task<string?>>? copilotApiKeyResolver = null,
-        string? copilotApiEndpoint = null,
+        ProviderServiceEndpoint? providerSearch = null,
         ILogger<WebSearchTool>? logger = null,
         ILoggerFactory? loggerFactory = null,
         ISecretRedactor? secretRedactor = null)
     {
         _config = config;
         _secretRedactor = secretRedactor;
-        _copilotApiKeyResolver = copilotApiKeyResolver;
-        _copilotApiEndpoint = copilotApiEndpoint;
+        _providerSearch = providerSearch;
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<WebSearchTool>.Instance;
         _loggerFactory = loggerFactory;
 
@@ -60,12 +59,12 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
         }
         else
         {
-            // #4789: Copilot search sends the instance's token to a tenant-bound MCP endpoint; a
-            // followed 307/308 would replay the query and token to whatever host it names, so the
-            // client this tool owns refuses redirects for the copilot provider.
+            // #4789: provider-hosted search sends the provider instance's credential to the endpoint
+            // that credential is bound to; a followed 307/308 would replay the query and credential to
+            // whatever host it names, so the client this tool owns refuses redirects for it.
             OwnedHandler = new HttpClientHandler
             {
-                AllowAutoRedirect = !string.Equals(config.Provider, "copilot", StringComparison.OrdinalIgnoreCase)
+                AllowAutoRedirect = !config.UsesProviderHostedSearch
             };
             _httpClient = new HttpClient(OwnedHandler)
             {
@@ -142,10 +141,16 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
         var query = (string)arguments["query"]!;
         var providerName = _config.Provider.ToLowerInvariant();
         _logger.LogInformation("WebSearch executing: provider={Provider} query={Query} maxResults={MaxResults}", providerName, query, _config.MaxResults);
-        var isCopilot = string.Equals(providerName, "copilot", StringComparison.Ordinal);
         var apiKey = string.Empty;
 
-        if (!isCopilot)
+        if (_config.UsesProviderHostedSearch)
+        {
+            // No binding means the agent's provider offers no search, so there is no endpoint its
+            // credential may be sent to; fail here rather than at some fallback host.
+            if (_providerSearch is null)
+                return TextResult("Web search is configured to use the agent's provider, but that provider does not offer web search.");
+        }
+        else
         {
             apiKey = ResolveEnvValue(_config.ApiKey ?? string.Empty);
             if (string.IsNullOrWhiteSpace(apiKey))
@@ -160,7 +165,7 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
         if (provider is null)
         {
             return TextResult(
-                $"Unknown search provider: '{_config.Provider}'. Supported: brave, tavily, bing, microsoft, copilot.");
+                $"Unknown search provider: '{_config.Provider}'. Supported: brave, tavily, bing, microsoft, {WebSearchConfig.ProviderHostedSearch}.");
         }
 
         try
@@ -256,15 +261,16 @@ public sealed class WebSearchTool : IAgentTool, IDisposable, IAsyncDisposable
 
         lock (_providerGate)
         {
+            if (_config.UsesProviderHostedSearch && _providerSearch is not null)
+                return _provider ??= new ProviderMcpSearchProvider(_providerSearch, _httpClient,
+                    _loggerFactory?.CreateLogger<ProviderMcpSearchProvider>());
+
             _provider ??= _config.Provider.ToLowerInvariant() switch
             {
                 "brave" when !string.IsNullOrWhiteSpace(apiKey) => new BraveSearchProvider(_httpClient, apiKey),
                 "tavily" when !string.IsNullOrWhiteSpace(apiKey) => new TavilySearchProvider(_httpClient, apiKey),
                 "bing" when !string.IsNullOrWhiteSpace(apiKey) => new BingSearchProvider(_httpClient, apiKey),
                 "microsoft" or "microsoft-ai" when !string.IsNullOrWhiteSpace(apiKey) => new MicrosoftAiSearchProvider(_httpClient, apiKey),
-                "copilot" when _copilotApiKeyResolver is not null =>
-                    new CopilotMcpSearchProvider(_copilotApiKeyResolver, _httpClient, _copilotApiEndpoint,
-                        _loggerFactory?.CreateLogger<CopilotMcpSearchProvider>()),
                 _ => null
             };
         }

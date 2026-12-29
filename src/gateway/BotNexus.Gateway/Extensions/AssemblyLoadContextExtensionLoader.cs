@@ -5,6 +5,7 @@ using BotNexus.Gateway.Configuration;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Gateway.Abstractions.Activity;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -177,6 +178,8 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
             }
         }
 
+        // A load that fails part-way must not leave half an extension in the host container.
+        var checkpoint = new RegistrationCheckpoint(this);
         try
         {
             ValidateDependencies(extension.Manifest);
@@ -202,6 +205,9 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
 
             var hookHandlerTypes = DiscoverHookHandlers(assembly);
             var registeredServiceNames = RegisterServices(discoveredImplementations, extension.Manifest);
+            // Provider modules run before hook handlers are registered: a module that throws fails the
+            // whole load, and the hook dispatcher has no way to take a registered handler back.
+            ApplyProviderModules(assembly, registeredServiceNames);
             RegisterHookHandlers(hookHandlerTypes, registeredServiceNames);
             InvokeServiceContributors(assembly, registeredServiceNames);
 
@@ -243,6 +249,7 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
         }
         catch (Exception ex)
         {
+            checkpoint.Restore();
             _logger.LogError(ex, "Failed to load extension '{ExtensionId}' from '{DirectoryPath}'.", extension.Manifest.Id, extension.DirectoryPath);
             return Task.FromResult(new ExtensionLoadResult
             {
@@ -745,6 +752,62 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
                     "Service contributor '{ContributorType}' threw during ConfigureServices and was skipped.",
                     type.FullName);
             }
+        }
+    }
+
+    // An extension-loaded provider package configures its HTTP clients and services exactly as a shipped
+    // one does, so it is applied through the same once-per-container module path. A module that throws
+    // fails the load: its HTTP clients and services would otherwise be left partly configured.
+    private void ApplyProviderModules(Assembly assembly, List<string> registeredServiceNames)
+    {
+        foreach (var type in GetLoadableTypes(assembly))
+        {
+            if (!type.IsClass || type.IsAbstract || type.IsGenericTypeDefinition)
+                continue;
+
+            if (ProviderContributorServiceCollectionExtensions.TryApplyProviderModule(_services, type))
+                registeredServiceNames.Add($"{nameof(IProviderModule)}->{type.FullName}");
+        }
+    }
+
+    // The host container and the loader's prune bookkeeping as they stood before one extension's load, so
+    // a failed load restores both, including a provider module's applied marker.
+    private sealed class RegistrationCheckpoint
+    {
+        private readonly AssemblyLoadContextExtensionLoader _loader;
+        private readonly ServiceDescriptor[] _services;
+        private readonly int _registeredExtensionServices;
+        private readonly Dictionary<Type, List<ServiceDescriptor>> _channelHostedServiceDescriptors;
+        private readonly Dictionary<(Type Contract, Type Implementation), List<ServiceDescriptor>> _extensionFactoryDescriptors;
+
+        public RegistrationCheckpoint(AssemblyLoadContextExtensionLoader loader)
+        {
+            _loader = loader;
+            _services = [.. loader._services];
+            _registeredExtensionServices = loader._registeredExtensionServices.Count;
+            _channelHostedServiceDescriptors = loader._channelHostedServiceDescriptors.ToDictionary(e => e.Key, e => e.Value.ToList());
+            _extensionFactoryDescriptors = loader._extensionFactoryDescriptors.ToDictionary(e => e.Key, e => e.Value.ToList());
+        }
+
+        public void Restore()
+        {
+            _loader._services.Clear();
+            foreach (var descriptor in _services)
+                _loader._services.Add(descriptor);
+
+            _loader._registeredExtensionServices.RemoveRange(
+                _registeredExtensionServices,
+                _loader._registeredExtensionServices.Count - _registeredExtensionServices);
+            Replace(_loader._channelHostedServiceDescriptors, _channelHostedServiceDescriptors);
+            Replace(_loader._extensionFactoryDescriptors, _extensionFactoryDescriptors);
+        }
+
+        private static void Replace<TKey>(Dictionary<TKey, List<ServiceDescriptor>> target, Dictionary<TKey, List<ServiceDescriptor>> saved)
+            where TKey : notnull
+        {
+            target.Clear();
+            foreach (var (key, descriptors) in saved)
+                target[key] = descriptors;
         }
     }
 

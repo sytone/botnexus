@@ -32,6 +32,13 @@ namespace BotNexus.Gateway.Configuration;
 public sealed class MemoryEmbeddingsConfig
 {
     /// <summary>
+    /// The embeddings wire protocol a <see cref="MemoryEmbeddingBackend.Provider"/> backend speaks.
+    /// The section names an endpoint, not a protocol, and the OpenAI-compatible embeddings protocol
+    /// is the one every supported backend (OpenAI, Ollama, LM Studio, vLLM) serves.
+    /// </summary>
+    public const string ProviderApi = "openai-compat";
+
+    /// <summary>
     /// Backend selection: <c>none</c>, <c>local</c>, or <c>provider</c>. Absent means "unspecified"
     /// and falls back to <see cref="Enabled"/> for compatibility with pre-#2790 configurations.
     /// </summary>

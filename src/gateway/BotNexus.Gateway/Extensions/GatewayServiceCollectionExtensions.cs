@@ -1,6 +1,9 @@
 using BotNexus.Gateway.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Composition;
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using System.Text.Json;
 using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -157,10 +160,12 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISecretProvider, SqliteSecretProvider>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISecretProvider, KeyringSecretProvider>());
         services.TryAddSingleton<ISecretResolver, SecretResolver>();
-        // #2855: the OPTIONAL embeddings capability registry. Always registered and normally
-        // empty - composition populates it only for providers that opted in, and an empty
-        // registry resolves every key to absent, which is the lexical-only default.
-        services.TryAddSingleton<EmbeddingProviderRegistry>();
+        // #2855: the OPTIONAL embeddings capability registry. Always registered; it holds the
+        // configured embeddings endpoint when one is complete, and an empty registry resolves
+        // every key to absent, which is the lexical-only default.
+        services.TryAddSingleton(serviceProvider => ComposeEmbeddingProviders(
+            serviceProvider.GetService<IOptions<MemoryEmbeddingsConfig>>()?.Value,
+            serviceProvider.GetServices<IEmbeddingProviderFactory>()));
         services.TryAddSingleton<IMemoryEmbeddingService>(serviceProvider =>
             MemoryEmbeddingComposition.Build(
                 serviceProvider.GetService<IOptions<MemoryEmbeddingsConfig>>()?.Value,
@@ -759,20 +764,81 @@ public static class GatewayServiceCollectionExtensions
     public static IServiceCollection AddProviderHost(this IServiceCollection services)
     {
         services.TryAddSingleton<GatewayAuthManager>();
-        services.AddProviderContributors();
+        services.AddProviderContributors().AddProviderModules();
         services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
+        services.TryAddSingleton<IProviderConfigurationRevisionSource, PlatformConfigProviderConfigurationRevisionSource>();
+        // Transports and catalogues are composed once at startup; both read this one revision so a
+        // reload between them cannot pair a transport with another revision's catalogue.
+        services.TryAddSingleton(sp => sp.GetRequiredService<IProviderConfigurationRevisionSource>().Capture());
         services.TryAddSingleton<IProviderEndpointResolver>(sp => sp.GetRequiredService<GatewayAuthManager>());
         services.TryAddSingleton<IProviderCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
+        services.TryAddSingleton<IProviderAccountCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
         services.TryAddSingleton<IProviderServiceResolver, ProviderServiceResolver>();
-        // Discovery uses the host's HTTP client factory so the host owns handler lifetimes.
-        services.AddHttpClient();
+        // Discovery and every transport use the host's provider clients so the host owns handler
+        // lifetimes and the provider handler pipeline.
+        services.AddProviderHttpPipeline();
+        services.TryAddSingleton(sp => ComposeApiProviders(sp.GetServices<IApiProviderContributor>()));
+        services.TryAddSingleton<ModelRegistry>();
+        services.TryAddSingleton<LlmClient>();
+        services.TryAddSingleton<WithheldProviderInstances>();
         services.TryAddSingleton<ProviderModelCatalogComposition>();
-        // Rate-limit capture attributes hosts and reads headers through provider contracts.
-        services.TryAddSingleton<ProviderHostResolver>();
-        services.TryAddSingleton<RateLimitHeaderReader>();
         // Auxiliary model selection applies provider-declared tenant boundaries (#4789).
         services.TryAddSingleton<AuxiliaryModelBoundary>();
+        services.AddHostedService<ProviderDiagnosticsLoggingService>();
+        services.AddHostedService<ProviderCatalogStartupService>();
         return services;
+    }
+
+    // Every transport is registered once, here, before anything reads the registry: the config
+    // reconciler validates operator-chosen APIs against it and the LlmClient dispatches through it.
+    // Two contributors claiming one API is a packaging defect, so composition fails loudly rather
+    // than letting registration order pick a winner.
+    private static ApiProviderRegistry ComposeApiProviders(IEnumerable<IApiProviderContributor> contributors)
+    {
+        var registry = new ApiProviderRegistry();
+        var owners = new Dictionary<string, Type>(StringComparer.Ordinal);
+        foreach (var contributor in contributors)
+        {
+            foreach (var provider in contributor.CreateApiProviders())
+            {
+                if (owners.TryGetValue(provider.Api, out var owner))
+                    throw new InvalidOperationException(
+                        $"API '{provider.Api}' is contributed by both {owner.FullName} and {contributor.GetType().FullName}.");
+                owners.Add(provider.Api, contributor.GetType());
+                registry.Register(provider);
+            }
+        }
+
+        return registry;
+    }
+
+    // #2855: the OPTIONAL embeddings capability for the configured backend. Embeddings and chat are
+    // different endpoints, so this is a separate registry from the API providers. When the section
+    // is absent, disabled or names a protocol no provider package speaks, nothing is registered,
+    // every lookup misses, and memory retrieval stays lexical-only. Two factories claiming one
+    // protocol is a packaging defect, so it fails composition whatever the configuration says,
+    // exactly as a duplicate chat API does in ComposeApiProviders.
+    private static EmbeddingProviderRegistry ComposeEmbeddingProviders(
+        MemoryEmbeddingsConfig? config,
+        IEnumerable<IEmbeddingProviderFactory> factories)
+    {
+        var byApi = new Dictionary<string, IEmbeddingProviderFactory>(StringComparer.Ordinal);
+        foreach (var candidate in factories)
+        {
+            if (byApi.TryGetValue(candidate.Api, out var owner))
+                throw new InvalidOperationException(
+                    $"Embeddings protocol '{candidate.Api}' is contributed by both {owner.GetType().FullName} and {candidate.GetType().FullName}.");
+            byApi.Add(candidate.Api, candidate);
+        }
+
+        var registry = new EmbeddingProviderRegistry();
+        if (config is not { Provider: { } provider, BaseUrl: { } baseUrl, Model: { } model } || !config.IsComplete())
+            return registry;
+
+        if (byApi.GetValueOrDefault(MemoryEmbeddingsConfig.ProviderApi) is { } factory)
+            registry.Register(factory.Create(new EmbeddingEndpoint(provider, baseUrl, model, config.Dimensions, config.ApiKey)));
+
+        return registry;
     }
 
     private static string ResolveConfiguredPath(string configDirectory, string configuredPath)

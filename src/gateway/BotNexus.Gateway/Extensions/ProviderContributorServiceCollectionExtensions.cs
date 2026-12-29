@@ -1,7 +1,8 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using BotNexus.Agent.Providers.Core;
-using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core.Composition;
+using BotNexus.Agent.Providers.Core.Embeddings;
 using BotNexus.Agent.Providers.Core.Registry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -10,11 +11,12 @@ namespace BotNexus.Gateway.Extensions;
 
 /// <summary>
 /// Discovers the provider contracts (every interface deriving from <see cref="IProviderContract"/>,
-/// such as <see cref="IModelCatalogContributor"/> and <see cref="IProviderServiceContributor"/>)
-/// shipped by every provider package deployed with the host, so the host never names a provider.
-/// Adding a provider package to the build is enough for it to participate, and adding a contract
-/// needs no edit here; extension-loaded providers contribute the same contracts through the
-/// extension loader.
+/// such as <see cref="IModelCatalogContributor"/>, <see cref="IApiProviderContributor"/> and
+/// <see cref="IEmbeddingProviderFactory"/>) and the <see cref="IProviderModule"/> shipped by every
+/// provider package deployed with the host, so the host never names a provider. Adding a provider
+/// package to the build is enough for its transports, catalogue and services to participate, and
+/// adding a contract needs no edit here; extension-loaded providers contribute the same contracts
+/// through the extension loader.
 /// </summary>
 public static class ProviderContributorServiceCollectionExtensions
 {
@@ -22,10 +24,11 @@ public static class ProviderContributorServiceCollectionExtensions
     public const string ProviderAssemblyPrefix = "BotNexus.Agent.Providers.";
 
     /// <summary>
-    /// Registers, as singletons, every public parameterless implementation of the provider
-    /// contracts found in the provider package assemblies next to the host, plus the
-    /// <see cref="ModelCatalogComposer"/> that orders and runs the catalogue contributors.
-    /// Registration is idempotent; ordering is decided by the composers, never by DI order.
+    /// Registers, as singletons, every implementation of the provider contracts found in the provider
+    /// package assemblies next to the host, and adds the <see cref="ModelCatalogComposer"/> that
+    /// orders and runs the catalogue contributors. Provider modules are applied separately by
+    /// <see cref="AddProviderModules(IServiceCollection)"/>.
+    /// Registration is idempotent; catalogue ordering is decided by the composer, never by DI order.
     /// </summary>
     /// <param name="services">The service collection.</param>
     public static IServiceCollection AddProviderContributors(this IServiceCollection services)
@@ -78,10 +81,10 @@ public static class ProviderContributorServiceCollectionExtensions
             if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters)
                 continue;
 
-            // Provider contracts are built by the gateway before its container exists, so their
-            // implementations must be parameterless; host contracts are resolved from the container.
-            if (type.GetConstructor(Type.EmptyTypes) is not null)
-                Register(services, type, ProviderContracts(type));
+            // The container activates each provider-contract implementation, so it takes its
+            // dependencies (HTTP clients, loggers, configuration ports) through its constructor.
+            // Host contracts are a host's own extension points, resolved from its container too.
+            Register(services, type, ProviderContracts(type));
             if (type.GetConstructors().Length > 0)
                 Register(services, type, hostContracts.Where(contract => contract.IsAssignableFrom(type)));
         }
@@ -90,21 +93,109 @@ public static class ProviderContributorServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Runs the <see cref="IProviderModule"/> of every provider package deployed with the host, so
+    /// each package registers the runtime services its transports use, including its provider HTTP
+    /// clients and the host's provider HTTP pipeline. Only a host that runs provider transports (the
+    /// gateway) calls this; a host that merely composes provider contracts, such as the CLI, must not
+    /// take on the pipeline, which replaces the container's unnamed <see cref="HttpClient"/>.
+    /// Idempotent: each module runs once per container.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    public static IServiceCollection AddProviderModules(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        foreach (var assembly in ProviderAssemblies())
+            AddProviderModules(services, assembly);
+        return services;
+    }
+
+    /// <summary>
+    /// Runs the <see cref="IProviderModule"/>s declared in <paramref name="assembly"/>, as
+    /// <see cref="AddProviderModules(IServiceCollection)"/> does for the deployed provider packages.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="assembly">The provider package assembly to scan.</param>
+    public static IServiceCollection AddProviderModules(this IServiceCollection services, Assembly assembly)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(assembly);
+        foreach (var type in ExportedTypes(assembly))
+        {
+            if (type.IsClass && !type.IsAbstract && !type.ContainsGenericParameters)
+                TryApplyProviderModule(services, type);
+        }
+
+        return services;
+    }
+
+    /// <summary>
     /// The provider contracts <paramref name="implementation"/> implements: every interface that
-    /// derives from <see cref="IProviderContract"/>, excluding the marker itself.
+    /// derives from <see cref="IProviderContract"/>, excluding the markers themselves.
     /// </summary>
     /// <param name="implementation">A candidate implementation type.</param>
-    public static IEnumerable<Type> ProviderContracts(Type implementation)
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="implementation"/> implements an <see cref="IStatelessProviderContract"/> but has no
+    /// public parameterless constructor, so a host without the gateway's ports could not activate it.
+    /// </exception>
+    public static IReadOnlyList<Type> ProviderContracts(Type implementation)
     {
         ArgumentNullException.ThrowIfNull(implementation);
-        return implementation.GetInterfaces().Where(contract =>
-            contract != typeof(IProviderContract) && typeof(IProviderContract).IsAssignableFrom(contract));
+        var contracts = implementation.GetInterfaces().Where(contract =>
+            contract != typeof(IProviderContract) && contract != typeof(IStatelessProviderContract)
+            && typeof(IProviderContract).IsAssignableFrom(contract)).ToList();
+        if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation) && implementation.GetConstructor(Type.EmptyTypes) is null)
+        {
+            throw new InvalidOperationException(
+                $"'{implementation.FullName}' implements a stateless provider contract but has no public parameterless constructor. "
+                + "Hosts such as the CLI activate these contracts without the gateway's ports.");
+        }
+
+        return contracts;
     }
 
     private static void Register(IServiceCollection services, Type type, IEnumerable<Type> contracts)
     {
         foreach (var contract in contracts)
             services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
+    }
+
+    // A module runs once per container even though hosts call AddProviderModules from several
+    // composition roots and the extension loader applies extension modules through the same path:
+    // its descriptor marks it as applied, because running it twice would attach the provider handlers
+    // to its HTTP clients twice. Returns whether this call applied the module. A module that cannot be
+    // activated fails loudly: skipping it would load its provider without the clients and options it
+    // configures (such as redirect refusal), and the extension loader rolls back on the exception.
+    internal static bool TryApplyProviderModule(IServiceCollection services, Type moduleType)
+    {
+        if (!typeof(IProviderModule).IsAssignableFrom(moduleType))
+            return false;
+
+        if (moduleType.GetConstructor(Type.EmptyTypes) is null)
+        {
+            throw new InvalidOperationException(
+                $"Provider module '{moduleType.FullName}' has no public parameterless constructor, so it cannot configure its services.");
+        }
+
+        if (services.Any(d => d.ServiceType == typeof(IProviderModule) && d.ImplementationType == moduleType))
+            return false;
+
+        if (Activator.CreateInstance(moduleType) is not IProviderModule module)
+            return false;
+
+        services.Add(ServiceDescriptor.Singleton(typeof(IProviderModule), moduleType));
+        module.ConfigureServices(new ProviderModuleBuilder(services));
+        return true;
+    }
+
+    private sealed class ProviderModuleBuilder(IServiceCollection services) : IProviderModuleBuilder
+    {
+        public IServiceCollection Services => services;
+
+        public IProviderModuleBuilder AddProviderHttpClient(string name, ProviderHttpClientOptions options)
+        {
+            services.AddProviderHttpPipeline().AddProviderHttpClient(name, options);
+            return this;
+        }
     }
 
     // The provider packages are ordinary project references of the host, so they sit next to it in

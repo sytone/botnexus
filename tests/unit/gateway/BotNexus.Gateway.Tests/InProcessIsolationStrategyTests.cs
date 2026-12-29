@@ -630,6 +630,7 @@ public sealed class InProcessIsolationStrategyTests
         contributor.Endpoint.ShouldNotBeNull();
         contributor.Endpoint.Endpoint.ShouldBe("https://mcp.example.test/mcp");
         (await contributor.Endpoint.GetCredentialAsync(CancellationToken.None)).ShouldBe("bound-token");
+        contributor.Endpoint.Headers.ShouldBe(new Dictionary<string, string> { ["X-Unit-Service"] = "search" });
         contributor.UnofferedKind.ShouldBeNull();
         resolver.Requests.ShouldBe([("web-search-mcp", "test-provider"), ("unoffered-kind", "test-provider")]);
     }
@@ -1944,6 +1945,9 @@ public sealed class InProcessIsolationStrategyTests
             Requests.Add((serviceKind, providerInstance));
             return serviceKind == kind && providerInstance == instance
                 ? new ProviderServiceBinding(endpoint, _ => Task.FromResult<string?>(credential))
+                {
+                    Headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["X-Unit-Service"] = "search" }
+                }
                 : null;
         }
     }
