@@ -1,4 +1,6 @@
 using BotNexus.Agent.Providers.Core.Cli;
+using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Cli.Testing;
 using BotNexus.Cli.Commands;
 using BotNexus.Cli.Commands.Provider;
@@ -88,14 +90,95 @@ public sealed class ProviderSetupWizardTests
         }
     }
 
-    private static async Task<int> RunAsync(IProviderSetup setup, string home)
+    [Theory]
+    [InlineData(true, "acme-pro")]
+    [InlineData(false, "acme-fallback")]
+    public async Task RunAsync_OffersTheCatalogueOnlyWhenTheSetupAsksForIt(bool offerCatalogueModels, string expectedDefaultModel)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var display = new ScriptedProviderCliDisplay();
+        var setup = new RecordingSetup(new ProviderSetupResult("sk-acme")
+        {
+            DefaultModel = "acme-fallback",
+            OfferCatalogueModels = offerCatalogueModels,
+        });
+        try
+        {
+            // The scripted Enter picks the first catalogue choice when the model step runs.
+            (await RunAsync(setup, home, providerType: "acme", display: display)).ShouldBe(0);
+
+            display.Output.Contains("Select a default model:").ShouldBe(offerCatalogueModels);
+            (await SavedSettingAsync(home, "acme", "defaultModel")).ShouldBe(expectedDefaultModel);
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_MarkupInTheInstanceName_IsDisplayedLiterally()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var display = new ScriptedProviderCliDisplay();
+        var setup = new RecordingSetup(new ProviderSetupResult("sk-acme") { OfferCatalogueModels = false });
+        try
+        {
+            (await RunAsync(setup, home, instance: "work[team]", display: display)).ShouldBe(0);
+
+            display.Output.ShouldContain("Configuring work[team]...");
+            display.Output.ShouldContain("Provider work[team] configured successfully.");
+            (await SavedSettingAsync(home, "work[team]", "apiKey")).ShouldBe("sk-acme");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_StagedSignIn_IsCommittedThroughTheHostStoresAfterItsBindingIsSaved()
+    {
+        // A provider that stages a sign-in bound to a tenant must find that binding saved by the
+        // time it commits, and its credential must land in the host's real credential store.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var setup = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader());
+        try
+        {
+            (await RunAsync(setup, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
+
+            setup.HostAtCommit.ShouldBe("acme.ghe.com");
+            (await SavedSettingAsync(home, "copilot-acme", "host")).ShouldBe("acme.ghe.com");
+            var credential = (await new AuthFileCredentialStore().ReadAsync(home, "copilot-acme", CancellationToken.None)).ShouldNotBeNull();
+            credential.Host.ShouldBe("acme.ghe.com");
+            credential.Access.ShouldBe("staged-access");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    private static async Task<int> RunAsync(
+        IProviderSetup setup,
+        string home,
+        string instance = "acme",
+        string providerType = "openai",
+        ScriptedProviderCliDisplay? display = null)
     {
         using var services = new ServiceCollection()
-            .AddSingleton<IProviderCliDisplay>(new ScriptedProviderCliDisplay())
+            .AddSingleton<IProviderCliDisplay>(display ?? new ScriptedProviderCliDisplay())
+            .AddSingleton<IModelCatalogContributor, AcmeCatalogue>()
             .AddProviderCli()
             .BuildServiceProvider();
         var wizard = services.GetRequiredService<ProviderSetupWizard>();
-        return await wizard.RunAsync(new ProviderSetupLaunch(setup, "acme", "openai", home, Verbose: false), CancellationToken.None);
+        return await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, providerType, home, Verbose: false), CancellationToken.None);
+    }
+
+    private static async Task<string?> SavedSettingAsync(string home, string instance, string setting)
+    {
+        var snapshot = await new CliProviderConfigurationReader().ReadAsync(home, CancellationToken.None);
+        return snapshot.FindProviderKey(instance) is { } key ? snapshot.GetSetting(key, setting) : null;
     }
 
     private static void Cleanup(string home)
@@ -122,5 +205,55 @@ public sealed class ProviderSetupWizardTests
             Committed = true;
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class StagedSignInSetup(IOAuthCredentialStore store, IProviderConfigurationReader configuration)
+        : IProviderSetup, IProviderSetupSession
+    {
+        private ProviderSetupRequest? _request;
+
+        public string? HostAtCommit { get; private set; }
+
+        public Task<IProviderSetupSession?> BeginAsync(ProviderSetupRequest request, CancellationToken cancellationToken)
+        {
+            _request = request;
+            return Task.FromResult<IProviderSetupSession?>(this);
+        }
+
+        public Task<ProviderSetupResult?> ConfigureAsync(CancellationToken cancellationToken)
+            => Task.FromResult<ProviderSetupResult?>(new ProviderSetupResult("auth:copilot-acme")
+            {
+                OfferCatalogueModels = false,
+                AdditionalSettings = new ProviderSettings().Set("host", "acme.ghe.com"),
+            });
+
+        public async Task CommitAsync(CancellationToken cancellationToken)
+        {
+            var request = _request.ShouldNotBeNull();
+            var snapshot = await configuration.ReadAsync(request.Home, cancellationToken);
+            HostAtCommit = snapshot.FindProviderKey(request.Instance) is { } key ? snapshot.GetSetting(key, "host") : null;
+            await store.SaveAsync(
+                request.Home,
+                request.Instance,
+                new OAuthCredentialRecord("oauth", "staged-refresh", "staged-access", 1800000000000, Endpoint: null, Host: HostAtCommit),
+                cancellationToken);
+        }
+    }
+
+    // A fictitious provider's catalogue, so the model step is exercised without depending on a
+    // shipped provider's built-in models.
+    private sealed class AcmeCatalogue : IModelCatalogContributor
+    {
+        public int Precedence => int.MinValue;
+
+        public void RegisterCatalog(ModelCatalogContext context)
+        {
+            foreach (var id in new[] { "acme-pro", "acme-lite" })
+                context.Registry.Register("acme", new LlmModel(
+                    id, id, "openai-completions", "acme", "https://acme.example/v1", Reasoning: false, ["text"],
+                    new ModelCost(0, 0, 0, 0), ContextWindow: 8192, MaxTokens: 1024));
+        }
+
+        public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
     }
 }
