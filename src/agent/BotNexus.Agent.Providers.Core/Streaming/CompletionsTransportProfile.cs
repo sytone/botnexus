@@ -19,6 +19,10 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// message converter and the engine's <see cref="CompletionsStreamEngine.ConvertTools"/>). Kept as a
 /// delegate so the engine in Providers.Core never references a per-provider builder type.
 /// </param>
+/// <param name="Compat">
+/// Resolves the endpoint quirks for each request, built once by the provider shell from the
+/// registered <see cref="IChatCompletionsCompatDefaults"/>.
+/// </param>
 /// <param name="DecorateHeaders">
 /// Applies the provider's dynamic headers to the outbound request, given the request, model, the
 /// transformed message list, and the stream options. A shared transport applies the registered
@@ -50,6 +54,7 @@ public sealed record CompletionsTransportProfile(
     string Api,
     string ActivityName,
     Func<LlmModel, string?, IReadOnlyList<Message>, IReadOnlyList<Tool>?, StreamOptions?, ChatCompletionsCompat, JsonObject> BuildPayload,
+    CompatResolver Compat,
     Action<HttpRequestMessage, LlmModel, IReadOnlyList<Message>, StreamOptions?> DecorateHeaders,
     Action<HttpResponseMessage, string, ISecretRedactor?> ThrowForError,
     Action<HttpResponseMessage>? OnResponseHeaders = null,

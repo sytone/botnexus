@@ -1,5 +1,6 @@
 using System.Reflection;
 using BotNexus.Agent.Providers.Copilot.Completions;
+using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Copilot.Headers;
@@ -34,7 +35,8 @@ public class CopilotTransportNormalizationSeamTests
         var model = new LlmModel("test", "test", "github-copilot-completions", "github-copilot",
             "https://api.githubcopilot.com", false, ["text"], new ModelCost(0, 0, 0, 0), 8192, 1024);
         var capture = CopilotHeaderCapture.Begin(null, model, null);
-        return method.Invoke(null, [null, capture]) as CompletionsTransportProfile
+        var convertMessages = new CompletionsMessageConverter([]).Convert;
+        return method.Invoke(null, [null, capture, new CompatResolver([]), convertMessages]) as CompletionsTransportProfile
             ?? throw new InvalidOperationException("Expected the actual completions transport profile.");
     }
 

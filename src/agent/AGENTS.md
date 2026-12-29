@@ -110,6 +110,11 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    teaching that transport the provider's name. When every model an instance serves belongs to one
    model family, declare it with `IProviderModelFamilyHint`
    (`BotNexus.Agent.Providers.Core.ModelFamilies`) so prompt guidance still applies to vanity model ids.
+   When an endpoint the provider knows needs Chat Completions wire quirks (no developer role, a
+   different token-limit field or thinking format), declare them with
+   `IChatCompletionsCompatDefaults` (`BotNexus.Agent.Providers.Core.Compatibility`); at most one
+   package may recognise a given endpoint. Declare a maximum tool-call id length with
+   `IToolCallIdLengthLimit` (`BotNexus.Agent.Providers.Core.Streaming`).
    Every provider contract derives from the `IProviderContract` marker; the gateway and CLI
    discover each public parameterless implementation from DI by scanning provider assemblies, so
    **never edit core or gateway composition to add one**, and a new contract needs no scanner edit. Set `Precedence` to decide which provider an unqualified model

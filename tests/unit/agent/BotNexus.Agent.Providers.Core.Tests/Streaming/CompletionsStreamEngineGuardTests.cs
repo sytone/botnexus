@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.Compatibility;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -141,6 +142,7 @@ public class CompletionsStreamEngineGuardTests
             Api: "openai-completions",
             ActivityName: "test.completions.stream",
             BuildPayload: (_, _, _, _, _, _) => new JsonObject { ["model"] = "gpt-guard", ["stream"] = true },
+            Compat: new CompatResolver([]),
             DecorateHeaders: (_, _, _, _) => { },
             // #2881: ThrowForError now receives the transport profile's optional secret redactor.
             // This guard test asserts byte-cap behaviour, not redaction, so it ignores the redactor.

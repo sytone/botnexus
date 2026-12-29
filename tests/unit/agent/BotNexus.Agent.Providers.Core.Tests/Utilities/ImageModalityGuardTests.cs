@@ -115,7 +115,7 @@ public class ImageModalityGuardTests : IDisposable
     {
         var model = Model("openai-completions", "text");
 
-        var result = CompletionsMessageConverter.Convert(
+        var result = new CompletionsMessageConverter([]).Convert(
             null, model, [ImageUser(2)], new ChatCompletionsCompat());
 
         var content = result[0]!["content"]!.AsArray();
@@ -139,7 +139,7 @@ public class ImageModalityGuardTests : IDisposable
     {
         var model = Model("openai-completions", "text", "image");
 
-        var result = CompletionsMessageConverter.Convert(
+        var result = new CompletionsMessageConverter([]).Convert(
             null, model, [ImageUser(2)], new ChatCompletionsCompat());
 
         var content = result[0]!["content"]!.AsArray();
@@ -175,7 +175,7 @@ public class ImageModalityGuardTests : IDisposable
             IsError: false,
             Timestamp: Ts);
 
-        var result = CompletionsMessageConverter.Convert(
+        var result = new CompletionsMessageConverter([]).Convert(
             null, model, [toolCall, toolResult], new ChatCompletionsCompat());
 
         result.Count(n => n!["role"]!.GetValue<string>() == "tool").ShouldBe(1);
@@ -239,7 +239,7 @@ public class ImageModalityGuardTests : IDisposable
     {
         var model = Model("openai-completions", "text", "image");
 
-        var result = CompletionsMessageConverter.Convert(
+        var result = new CompletionsMessageConverter([]).Convert(
             null, model, [ImageUser(2)], new ChatCompletionsCompat());
 
         var texts = result[0]!["content"]!.AsArray()

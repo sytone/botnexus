@@ -63,7 +63,9 @@ public record ChatCompletionsCompat
     /// </summary>
     public bool? RequiresThinkingAsText { get; init; } = false;
     /// <summary>
-    /// Gets or sets the thinking format.
+    /// The request shape used to ask for reasoning. The default <c>openai</c> is the Chat Completions
+    /// wire format's own <c>reasoning_effort</c> field, not a vendor; it is also the value persisted in
+    /// configured compat settings, so it cannot be renamed.
     /// </summary>
     public string ThinkingFormat { get; init; } = "openai";
     /// <summary>

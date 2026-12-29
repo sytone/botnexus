@@ -3,11 +3,13 @@ using System.IO.Abstractions.TestingHelpers;
 using System.Reflection;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.RateLimits;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.RequestHeaders;
+using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Agent.Providers.OpenAI;
@@ -73,6 +75,10 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
                 typeof(OpenAICompatModelFamilyHint),
             ],
             ignoreOrder: true);
+        services.GetServices<IChatCompletionsCompatDefaults>().Select(c => c.GetType())
+            .ShouldBe([typeof(HostedVendorCompatDefaults)]);
+        services.GetServices<IToolCallIdLengthLimit>().Select(c => c.GetType())
+            .ShouldBe([typeof(OpenAIToolCallIdLengthLimit)]);
     }
 
     [Fact]

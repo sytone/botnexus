@@ -3,20 +3,18 @@ using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Streaming;
 
-namespace BotNexus.Agent.Providers.Core.Tests.Streaming;
+namespace BotNexus.Agent.Providers.OpenAI.Tests;
 
 /// <summary>
-/// Pins how the Chat Completions converter rewrites a tool-call id carried over from another model:
-/// the provider-specific length limit applies only to the provider that enforces it, and the call
-/// and its result stay paired.
+/// The OpenAI API rejects tool-call ids longer than 40 characters. Pins that a foreign id is shortened
+/// for the OpenAI provider id only (case-insensitively), with the call and its result still paired.
+/// This rule lived in Providers.Core's converter; the expectations are unchanged by the move.
 /// </summary>
-public sealed class CompletionsToolCallIdCharacterisationTests
+public sealed class OpenAIToolCallIdLengthLimitTests
 {
     private const long Ts = 1_700_000_000_000L;
     private static readonly string LongId = new('a', 50);
-
-    private static JsonArray Convert(LlmModel target, IReadOnlyList<Message> messages)
-        => CompletionsMessageConverter.Convert(null, target, messages, new ChatCompletionsCompat());
+    private static readonly CompletionsMessageConverter Converter = new([new OpenAIToolCallIdLengthLimit()]);
 
     private static LlmModel Target(string provider) => new(
         Id: "target-model",
@@ -46,19 +44,23 @@ public sealed class CompletionsToolCallIdCharacterisationTests
         new ToolResultMessage(callId, "do_thing", [new TextContent("done")], false, Ts),
     ];
 
-    private static (string Call, string Result) WireIds(JsonArray result)
+    private static (string Call, string Result) WireIds(string provider, string callId)
     {
-        var call = result.Single(n => n!["role"]!.GetValue<string>() == "assistant")!["tool_calls"]![0]!["id"]!.GetValue<string>();
-        var toolResult = result.Single(n => n!["role"]!.GetValue<string>() == "tool")!["tool_call_id"]!.GetValue<string>();
-        return (call, toolResult);
+        var result = Converter.Convert(null, Target(provider), Transcript(callId), new ChatCompletionsCompat());
+        var assistant = result.Single(n => Role(n) == "assistant").ShouldNotBeNull();
+        var tool = result.Single(n => Role(n) == "tool").ShouldNotBeNull();
+        var call = assistant["tool_calls"].ShouldNotBeNull()[0].ShouldNotBeNull()["id"].ShouldNotBeNull().GetValue<string>();
+        return (call, tool["tool_call_id"].ShouldNotBeNull().GetValue<string>());
     }
+
+    private static string Role(JsonNode? node) => node.ShouldNotBeNull()["role"].ShouldNotBeNull().GetValue<string>();
 
     [Theory]
     [InlineData("openai")]
     [InlineData("OpenAI")]
-    public void ForeignIdLongerThanTheLimit_IsTruncatedForTheProviderThatEnforcesIt(string provider)
+    public void ForeignIdLongerThan40_IsTruncatedForOpenAI(string provider)
     {
-        var (call, result) = WireIds(Convert(Target(provider), Transcript(LongId)));
+        var (call, result) = WireIds(provider, LongId);
 
         call.ShouldBe(LongId[..40]);
         result.ShouldBe(call);
@@ -67,19 +69,19 @@ public sealed class CompletionsToolCallIdCharacterisationTests
     [Theory]
     [InlineData("custom")]
     [InlineData("github-copilot")]
-    public void ForeignLongId_IsKept_ForProvidersWithoutALimit(string provider)
+    public void ForeignLongId_IsKept_ForOtherProviders(string provider)
     {
-        var (call, result) = WireIds(Convert(Target(provider), Transcript(LongId)));
+        var (call, result) = WireIds(provider, LongId);
 
         call.ShouldBe(LongId);
         result.ShouldBe(LongId);
     }
 
     [Fact]
-    public void ForeignIdAtTheLimit_IsKept()
+    public void ForeignIdOf40_IsKept()
     {
         var id = new string('b', 40);
 
-        WireIds(Convert(Target("openai"), Transcript(id))).Call.ShouldBe(id);
+        WireIds("openai", id).Call.ShouldBe(id);
     }
 }

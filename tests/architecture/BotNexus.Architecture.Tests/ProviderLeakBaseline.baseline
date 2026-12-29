@@ -4,11 +4,9 @@
 # SHRINK-ONLY: never add a file or raise a count. Move provider-specific code into its provider
 # package behind a contract discovered from DI, then lower or delete the entry in the same change.
 src/agent/BotNexus.Agent.Providers.Core/Compatibility/ChatCompletionsCompat.cs|1
-src/agent/BotNexus.Agent.Providers.Core/Compatibility/CompatResolver.cs|1
 src/agent/BotNexus.Agent.Providers.Core/EnvironmentApiKeys.cs|15
 src/agent/BotNexus.Agent.Providers.Core/Registry/DynamicModelCapabilities.cs|1
 src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCapabilityHeuristics.cs|3
-src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsMessageConverter.cs|1
 src/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient/Components/ProviderUsagePanel.razor|16
 src/extensions/BotNexus.Extensions.Plugins/Lifecycle/ClaudeMarketplaceSelection.cs|6
 src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginComponentPolicy.cs|1

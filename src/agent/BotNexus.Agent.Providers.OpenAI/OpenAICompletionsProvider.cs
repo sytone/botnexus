@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -31,14 +32,27 @@ namespace BotNexus.Agent.Providers.OpenAI;
 /// <param name="headerContributors">
 /// Provider-declared request headers for models another package owns but this wire format carries.
 /// </param>
+/// <param name="compatDefaults">
+/// Provider-declared Chat Completions endpoint quirks; none leaves every endpoint on the plain
+/// Chat Completions baseline.
+/// </param>
+/// <param name="toolCallIdLimits">
+/// Provider-declared tool-call id length limits; none leaves carried-over ids at their length.
+/// </param>
 public sealed class OpenAICompletionsProvider(
     HttpClient httpClient,
     ILogger<OpenAICompletionsProvider> logger,
     ISecretRedactor? secretRedactor = null,
-    IEnumerable<IProviderRequestHeaderContributor>? headerContributors = null) : IApiProvider
+    IEnumerable<IProviderRequestHeaderContributor>? headerContributors = null,
+    IEnumerable<IChatCompletionsCompatDefaults>? compatDefaults = null,
+    IEnumerable<IToolCallIdLengthLimit>? toolCallIdLimits = null) : IApiProvider
 {
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
-    private readonly CompletionsTransportProfile _profile = BuildProfile(secretRedactor, headerContributors?.ToArray() ?? []);
+    private readonly CompletionsTransportProfile _profile = BuildProfile(
+        secretRedactor,
+        headerContributors?.ToArray() ?? [],
+        new CompatResolver(compatDefaults ?? []),
+        new CompletionsMessageConverter(toolCallIdLimits ?? []));
 
     public string Api => "openai-completions";
 
@@ -77,26 +91,33 @@ public sealed class OpenAICompletionsProvider(
         };
 
         if (options?.Reasoning is not null && model.Reasoning)
-            completionsOptions.ReasoningEffort = CompletionsStreamEngine.MapThinkingLevel(options.Reasoning.Value, CompatResolver.Resolve(model));
+            completionsOptions.ReasoningEffort = CompletionsStreamEngine.MapThinkingLevel(options.Reasoning.Value, _profile.Compat.Resolve(model));
 
         return Stream(model, context, completionsOptions);
     }
 
     private static CompletionsTransportProfile BuildProfile(
         ISecretRedactor? secretRedactor,
-        IProviderRequestHeaderContributor[] headerContributors) => new(
-        Api: "openai-completions",
-        ActivityName: "provider.openai-completions.stream",
-        BuildPayload: static (model, systemContext, messages, tools, options, compat) =>
-            OpenAICompletionsRequestBuilder.Build(
-                model, systemContext, messages, tools, options, compat,
-                CompletionsMessageConverter.Convert, CompletionsStreamEngine.ConvertTools),
-        DecorateHeaders: (request, model, messages, _) =>
-        {
-            foreach (var contributor in headerContributors)
-                contributor.Contribute(request, model, messages);
-        },
-        ThrowForError: static (response, providerError, redactor) =>
-            ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "OpenAI", redactor),
-        SecretRedactor: secretRedactor);
+        IProviderRequestHeaderContributor[] headerContributors,
+        CompatResolver compat,
+        CompletionsMessageConverter messageConverter)
+    {
+        Func<string?, LlmModel, IReadOnlyList<Message>, ChatCompletionsCompat, JsonArray> convertMessages = messageConverter.Convert;
+        return new(
+            Api: "openai-completions",
+            ActivityName: "provider.openai-completions.stream",
+            BuildPayload: (model, systemContext, messages, tools, options, resolvedCompat) =>
+                OpenAICompletionsRequestBuilder.Build(
+                    model, systemContext, messages, tools, options, resolvedCompat,
+                    convertMessages, CompletionsStreamEngine.ConvertTools),
+            Compat: compat,
+            DecorateHeaders: (request, model, messages, _) =>
+            {
+                foreach (var contributor in headerContributors)
+                    contributor.Contribute(request, model, messages);
+            },
+            ThrowForError: static (response, providerError, redactor) =>
+                ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "OpenAI", redactor),
+            SecretRedactor: secretRedactor);
+    }
 }

@@ -125,7 +125,7 @@ public static class CompletionsStreamEngine
         StreamOptions? options,
         CancellationToken ct)
     {
-        var compat = CompatResolver.Resolve(model);
+        var compat = profile.Compat.Resolve(model);
         var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, logger);
         var apiKey = credential.Value;
         if (string.IsNullOrWhiteSpace(apiKey))

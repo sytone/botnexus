@@ -1,18 +1,21 @@
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Models;
 
-namespace BotNexus.Agent.Providers.Core.Tests.Compatibility;
+namespace BotNexus.Agent.Providers.OpenAICompat.Tests;
 
 /// <summary>
-/// Pins the complete compatibility profile resolved for every hosted OpenAI-compatible vendor row,
-/// matched by provider id and by base URL, plus the cross-row and qwen special cases, so moving the
-/// vendor table out of Providers.Core cannot change a single flag.
+/// Pins the complete compatibility profile the shared Chat Completions transports resolve for every
+/// hosted OpenAI-compatible vendor row, matched by provider id and by base URL, plus the cross-row and
+/// qwen special cases. These rows lived in Providers.Core's <see cref="CompatResolver"/>; the
+/// expectations are unchanged by the move into this package.
 /// </summary>
-public sealed class VendorCompatDefaultsCharacterisationTests
+public sealed class HostedVendorCompatDefaultsTests
 {
     private const string Mct = "max_completion_tokens";
 
-    private static ChatCompletionsCompat Resolve(LlmModel model) => CompatResolver.Resolve(model);
+    private static readonly CompatResolver Resolver = new([new HostedVendorCompatDefaults()]);
+
+    private static ChatCompletionsCompat Resolve(LlmModel model) => Resolver.Resolve(model);
 
     private static LlmModel Model(string provider, string baseUrl, string id = "some-model", ChatCompletionsCompat? compat = null)
         => new(
@@ -68,6 +71,7 @@ public sealed class VendorCompatDefaultsCharacterisationTests
         compat.MaxTokensField.ShouldBe(maxTokensField);
         compat.ThinkingFormat.ShouldBe(thinkingFormat);
         compat.SupportsTemperature.ShouldBe(true);
+        compat.SupportsTools.ShouldBe(true);
         compat.SupportsUsageInStreaming.ShouldBe(true);
         compat.SupportsStrictMode.ShouldBe(true);
         compat.RequiresAssistantAfterToolResult.ShouldBe(false);
@@ -76,6 +80,12 @@ public sealed class VendorCompatDefaultsCharacterisationTests
         compat.ZaiToolStream.ShouldBe(false);
         compat.ReasoningEffortMap.ShouldBeNull();
     }
+
+    [Fact]
+    public void UnrecognisedEndpoint_DeclaresNoDefaults()
+        => new HostedVendorCompatDefaults()
+            .DefaultsFor(Model("custom", "https://example.com"), new ChatCompletionsCompat())
+            .ShouldBeNull();
 
     [Theory]
     [InlineData("groq", "https://example.com", "qwen/qwen3-32b", true)]
@@ -95,9 +105,10 @@ public sealed class VendorCompatDefaultsCharacterisationTests
             return;
         }
 
-        compat.ReasoningEffortMap.ShouldNotBeNull().Count.ShouldBe(Enum.GetValues<ThinkingLevel>().Length);
+        var map = compat.ReasoningEffortMap.ShouldNotBeNull();
+        map.Count.ShouldBe(Enum.GetValues<ThinkingLevel>().Length);
         foreach (var level in Enum.GetValues<ThinkingLevel>())
-            compat.ReasoningEffortMap[level].ShouldBe("default");
+            map[level].ShouldBe("default");
     }
 
     [Theory]
@@ -117,5 +128,41 @@ public sealed class VendorCompatDefaultsCharacterisationTests
         compat.SupportsReasoningEffort.ShouldBe(true);
         compat.MaxTokensField.ShouldBe(Mct);
         compat.ThinkingFormat.ShouldBe("openai");
+    }
+
+    [Fact]
+    public void ConfiguredCompat_NullFieldsFallBackToTheVendorProfile()
+    {
+        var configured = new ChatCompletionsCompat
+        {
+            SupportsStore = null,
+            SupportsDeveloperRole = null,
+            ThinkingFormat = "only-format",
+        };
+
+        var compat = Resolve(Model("cerebras", "https://example.com", compat: configured));
+
+        compat.SupportsStore.ShouldBe(false);
+        compat.SupportsDeveloperRole.ShouldBe(false);
+        compat.ThinkingFormat.ShouldBe("only-format");
+    }
+
+    [Fact]
+    public void ConfiguredCompat_ExplicitValuesOverrideTheVendorProfile()
+    {
+        var configured = new ChatCompletionsCompat
+        {
+            SupportsStore = true,
+            SupportsDeveloperRole = true,
+            ThinkingFormat = "custom-format",
+            MaxTokensField = "custom_tokens",
+        };
+
+        var compat = Resolve(Model("cerebras", "https://example.com", compat: configured));
+
+        compat.SupportsStore.ShouldBe(true);
+        compat.SupportsDeveloperRole.ShouldBe(true);
+        compat.ThinkingFormat.ShouldBe("custom-format");
+        compat.MaxTokensField.ShouldBe("custom_tokens");
     }
 }
