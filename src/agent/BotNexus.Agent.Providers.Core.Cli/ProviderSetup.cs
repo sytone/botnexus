@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace BotNexus.Agent.Providers.Core.Cli;
 
 /// <summary>
@@ -91,6 +93,15 @@ public sealed record ProviderSetupResult(string ApiKey)
 
     /// <summary>Further provider settings written after the common ones, in insertion order.</summary>
     public ProviderSettings AdditionalSettings { get; init; } = new();
+
+    // For an API-key setup ApiKey is the raw key the operator typed, so the generated member
+    // printing would leak it into any log line or failure message that formats the result.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"ApiKey = redacted, BaseUrl = {BaseUrl}, Api = {Api}, DefaultModel = {DefaultModel}, ");
+        builder.Append($"OfferCatalogueModels = {OfferCatalogueModels}");
+        return true;
+    }
 }
 
 /// <summary>

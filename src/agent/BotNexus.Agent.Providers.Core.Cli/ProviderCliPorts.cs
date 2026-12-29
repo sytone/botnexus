@@ -1,3 +1,4 @@
+using System.Text;
 using Spectre.Console;
 
 namespace BotNexus.Agent.Providers.Core.Cli;
@@ -118,4 +119,14 @@ public sealed record OAuthCredentialRecord(
     string Access,
     long ExpiresUnixMs,
     string? Endpoint,
-    string? Host);
+    string? Host)
+{
+    // The generated member printing would put both tokens into ToString, and so into any log line
+    // or failure message that formats the record.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"Type = {Type}, Refresh = redacted, Access = redacted, ExpiresUnixMs = {ExpiresUnixMs}, ");
+        builder.Append($"Endpoint = {Endpoint}, Host = {Host}");
+        return true;
+    }
+}

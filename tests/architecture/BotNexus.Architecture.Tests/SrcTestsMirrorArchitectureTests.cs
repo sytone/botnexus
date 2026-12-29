@@ -77,9 +77,6 @@ public sealed class SrcTestsMirrorArchitectureTests : ArchitectureTest
             "Telegram channel adapter (thin transport shim over the Telegram SDK); exercised via integration.",
         ["src/extensions/BotNexus.Extensions.Channels.Tui/BotNexus.Extensions.Channels.Tui.csproj"] =
             "Terminal UI channel (interactive console shell, no unit-testable domain logic).",
-        ["src/agent/BotNexus.Agent.Providers.Core.Cli/BotNexus.Agent.Providers.Core.Cli.csproj"] =
-            "Contract-only provider CLI ports (#5288): interfaces and records, no behaviour; exercised by each " +
-            "provider's .Cli.Tests project through BotNexus.Agent.Providers.Core.Cli.Testing and by BotNexus.Cli.Tests.",
     };
 
     /// <summary>
