@@ -420,7 +420,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
 
     /// <summary>
     /// A host's own contracts are discovered in the same pass as the provider contracts: host
-    /// implementations may take dependencies, while provider contributors stay parameterless.
+    /// implementations may take dependencies, while provider contributors stay parameterless: a
+    /// stateless contributor with dependencies is rejected rather than silently left unregistered.
     /// </summary>
     [Fact]
     public void AddProviderContributors_WithHostContracts_RegistersBothInOnePass()
@@ -430,7 +431,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
 
         services.ShouldContain(d => d.ServiceType == typeof(IHostProbeContract) && d.ImplementationType == typeof(HostProbeWithDependency));
         services.ShouldContain(d => d.ServiceType == typeof(IModelCatalogContributor) && d.ImplementationType == typeof(ParameterlessProbeCatalog));
-        services.ShouldNotContain(d => d.ImplementationType == typeof(DependentProbeCatalog));
+        Should.Throw<InvalidOperationException>(() => ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(DependentProbeCatalog)))
+            .Message.ShouldContain(typeof(DependentProbeCatalog).FullName ?? nameof(DependentProbeCatalog), Case.Sensitive);
     }
 
     /// <summary>A stand-in for a host-owned provider-facing contract.</summary>
@@ -454,8 +456,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
     }
 
-    /// <summary>A catalogue contributor the gateway could not build before its container exists.</summary>
-    public sealed class DependentProbeCatalog(IFileSystem fileSystem) : IModelCatalogContributor
+    // Not exported, so the assembly scan above does not reject it; the test checks it directly.
+    private sealed class DependentProbeCatalog(IFileSystem fileSystem) : IModelCatalogContributor
     {
         /// <summary>Keeps the constructor dependency observable.</summary>
         public IFileSystem FileSystem { get; } = fileSystem;
