@@ -6,6 +6,7 @@ using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.RateLimits;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Agent.Providers.OpenAI;
@@ -49,7 +50,7 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void AddProviderContributors_FindsEveryShippedHostClaimAndRateLimitDialect()
+    public void AddProviderContributors_FindsEveryShippedRuntimeContract()
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
 
@@ -60,6 +61,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
             .ShouldBe([typeof(AnthropicRateLimitHeaderDialect)]);
         services.GetServices<IProviderTenantBoundary>().Select(c => c.GetType())
             .ShouldBe([typeof(CopilotTenantBoundary)]);
+        services.GetServices<IProviderRequestHeaderContributor>().Select(c => c.GetType())
+            .ShouldBe([typeof(CopilotRequestHeaderContributor)]);
     }
 
     [Fact]

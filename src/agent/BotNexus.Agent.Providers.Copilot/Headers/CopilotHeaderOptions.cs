@@ -1,4 +1,4 @@
-namespace BotNexus.Agent.Providers.Core.Utilities;
+namespace BotNexus.Agent.Providers.Copilot.Headers;
 
 /// <summary>
 /// Optional extra Copilot request headers a caller can supply alongside the

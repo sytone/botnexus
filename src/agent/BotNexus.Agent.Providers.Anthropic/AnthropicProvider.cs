@@ -6,6 +6,7 @@ using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core.Utilities;
 using BotNexus.Gateway.Abstractions.Security;
@@ -25,8 +26,15 @@ namespace BotNexus.Agent.Providers.Anthropic;
 /// exception message that the agent loop persists as the session-visible <c>ErrorMessage</c> (#2881).
 /// Optional so no existing construction site breaks; the gateway wires the shared redactor.
 /// </param>
-public sealed partial class AnthropicProvider(HttpClient httpClient, ISecretRedactor? secretRedactor = null) : IApiProvider
+/// <param name="headerContributors">
+/// Provider-declared request headers for models another package owns but this wire format carries.
+/// </param>
+public sealed partial class AnthropicProvider(
+    HttpClient httpClient,
+    ISecretRedactor? secretRedactor = null,
+    IEnumerable<IProviderRequestHeaderContributor>? headerContributors = null) : IApiProvider
 {
+    private readonly IProviderRequestHeaderContributor[] _headerContributors = headerContributors?.ToArray() ?? [];
     private const string ApiVersion = "2023-06-01";
     private const string ClaudeCodeVersion = "2.1.75";
     // Anthropic 1M context window selection: the beta header is emitted on the Anthropic
@@ -222,12 +230,8 @@ public sealed partial class AnthropicProvider(HttpClient httpClient, ISecretReda
         httpRequest.Content = new StringContent(json, Encoding.UTF8, "application/json");
         ConfigureRequestHeaders(httpRequest, apiKey, authMode, anthropicOpts, model);
 
-        if (authMode == AuthMode.Copilot)
-        {
-            var hasImages = CopilotHeaders.HasVisionInput(context.Messages);
-            foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(context.Messages, hasImages))
-                httpRequest.Headers.TryAddWithoutValidation(key, value);
-        }
+        foreach (var contributor in _headerContributors)
+            contributor.Contribute(httpRequest, model, context.Messages);
 
         // Build a setup-phase CTS: if configured, abort if no first token arrives within the timeout.
         var setupTimeoutMs = options?.StreamSetupTimeoutMs ?? 0;

@@ -8,6 +8,7 @@ using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.OpenAI;
 using BotNexus.Agent.Providers.OpenAICompat;
 using System.IO.Abstractions;
@@ -324,9 +325,10 @@ internal static class Program
         OpenAIModelCatalog.Register(modelRegistry);
 
         var httpClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        apiProviderRegistry.Register(new AnthropicProvider(httpClient));
-        apiProviderRegistry.Register(new OpenAICompletionsProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAICompletionsProvider>.Instance));
-        apiProviderRegistry.Register(new OpenAIResponsesProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAIResponsesProvider>.Instance));
+        IProviderRequestHeaderContributor[] headerContributors = [new CopilotRequestHeaderContributor()];
+        apiProviderRegistry.Register(new AnthropicProvider(httpClient, headerContributors: headerContributors));
+        apiProviderRegistry.Register(new OpenAICompletionsProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAICompletionsProvider>.Instance, headerContributors: headerContributors));
+        apiProviderRegistry.Register(new OpenAIResponsesProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAIResponsesProvider>.Instance, headerContributors: headerContributors));
         apiProviderRegistry.Register(new OpenAICompatProvider(httpClient));
         return (apiProviderRegistry, modelRegistry);
     }

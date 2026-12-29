@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core.Utilities;
@@ -16,7 +17,7 @@ namespace BotNexus.Agent.Providers.OpenAI;
 /// <para>
 /// Thin shell over the shared <see cref="CompletionsStreamEngine"/> (step 6/6 of #1377): this class
 /// supplies only the OpenAI transport deltas via a <see cref="CompletionsTransportProfile"/> —
-/// conditional Copilot-header decoration (applied only for github-copilot-routed models) and a plain
+/// header decoration by every registered <see cref="IProviderRequestHeaderContributor"/> and a plain
 /// <see cref="HttpRequestException"/> error projection. The request loop, usage parsing, stop-reason
 /// mapping, tool conversion, and emit shapes are shared with the Copilot Completions provider.
 /// </para>
@@ -27,12 +28,17 @@ namespace BotNexus.Agent.Providers.OpenAI;
 /// Optional secret redactor applied to a non-2xx error body before it is interpolated into an
 /// exception message that the agent loop persists as the session-visible <c>ErrorMessage</c> (#2881).
 /// </param>
+/// <param name="headerContributors">
+/// Provider-declared request headers for models another package owns but this wire format carries.
+/// </param>
 public sealed class OpenAICompletionsProvider(
     HttpClient httpClient,
     ILogger<OpenAICompletionsProvider> logger,
-    ISecretRedactor? secretRedactor = null) : IApiProvider
+    ISecretRedactor? secretRedactor = null,
+    IEnumerable<IProviderRequestHeaderContributor>? headerContributors = null) : IApiProvider
 {
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+    private readonly CompletionsTransportProfile _profile = BuildProfile(secretRedactor, headerContributors?.ToArray() ?? []);
 
     public string Api => "openai-completions";
 
@@ -47,7 +53,7 @@ public sealed class OpenAICompletionsProvider(
         SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
-        => CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor), _httpClient, logger, model, context, options);
+        => CompletionsStreamEngine.StreamAsync(_profile, _httpClient, logger, model, context, options);
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
@@ -76,21 +82,19 @@ public sealed class OpenAICompletionsProvider(
         return Stream(model, context, completionsOptions);
     }
 
-    private static CompletionsTransportProfile BuildProfile(ISecretRedactor? secretRedactor) => new(
+    private static CompletionsTransportProfile BuildProfile(
+        ISecretRedactor? secretRedactor,
+        IProviderRequestHeaderContributor[] headerContributors) => new(
         Api: "openai-completions",
         ActivityName: "provider.openai-completions.stream",
         BuildPayload: static (model, systemContext, messages, tools, options, compat) =>
             OpenAICompletionsRequestBuilder.Build(
                 model, systemContext, messages, tools, options, compat,
                 CompletionsMessageConverter.Convert, CompletionsStreamEngine.ConvertTools),
-        DecorateHeaders: static (request, model, messages, _) =>
+        DecorateHeaders: (request, model, messages, _) =>
         {
-            if (string.Equals(model.Provider, "github-copilot", StringComparison.OrdinalIgnoreCase))
-            {
-                var hasImages = CopilotHeaders.HasVisionInput(messages);
-                foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages))
-                    request.Headers.TryAddWithoutValidation(key, value);
-            }
+            foreach (var contributor in headerContributors)
+                contributor.Contribute(request, model, messages);
         },
         ThrowForError: static (response, providerError, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, providerError, "OpenAI", redactor),

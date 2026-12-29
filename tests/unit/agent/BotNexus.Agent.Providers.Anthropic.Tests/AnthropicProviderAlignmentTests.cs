@@ -397,7 +397,7 @@ public class AnthropicProviderAlignmentTests
     }
 
     [Fact]
-    public async Task Stream_CopilotHeadersUseOriginalMessagesForInitiator()
+    public async Task Stream_RequestHeaderContributorsReceiveOriginalMessages()
     {
         var handler = new RecordingHandler(_ => SseResponse("""
             event: message_start
@@ -406,7 +406,8 @@ public class AnthropicProviderAlignmentTests
             event: message_stop
             data: {"type":"message_stop"}
             """));
-        var provider = new AnthropicProvider(new HttpClient(handler));
+        var contributor = new FakeRequestHeaderContributor("X-Contributed", "yes");
+        var provider = new AnthropicProvider(new HttpClient(handler), headerContributors: [contributor]);
         var model = TestHelpers.MakeModel(provider: "github-copilot");
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var context = new Context(
@@ -429,8 +430,9 @@ public class AnthropicProviderAlignmentTests
         var stream = provider.Stream(model, context, new StreamOptions { ApiKey = "test-key" });
         _ = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
-        handler.RequestHeaders.ShouldContainKey("X-Initiator");
-        handler.RequestHeaders["X-Initiator"].ShouldContain("agent");
+        handler.RequestHeaders.ShouldContainKey("X-Contributed");
+        var seen = contributor.SeenMessages.ShouldHaveSingleItem();
+        seen.ShouldBeSameAs(context.Messages);
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 using BotNexus.Agent.Providers.Core.Models;
-using BotNexus.Agent.Providers.Core.Utilities;
+using BotNexus.Agent.Providers.Copilot.Headers;
 
-namespace BotNexus.Agent.Providers.Core.Tests.Utilities;
+namespace BotNexus.Agent.Providers.Copilot.Tests.Headers;
 
 public class CopilotHeadersTests
 {

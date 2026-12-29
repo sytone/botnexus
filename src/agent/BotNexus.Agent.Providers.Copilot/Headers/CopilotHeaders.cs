@@ -1,11 +1,11 @@
 using BotNexus.Agent.Providers.Core.Models;
 
-namespace BotNexus.Agent.Providers.Core.Utilities;
+namespace BotNexus.Agent.Providers.Copilot.Headers;
 
 /// <summary>
 /// GitHub Copilot dynamic headers helper.
 /// Port of pi-mono's providers/github-copilot-headers.ts.
-/// Shared across providers — both Anthropic and OpenAI use these when provider is github-copilot.
+/// Used by the Copilot transports and, through <see cref="CopilotRequestHeaderContributor"/>, by any shared wire transport that drives a Copilot model.
 /// </summary>
 public static class CopilotHeaders
 {

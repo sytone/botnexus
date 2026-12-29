@@ -13,8 +13,6 @@ src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsMessageConverter.cs
 src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsStreamEngine.cs|4
 src/agent/BotNexus.Agent.Providers.Core/Streaming/CompletionsTransportProfile.cs|1
 src/agent/BotNexus.Agent.Providers.Core/Streaming/OpenAIStreamProcessor.cs|3
-src/agent/BotNexus.Agent.Providers.Core/Utilities/CopilotHeaderOptions.cs|1
-src/agent/BotNexus.Agent.Providers.Core/Utilities/CopilotHeaders.cs|5
 src/extensions/BotNexus.Extensions.Channels.SignalR.BlazorClient/Components/ProviderUsagePanel.razor|16
 src/extensions/BotNexus.Extensions.Plugins/Lifecycle/ClaudeMarketplaceSelection.cs|6
 src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginComponentPolicy.cs|1

@@ -104,7 +104,10 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    rate-limit headers with `IRateLimitHeaderDialect` (`BotNexus.Agent.Providers.Core.RateLimits`).
    Claim any provider-key alias from the catalogue contributor with
    `ModelRegistry.RegisterProviderAlias`, and declare instances that must stay inside one tenant's
-   authority with `IProviderTenantBoundary`.
+   authority with `IProviderTenantBoundary`. When the provider's models are sent through another
+   package's shared wire transport (OpenAI or Anthropic), add the headers its service requires with
+   `IProviderRequestHeaderContributor` (`BotNexus.Agent.Providers.Core.RequestHeaders`) rather than
+   teaching that transport the provider's name.
    Every provider contract derives from the `IProviderContract` marker; the gateway and CLI
    discover each public parameterless implementation from DI by scanning provider assemblies, so
    **never edit core or gateway composition to add one**, and a new contract needs no scanner edit. Set `Precedence` to decide which provider an unqualified model

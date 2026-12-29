@@ -22,6 +22,7 @@ using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using Microsoft.Extensions.Options;
 using BotNexus.Agent.Providers.OpenAI;
 using BotNexus.Agent.Providers.OpenAICompat;
@@ -448,11 +449,14 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     // this seam and a null one degrades to a no-op rather than dropping diagnostics.
     var providerSecretRedactor = serviceProvider.GetService<ISecretRedactor>();
 
-    apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor));
+    // Resolved once: the shared wire transports apply provider-declared headers on every request.
+    var requestHeaderContributors = serviceProvider.GetServices<IProviderRequestHeaderContributor>().ToArray();
+
+    apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor, requestHeaderContributors));
     var copilotHeaderSink = serviceProvider.GetRequiredService<CopilotHeaderQuotaStore>();
     apiProviders.Register(new CopilotMessagesProvider(copilotHttpClient, providerSecretRedactor, copilotHeaderSink));
-    apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor));
-    apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor));
+    apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor, requestHeaderContributors));
+    apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor, requestHeaderContributors));
 
     apiProviders.Register(new CopilotCompletionsProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
     apiProviders.Register(new CopilotResponsesProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
