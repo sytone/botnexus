@@ -180,6 +180,20 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     }
 
     [Fact]
+    public void Capture_AReloadObservedWhileItReads_IsNeverOverwrittenByTheOlderValue()
+    {
+        var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
+        monitor.InterleaveNextRead(() => monitor.Reload(Copilot("acme.ghe.com", apiKey: null)));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+
+        var revision = source.Capture();
+        monitor.Reload(Copilot(host: null, apiKey: null));
+
+        revision.Instances.ShouldHaveSingleItem().Host.ShouldBe("acme.ghe.com");
+        revision.Liveness.IsCurrent("copilot").ShouldBeFalse();
+    }
+
+    [Fact]
     public void ConfiguredInstances_NeverCarryCredentials()
     {
         var config = new PlatformConfig
@@ -213,8 +227,23 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     private sealed class ReloadingMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
     {
         private Action<PlatformConfig, string?>? _listener;
+        private PlatformConfig _current = value;
+        private Action? _interleave;
 
-        public PlatformConfig CurrentValue { get; private set; } = value;
+        // Returns the value read, then runs any interleaved reload, as a reload landing just after a
+        // reader took the value would.
+        public PlatformConfig CurrentValue
+        {
+            get
+            {
+                var read = _current;
+                var interleave = _interleave;
+                _interleave = null;
+                interleave?.Invoke();
+                return read;
+            }
+        }
+
         public PlatformConfig Get(string? name) => CurrentValue;
 
         public IDisposable? OnChange(Action<PlatformConfig, string?> listener)
@@ -223,9 +252,11 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
             return null;
         }
 
+        public void InterleaveNextRead(Action reload) => _interleave = reload;
+
         public void Reload(PlatformConfig config)
         {
-            CurrentValue = config;
+            _current = config;
             _listener?.Invoke(config, null);
         }
     }

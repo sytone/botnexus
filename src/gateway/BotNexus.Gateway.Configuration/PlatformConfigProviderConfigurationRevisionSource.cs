@@ -28,6 +28,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
     // Per declaration key: its latest fingerprint (null once removed) and the generation it changed at.
     private readonly Dictionary<string, (string? Fingerprint, long Generation)> _declarations = new(StringComparer.OrdinalIgnoreCase);
     private long _clock;
+    // Counts the reload notifications observed, so a capture can tell one arrived while it read.
+    private long _reloads;
 
     /// <summary>
     /// Creates a source that reads the live platform configuration once per capture and observes its
@@ -38,7 +40,7 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
     {
         ArgumentNullException.ThrowIfNull(platformConfig);
         _platformConfig = platformConfig;
-        _subscription = platformConfig.OnChange((config, _) => Observe(config));
+        _subscription = platformConfig.OnChange((config, _) => OnReload(config));
     }
 
     /// <summary>Stops observing configuration reloads.</summary>
@@ -48,19 +50,30 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
     /// <remarks>Includes disabled instances; each provider decides what a disabled instance means.</remarks>
     public ProviderConfigurationRevision Capture()
     {
-        var config = _platformConfig.CurrentValue;
-        IReadOnlyList<ConfiguredProviderInstance> instances = config.Providers is { Count: > 0 } providers
-            ? providers.Select(PlatformConfigProviderProjection.ToInstance).ToList()
-            : [];
-        return new ProviderConfigurationRevision(instances, new DeclaredModels(config), new DeclaredAuthentication(config), Snapshot(config));
+        while (true)
+        {
+            long reloads;
+            lock (_gate)
+                reloads = _reloads;
+
+            var config = _platformConfig.CurrentValue;
+            IReadOnlyList<ConfiguredProviderInstance> instances = config.Providers is { Count: > 0 } providers
+                ? providers.Select(PlatformConfigProviderProjection.ToInstance).ToList()
+                : [];
+            if (TrySnapshot(config, reloads) is { } liveness)
+                return new ProviderConfigurationRevision(instances, new DeclaredModels(config), new DeclaredAuthentication(config), liveness);
+        }
     }
 
-    // Observes config and records its generations under the same lock, so a concurrent reload can
-    // never pair this revision's instances with another revision's generations.
-    private Liveness Snapshot(PlatformConfig config)
+    // Records the captured configuration's generations, unless a reload was observed after it was read:
+    // that reload may be newer than the captured configuration, and observing the older value after it
+    // would make the newer one look like a change that never happened. The caller then reads again.
+    private Liveness? TrySnapshot(PlatformConfig config, long reloads)
     {
         lock (_gate)
         {
+            if (_reloads != reloads)
+                return null;
             Observe(config);
             var declarations = _declarations
                 .Where(declaration => declaration.Value.Fingerprint is not null)
@@ -69,9 +82,18 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
         }
     }
 
+    private void OnReload(PlatformConfig config)
+    {
+        lock (_gate)
+        {
+            _reloads++;
+            Observe(config);
+        }
+    }
+
     // Every reload is observed (the monitor's change callback), not only the configuration seen when
     // a caller asks, so a change that a later reload reverts still advances the generations.
-    // The lock is re-entrant, so Snapshot and IsUnchanged observe and read atomically.
+    // The lock is re-entrant, so TrySnapshot and IsUnchanged observe and read atomically.
     private void Observe(PlatformConfig config)
     {
         var section = Fingerprint(config.Providers);
