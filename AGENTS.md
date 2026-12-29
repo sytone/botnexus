@@ -239,7 +239,7 @@ Common properties and package versions are centralized — **do not duplicate th
 
 ### Correctness and Security Rules
 
-These five defect classes produced almost all of the 216 review findings on the provider-neutrality PRs (#5296, #5299, #5300). Get them right while writing, so review confirms the work instead of discovering these problems for the first time. Each rule needs a test that would fail without it.
+These five defect classes account for most review findings on BotNexus PRs. Get them right while writing, so review confirms the work instead of discovering these problems for the first time. Each rule needs a test that would fail without it.
 
 1. **Secrets never reach output.** Tokens, API keys, refresh tokens and passwords must not appear in `ToString()`, logs, exception messages, CLI output or serialised JSON.
    - A `record` holding a secret overrides `PrintMembers` or `ToString`; the compiler-generated one prints every property.
@@ -267,7 +267,7 @@ These five defect classes produced almost all of the 216 review findings on the 
 
 **Keep PRs reviewable.** Aim for under about 1,500 changed lines. Split larger work into independently mergeable PRs, or into a stacked PR (see [Branch & PR Conventions](#branch--pr-conventions)). Each pushed fix to a large PR triggers a new review pass over new code, so oversized PRs collect findings round after round instead of converging.
 
-**Batch review fixes and test runs.** Every push triggers a full CI run (about 20 minutes) and a fresh review pass. #5296, #5299 and #5300 took 10, 23 and 16 pushes, about 16 hours of remote CI. On top of that came a local or `local-container` run per round, often of large projects such as `BotNexus.Cli.Tests` (about 2 minutes) or BlazorClient (about 2.5 minutes). Test runs in every environment cost time and money, so treat each one as a deliberate checkpoint, not a reflex after each edit.
+**Batch review fixes and test runs.** Every push to a PR that changes code triggers a full CI run and a fresh review pass; pushes that touch only Markdown are excluded by `ci-build-test.yml`'s `paths-ignore`. Local and `local-container` test runs cost time too, especially for large projects such as `BotNexus.Cli.Tests` or the BlazorClient tests. Treat each test run, in every environment, as a deliberate checkpoint rather than a reflex after each edit.
 - Collect every open finding first: all review threads, failing checks and your own self-review.
 - When a fix touches shared code, check the rest of the code for the same defect class in that batch, rather than waiting for the reviewer to find each instance.
 - Fix them together, build once, then test once for the batch with the narrowest [scope](docs/development/running-tests.md#choose-a-scope-and-environment) that covers it:
