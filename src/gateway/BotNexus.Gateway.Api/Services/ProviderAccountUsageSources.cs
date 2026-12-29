@@ -20,22 +20,72 @@ public sealed class ProviderAccountUsageSources
         _sources = sources.ToList();
     }
 
-    /// <summary>The instance a request that names none reads, or <c>null</c> when no provider reports usage.</summary>
-    public string? DefaultInstance => _sources.FirstOrDefault()?.DefaultInstance;
-
     /// <summary>Responses observed without verified account attribution across all providers; not quota units.</summary>
     public long LegacyUnattributedObservations => _sources.Sum(s => s.LegacyUnattributedObservations);
+
+    /// <summary>
+    /// Reads every provider's advertised instances once and returns the view one request routes
+    /// through, so the instance picker, the default and the resolved source can never disagree
+    /// even when configuration changes mid-request.
+    /// </summary>
+    public ProviderUsageSnapshot Snapshot()
+    {
+        var advertised = _sources
+            .SelectMany(s => s.ListInstances().Select(instance => (Instance: instance, Source: s)))
+            .DistinctBy(x => x.Instance, StringComparer.Ordinal)
+            .OrderBy(x => x.Instance, StringComparer.Ordinal)
+            .Take(MaxInstances)
+            .ToList();
+        return new ProviderUsageSnapshot(_sources, advertised, SelectDefault(advertised));
+    }
+
+    // The first provider's own default when the picker advertises it for that provider; otherwise the
+    // first advertised instance. A disabled default is not advertised, so it is never selected and an
+    // omitted-instance request always reads an instance the picker offers. Credential availability
+    // plays no part.
+    private (IProviderAccountUsageSource Source, string Instance)? SelectDefault(
+        IReadOnlyList<(string Instance, IProviderAccountUsageSource Source)> advertised)
+    {
+        foreach (var source in _sources)
+        {
+            if (advertised.Any(a => ReferenceEquals(a.Source, source) && string.Equals(a.Instance, source.DefaultInstance, StringComparison.Ordinal)))
+                return (source, source.DefaultInstance);
+        }
+
+        return advertised.Count > 0 ? (advertised[0].Source, advertised[0].Instance) : null;
+    }
+}
+
+/// <summary>
+/// One request's consistent view of the provider usage instances: what the picker offers, which
+/// instance an omitted request reads, and which provider serves a named instance.
+/// </summary>
+public sealed class ProviderUsageSnapshot
+{
+    private readonly IReadOnlyList<IProviderAccountUsageSource> _sources;
+    private readonly (IProviderAccountUsageSource Source, string Instance)? _default;
+
+    internal ProviderUsageSnapshot(
+        IReadOnlyList<IProviderAccountUsageSource> sources,
+        IReadOnlyList<(string Instance, IProviderAccountUsageSource Source)> advertised,
+        (IProviderAccountUsageSource Source, string Instance)? defaultRoute)
+    {
+        _sources = sources;
+        _default = defaultRoute;
+        Instances = advertised.Select(a => new ProviderUsageInstance(a.Instance, a.Source.ProviderType)).ToList();
+    }
 
     /// <summary>
     /// Every instance a caller can choose between with its provider type, ordinal-sorted and capped,
     /// independent of credential availability.
     /// </summary>
-    public IReadOnlyList<ProviderUsageInstance> ListInstances() => _sources
-        .SelectMany(s => s.ListInstances().Select(instance => new ProviderUsageInstance(instance, s.ProviderType)))
-        .DistinctBy(x => x.Instance, StringComparer.Ordinal)
-        .OrderBy(x => x.Instance, StringComparer.Ordinal)
-        .Take(MaxInstances)
-        .ToList();
+    public IReadOnlyList<ProviderUsageInstance> Instances { get; }
+
+    /// <summary>
+    /// The instance a request that names none reads: always one of <see cref="Instances"/>, or
+    /// <c>null</c> when no provider advertises an instance.
+    /// </summary>
+    public string? DefaultInstance => _default?.Instance;
 
     /// <summary>
     /// Finds the provider that reports on <paramref name="instance"/>, or on the default instance
@@ -46,10 +96,11 @@ public sealed class ProviderAccountUsageSources
     public (IProviderAccountUsageSource Source, string Instance) Resolve(string? instance)
     {
         if (string.IsNullOrWhiteSpace(instance))
-            return _sources.FirstOrDefault() is { } fallback ? (fallback, fallback.DefaultInstance) : (Unserved.Instance, string.Empty);
+            return _default ?? (Unserved.Instance, string.Empty);
 
         return _sources.FirstOrDefault(s => s.Serves(instance)) is { } serving ? (serving, instance) : (Unserved.Instance, instance);
     }
+
     // Reports every instance as unavailable: the source for instances no provider serves.
     private sealed class Unserved : IProviderAccountUsageSource
     {
@@ -65,7 +116,6 @@ public sealed class ProviderAccountUsageSources
         public ProviderAccountUsage? ReadUsage(string instance, CancellationToken cancellationToken) => null;
     }
 }
-
 /// <summary>Configured instance name and provider type only, without auth references or endpoints.</summary>
 /// <param name="Instance">Normalized configured instance or canonical default.</param>
 /// <param name="Type">The provider type that reports on the instance.</param>

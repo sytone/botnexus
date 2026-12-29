@@ -22,7 +22,14 @@ public sealed record ProviderHeaderQuotaObservation(
     decimal? OverageCount,
     bool? OveragePermitted,
     DateTimeOffset? ResetAt,
-    bool? IsUnlimited);
+    bool? IsUnlimited)
+{
+    /// <summary>
+    /// What <see cref="Entitlement"/>, <see cref="TotalRemainingCount"/> and <see cref="OverageCount"/>
+    /// count (requests or credits, for example); no billing conversion is implied.
+    /// </summary>
+    public string CountUnit { get; init; } = "provider quota units";
+}
 
 /// <summary>
 /// One account's quota facts, read for a single stable credential generation so facts from before

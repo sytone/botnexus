@@ -72,13 +72,13 @@ public sealed class ProviderUsageDetailsService
 
     private ProviderUsageDetails ReadLocal(string? instance, DateTimeOffset now, CancellationToken ct)
     {
-        var instances = _sources.ListInstances().ToImmutableArray();
-        var (source, resolved) = _sources.Resolve(instance);
+        var snapshot = _sources.Snapshot();
+        var (source, resolved) = snapshot.Resolve(instance);
         var usage = source.ReadUsage(resolved, ct);
         var details = new ProviderUsageDetails
         {
-            DefaultInstance = _sources.DefaultInstance,
-            AvailableInstances = instances,
+            DefaultInstance = snapshot.DefaultInstance,
+            AvailableInstances = [.. snapshot.Instances],
             LegacyUnattributedHeaderResponses = _sources.LegacyUnattributedObservations,
         };
         if (usage is null) return details;
@@ -100,7 +100,7 @@ public sealed class ProviderUsageDetailsService
 
     private static HeaderUsageDetails ProjectHeader(ProviderHeaderQuotaObservation observation, DateTimeOffset now) => new()
     {
-        QuotaId = observation.QuotaId, State = now - observation.ObservedAt >= HeaderFreshness ? "stale" : "fresh",
+        QuotaId = observation.QuotaId, CountUnit = observation.CountUnit, State = now - observation.ObservedAt >= HeaderFreshness ? "stale" : "fresh",
         ObservedAtUtc = observation.ObservedAt.ToUniversalTime(), Entitlement = observation.Entitlement,
         RemainingPercent = observation.RemainingPercent, TotalRemainingCount = observation.TotalRemainingCount,
         OverageCount = observation.OverageCount, OveragePermitted = observation.OveragePermitted,

@@ -98,8 +98,8 @@ public sealed record HeaderUsageDetails
     public required string QuotaId { get; init; }
     /// <summary>Response-header source, not the account API.</summary>
     public string Source => "response-headers";
-    /// <summary>Count field units; no billing conversion is implied.</summary>
-    public string CountUnit => "provider quota units";
+    /// <summary>The unit the provider reports for the count fields; no billing conversion is implied.</summary>
+    public string CountUnit { get; init; } = "provider quota units";
     /// <summary>Unit of the rem field only.</summary>
     public string RemainingPercentUnit => "percent";
     /// <summary>Fresh or stale observation state.</summary>

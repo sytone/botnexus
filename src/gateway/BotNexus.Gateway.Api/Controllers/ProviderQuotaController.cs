@@ -28,7 +28,7 @@ public sealed class ProviderQuotaController(ProviderAccountUsageSources sources)
     {
         if (!IsAdmin) return StatusCode(StatusCodes.Status403Forbidden);
         cancellationToken.ThrowIfCancellationRequested();
-        var (source, resolved) = sources.Resolve(instance);
+        var (source, resolved) = sources.Snapshot().Resolve(instance);
         return Ok(source.ReadQuota(resolved));
     }
 
@@ -42,7 +42,7 @@ public sealed class ProviderQuotaController(ProviderAccountUsageSources sources)
     public async Task<IActionResult> RefreshQuota(CancellationToken cancellationToken, [FromQuery] string? instance = null, [FromQuery] bool force = false)
     {
         if (!IsAdmin) return StatusCode(StatusCodes.Status403Forbidden);
-        var (source, resolved) = sources.Resolve(instance);
+        var (source, resolved) = sources.Snapshot().Resolve(instance);
         return Ok(await source.RefreshQuotaAsync(resolved, force, cancellationToken).ConfigureAwait(false));
     }
 }
