@@ -12,7 +12,10 @@ public sealed class InMemoryProviderConfiguration : IProviderConfigurationReader
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, string>> _providers =
         new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Sets <paramref name="setting"/> of <paramref name="instance"/>; a null value removes it.</summary>
+    /// <summary>
+    /// Sets <paramref name="setting"/> of <paramref name="instance"/>; a null value clears it, which
+    /// reads back as unset just as the host's explicitly written null does.
+    /// </summary>
     public InMemoryProviderConfiguration Set(string instance, string setting, string? value)
     {
         var provider = _providers.GetOrAdd(instance, static _ => new ConcurrentDictionary<string, string>(StringComparer.Ordinal));

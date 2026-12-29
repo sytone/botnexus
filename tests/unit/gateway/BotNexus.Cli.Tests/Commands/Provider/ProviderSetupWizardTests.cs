@@ -142,7 +142,7 @@ public sealed class ProviderSetupWizardTests
         // A provider that stages a sign-in bound to a tenant must find that binding saved by the
         // time it commits, and its credential must land in the host's real credential store.
         var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
-        var setup = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader());
+        var setup = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(), "acme.ghe.com");
         try
         {
             (await RunAsync(setup, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
@@ -152,6 +152,32 @@ public sealed class ProviderSetupWizardTests
             var credential = (await new AuthFileCredentialStore().ReadAsync(home, "copilot-acme", CancellationToken.None)).ShouldNotBeNull();
             credential.Host.ShouldBe("acme.ghe.com");
             credential.Access.ShouldBe("staged-access");
+        }
+        finally
+        {
+            Cleanup(home);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_NullSetting_ClearsTheSavedValue()
+    {
+        // A provider clears a saved setting by returning it as null: a GHE.com instance signing in
+        // to github.com again must stop reading back its old tenant host.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var tenant = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(), "acme.ghe.com");
+            (await RunAsync(tenant, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
+            (await SavedSettingAsync(home, "copilot-acme", "host")).ShouldBe("acme.ghe.com");
+
+            var github = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(), host: null);
+            (await RunAsync(github, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
+
+            github.HostAtCommit.ShouldBeNull();
+            (await SavedSettingAsync(home, "copilot-acme", "host")).ShouldBeNull();
+            (await new AuthFileCredentialStore().ReadAsync(home, "copilot-acme", CancellationToken.None))
+                .ShouldNotBeNull().Host.ShouldBeNull();
         }
         finally
         {
@@ -207,7 +233,7 @@ public sealed class ProviderSetupWizardTests
         }
     }
 
-    private sealed class StagedSignInSetup(IOAuthCredentialStore store, IProviderConfigurationReader configuration)
+    private sealed class StagedSignInSetup(IOAuthCredentialStore store, IProviderConfigurationReader configuration, string? host)
         : IProviderSetup, IProviderSetupSession
     {
         private ProviderSetupRequest? _request;
@@ -224,7 +250,7 @@ public sealed class ProviderSetupWizardTests
             => Task.FromResult<ProviderSetupResult?>(new ProviderSetupResult("auth:copilot-acme")
             {
                 OfferCatalogueModels = false,
-                AdditionalSettings = new ProviderSettings().Set("host", "acme.ghe.com"),
+                AdditionalSettings = new ProviderSettings().Set("host", host),
             });
 
         public async Task CommitAsync(CancellationToken cancellationToken)

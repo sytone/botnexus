@@ -5,14 +5,15 @@ namespace BotNexus.Agent.Providers.Core.Cli;
 /// <summary>
 /// An ordered set of provider-entry settings a provider contributes for the host to write. Values
 /// are strings, booleans, string lists, nested <see cref="ProviderSettings"/> or
-/// <see langword="null"/>, which removes the setting from the stored entry. Insertion order is
-/// kept so the written entry reads the same way every time.
+/// <see langword="null"/>, which clears a previously saved value: the host records the clear (it
+/// may write an explicit null) and <see cref="IProviderConfigurationReader"/> reads the setting
+/// back as unset. Insertion order is kept so the written entry reads the same way every time.
 /// </summary>
 public sealed class ProviderSettings : IEnumerable<KeyValuePair<string, object?>>
 {
     private readonly List<KeyValuePair<string, object?>> _entries = [];
 
-    /// <summary>Sets a string setting; <see langword="null"/> removes it from the stored entry.</summary>
+    /// <summary>Sets a string setting; <see langword="null"/> clears it so it reads back as unset.</summary>
     public ProviderSettings Set(string name, string? value) => SetValue(name, value);
 
     /// <summary>Sets a boolean setting.</summary>
