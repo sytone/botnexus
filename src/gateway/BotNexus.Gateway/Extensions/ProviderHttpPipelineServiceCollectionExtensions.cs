@@ -61,8 +61,10 @@ public static class ProviderHttpPipelineServiceCollectionExtensions
         });
 
         services.AddProviderHttpClient(IProviderHttpClientFactory.DefaultClientName, new ProviderHttpClientOptions());
-        services.TryAddSingleton<HttpClient>(sp =>
-            sp.GetRequiredService<IProviderHttpClientFactory>().CreateClient(IProviderHttpClientFactory.DefaultClientName));
+        // AddHttpClient() registers a transient unnamed HttpClient with the framework defaults; direct
+        // HttpClient consumers must instead get the shared provider client and its handlers.
+        services.Replace(ServiceDescriptor.Singleton<HttpClient>(sp =>
+            sp.GetRequiredService<IProviderHttpClientFactory>().CreateClient(IProviderHttpClientFactory.DefaultClientName)));
         return services;
     }
 
