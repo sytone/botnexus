@@ -41,6 +41,8 @@ internal sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
                 ColorSystem = ColorSystemSupport.NoColors,
                 Interactive = InteractionSupport.Yes,
                 Out = new AnsiConsoleOutput(_writer),
+                // CI enrichers (GitHub Actions, ...) would otherwise mark the console non-interactive.
+                Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false },
             });
             Input = new ScriptedInput(typedLine);
         }

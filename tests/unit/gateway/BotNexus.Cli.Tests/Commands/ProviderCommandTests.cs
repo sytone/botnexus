@@ -27,7 +27,9 @@ public partial class ProviderCommandTests : IDisposable
         {
             Out = new AnsiConsoleOutput(_output),
             Ansi = AnsiSupport.No,
-            Interactive = InteractionSupport.No
+            Interactive = InteractionSupport.No,
+            // CI enrichers (GitHub Actions, ...) would otherwise force colour back on.
+            Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false },
         });
         AnsiConsole.Console.Profile.Width = 300;
     }
