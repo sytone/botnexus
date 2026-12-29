@@ -146,6 +146,48 @@ public sealed class AuxiliaryModelBoundaryTests
         SessionModelOverride.EffectiveProvider(session, Public).ShouldBe(expected);
     }
 
+    [Fact]
+    public void Boundaries_Disagreeing_OnTheOrigin_AdmitNothing_FailingClosed()
+    {
+        var allowed = CreateDisagreeingBoundary().AllowedProviders(Disputed);
+
+        allowed(Disputed).ShouldBeFalse();
+        allowed(Public).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Boundaries_Disagreeing_OnACandidate_ExcludeItFromEveryOrigin()
+    {
+        var boundary = CreateDisagreeingBoundary();
+
+        boundary.AllowedProviders(Public)(Disputed).ShouldBeFalse();
+        boundary.AllowedProviders(null)(Disputed).ShouldBeFalse();
+        boundary.AllowedProviders("tenant-a")(Disputed).ShouldBeFalse();
+        boundary.IsTenantBound(Disputed).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Boundaries_Agreeing_CaseInsensitively_BindTheInstanceToThatTenant()
+    {
+        var boundary = new AuxiliaryModelBoundary(new FixedInstanceSource([]),
+            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "TENANT-A")]);
+
+        boundary.AllowedProviders(Disputed)(Disputed).ShouldBeTrue();
+        boundary.AllowedProviders(Disputed)(Public).ShouldBeFalse();
+    }
+
+    private const string Disputed = "disputed-instance";
+
+    private static AuxiliaryModelBoundary CreateDisagreeingBoundary()
+        => new(new FixedInstanceSource([]),
+            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "tenant-b"), new FixedTenantBoundary("tenant-a", "tenant-a")]);
+
+    private sealed class FixedTenantBoundary(string instance, string tenant) : IProviderTenantBoundary
+    {
+        public string? ResolveTenantInstance(string providerInstance, IReadOnlyList<ConfiguredProviderInstance> configured)
+            => string.Equals(providerInstance, instance, StringComparison.OrdinalIgnoreCase) ? tenant : null;
+    }
+
     private static BotNexus.Gateway.Abstractions.Models.GatewaySession CreateSession(string? modelOverride)
     {
         var session = new BotNexus.Gateway.Abstractions.Models.GatewaySession

@@ -45,4 +45,28 @@ public sealed class ProviderModelFamilyHintsTests
     {
         new ProviderModelFamilyHints([]).For("vendor-a").ShouldBeNull();
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void For_HintsDisagree_ReturnsNoFamily_WhateverTheOrder(bool claudeFirst)
+    {
+        IProviderModelFamilyHint[] hints = claudeFirst
+            ? [new FixedHint("shared", ModelFamilyDetector.Claude), new FixedHint("shared", ModelFamilyDetector.Gpt)]
+            : [new FixedHint("shared", ModelFamilyDetector.Gpt), new FixedHint("shared", ModelFamilyDetector.Claude)];
+
+        new ProviderModelFamilyHints(hints).For("shared").ShouldBeNull();
+    }
+
+    [Fact]
+    public void For_HintsAgree_ReturnsTheirFamily()
+    {
+        var hints = new ProviderModelFamilyHints(
+        [
+            new FixedHint("shared", ModelFamilyDetector.Claude),
+            new FixedHint("shared", ModelFamilyDetector.Claude.ToUpperInvariant()),
+        ]);
+
+        hints.For("shared").ShouldBe(ModelFamilyDetector.Claude, StringCompareShould.IgnoreCase);
+    }
 }
