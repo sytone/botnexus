@@ -158,9 +158,17 @@ public class WebToolsContributorTests
     }
 
     [Fact]
-    public async Task ContributeAsync_CopilotProvider_WithoutABinding_FallsBackToTheProviderApiKey()
+    public async Task ContributeAsync_CopilotProvider_WithoutABinding_SendsNoCredential()
     {
-        var context = BuildContext(searchProvider: "copilot");
+        var providerKeyRequested = false;
+        var context = BuildContext(searchProvider: "copilot") with
+        {
+            GetProviderApiKeyAsync = (_, _) =>
+            {
+                providerKeyRequested = true;
+                return Task.FromResult<string?>("provider-key");
+            }
+        };
 
         var contribution = await new WebToolsContributor().ContributeAsync(context);
 
@@ -168,7 +176,8 @@ public class WebToolsContributorTests
         GetCopilotEndpoint(searchTool).ShouldBeNull();
         var resolver = typeof(WebSearchTool).GetField("_copilotApiKeyResolver", BindingFlags.Instance | BindingFlags.NonPublic)
             .ShouldNotBeNull().GetValue(searchTool).ShouldBeOfType<Func<CancellationToken, Task<string?>>>();
-        (await resolver(CancellationToken.None)).ShouldBe("copilot-token");
+        (await resolver(CancellationToken.None)).ShouldBeNull();
+        providerKeyRequested.ShouldBeFalse();
     }
 
     [Fact]

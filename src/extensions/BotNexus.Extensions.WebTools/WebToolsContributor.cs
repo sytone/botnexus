@@ -67,9 +67,10 @@ public sealed class WebToolsContributor : IAgentToolContributor
         if (ResolveSearch(named?.Search, defaults?.Search) is { } searchConfig)
         {
             // `search.provider: "copilot"` selects MCP web search served by the agent's own provider.
-            // The provider decides the endpoint and binds its credential to it; when the agent's
-            // provider offers no such service, the search falls back to the public endpoint with
-            // the provider's API key.
+            // The provider decides the endpoint and binds its credential to it. When the agent's
+            // provider offers no such service there is no endpoint its credential is bound to, so
+            // the search sends no credential rather than handing the provider's key to a host it
+            // was never issued for (#4789).
             var useProviderMcpSearch = string.Equals(searchConfig.Provider, "copilot", StringComparison.OrdinalIgnoreCase);
             var hasApiKey = !string.IsNullOrWhiteSpace(searchConfig.ApiKey);
 
@@ -82,7 +83,7 @@ public sealed class WebToolsContributor : IAgentToolContributor
                 tools.Add(new WebSearchTool(
                     searchConfig,
                     copilotApiKeyResolver: useProviderMcpSearch
-                        ? binding?.GetCredentialAsync ?? (ct => context.GetProviderApiKeyAsync(context.Descriptor.ApiProvider, ct))
+                        ? binding?.GetCredentialAsync ?? NoCredential
                         : null,
                     copilotApiEndpoint: binding?.Endpoint,
                     logger: _loggerFactory?.CreateLogger<WebSearchTool>(),
@@ -92,6 +93,8 @@ public sealed class WebToolsContributor : IAgentToolContributor
 
         return new AgentToolContribution(tools);
     }
+
+    private static Task<string?> NoCredential(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
     private static WebSearchConfig? ResolveSearch(WebSearchOverrides? named, WebSearchOverrides? defaults)
     {
