@@ -623,6 +623,33 @@ public sealed class GatewayAuthManagerProviderContractTests
     }
 
     [Fact]
+    public async Task InPlaceRetypeOfAnAliasWhileThePolicyBindsTheSelection_ReleasesNoKey()
+    {
+        WriteAuth(("beta", Token("beta-key")));
+        var alias = new ProviderConfig { Type = "fake" };
+        var monitor = new MutableOptionsMonitor(new PlatformConfig
+        {
+            Providers = new() { ["alpha"] = new ProviderConfig { Type = "fake" }, ["beta"] = alias },
+        });
+        var changed = false;
+        var manager = CreateManager(
+            monitor,
+            new FakeAuthContributor("fake", aliases: ["alpha", "beta"], rejects: () =>
+            {
+                if (!changed)
+                {
+                    changed = true;
+                    alias.Type = "other";
+                }
+
+                return false;
+            }),
+            new FakeAuthContributor("other"));
+
+        (await manager.GetApiKeyAsync("alpha")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task ReloadAfterTheExecutionKeyIsSelected_WithholdsTheKeyAndTheAttribution()
     {
         WriteAuth(("mine", Token("stored-key")));

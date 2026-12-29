@@ -456,14 +456,12 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         }
     }
 
-    // The snapshot a context was resolved from is still current by reference while its selected entry
-    // reads as it did then; a reload, or an in-place edit of that mutable entry, is resolved again and
-    // compared by ownership.
+    // A context is still current while its snapshot is and no provider entry was edited in place; a
+    // reload or an in-place edit of any entry, selected or alias, is resolved again and compared by ownership.
     private bool IsCurrent(ProviderAuthContext context)
     {
         var current = _platformConfig.CurrentValue;
-        return (ReferenceEquals(current, context.Source) && context.SelectedEntryUnchanged)
-            || context.HasSameOwnership(_policies.Resolve(context.Key, current));
+        return context.IsUnchangedIn(current) || context.HasSameOwnership(_policies.Resolve(context.Key, current));
     }
 
     private Dictionary<string, object> StampBinding(IReadOnlyDictionary<string, object>? metadata, ProviderExecutionBinding binding)

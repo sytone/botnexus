@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Core.Authentication;
+using BotNexus.Agent.Providers.Core.Registry;
 
 namespace BotNexus.Gateway.Configuration;
 
@@ -23,9 +24,11 @@ namespace BotNexus.Gateway.Configuration;
 /// The immutable instance the policy was created from. Every provider-facing setting (type, host, base URL,
 /// authentication mode) is in it, so a reload that changes any of them yields a different context.
 /// </param>
-/// <param name="Source">
-/// The configuration snapshot the context was resolved from. A published snapshot is never mutated, so
-/// a holder can confirm the context is still current by reference before comparing ownership.
+/// <param name="Source">The configuration snapshot the context was resolved from.</param>
+/// <param name="Entries">
+/// Every provider entry's ownership-relevant settings at resolution. <see cref="ProviderConfig"/> is
+/// mutable and ownership depends on alias entries too, so an in-place edit of any of them is detected
+/// without resolving the context again.
 /// </param>
 internal sealed record ProviderAuthContext(
     string Key,
@@ -38,7 +41,8 @@ internal sealed record ProviderAuthContext(
     string? AuthReference,
     IReadOnlyList<string> AuthReferenceKeys,
     ProviderAuthInstance PolicyInstance,
-    PlatformConfig Source)
+    PlatformConfig Source,
+    IReadOnlyList<ProviderEntryStamp> Entries)
 {
     /// <summary>
     /// True when <paramref name="other"/> is still governed by the same owner, policy kind and
@@ -55,14 +59,11 @@ internal sealed record ProviderAuthContext(
             && SameKeys(AuthReferenceKeys, other.AuthReferenceKeys);
 
     /// <summary>
-    /// True when the selected configuration entry still declares the credential and provider-facing
-    /// settings it had at resolution. <see cref="ProviderConfig"/> is mutable, so an in-place edit of it
-    /// is detected without resolving the context again.
+    /// True when <paramref name="current"/> is the snapshot this context was resolved from and none of
+    /// its provider entries was edited in place since, so every ownership input reads as it did then.
     /// </summary>
-    public bool SelectedEntryUnchanged
-        => Config is null
-            || (string.Equals(Config.ApiKey, Declaration, StringComparison.Ordinal)
-                && PolicyInstance.Equals(new ProviderAuthInstance(Key, Config.ToConfiguredProviderInstance(ConfigKey ?? Key))));
+    public bool IsUnchangedIn(PlatformConfig current)
+        => ReferenceEquals(current, Source) && Entries.SequenceEqual(ProviderEntryStamp.Of(current));
 
     /// <summary>
     /// True when more than one provider package claims the instance, so every credential for it is
@@ -72,6 +73,15 @@ internal sealed record ProviderAuthContext(
 
     private static bool SameKeys(IReadOnlyList<string> keys, IReadOnlyList<string> others)
         => keys.Count == others.Count && keys.All(key => others.Contains(key, StringComparer.OrdinalIgnoreCase));
+}
+
+/// <summary>The ownership-relevant settings of one provider entry: its key, credential declaration and provider-facing instance.</summary>
+internal sealed record ProviderEntryStamp(string Key, string? Declaration, ConfiguredProviderInstance? Instance)
+{
+    public static IReadOnlyList<ProviderEntryStamp> Of(PlatformConfig config)
+        => config.Providers is not { } providers
+            ? []
+            : providers.Select(p => new ProviderEntryStamp(p.Key, p.Value?.ApiKey, p.Value?.ToConfiguredProviderInstance(p.Key))).ToArray();
 }
 
 /// <summary>
@@ -174,7 +184,8 @@ public sealed class ProviderAuthPolicyResolver
         var reference = AuthReferenceOf(declaration);
         return new ProviderAuthContext(key, selection.Config, selection.Policy, selection.Owner, selection.EquivalentKeys,
             selection.ConfigKey, declaration, reference,
-            string.IsNullOrEmpty(reference) ? [] : SelectOwned(reference, providers).EquivalentKeys, selection.Instance, config);
+            string.IsNullOrEmpty(reference) ? [] : SelectOwned(reference, providers).EquivalentKeys, selection.Instance, config,
+            ProviderEntryStamp.Of(config));
     }
 
     // Aliases are kept only while the provider that ends up owning the instance declares every one of
