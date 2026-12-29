@@ -42,15 +42,16 @@ public sealed class AuthFileCredentialCacheTests : IDisposable
     }
 
     [Fact]
-    public void Replace_WhileAnotherWriterHoldsTheAuthFile_StoresNothing()
+    public void Replace_WhileAnotherWriterHoldsTheAuthFile_FailsAndStoresNothing()
     {
         var store = NewStore();
         var expected = LoadEntry(store, "copilot-acme");
         var before = File.ReadAllText(_authPath);
 
+        // A timeout is not a lost race: the refreshed sign-in exists nowhere else, so the caller must see a failure.
         using (new SidecarFileLock(_fileSystem, TimeSpan.Zero).TryAcquire(_authPath).ShouldNotBeNull())
         {
-            store.Replace("copilot-acme", expected, new AuthFileEntry { Access = "acme-new" }, () => true).ShouldBeFalse();
+            Should.Throw<IOException>(() => store.Replace("copilot-acme", expected, new AuthFileEntry { Access = "acme-new" }, () => true));
         }
 
         File.ReadAllText(_authPath).ShouldBe(before);
@@ -73,6 +74,25 @@ public sealed class AuthFileCredentialCacheTests : IDisposable
 
         ReadAccessTokens()["copilot-acme"].ShouldBe("acme-cli");
         LoadEntry(store, "copilot-acme").Access.ShouldBe("acme-cli");
+    }
+
+    [Fact]
+    public void Replace_AfterAnotherEntryRotatedWithTheSameStamp_KeepsThatRotation()
+    {
+        var store = NewStore();
+        var expected = LoadEntry(store, "copilot-acme");
+        var stamp = File.GetLastWriteTimeUtc(_authPath);
+
+        File.WriteAllText(_authPath, File.ReadAllText(_authPath).Replace("contoso-access", "contoso-ROTATE", StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(_authPath, stamp);
+
+        store.Replace("copilot-acme", expected, new AuthFileEntry { Refresh = "acme-refresh", Access = "acme-new", Expires = 3 }, () => true)
+            .ShouldBeTrue();
+
+        var saved = ReadAccessTokens();
+        saved["copilot-acme"].ShouldBe("acme-new");
+        saved["copilot-contoso"].ShouldBe("contoso-ROTATE");
+        LoadEntry(store, "copilot-contoso").Access.ShouldBe("contoso-ROTATE");
     }
 
     [Fact]

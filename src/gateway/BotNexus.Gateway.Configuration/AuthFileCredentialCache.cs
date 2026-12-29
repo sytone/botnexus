@@ -149,17 +149,21 @@ public sealed class AuthFileCredentialCache
     /// Returning <c>false</c> stores nothing.
     /// </param>
     /// <returns>
-    /// <c>true</c> when the replacement was stored; <c>false</c> when the snapshot was superseded,
-    /// <paramref name="canCommit"/> declined, or another process kept the auth file locked.
+    /// <c>true</c> when the replacement was stored; <c>false</c> when the snapshot was superseded or
+    /// <paramref name="canCommit"/> declined.
     /// </returns>
     /// <remarks>
     /// The re-read, the write and the change-detection baseline all happen under the cross-process
     /// <see cref="SidecarFileLock"/>, so a concurrent CLI sign-in is neither overwritten from a stale
     /// read nor mistaken for this process's own write. The entry is compared with the file's actual
-    /// content rather than its stamp, which a coarse-grained filesystem can leave unchanged, and the
-    /// replacement is published to the cache only after it is persisted.
+    /// content rather than its stamp, which a coarse-grained filesystem can leave unchanged. The
+    /// replacement is merged into that fresh read, so another entry rotated under an unchanged stamp is
+    /// kept, and it is published to the cache only after it is persisted.
     /// </remarks>
-    /// <exception cref="IOException">The write failed; the file and the cache keep the previous entry.</exception>
+    /// <exception cref="IOException">
+    /// Another process kept the auth file locked, or the write failed; the file and the cache keep the
+    /// previous entry. Unlike a superseded snapshot, the replacement exists nowhere else.
+    /// </exception>
     internal bool Replace(string key, AuthFileEntry expected, AuthFileEntry replacement, Func<bool> canCommit)
     {
         ArgumentNullException.ThrowIfNull(canCommit);
@@ -169,8 +173,7 @@ public sealed class AuthFileCredentialCache
             if (authFileLock is null)
             {
                 expected.AttributionUnavailable = true;
-                _logger.LogWarning("The auth file stayed locked by another writer; the refreshed sign-in was not stored.");
-                return false;
+                throw new IOException("The auth file stayed locked by another writer; the refreshed sign-in was not stored.");
             }
 
             Load();
@@ -191,7 +194,11 @@ public sealed class AuthFileCredentialCache
             if (!canCommit())
                 return false;
 
-            var entries = new Dictionary<string, AuthFileEntry>(_entries, StringComparer.OrdinalIgnoreCase) { [key] = replacement };
+            // Unchanged entries keep their cached snapshot identity, which in-flight decisions compare by reference.
+            var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, entry) in onDisk)
+                entries[name] = _entries.TryGetValue(name, out var cached) && SameContent(cached, entry) ? cached : entry;
+            entries[key] = replacement;
             Save(entries);
             replacement.AttributionUnavailable = false;
             _entries = entries;
