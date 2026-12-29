@@ -76,6 +76,35 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         AssertMatchesGolden("ghe-instance", snapshot);
     }
 
+    // #5295: a GHE.com tenant registers no static catalogue, so its models exist only once
+    // discovery runs. An id it advertises that a later static catalogue also ships (gpt-4.1, an
+    // OpenAI built-in) must still resolve to the tenant, because Copilot's precedence outranks
+    // OpenAI's; it must not fall through to OpenAI because discovery happened to run last. The
+    // filter models a caller that may not use the github.com instance, which also ships the id.
+    [Fact]
+    public async Task GheDotComTenant_SharedUnqualifiedId_ResolvesAtCopilotPrecedence()
+    {
+        var config = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["github-copilot"] = new() { Type = "github-copilot" },
+                ["copilot-acme"] = new() { Type = "github-copilot", Host = Acme.Host },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+
+        var models = await ComposeAsync(config, CreateManager(config, [("copilot-acme", Entry(Acme, Acme.Host))]), http);
+
+        server.ShouldNotCrossTenants();
+        models.GetModel("openai", "gpt-4.1").ShouldNotBeNull("the shared id must exist in a later static catalogue");
+        var resolved = models.FindModel("gpt-4.1", provider => provider != "github-copilot");
+        resolved.ShouldNotBeNull();
+        resolved.Provider.ShouldBe("copilot-acme");
+        models.GetProviders().TakeWhile(p => p != "anthropic").ShouldContain("copilot-acme");
+    }
+
     private static async Task<string> SnapshotAsync(
         PlatformConfig config,
         (string Key, Dictionary<string, object?> Entry)[] authEntries,
