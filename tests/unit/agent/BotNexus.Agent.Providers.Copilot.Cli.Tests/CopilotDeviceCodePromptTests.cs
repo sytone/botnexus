@@ -50,6 +50,26 @@ public sealed partial class CopilotDeviceCodePromptTests
         Links(display.Output).ShouldBeEmpty();
     }
 
+    [Fact]
+    public void Show_removes_terminal_control_sequences_from_server_values()
+    {
+        // Values that pass the github.com checks can still carry escape sequences that would clear
+        // the screen or retitle the terminal if written raw.
+        var display = new ScriptedProviderCliDisplay();
+
+        CopilotProviderSetup.ShowDeviceCode(
+            display,
+            "https://github.com/login/device\u001b[2J\u001b]0;pwned\u0007",
+            "ABCD\u001b[2J-1234");
+
+        display.Output.ShouldNotContain("\u001b[2J");
+        display.Output.ShouldNotContain("\u001b]0;");
+        display.Output.ShouldNotContain("\u0007");
+        var text = PlainText(display.Output);
+        text.ShouldContain("  1. Open: https://github.com/login/device");
+        text.ShouldContain("  2. Enter code: ABCD-1234");
+    }
+
     // The scripted console emits ANSI styles and OSC 8 hyperlinks; the operator sees only the text.
     private static string PlainText(string output) => AnsiSequence().Replace(output, string.Empty);
 

@@ -151,8 +151,8 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
 
     /// <summary>
     /// Shows the device-flow verification URL and user code. Both come from the GitHub server, so
-    /// they are written as text rather than markup, and the URL is a terminal link only when it is
-    /// an absolute https URL.
+    /// they pass through <see cref="IProviderCliDisplay.Safe"/> (no markup, escape sequences or
+    /// control characters), and the URL is a terminal link only when it is an absolute https URL.
     /// </summary>
     internal static void ShowDeviceCode(IProviderCliDisplay display, string verificationUri, string? userCode)
     {
@@ -162,7 +162,7 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
         console.WriteLine();
         var linkable = Uri.TryCreate(verificationUri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps;
         console.Write(new Text("  1. Open: "));
-        console.Write(new Text(verificationUri, linkable ? new Style(link: parsed?.AbsoluteUri) : Style.Plain));
+        console.Write(new Markup(display.Safe(verificationUri), linkable ? new Style(link: parsed?.AbsoluteUri) : Style.Plain));
         console.WriteLine();
         console.MarkupLine($"  2. Enter code: [bold green]{display.Safe(userCode ?? string.Empty)}[/]");
         console.WriteLine();

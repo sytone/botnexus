@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BotNexus.Agent.Providers.Core.Cli;
 using Spectre.Console;
 using Spectre.Console.Rendering;
@@ -8,7 +9,7 @@ namespace BotNexus.Agent.Providers.Core.Cli.Testing;
 /// A provider console whose keyboard replays typed lines, each followed by Enter, so setup prompts run
 /// as they do for an operator without a terminal attached or a swap of the static console.
 /// </summary>
-public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
+public sealed partial class ScriptedProviderCliDisplay : IProviderCliDisplay
 {
     private readonly ScriptedConsole _console;
 
@@ -34,7 +35,14 @@ public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
     public string Output => _console.Output;
 
     /// <inheritdoc />
-    public string Safe(string value) => Markup.Escape(value);
+    public string Safe(string value) => Markup.Escape(ControlCharacter().Replace(TerminalSequence().Replace(value, string.Empty), string.Empty));
+
+    // Honours the Safe contract: CSI and OSC sequences first, then any control character left over.
+    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")]
+    private static partial Regex TerminalSequence();
+
+    [GeneratedRegex(@"\p{Cc}")]
+    private static partial Regex ControlCharacter();
 
     /// <inheritdoc />
     public string ProjectUrl(string url) => url;
