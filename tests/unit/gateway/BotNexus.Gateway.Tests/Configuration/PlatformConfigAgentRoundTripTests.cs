@@ -174,7 +174,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
         delete.ShouldBeOfType<NoContentResult>();
 
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
 
         reloaded.Agents.ShouldNotBeNull();
         reloaded.Agents!.ShouldContainKey("existing-agent");
@@ -199,7 +199,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
 
         // Simulate a process restart: nothing survives except the file on disk.
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
         var freshSource = new PlatformConfigAgentSource(
             new TestOptionsMonitor<PlatformConfig>(reloaded),
             _rootPath,
@@ -333,7 +333,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
     private async Task<AgentDescriptor> ReloadEffectiveAsync(string agentId)
     {
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
         var source = new PlatformConfigAgentSource(
             new TestOptionsMonitor<PlatformConfig>(reloaded),
             _rootPath,

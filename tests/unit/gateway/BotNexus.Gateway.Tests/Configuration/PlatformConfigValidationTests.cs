@@ -28,7 +28,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
 
                 errors.ShouldBeEmpty();
@@ -74,7 +74,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
 
                 errors.ShouldBeEmpty();
@@ -119,7 +119,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
 
                 errors.ShouldBeEmpty();
@@ -147,7 +147,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
 
                 errors.ShouldBeEmpty();
@@ -173,7 +173,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway.ShouldBeNull();
             });
@@ -202,7 +202,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.sessionStore.type must be either 'InMemory', 'File', or 'Sqlite'.");
             });
     }
@@ -229,7 +229,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.listenUrl must be a valid absolute URL (example: http://localhost:5005).");
             });
     }
@@ -256,7 +256,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.listenUrl must use http or https.");
             });
     }
@@ -284,7 +284,7 @@ public sealed class PlatformConfigValidationTests
             {
                 // 'http://+:5000' is the canonical container listenUrl (tests/scenarios/container/config.json)
                 // and a valid Kestrel binding wildcard, even though Uri.TryCreate rejects it.
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
                 errors.ShouldBeEmpty();
                 config.Gateway.ShouldNotBeNull();
@@ -313,7 +313,7 @@ public sealed class PlatformConfigValidationTests
             async configPath =>
             {
                 // 'http://*:8080' is the Kestrel strong-binding wildcard form.
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
                 errors.ShouldBeEmpty();
             });
@@ -340,7 +340,7 @@ public sealed class PlatformConfigValidationTests
             async configPath =>
             {
                 // https wildcard is accepted (scheme is validated, wildcard host is allowed).
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
                 errors.ShouldBeEmpty();
             });
@@ -367,7 +367,7 @@ public sealed class PlatformConfigValidationTests
             async configPath =>
             {
                 // A wildcard host without an explicit port is still a valid binding form.
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
                 errors.ShouldBeEmpty();
             });
@@ -395,7 +395,7 @@ public sealed class PlatformConfigValidationTests
             async configPath =>
             {
                 // The wildcard host is recognized, but a non-http(s) scheme is still rejected.
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.listenUrl must use http or https.");
             });
     }
@@ -418,7 +418,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
 
                 errors.ShouldBeEmpty();
@@ -496,7 +496,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
                 config.Agents.ShouldNotBeNull();
                 var agents = config.Agents ?? throw new InvalidOperationException("Expected agents config.");
@@ -554,7 +554,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var errors = PlatformConfigLoader.Validate(config);
 
                 errors.ShouldBeEmpty();
@@ -592,7 +592,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Agents!.Count.ShouldBe(2);
             });
@@ -616,7 +616,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Agents!["assistant"].Enabled.ShouldBeFalse();
             });
@@ -639,7 +639,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("agents.assistant.provider is required (example: 'copilot').");
             });
     }
@@ -662,7 +662,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("agents.assistant.model is required (example: 'gpt-4.1').");
             });
     }
@@ -698,7 +698,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 config.Agents.ShouldNotBeNull();
                 var agents = config.Agents ?? throw new InvalidOperationException("Expected agents config.");
                 var agent = agents["assistant"];
@@ -794,7 +794,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Providers!.Count.ShouldBe(3);
             });
@@ -821,7 +821,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("providers.openai-compat.baseUrl must be a valid http or https absolute URL.");
             });
     }
@@ -866,7 +866,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Channels.ShouldNotBeNull();
                 var channels = config.Channels ?? throw new InvalidOperationException("Expected channels.");
@@ -910,7 +910,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Channels.ShouldNotBeNull();
                 var channels = config.Channels ?? throw new InvalidOperationException("Expected channels.");
@@ -942,7 +942,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Channels.ShouldNotBeNull();
                 var channels = config.Channels ?? throw new InvalidOperationException("Expected channels.");
@@ -973,7 +973,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
             });
 
@@ -995,7 +995,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Channels.ShouldBeNull();
             });
@@ -1021,7 +1021,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
 
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 var defaults = config.AgentDefaults?.Extensions ?? throw new InvalidOperationException("Expected agent extension defaults.");
@@ -1048,7 +1048,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.AgentDefaults!.Extensions.ShouldNotBeNull();
                 config.AgentDefaults.Extensions.ShouldBeEmpty();
@@ -1075,7 +1075,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway!.Extensions.ShouldBeNull();
             });
@@ -1111,7 +1111,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Cron.ShouldNotBeNull();
                 var cron = config.Cron ?? throw new InvalidOperationException("Expected cron config.");
@@ -1142,7 +1142,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Cron!.Enabled.ShouldBeFalse();
             });
@@ -1176,7 +1176,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Cron.ShouldNotBeNull();
                 var cron = config.Cron ?? throw new InvalidOperationException("Expected cron config.");
@@ -1206,7 +1206,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Cron.ShouldBeNull();
             });
@@ -1228,7 +1228,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("cron.jobs.daily-summary.schedule is required.");
             });
     }
@@ -1256,7 +1256,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway!.SessionStore!.Type.ShouldBe("InMemory");
             });
@@ -1285,7 +1285,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
             });
 
@@ -1310,7 +1310,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway!.SessionStore.ShouldBeNull();
             });
@@ -1339,7 +1339,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator());
                 config.Gateway!.SessionStore!.Type.ShouldBe("Sqlite");
             });
     }
@@ -1368,7 +1368,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.sessionStore.filePath is required when gateway.sessionStore.type is 'File'.");
             });
     }
@@ -1392,7 +1392,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.ApiKey.ShouldBe("root-key");
             });
@@ -1415,7 +1415,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.ApiKey.ShouldBeNull();
             });
@@ -1451,7 +1451,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway.ShouldNotBeNull();
                 var gateway = config.Gateway ?? throw new InvalidOperationException("Expected gateway config.");
@@ -1487,7 +1487,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.apiKeys.tenant-a.apiKey is required.");
                 ex.Failures.ShouldContain("gateway.apiKeys.tenant-a.tenantId is required.");
                 ex.Failures.ShouldContain("gateway.apiKeys.tenant-a.permissions must contain at least one permission (example: ['chat:send']).");
@@ -1520,7 +1520,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway!.Locations!.ShouldContainKey("workspace");
             });
@@ -1551,7 +1551,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
             });
 
@@ -1573,7 +1573,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway?.Locations.ShouldBeNull();
             });
@@ -1605,7 +1605,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.locations.repo.type must be one of: filesystem, api, mcp-server, database, remote-node.");
             });
     }
@@ -1654,7 +1654,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway.ShouldNotBeNull();
                 var gateway = config.Gateway ?? throw new InvalidOperationException("Expected gateway config.");
@@ -1683,7 +1683,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 config.Gateway?.CrossWorld.ShouldBeNull();
             });
@@ -1717,7 +1717,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.crossWorld.inbound.allowedWorlds must contain at least one world when inbound is enabled.");
             });
     }
@@ -1753,7 +1753,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.crossWorld.peers.world-b.endpoint must be a valid http or https absolute URL.");
             });
     }
@@ -1792,7 +1792,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 var agent = config.Agents!["assistant"];
 
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
@@ -1827,7 +1827,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("gateway.cors.allowedOrigins[0] must be a valid http or https absolute URL.");
             });
     }
@@ -1854,7 +1854,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("agents.defaults.toolIds[0] must be a non-empty string.");
             });
     }
@@ -1885,7 +1885,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 var memory = config.Agents!["assistant"].Memory.ShouldNotBeNull();
                 GetPromptInjection(memory).ShouldBe(promptInjection);
@@ -1915,7 +1915,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true));
+                var ex = await Should.ThrowAsync<OptionsValidationException>(() => PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()));
                 ex.Failures.ShouldContain("agents.assistant.memory.promptInjection must be one of: full, summary, none.");
             });
     }
@@ -1937,7 +1937,7 @@ public sealed class PlatformConfigValidationTests
             """,
             async configPath =>
             {
-                var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+                var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
                 PlatformConfigLoader.Validate(config).ShouldBeEmpty();
                 assertConfig(config);
             });
@@ -1985,7 +1985,7 @@ public sealed class PlatformConfigValidationTests
         await File.WriteAllTextAsync(path, json);
         try
         {
-            var config = await PlatformConfigLoader.LoadAsync(path, validateOnLoad: false);
+            var config = await PlatformConfigLoader.LoadAsync(path, validateWith: null);
 
             config.Gateway!.ExtensionLoader!.Path.ShouldBe("legacy-extensions");
             config.Gateway.ExtensionLoader.Enabled.ShouldBeFalse();
@@ -2016,7 +2016,7 @@ public sealed class PlatformConfigValidationTests
         await File.WriteAllTextAsync(path, json);
         try
         {
-            var config = await PlatformConfigLoader.LoadAsync(path, validateOnLoad: false);
+            var config = await PlatformConfigLoader.LoadAsync(path, validateWith: null);
 
             config.Gateway!.ExtensionLoader!.Path.ShouldBe("explicit");
             config.Gateway.ExtensionLoader.Enabled.ShouldBeTrue();
@@ -2049,7 +2049,7 @@ public sealed class PlatformConfigValidationTests
         await File.WriteAllTextAsync(path, json);
         try
         {
-            var config = await PlatformConfigLoader.LoadAsync(path, validateOnLoad: false);
+            var config = await PlatformConfigLoader.LoadAsync(path, validateWith: null);
             config.World!.Extensions!["sample"].GetProperty("scope").GetString().ShouldBe("world");
             config.Gateway!.Extensions!["sample"].GetProperty("scope").GetString().ShouldBe("gateway");
             config.AgentDefaults!.Extensions!["sample"].GetProperty("scope").GetString().ShouldBe("default");

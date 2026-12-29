@@ -336,7 +336,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         root["gateway"]!["extensions"]!["acme-extension"]!["opaqueExtensionState"]!["tuning"]!
             .AsArray().Count.ShouldBe(2);
 
-        var reloaded = PlatformConfigLoader.Load(ConfigPath, validateOnLoad: false);
+        var reloaded = PlatformConfigLoader.Load(ConfigPath, validateWith: null);
         reloaded.AgentDefaults.ShouldNotBeNull();
         PlatformConfigLoader.Validate(reloaded).ShouldBeEmpty();
     }

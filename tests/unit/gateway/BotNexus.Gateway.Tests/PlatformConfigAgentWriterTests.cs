@@ -85,8 +85,8 @@ public sealed class PlatformConfigAgentWriterTests : IDisposable
         // validated is the value the runtime later resolves.
         var config = await PlatformConfigLoader.LoadAsync(
             _configPath,
-            CancellationToken.None,
-            validateOnLoad: true,
+            validateWith: DeployedProviderAuth.Validator(),
+            cancellationToken: CancellationToken.None,
             fileSystem: _fileSystem);
 
         config.Agents!["roundtrip-agent"].Provider.ShouldBe("github-copilot");
@@ -101,8 +101,8 @@ public sealed class PlatformConfigAgentWriterTests : IDisposable
 
         var config = await PlatformConfigLoader.LoadAsync(
             _configPath,
-            CancellationToken.None,
-            validateOnLoad: true,
+            validateWith: DeployedProviderAuth.Validator(),
+            cancellationToken: CancellationToken.None,
             fileSystem: _fileSystem);
 
         config.Agents!["thinking-agent"].Thinking.ShouldBe("xhigh");

@@ -149,7 +149,7 @@ public sealed class ConfigBackupRestoreCommandTests : IDisposable
         root["gateway"]!["listenUrl"]!.GetValue<string>().ShouldBe("http://localhost:6001");
 
         // And the restored document genuinely reloads through the real loader.
-        PlatformConfigLoader.Validate(PlatformConfigLoader.Load(_configPath, validateOnLoad: false)).ShouldBeEmpty();
+        PlatformConfigLoader.Validate(PlatformConfigLoader.Load(_configPath, validateWith: null)).ShouldBeEmpty();
     }
 
     // ── AC2: refusal exits non-zero and changes nothing ──────────────────────

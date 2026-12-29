@@ -69,7 +69,7 @@ public sealed class DockerConfigBindingTests
         configuration.Bind(config);
 
         // Version won't bind from IConfiguration (remapped key), but JSON deserialization
-        // in PlatformConfigLoader.Load() and PostConfigure handles it.
+        // in PlatformConfigLoader.Load(null, DeployedProviderAuth.Validator()) and PostConfigure handles it.
         Assert.Equal("test-agent", config.Gateway?.DefaultAgentId);
     }
 }

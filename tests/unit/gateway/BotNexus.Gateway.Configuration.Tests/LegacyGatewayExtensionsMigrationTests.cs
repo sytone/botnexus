@@ -16,7 +16,7 @@ public sealed class LegacyGatewayExtensionsMigrationTests : IDisposable
         var path = Path.Combine(_directory, "config.json");
         File.WriteAllText(path, LegacyJson);
 
-        var config = PlatformConfigLoader.Load(path, validateOnLoad: false);
+        var config = PlatformConfigLoader.Load(path, validateWith: null);
 
         config.Gateway!.ExtensionLoader!.Path.ShouldBe("legacy/extensions");
         config.Gateway.ExtensionLoader.Enabled.ShouldBeFalse();

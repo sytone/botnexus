@@ -243,7 +243,7 @@ public sealed class PlatformConfigAgentKeyPreservationTests : IDisposable
     private async Task<AgentDescriptor> ReadAgentAsync(ILocationResolver? locationResolver)
     {
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
         var source = new PlatformConfigAgentSource(
             new TestOptionsMonitor<PlatformConfig>(reloaded),
             _rootPath,

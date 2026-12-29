@@ -76,7 +76,7 @@ public sealed class AgentImportCommandTests : IDisposable
 
     private static async Task<AgentDefinitionConfig?> LoadAgentAsync(string configPath, string id)
     {
-        var config = await PlatformConfigLoader.LoadAsync(configPath, CancellationToken.None, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null, cancellationToken: CancellationToken.None);
         if (config.Agents is null)
             return null;
         return config.Agents.TryGetValue(id, out var agent) ? agent : null;
