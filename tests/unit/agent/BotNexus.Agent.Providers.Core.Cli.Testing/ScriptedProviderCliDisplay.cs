@@ -5,7 +5,7 @@ using Spectre.Console.Rendering;
 namespace BotNexus.Agent.Providers.Core.Cli.Testing;
 
 /// <summary>
-/// A provider console whose keyboard replays a typed line followed by Enter, so setup prompts run
+/// A provider console whose keyboard replays typed lines, each followed by Enter, so setup prompts run
 /// as they do for an operator without a terminal attached or a swap of the static console.
 /// </summary>
 public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
@@ -14,8 +14,17 @@ public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
 
     /// <summary>Creates a console whose keyboard types <paramref name="typedLine"/> and then Enter.</summary>
     public ScriptedProviderCliDisplay(string typedLine = "")
+        : this([typedLine])
     {
-        _console = new ScriptedConsole(typedLine);
+    }
+
+    /// <summary>
+    /// Creates a console whose keyboard answers one prompt per entry of <paramref name="typedLines"/>,
+    /// typing it and then Enter.
+    /// </summary>
+    public ScriptedProviderCliDisplay(IEnumerable<string> typedLines)
+    {
+        _console = new ScriptedConsole(typedLines);
     }
 
     /// <inheritdoc />
@@ -38,7 +47,7 @@ public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
         private readonly StringWriter _writer = new();
         private readonly IAnsiConsole _inner;
 
-        public ScriptedConsole(string typedLine)
+        public ScriptedConsole(IEnumerable<string> typedLines)
         {
             _inner = AnsiConsole.Create(new AnsiConsoleSettings
             {
@@ -52,7 +61,7 @@ public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
             });
             // Keep long hint lines on one line so tests can match them whole.
             _inner.Profile.Width = 300;
-            Input = new ScriptedInput(typedLine);
+            Input = new ScriptedInput(typedLines);
         }
 
         public string Output => _writer.ToString();
@@ -72,11 +81,12 @@ public sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
         public void Write(IRenderable renderable) => _inner.Write(renderable);
     }
 
-    private sealed class ScriptedInput(string typedLine) : IAnsiConsoleInput
+    private sealed class ScriptedInput(IEnumerable<string> typedLines) : IAnsiConsoleInput
     {
         private readonly Queue<ConsoleKeyInfo> _keys = new(
-            typedLine.Select(c => new ConsoleKeyInfo(c, ConsoleKey.NoName, false, false, false))
-                .Append(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false)));
+            typedLines.SelectMany(line => line
+                .Select(c => new ConsoleKeyInfo(c, ConsoleKey.NoName, false, false, false))
+                .Append(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false))));
 
         public bool IsKeyAvailable() => _keys.Count > 0;
 

@@ -91,6 +91,24 @@ public sealed class OllamaProviderCliTests
         display.Output.ShouldContain("botnexus config set providers.ollama.defaultModel <model> --target \"other [home]\"");
     }
 
+    [Fact]
+    public async Task Setup_OffersThePulledModels_WithTheirNamesShownLiterally()
+    {
+        // Model names come from the server, so they must not be parsed as console markup.
+        var display = new ScriptedProviderCliDisplay(["", ""]);
+        var setup = new OllamaProviderSetup(
+            display,
+            new FixedProviderCliHome("home"),
+            () => new HttpClient(new TagsHandler("""{"models":[{"name":"zeta"},{"name":"llama[/]:8b"}]}""")));
+
+        var session = await setup.BeginAsync(new ProviderSetupRequest("ollama", "home"), CancellationToken.None);
+        var result = await session.ShouldNotBeNull().ConfigureAsync(CancellationToken.None);
+
+        result.ShouldNotBeNull().DefaultModel.ShouldBe("llama[/]:8b");
+        display.Output.ShouldContain("> llama[/]:8b");
+        display.Output.ShouldContain("Default model: llama[/]:8b");
+    }
+
     /// <summary>#5288: characterises the Ollama subtree operators see in <c>--help</c>.</summary>
     [Fact]
     public void Ollama_command_surface_is_unchanged()
@@ -114,6 +132,15 @@ public sealed class OllamaProviderCliTests
     }
 
     private static OllamaDiagnostics Diagnostics() => new(new ScriptedProviderCliDisplay());
+
+    private sealed class TagsHandler(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            });
+    }
 
     private sealed class UnreachableHandler : HttpMessageHandler
     {

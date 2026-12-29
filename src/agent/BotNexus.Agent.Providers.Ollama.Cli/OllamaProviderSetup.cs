@@ -112,6 +112,7 @@ public sealed class OllamaProviderSetup : IProviderSetupContributor
                 new SelectionPrompt<string>()
                     .Title("Select a default model:")
                     .PageSize(15)
+                    .UseConverter(display.Safe)
                     .AddChoices(modelNames));
 
             display.Console.MarkupLine($"Default model: [green]{display.Safe(selected)}[/]\n");
