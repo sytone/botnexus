@@ -451,6 +451,21 @@ public sealed class GatewayAuthManagerProviderContractTests
         _fileSystem.File.ReadAllText(_authFilePath).ShouldContain("rotated-key");
     }
 
+    [Fact]
+    public async Task RefreshWhoseSaveLosesToAConcurrentSignIn_ReleasesTheNewSignInNotTheSupersededRefresh()
+    {
+        WriteAuth(("mine", new { type = "oauth", refresh = "refresh-token", access = "stale", expires = 1L }));
+        // The sign-in lands after the exchange and before the save, so the refreshed token belongs to the replaced account.
+        var manager = CreateManager(
+            Config(("mine", "fake", null)),
+            new FakeAuthContributor("fake", onRefresh: () => _fileSystem.OnNextStat = () => WriteAuth(("mine", Token("signed-in-key")))));
+
+        var outcome = await manager.ResolveCredentialAsync("mine");
+
+        outcome.ApiKey.ShouldBe("signed-in-key");
+        _fileSystem.File.ReadAllText(_authFilePath).ShouldNotContain("refreshed-access");
+    }
+
     [Theory]
     [InlineData("account")]
     [InlineData("endpoint")]

@@ -690,7 +690,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     }
 
     private async Task<CredentialResolution> ResolveAuthEntryCredentialAsync(
-        ProviderAuthContext context, CredentialSelection selection, CancellationToken cancellationToken)
+        ProviderAuthContext context, CredentialSelection selection, CancellationToken cancellationToken, bool retryLostSave = true)
     {
         var entry = selection.Entry ?? throw new InvalidOperationException("Missing credential supplier.");
         var authKey = selection.AuthKey ?? throw new InvalidOperationException("Missing credential supplier key.");
@@ -713,11 +713,12 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             if (refused is not null)
                 return refused;
 
-            // A concurrent login won the save. The configuration is not guarded by the store lock and
-            // may have moved since the check, so the unsaved key is rechecked before it is released.
+            // A concurrent login won the save, so the refreshed key belongs to the replaced sign-in and is
+            // never released. The configuration is not guarded by the store lock and may have moved since
+            // the check, so it is rechecked before the sign-in that won is resolved instead.
             if (!updated)
                 return Superseded(context, refreshed)
-                    ?? new(refreshed.Access, null, ProviderCredentialOutcome.Success(refreshed.Access), refreshed, Context: context);
+                    ?? await ResolveSaveWinnerAsync(context, selection, authKey, entry, retryLostSave, cancellationToken).ConfigureAwait(false);
 
             // Only an accepted, persisted credential counts as a recovery. A reload during the write
             // itself cannot be excluded without a configuration lock, so the checks run again before the
@@ -746,6 +747,24 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             await NotifyHealthObserverAsync(authKey, failure, cancellationToken).ConfigureAwait(false);
             return new(null, null, failure, Context: context);
         }
+    }
+
+    // Resolves the sign-in that replaced the refreshed snapshot, once: a second lost save means the
+    // entry keeps changing, which is reported as a failed refresh rather than chased indefinitely.
+    private async Task<CredentialResolution> ResolveSaveWinnerAsync(
+        ProviderAuthContext context, CredentialSelection selection, string authKey, AuthFileEntry superseded,
+        bool retry, CancellationToken cancellationToken)
+    {
+        if (!retry)
+            return new(null, null, ProviderCredentialOutcome.Failed(
+                "ProviderCredentialSuperseded", null, $"The sign-in for provider '{context.Key}' changed while it was being refreshed."), Context: context);
+        if (!_store.TryGet(authKey, [], out _, out var winner) || ReferenceEquals(winner, superseded))
+            return new(null, null, ProviderCredentialOutcome.NotConfigured(), Context: context);
+        if (BindEntry(context, winner) is { } rejection)
+            return Rejected(context.Key, rejection);
+
+        return await ResolveAuthEntryCredentialAsync(context, selection with { Entry = winner }, cancellationToken, retryLostSave: false)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
