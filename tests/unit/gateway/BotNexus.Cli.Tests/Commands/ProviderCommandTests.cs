@@ -699,7 +699,7 @@ public partial class ProviderCommandTests : IDisposable
         // into the Ollama setup step which overwrote baseUrl/api with local
         // Ollama values. It must jump straight to model selection instead.
         var step = new ProviderCommand.OAuthFlowStep(
-            (_, _, _) => Task.FromResult<OAuthCredentials?>(
+            (_, _) => Task.FromResult<OAuthCredentials?>(
                 new OAuthCredentials("access", "refresh", 1700000000)));
 
         var context = new WizardContext();
@@ -722,7 +722,7 @@ public partial class ProviderCommandTests : IDisposable
     public async Task OAuthFlowStep_on_failure_aborts()
     {
         var step = new ProviderCommand.OAuthFlowStep(
-            (_, _, _) => Task.FromResult<OAuthCredentials?>(null));
+            (_, _) => Task.FromResult<OAuthCredentials?>(null));
 
         var context = new WizardContext();
         context.Set("provider", "github-copilot");

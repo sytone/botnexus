@@ -2471,6 +2471,14 @@
           ],
           "description": "Optional base URL override for this provider's API endpoint."
         },
+        "host": {
+          "title": "GitHub host",
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "GitHub Copilot only. Leave empty for github.com; set SUBDOMAIN.ghe.com for GitHub Enterprise Cloud with data residency. Changing it requires `botnexus provider copilot login --host`."
+        },
         "streamIdleTimeoutMs": {
           "title": "Stream idle timeout",
           "type": [

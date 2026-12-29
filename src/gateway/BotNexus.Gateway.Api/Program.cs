@@ -390,10 +390,19 @@ builder.Services.AddTransient<ProviderLoggingHandler>(sp =>
         redactor is null ? null : redactor.Redact,
         () => configMonitor?.CurrentValue?.Gateway?.EnableProviderRequestLogging == true);
 });
-builder.Services.AddHttpClient("BotNexus", client =>
+AddProviderHandlers(builder.Services.AddHttpClient("BotNexus", client =>
 {
     client.Timeout = TimeSpan.FromMinutes(10);
-})
+}));
+// #4789: Copilot traffic (transports, Fusion routing, discovery) shares the provider handlers but
+// never follows redirects, so a redirect from a trusted tenant endpoint cannot carry a conversation
+// or token-bearing request to another authority.
+AddProviderHandlers(builder.Services.AddHttpClient(CopilotProviderHttpClient.Name, client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(10);
+}).UseNoRedirectPrimaryHandler());
+
+static IHttpClientBuilder AddProviderHandlers(IHttpClientBuilder client) => client
 .AddHttpMessageHandler<ProviderExceptionalDiagnosticsHandler>()
 .AddHttpMessageHandler(sp =>
     // Retry transient provider transport failures (notably HTTP 421 Misdirected Request from
@@ -416,6 +425,7 @@ builder.Services.AddHttpClient("BotNexus", client =>
     // pipeline once per HTTP wire attempt, so usage records every response, including intermediate
     // retriable failures. Transport exceptions have no response and are therefore not observed.
     sp.GetRequiredService<ProviderRateLimitHandler>());
+
 builder.Services.AddSingleton<HttpClient>(sp =>
 {
     var factory = sp.GetRequiredService<IHttpClientFactory>();
@@ -426,6 +436,7 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     var apiProviders = serviceProvider.GetRequiredService<ApiProviderRegistry>();
     var models = serviceProvider.GetRequiredService<ModelRegistry>();
     var httpClient = serviceProvider.GetRequiredService<HttpClient>();
+    var copilotHttpClient = serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient(CopilotProviderHttpClient.Name);
     var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
 
     // #2485: static provider message converters have no injected logger; give them the ambient
@@ -442,14 +453,21 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
 
     apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor));
     var copilotHeaderSink = serviceProvider.GetRequiredService<CopilotHeaderQuotaStore>();
-    apiProviders.Register(new CopilotMessagesProvider(httpClient, providerSecretRedactor, copilotHeaderSink));
+    apiProviders.Register(new CopilotMessagesProvider(copilotHttpClient, providerSecretRedactor, copilotHeaderSink));
     apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor));
     apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor));
 
-    apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
-    apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
+    apiProviders.Register(new CopilotCompletionsProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
+    apiProviders.Register(new CopilotResponsesProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
     // #5179: Fusion Standard resolves per run to a concrete model already registered by discovery.
-    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>()));
+    // #4789: its routing endpoint is checked against the instance's configured authority, so a
+    // GHE.com instance only ever routes on its own tenant.
+    var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
+    apiProviders.Register(new CopilotFusionProvider(
+        copilotHttpClient,
+        models.GetModel,
+        loggerFactory.CreateLogger<CopilotFusionProvider>(),
+        authorityLookup: authManager.GetConfiguredCopilotAuthority));
     apiProviders.Register(new OpenAICompatProvider(httpClient));
     apiProviders.Register(new IntegrationMockProvider());
 
@@ -482,43 +500,20 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     // #1639: resolve the per-provider API endpoint (enterprise vs individual GitHub Copilot
     // host from auth.json) up-front and hand it to RegisterAll so every Copilot model is born
     // with the CORRECT BaseUrl. No downstream consumer patches model.BaseUrl anymore.
-    var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
-
     var builtInModels = serviceProvider.GetRequiredService<BuiltInModels>();
-    builtInModels.RegisterAll(models, authManager.GetApiEndpoint);
+    // Copilot instances (including the canonical github-copilot) are registered first, bound to
+    // their configured authority (#4789). The registry iterates in insertion order, so an
+    // unqualified model lookup (for example a titling model id shared with OpenAI) keeps resolving
+    // to Copilot exactly as it did before instances were registered separately.
+    // Dynamic model discovery: overlay live API models independently for every configured Copilot
+    // instance. Discovery is best-effort — failures retain a github.com instance's built-in
+    // catalogue; a GHE.com instance has no public built-ins to fall back to.
+    var discoveryClient = new CopilotDiscoveryClient(copilotHttpClient);
+    var copilotDiscoveries = CopilotInstanceCatalog.Register(
+        models, builtInModels, platformConfig, authManager, discoveryClient, loggerFactory);
+    builtInModels.RegisterAll(models, authManager.GetApiEndpoint, registerCopilot: false);
     new IntegrationMockModels().RegisterAll(models);
     GitHubModelsProvider.RegisterModels(models);
-
-    var copilotInstances = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "github-copilot" };
-    if (platformConfig.Providers is not null)
-    {
-        foreach (var (providerName, providerConfig) in platformConfig.Providers)
-        {
-            if (providerConfig.Enabled &&
-                string.Equals(providerConfig.Type, "github-copilot", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(providerName, "github-copilot", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(providerName, "copilot", StringComparison.OrdinalIgnoreCase))
-            {
-                builtInModels.RegisterCopilotInstance(models, providerName, authManager.GetApiEndpoint);
-                copilotInstances.Add(providerName);
-            }
-        }
-    }
-
-    // Dynamic model discovery: overlay live API models independently for every configured Copilot
-    // instance. Discovery is best-effort — failures retain that instance's built-in catalogue.
-    var discoveryClient = new CopilotDiscoveryClient(httpClient);
-    var copilotDiscoveries = copilotInstances.Select(providerInstance =>
-        (IModelDiscoveryProvider)new CopilotModelDiscoveryProvider(
-            discoveryClient,
-            async ct =>
-            {
-                var apiKey = await authManager.GetApiKeyAsync(providerInstance, ct);
-                var endpoint = authManager.GetApiEndpoint(providerInstance);
-                return (apiKey, endpoint);
-            },
-            loggerFactory.CreateLogger<CopilotModelDiscoveryProvider>(),
-            providerInstance));
 
     // The Anthropic-direct list was hardcoded in BuiltInModels, so a retired model id stayed
     // selectable in the portal until someone traced a 404 that surfaced only as an empty run.

@@ -170,7 +170,7 @@ public class CopilotProviderSubcommandTests
     {
         var verbose = new Option<bool>("--verbose");
         var captured = new List<(string ConfigPath, string Home, bool Verbose, string Instance)>();
-        Func<string, string, bool, string, CancellationToken, Task<int>> alias = (configPath, home, v, instance, _) =>
+        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (configPath, home, v, instance, _, _) =>
         {
             captured.Add((configPath, home, v, instance));
             return Task.FromResult(0);
@@ -194,7 +194,7 @@ public class CopilotProviderSubcommandTests
     {
         var verbose = new Option<bool>("--verbose");
         string? capturedInstance = null;
-        Func<string, string, bool, string, CancellationToken, Task<int>> alias = (_, _, _, instance, _) =>
+        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (_, _, _, instance, _, _) =>
         {
             capturedInstance = instance;
             return Task.FromResult(0);
@@ -219,7 +219,7 @@ public class CopilotProviderSubcommandTests
     public void Copilot_subcommands_accept_named_instance(string subcommand)
     {
         var verbose = new Option<bool>("--verbose");
-        Func<string, string, bool, string, CancellationToken, Task<int>> alias = (_, _, _, _, _) => Task.FromResult(0);
+        Func<string, string, bool, string, string?, CancellationToken, Task<int>> alias = (_, _, _, _, _, _) => Task.FromResult(0);
         var copilot = CopilotProviderSubcommand.Build(verbose, new Option<string?>("--target"), alias);
         var root = new RootCommand();
         root.AddCommand(copilot);

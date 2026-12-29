@@ -97,13 +97,18 @@ public sealed class ConversationAutoTitleService
     /// identity every interactive request does. Optional: a caller with no resolved session still
     /// titles, it simply emits no cache key. Typed (#3099) so a blank id is not representable.
     /// </param>
+    /// <param name="originProvider">
+    /// #4789: the provider instance the conversation's agent runs on. Titling stays inside that
+    /// instance's authority boundary (see <see cref="AuxiliaryModelBoundary"/>).
+    /// </param>
     public void TriggerProvisionalBestEffort(
         ConversationId conversationId,
         AgentId agentId,
         string userText,
         string? preferredModelId,
         int timeoutSeconds = 30,
-        SessionId? sessionId = null)
+        SessionId? sessionId = null,
+        string? originProvider = null)
     {
         _ = Task.Run(async () =>
         {
@@ -111,7 +116,7 @@ public sealed class ConversationAutoTitleService
             {
                 await GenerateProvisionalAndSaveAsync(
                     conversationId, agentId, userText, preferredModelId,
-                    timeoutSeconds, CancellationToken.None, sessionId);
+                    timeoutSeconds, CancellationToken.None, sessionId, originProvider);
             }
             catch (Exception ex)
             {
@@ -135,6 +140,7 @@ public sealed class ConversationAutoTitleService
     /// <param name="preferredModelId">Optional model ID from auxiliary.titling config.</param>
     /// <param name="timeoutSeconds">Per-call timeout in seconds from auxiliary.titling config; non-positive falls back to 30.</param>
     /// <param name="sessionId">#3417: originating session id, threaded onto the outgoing options.</param>
+    /// <param name="originProvider">#4789: the agent's provider instance; bounds model selection.</param>
     public void TriggerBestEffort(
         ConversationId conversationId,
         AgentId agentId,
@@ -142,7 +148,8 @@ public sealed class ConversationAutoTitleService
         string assistantText,
         string? preferredModelId,
         int timeoutSeconds = 30,
-        SessionId? sessionId = null)
+        SessionId? sessionId = null,
+        string? originProvider = null)
     {
         _ = Task.Run(async () =>
         {
@@ -150,7 +157,7 @@ public sealed class ConversationAutoTitleService
             {
                 await GenerateAndSaveAsync(
                     conversationId, agentId, userText, assistantText, preferredModelId,
-                    timeoutSeconds, CancellationToken.None, sessionId);
+                    timeoutSeconds, CancellationToken.None, sessionId, originProvider);
             }
             catch (Exception ex)
             {
@@ -175,7 +182,8 @@ public sealed class ConversationAutoTitleService
         string? preferredModelId,
         int timeoutSeconds,
         CancellationToken ct,
-        SessionId? sessionId = null)
+        SessionId? sessionId = null,
+        string? originProvider = null)
     {
         // Provisional titling only ever applies to a brand-new, still-default-titled conversation.
         var conversation = await _store.GetAsync(conversationId, ct).ConfigureAwait(false);
@@ -193,7 +201,7 @@ public sealed class ConversationAutoTitleService
         LlmModel? model;
         try
         {
-            model = ResolveModel(preferredModelId);
+            model = ResolveModel(preferredModelId, originProvider);
         }
         catch (Exception ex)
         {
@@ -252,7 +260,8 @@ public sealed class ConversationAutoTitleService
         string? preferredModelId,
         int timeoutSeconds,
         CancellationToken ct,
-        SessionId? sessionId = null)
+        SessionId? sessionId = null,
+        string? originProvider = null)
     {
         // Load conversation and check that it is still eligible for titling: either the default
         // title, or a provisional title that has not yet been refined (refine-once, #2126).
@@ -276,7 +285,7 @@ public sealed class ConversationAutoTitleService
         LlmModel? model;
         try
         {
-            model = ResolveModel(preferredModelId);
+            model = ResolveModel(preferredModelId, originProvider);
         }
         catch (Exception ex)
         {
@@ -360,32 +369,24 @@ public sealed class ConversationAutoTitleService
                 SessionId = sessionId?.Value,
                 CancellationToken = ct
             };
-            var executionOptions = _authManager is not null
-                ? await _authManager.CreateExecutionOptionsAsync(model.Provider, cancellationToken: ct).ConfigureAwait(false)
-                : null;
             // #3833: the auto-title call goes through the auth manager's bounded invalidate-and-
             // retry so a credential rotating mid-flight costs one wasted round trip rather than a
             // silently skipped title (the catch below swallows the failure into a warning, which is
             // exactly the shape that made a rotation look like "auto-title just never works").
+            // #4789: each attempt resolves its credential and Copilot authority together.
             completion = _authManager is not null
                 ? await _authManager
                     .InvokeWithAuthRetryAsync(
                         model.Provider,
-                        async (apiKey, _) =>
-                        {
-                            var attemptOptions = (executionOptions ?? new ProviderExecutionOptions()) with
-                            {
-                                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey
-                            };
-                            return await _llmClient
-                                .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
-                                .WaitAsync(TimeSpan.FromSeconds(effectiveTimeout), ct)
-                                .ConfigureAwait(false);
-                        },
+                        baseOptions: null,
+                        async (attemptOptions, _) => await _llmClient
+                            .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
+                            .WaitAsync(TimeSpan.FromSeconds(effectiveTimeout), ct)
+                            .ConfigureAwait(false),
                         ct)
                     .ConfigureAwait(false)
                 : await _llmClient
-                    .CompleteSimpleAsync(model, context, generationOptions, executionOptions)
+                    .CompleteSimpleAsync(model, context, generationOptions, execution: null)
                     .WaitAsync(TimeSpan.FromSeconds(effectiveTimeout), ct)
                     .ConfigureAwait(false);
         }
@@ -674,11 +675,15 @@ public sealed class ConversationAutoTitleService
         return TextTruncation.SafeTruncate(sanitised, 80)!.TrimEnd();
     }
 
-    private LlmModel ResolveModel(string? preferredModelId)
+    internal LlmModel ResolveModel(string? preferredModelId, string? originProvider)
     {
+        // #4789: a GHE.com conversation is titled only by its own instance, and other conversations
+        // never land on a tenant instance. The origin's own model wins over a same-id model elsewhere.
+        var isAllowed = AuxiliaryModelBoundary.AllowedProviders(_authManager, originProvider);
         if (!string.IsNullOrWhiteSpace(preferredModelId))
         {
-            var preferred = FindModel(preferredModelId);
+            var preferred = (string.IsNullOrWhiteSpace(originProvider) ? null : _llmClient.Models.GetModel(originProvider, preferredModelId))
+                ?? FindModel(preferredModelId, isAllowed);
             if (preferred is not null)
                 return preferred;
 
@@ -690,6 +695,7 @@ public sealed class ConversationAutoTitleService
         // Fall back to first available model.
         var fallback = _llmClient.Models
             .GetProviders()
+            .Where(isAllowed)
             .OrderBy(p => p, StringComparer.Ordinal)
             .SelectMany(p => _llmClient.Models.GetModels(p))
             .FirstOrDefault();
@@ -702,9 +708,9 @@ public sealed class ConversationAutoTitleService
         return fallback;
     }
 
-    private LlmModel? FindModel(string modelId)
+    private LlmModel? FindModel(string modelId, Func<string, bool> isAllowed)
     {
-        foreach (var provider in _llmClient.Models.GetProviders())
+        foreach (var provider in _llmClient.Models.GetProviders().Where(isAllowed))
         {
             var m = _llmClient.Models.GetModels(provider)
                 .FirstOrDefault(candidate => string.Equals(candidate.Id, modelId, StringComparison.OrdinalIgnoreCase));

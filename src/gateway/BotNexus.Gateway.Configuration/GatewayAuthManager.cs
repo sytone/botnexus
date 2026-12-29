@@ -125,11 +125,97 @@ public sealed class GatewayAuthManager
             return null;
 
         var selection = SelectCredential(provider);
+        var providerConfig = SelectProviderConfig(provider);
+        if (!TryResolveCopilotAuthority(provider, selection.Entry, out var authority))
+            return null;
+
+        if (!authority.IsGitHubDotCom)
+        {
+            // #4789: a GHE.com instance only ever routes inside its tenant. A stored or configured
+            // endpoint outside it yields no endpoint (fail closed), never the public default.
+            var candidate = !string.IsNullOrWhiteSpace(selection.Entry?.Endpoint)
+                ? selection.Entry.Endpoint
+                : !string.IsNullOrWhiteSpace(providerConfig?.BaseUrl)
+                    ? providerConfig.BaseUrl
+                    : CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
+            return CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, candidate) ? candidate : null;
+        }
+
         if (!string.IsNullOrWhiteSpace(selection.Entry?.Endpoint))
             return selection.Entry.Endpoint;
 
-        var providerConfig = SelectProviderConfig(provider);
         return string.IsNullOrWhiteSpace(providerConfig?.BaseUrl) ? null : providerConfig.BaseUrl;
+    }
+
+
+    /// <summary>
+    /// Returns the authority the instance's configuration names, without consulting credentials:
+    /// github.com when no host is set, or <c>null</c> when the configured host is invalid. Used where
+    /// the binding must be known before any credential exists, such as choosing whether the public
+    /// built-in catalogue may be advertised for an instance.
+    /// </summary>
+    /// <param name="provider">The provider instance key.</param>
+    public CopilotAuthority? GetConfiguredCopilotAuthority(string provider)
+        => !string.IsNullOrWhiteSpace(provider) && TryParseHost(SelectProviderConfig(provider)?.Host, out var authority)
+            ? authority
+            : null;
+
+    /// <summary>
+    /// Returns <c>true</c> when the provider is a Copilot instance bound to a GHE.com tenant, or one
+    /// whose configured host is invalid (treated as bound so it fails closed). Auxiliary model
+    /// selection (auto-title, compaction) uses this to keep a tenant's conversations on that tenant
+    /// and to keep other conversations off it.
+    /// </summary>
+    /// <param name="provider">The provider instance key.</param>
+    public bool IsTenantBoundCopilotInstance(string provider)
+        => !string.IsNullOrWhiteSpace(provider)
+            && IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider)
+            && GetConfiguredCopilotAuthority(provider) is not { IsGitHubDotCom: true };
+
+    // #4789: the instance's configured host and the host its credential was issued by must agree.
+    // A legacy entry or config without a host means github.com, so legacy installs are unaffected,
+    // while a github.com token can never be presented to a tenant (or vice versa) after the
+    // configuration or auth file is edited by hand.
+    private bool TryResolveCopilotAuthority(string provider, AuthEntry? entry, out CopilotAuthority authority)
+    {
+        authority = CopilotAuthority.GitHub;
+        if (!TryParseHost(SelectProviderConfig(provider)?.Host, out var configured))
+            return false;
+        if (entry is null)
+        {
+            authority = configured;
+            return true;
+        }
+
+        if (!TryParseHost(entry.Host, out var issued) || configured != issued)
+            return false;
+        authority = configured;
+        return true;
+    }
+
+    private static bool TryParseHost(string? host, out CopilotAuthority authority)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            authority = CopilotAuthority.GitHub;
+            return true;
+        }
+
+        return CopilotAuthority.TryFrom(host, out authority);
+    }
+
+    private const string AuthorityMismatchFailureClass = "CopilotAuthorityMismatch";
+
+    private ProviderCredentialOutcome AuthorityMismatch(string provider)
+    {
+        // The message is identical whichever side was edited and never echoes either host.
+        _logger.LogWarning(
+            "Copilot provider '{Provider}' has a GitHub host that does not match its stored credential; " +
+            "no credential was sent. Run 'botnexus provider copilot login --instance {Instance}' to reauthorize.",
+            provider, provider);
+        return ProviderCredentialOutcome.Failed(
+            AuthorityMismatchFailureClass, null,
+            $"Copilot provider '{provider}' is configured for a different GitHub host than its stored credential. Sign in again for this instance.");
     }
 
     /// <summary>
@@ -165,12 +251,13 @@ public sealed class GatewayAuthManager
         var config = SelectProviderConfig(selected);
         var canonical = IsCopilotType(selected);
         if (config is null && !canonical) return null;
-        if (config is not null && (!config.Enabled ||
-            !IsCopilotType(config.Type ?? selected) || !IsPublicCopilotEndpoint(config.BaseUrl))) return null;
         var entry = selection.Entry;
+        if (!TryResolveCopilotAuthority(selected, entry, out var authority)) return null;
+        if (config is not null && (!config.Enabled ||
+            !IsCopilotType(config.Type ?? selected) || !IsAuthorityCopilotEndpoint(authority, config.BaseUrl))) return null;
         if (entry is null || selection.AuthKey is null || entry.AttributionUnavailable ||
             !string.Equals(entry.Type, "oauth", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(entry.Refresh) || !IsPublicCopilotEndpoint(entry.Endpoint)) return null;
+            string.IsNullOrWhiteSpace(entry.Refresh) || !IsAuthorityCopilotEndpoint(authority, entry.Endpoint)) return null;
         if (canonical)
         {
             var alias = string.Equals(selected, "copilot", StringComparison.OrdinalIgnoreCase) ? "github-copilot" : "copilot";
@@ -185,8 +272,14 @@ public sealed class GatewayAuthManager
         var scope = canonical ? "github-copilot" : selected.ToLowerInvariant();
         var generation = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
             _quotaGenerationKey, System.Text.Encoding.UTF8.GetBytes(selection.AuthKey.ToLowerInvariant() + "\n" + entry.Refresh)));
-        return new CopilotAccountCredential(scope, generation, entry.Refresh);
+        return new CopilotAccountCredential(scope, generation, entry.Refresh, authority.IsGitHubDotCom ? null : authority);
     }
+
+    // github.com keeps its exact public-host list; a GHE.com authority accepts only its own tenant.
+    private static bool IsAuthorityCopilotEndpoint(CopilotAuthority authority, string? endpoint) =>
+        authority.IsGitHubDotCom
+            ? IsPublicCopilotEndpoint(endpoint)
+            : string.IsNullOrWhiteSpace(endpoint) || CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, endpoint);
 
     private static bool IsCopilotType(string type) =>
         string.Equals(type, "copilot", StringComparison.OrdinalIgnoreCase) ||
@@ -211,7 +304,15 @@ public sealed class GatewayAuthManager
     /// endpoint override.
     /// </summary>
     public string GetCopilotMcpEndpoint(string provider)
-        => DeriveCopilotMcpEndpoint(GetApiEndpoint(provider));
+    {
+        var endpoint = GetApiEndpoint(provider);
+        // #4789: the public MCP fallback is only valid for github.com. A GHE.com instance whose
+        // endpoint is unusable derives from its own tenant default so its token never leaves it.
+        if (endpoint is null && !string.IsNullOrWhiteSpace(provider)
+            && TryParseHost(SelectProviderConfig(provider)?.Host, out var authority) && !authority.IsGitHubDotCom)
+            endpoint = CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
+        return DeriveCopilotMcpEndpoint(endpoint);
+    }
 
     // Turns a raw provider endpoint override (the chat host) into the MCP endpoint by appending the
     // /mcp path, or returns the individual fallback when no override is present. Pure and null-safe.
@@ -250,6 +351,35 @@ public sealed class GatewayAuthManager
     }
 
     /// <summary>
+    /// Resolves the token web search sends to a Copilot MCP endpoint captured earlier by
+    /// <see cref="GetCopilotMcpEndpoint"/>. The endpoint is fixed when an agent's tools are built,
+    /// but the token is read at first use; if the instance was re-authorised against another
+    /// authority in between, the new token must not travel to the old endpoint (#4789). The token
+    /// and its authority come from one credential snapshot, and <c>null</c> (no token) is returned
+    /// when that authority does not trust <paramref name="boundMcpEndpoint"/>. Providers that are not
+    /// Copilot instances resolve exactly as <see cref="GetApiKeyAsync"/>.
+    /// </summary>
+    /// <param name="provider">The agent's provider instance.</param>
+    /// <param name="boundMcpEndpoint">The MCP endpoint captured when the tool was created.</param>
+    /// <param name="cancellationToken">Cancellation for credential resolution.</param>
+    public async Task<string?> GetCopilotMcpApiKeyAsync(string provider, string boundMcpEndpoint, CancellationToken cancellationToken = default)
+    {
+        var resolved = await ResolveSelectedCredentialAsync(provider, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(provider) || !IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
+            return resolved.ApiKey;
+        if (!TryResolveCopilotAuthority(provider, resolved.Issuer, out var authority))
+            return null;
+        var trusted = authority.IsGitHubDotCom
+            // github.com keeps any endpoint it was already configured with, but never a tenant one,
+            // whether left over from a previous enterprise binding or configured as its base URL.
+            ? !CopilotAuthorityEndpoints.IsEnterpriseHostEndpoint(boundMcpEndpoint)
+                && (CopilotEndpointAllowlist.IsAllowedApiEndpoint(boundMcpEndpoint)
+                    || string.Equals(boundMcpEndpoint, GetCopilotMcpEndpoint(provider), StringComparison.OrdinalIgnoreCase))
+            : CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, boundMcpEndpoint);
+        return trusted ? resolved.ApiKey : null;
+    }
+
+    /// <summary>
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.
     /// The resolved credential and configured stream-idle timeout are applied without overwriting
     /// explicit base options. A blank credential sentinel is preserved to suppress ambient fallback.
@@ -276,6 +406,21 @@ public sealed class GatewayAuthManager
         metadata[BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderScope.MetadataKey] =
             (object?)ResolveHeaderScope(provider, resolved) ??
             BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderAttribution.Unavailable;
+        // #4789: models keep the endpoint their instance had when registered. Telling the transport
+        // which authority issued this credential lets it refuse a model registered for another host
+        // (for example after `login --host` until restart) before the token is sent anywhere.
+        // The authority is derived from the same credential entry that supplied the key, so the
+        // key and its authority are one snapshot; if they cannot be bound, no key is sent at all.
+        if (IsCopilotType(SelectProviderConfig(provider)?.Type ?? provider))
+        {
+            // A host mismatch resolves no supplier, so the configured authority alone would look
+            // bindable; keep it a blank key so the transport cannot fall back to an ambient token.
+            if (resolved.Outcome.FailureClass != AuthorityMismatchFailureClass
+                && TryResolveCopilotAuthority(provider, resolved.Issuer, out var credentialAuthority))
+                metadata[CopilotExecutionAuthority.MetadataKey] = credentialAuthority;
+            else
+                options = options with { ApiKey = string.Empty };
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return options with { Metadata = metadata, AccountIdentity = ResolveExecutionIdentity(provider, resolved) };
     }
@@ -441,13 +586,20 @@ public sealed class GatewayAuthManager
     private static bool IsUsable(AuthEntry entry) => !string.IsNullOrWhiteSpace(entry.Access) || NeedsRefresh(entry);
 
     private sealed record CredentialSelection(string? AuthKey, AuthEntry? Entry, bool IsDeclared, string? ApiKey);
-    private sealed record CredentialResolution(string? ApiKey, CredentialSelection? Supplier, ProviderCredentialOutcome Outcome);
+    // Issuer is the auth entry whose host issued ApiKey. It is kept even when the result cannot be
+    // attributed (Supplier is null, for example a refresh superseded by a concurrent login), so the
+    // key is always bound to the authority that issued it and never to the configuration that replaced it.
+    private sealed record CredentialResolution(
+        string? ApiKey, CredentialSelection? Supplier, ProviderCredentialOutcome Outcome, AuthEntry? Issuer = null);
 
     private async Task<CredentialResolution> ResolveSelectedCredentialAsync(
         string provider, CancellationToken cancellationToken, bool stopOnRefreshFailure = false)
     {
         if (string.IsNullOrWhiteSpace(provider)) return new(null, null, ProviderCredentialOutcome.NotConfigured());
         var selection = SelectCredential(provider);
+        if (!TryResolveCopilotAuthority(provider, null, out var configuredAuthority)
+            || (selection.Entry is not null && !TryResolveCopilotAuthority(provider, selection.Entry, out _)))
+            return new(null, null, AuthorityMismatch(provider));
         if (selection.Entry is not null && selection.AuthKey is not null)
         {
             var resolved = await ResolveAuthEntryCredentialAsync(selection, cancellationToken).ConfigureAwait(false);
@@ -456,12 +608,18 @@ public sealed class GatewayAuthManager
             // ResolveCredential keeps the original refresh outcome, including successful blanks.
             var attemptedEntry = selection.Entry;
             selection = SelectCredential(provider, skipExact: true);
+            if (selection.Entry is not null && !TryResolveCopilotAuthority(provider, selection.Entry, out _))
+                return new(null, null, AuthorityMismatch(provider));
             if (selection.Entry is not null && selection.AuthKey is not null && !ReferenceEquals(selection.Entry, attemptedEntry))
             {
                 resolved = await ResolveAuthEntryCredentialAsync(selection, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(resolved.ApiKey)) return resolved;
             }
         }
+        // #4789: a GHE.com instance never falls back to ambient github.com tokens
+        // (COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN); only its own declaration counts.
+        if (!configuredAuthority.IsGitHubDotCom && !selection.IsDeclared)
+            return new(null, null, ProviderCredentialOutcome.NotConfigured());
         var credential = ProviderCredentialResolver.Resolve(provider,
             selection.IsDeclared ? selection.ApiKey ?? string.Empty : null, _logger);
         var apiKey = credential.Source == CredentialSource.Declared || credential.HasValue ? credential.Value : null;
@@ -474,14 +632,14 @@ public sealed class GatewayAuthManager
         var entry = selection.Entry ?? throw new InvalidOperationException("Missing credential supplier.");
         var provider = selection.AuthKey ?? throw new InvalidOperationException("Missing credential supplier key.");
         if (!NeedsRefresh(entry))
-            return new(entry.Access, selection, ProviderCredentialOutcome.Success(entry.Access));
+            return new(entry.Access, selection, ProviderCredentialOutcome.Success(entry.Access), entry);
         try
         {
             var refreshed = await _refreshEntry(entry, cancellationToken).ConfigureAwait(false);
             var updated = UpdateEntry(provider, entry, refreshed);
             var success = ProviderCredentialOutcome.Success(refreshed.Access);
             await NotifyHealthObserverAsync(provider, success, cancellationToken).ConfigureAwait(false);
-            return new(refreshed.Access, updated ? selection with { Entry = refreshed } : null, success);
+            return new(refreshed.Access, updated ? selection with { Entry = refreshed } : null, success, refreshed);
         }
         catch (OperationCanceledException)
         {
@@ -550,15 +708,29 @@ public sealed class GatewayAuthManager
         return nowMs >= entry.Expires - 60_000 || string.IsNullOrWhiteSpace(entry.Endpoint);
     }
 
-    private static async Task<AuthEntry> RefreshEntryAsync(AuthEntry entry, CancellationToken cancellationToken)
+    private static Task<AuthEntry> RefreshEntryAsync(AuthEntry entry, CancellationToken cancellationToken)
+        => RefreshEntryAsync(entry, CopilotOAuth.RefreshAsync, cancellationToken);
+
+    /// <summary>
+    /// Refreshes one auth entry through the supplied exchange. Exposed to tests so the real
+    /// entry-to-credentials mapping, including the host binding, runs against an in-memory transport.
+    /// </summary>
+    internal static async Task<AuthEntry> RefreshEntryAsync(
+        AuthEntry entry,
+        Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>> refresh,
+        CancellationToken cancellationToken)
     {
+        // The entry's own host decides where the refresh token is presented; the caller has already
+        // proved it matches the instance configuration before reaching this point.
+        var authority = CopilotAuthority.FromOptional(entry.Host);
         var credentials = new OAuthCredentials(
             AccessToken: entry.Access,
             RefreshToken: entry.Refresh,
             ExpiresAt: entry.Expires / 1000,
-            ApiEndpoint: entry.Endpoint);
+            ApiEndpoint: entry.Endpoint,
+            Authority: authority.IsGitHubDotCom ? null : authority);
 
-        var refreshed = await CopilotOAuth.RefreshAsync(credentials, cancellationToken).ConfigureAwait(false);
+        var refreshed = await refresh(credentials, cancellationToken).ConfigureAwait(false);
 
         return new AuthEntry
         {
@@ -566,7 +738,8 @@ public sealed class GatewayAuthManager
             Refresh = refreshed.RefreshToken,
             Access = refreshed.AccessToken,
             Expires = refreshed.ExpiresAt * 1000,
-            Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint
+            Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint,
+            Host = entry.Host
         };
     }
 
@@ -666,6 +839,46 @@ public sealed class GatewayAuthManager
         // not as an exception thrown while handling another one.
         var refreshedKey = await GetApiKeyAsync(provider, cancellationToken).ConfigureAwait(false);
         return await operation(refreshedKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs a provider call with the same bounded invalidate-and-retry as
+    /// <see cref="InvokeWithAuthRetryAsync{TResult}(string, Func{string?, CancellationToken, Task{TResult}}, CancellationToken)"/>,
+    /// but rebuilds the complete execution options for every attempt (#4789). The credential and the
+    /// authority stamped beside it are resolved together, so a retry after a host change never pairs
+    /// the new host's token with the previous host's authority.
+    /// </summary>
+    /// <typeparam name="TResult">The provider call's result type.</typeparam>
+    /// <param name="provider">The provider whose credential backs the call.</param>
+    /// <param name="baseOptions">Caller policy copied into each attempt's options.</param>
+    /// <param name="operation">The provider call, receiving that attempt's execution options.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task<TResult> InvokeWithAuthRetryAsync<TResult>(
+        string provider,
+        ProviderExecutionOptions? baseOptions,
+        Func<ProviderExecutionOptions, CancellationToken, Task<TResult>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+
+        var options = await CreateExecutionOptionsAsync(provider, baseOptions, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await operation(options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ProviderAuthenticationException ex)
+        {
+            _logger.LogWarning(
+                "Provider '{Provider}' rejected the cached credential (HTTP {StatusCode}); invalidating " +
+                "the auth cache and retrying once (#3833).",
+                provider,
+                ex.StatusCode is { } status ? (int)status : 0);
+
+            InvalidateCache();
+        }
+
+        var refreshed = await CreateExecutionOptionsAsync(provider, baseOptions, cancellationToken).ConfigureAwait(false);
+        return await operation(refreshed, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -843,5 +1056,12 @@ public sealed class GatewayAuthManager
 
         [JsonPropertyName("endpoint")]
         public string? Endpoint { get; set; }
+
+        /// <summary>
+        /// The GHE.com host that issued this credential; absent for github.com so legacy entries keep
+        /// their exact on-disk shape. Compared with the instance's configured host before any use.
+        /// </summary>
+        [JsonPropertyName("host")]
+        public string? Host { get; set; }
     }
 }

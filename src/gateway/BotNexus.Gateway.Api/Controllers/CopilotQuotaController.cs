@@ -103,7 +103,7 @@ public sealed class CopilotQuotaService(GatewayAuthManager authManager, CopilotD
         Task<IReadOnlyList<CopilotQuotaDto>>? upstream = null;
         try
         {
-            upstream = discoveryClient.GetAccountQuotaAsync(credential.OAuthToken, _clock.GetUtcNow(), linked.Token);
+            upstream = discoveryClient.GetAccountQuotaAsync(credential.OAuthToken, credential.Authority, _clock.GetUtcNow(), linked.Token);
             var snapshots = await upstream.WaitAsync(UpstreamTimeout, _clock, cancellationToken).ConfigureAwait(false);
             lock (_sync)
             {

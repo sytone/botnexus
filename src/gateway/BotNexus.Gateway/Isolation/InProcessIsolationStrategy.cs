@@ -340,13 +340,17 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<object> extensionResourcesToDispose = [];
+        var copilotMcpEndpoint = _authManager.GetCopilotMcpEndpoint(descriptor.ApiProvider);
         var toolContributionContext = new AgentToolContributionContext(
             descriptor,
             context,
             workspacePath,
             pathValidator,
-            _authManager.GetCopilotMcpEndpoint(descriptor.ApiProvider),
-            (provider, ct) => _authManager.GetApiKeyAsync(provider, ct));
+            copilotMcpEndpoint,
+            (provider, ct) => _authManager.GetApiKeyAsync(provider, ct))
+        {
+            GetCopilotMcpApiKeyAsync = ct => _authManager.GetCopilotMcpApiKeyAsync(descriptor.ApiProvider, copilotMcpEndpoint, ct)
+        };
 
         foreach (var contributor in _toolContributors)
         {

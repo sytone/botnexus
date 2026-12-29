@@ -143,11 +143,35 @@ internal static partial class CopilotResponsesHandshakeStatus
 internal sealed class CopilotResponsesWebSocketTransport : ICopilotResponsesWebSocketTransport
 {
     private const int MaxMessageBytes = 16 * 1024 * 1024;
+
+    // #4789: ClientWebSocket's built-in handshake handler follows redirects, so a redirect from a
+    // trusted Copilot endpoint could complete the handshake on another host and receive the
+    // conversation. This shared invoker mirrors the runtime's default (no pooling, default proxy,
+    // no cookies) but refuses redirects; a 3xx then surfaces as a rejected handshake.
+    private static readonly HttpMessageInvoker DefaultHandshakeInvoker = new(CreateHandshakeHandler());
+
+    private readonly HttpMessageInvoker _handshakeInvoker;
     private readonly ClientWebSocket _socket = new()
     {
         // #3674: without this the handshake status is thrown away and a 403 is indistinguishable
         // from a dropped connection. The provider needs the status to refuse a pointless SSE retry.
         Options = { CollectHttpResponseDetails = true }
+    };
+
+    public CopilotResponsesWebSocketTransport()
+        : this(DefaultHandshakeInvoker)
+    {
+    }
+
+    internal CopilotResponsesWebSocketTransport(HttpMessageInvoker handshakeInvoker)
+        => _handshakeInvoker = handshakeInvoker;
+
+    internal static SocketsHttpHandler CreateHandshakeHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.Zero,
+        UseProxy = true,
+        UseCookies = false,
     };
 
     /// <inheritdoc />
@@ -161,7 +185,7 @@ internal sealed class CopilotResponsesWebSocketTransport : ICopilotResponsesWebS
             _socket.Options.SetRequestHeader(key, value);
         try
         {
-            await _socket.ConnectAsync(uri, cancellationToken).ConfigureAwait(false);
+            await _socket.ConnectAsync(uri, _handshakeInvoker, cancellationToken).ConfigureAwait(false);
         }
         catch (WebSocketException ex)
         {

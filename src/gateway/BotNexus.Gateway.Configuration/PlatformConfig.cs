@@ -371,6 +371,22 @@ public sealed class ProviderConfig
     public string? BaseUrl { get; set; }
 
     /// <summary>
+    /// GitHub authentication authority for a <c>github-copilot</c> instance: empty for github.com
+    /// (including GitHub.com enterprise subscriptions) or a <c>SUBDOMAIN.ghe.com</c> host for GitHub
+    /// Enterprise Cloud with data residency. It selects where sign-in, token exchange, entitlement
+    /// and quota run and which model endpoints are trusted; it is not the model API base URL. The
+    /// credential for the instance must have been issued by the same host, otherwise the gateway
+    /// refuses to use it rather than sending it to a different authority.
+    /// </summary>
+    [Display(
+        Name = "GitHub host",
+        Description = "GitHub Copilot only. Leave empty for github.com; set SUBDOMAIN.ghe.com for GitHub Enterprise Cloud with data residency. Changing it requires `botnexus provider copilot login --host`.",
+        GroupName = "Provider",
+        Order = 2)]
+    [ConfigField(Widget = ConfigFieldWidget.Text, Group = "provider", Order = 2)]
+    public string? Host { get; set; }
+
+    /// <summary>
     /// Maximum idle interval between streaming response chunks, in milliseconds. Null uses the
     /// platform default of 30000; zero disables the deadline.
     /// </summary>

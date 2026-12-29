@@ -54,14 +54,17 @@ public sealed class CopilotCompletionsProvider(
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
+        options = CopilotCredentialPolicy.WithoutAmbientFallback(model, options);
         return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options)), _httpClient, logger, model, context, options);
     }
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
-        var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, logger);
+        CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
+        var credential = CopilotCredentialPolicy.Resolve(model, options?.ApiKey, logger);
         var apiKey = credential.Value;
 
         var completionsOptions = new CopilotCompletionsOptions

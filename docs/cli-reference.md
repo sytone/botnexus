@@ -1893,7 +1893,15 @@ Authenticate via GitHub's device code flow. This is an alias for `botnexus provi
 
 ```powershell
 botnexus provider copilot login
+botnexus provider copilot login --instance copilot-enterprise --host SUBDOMAIN.ghe.com
 ```
+
+| Option | Description |
+|--------|-------------|
+| `--instance <NAME>` | Provider instance to sign in (default `github-copilot`; `copilot` is an alias) |
+| `--host <HOST>` | `github.com` (default) or `SUBDOMAIN.ghe.com` for GitHub Enterprise Cloud with data residency. Omit on relogin to reuse the instance's saved host; a different host always runs a fresh authorization |
+
+`whoami`, `models`, `quota` and `test` use the host saved for the instance and fail before sending any token if the configured host and the saved credential disagree. See [GHE.com (data residency) instances](providers/github-copilot.md#ghe-com-data-residency-instances).
 
 ### provider copilot whoami
 

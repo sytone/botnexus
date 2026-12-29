@@ -41,7 +41,7 @@ public static class GatewayApiServiceCollectionExtensions
         services.TryAddSingleton<AgentLifecycleService>();
         services.TryAddSingleton<AgentProposalRejectionNotifier>();
         services.TryAddSingleton<AgentProposalReviewService>();
-        services.AddHttpClient<CopilotDiscoveryClient>();
+        services.AddHttpClient<CopilotDiscoveryClient>().UseNoRedirectPrimaryHandler();
         services.TryAddSingleton<CopilotQuotaService>();
         services.TryAddSingleton<BotNexus.Agent.Providers.Copilot.Headers.CopilotHeaderQuotaStore>();
         services.TryAddSingleton<ProviderUsageDetailsService>();

@@ -7,10 +7,13 @@
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Api.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
+    <PackageReference Include="Vogen" />
   </ItemGroup>
 
 </Project>
