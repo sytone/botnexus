@@ -693,7 +693,8 @@ public sealed class ConversationAutoTitleService
         Func<string, bool> isAllowed = _modelBoundary is null ? static _ => true : _modelBoundary.AllowedProviders(originProvider);
         if (!string.IsNullOrWhiteSpace(preferredModelId))
         {
-            var preferred = (string.IsNullOrWhiteSpace(originProvider) ? null : _llmClient.Models.GetModel(originProvider, preferredModelId))
+            // The same-origin lookup honours the boundary too, so an ambiguous origin fails closed.
+            var preferred = (string.IsNullOrWhiteSpace(originProvider) || !isAllowed(originProvider) ? null : _llmClient.Models.GetModel(originProvider, preferredModelId))
                 ?? _llmClient.Models.FindModel(preferredModelId, isAllowed);
             if (preferred is not null)
                 return preferred;
