@@ -12,19 +12,28 @@ public sealed class CliProviderConfigurationReaderTests : IDisposable
 {
     private readonly string _home = Path.Combine(Path.GetTempPath(), $"botnexus-provider-reader-{Guid.NewGuid():N}");
 
-    [Fact]
-    public async Task ReadAsync_SqliteOnlyHome_FindsTheInstanceCaseInsensitivelyAndReadsItsSettings()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ this is not json")]
+    [InlineData("""{"providers":{"copilot-acme":{"type":"openai","host":"evil.ghe.com"},"copilot-other":{"type":"openai"}}}""")]
+    public async Task ReadAsync_SqliteHome_ReadsTheStoreWhateverTheJsonProjection(string? projection)
     {
+        // The SQLite store is the authority: an absent, corrupt or conflicting JSON projection
+        // beside it must not change what a provider package reads.
         Directory.CreateDirectory(_home);
         var root = JsonNode.Parse(
             """{"providers":{"copilot-acme":{"type":"github-copilot","host":"acme.ghe.com"}}}""").ShouldNotBeNull().AsObject();
         await ConfigStoreBootstrap.PopulateAsync(StorePath, root);
-        Directory.EnumerateFiles(_home, "*.json").ShouldBeEmpty();
+        if (projection is null)
+            Directory.EnumerateFiles(_home, "*.json").ShouldBeEmpty();
+        else
+            await File.WriteAllTextAsync(Path.Combine(_home, "config.json"), projection);
 
         var snapshot = await new CliProviderConfigurationReader().ReadAsync(_home, CancellationToken.None);
 
         var key = snapshot.FindProviderKey("COPILOT-ACME").ShouldNotBeNull();
         key.ShouldBe("copilot-acme");
+        snapshot.GetSetting(key, "type").ShouldBe("github-copilot");
         snapshot.GetSetting(key, "host").ShouldBe("acme.ghe.com");
         snapshot.GetSetting(key, "baseUrl").ShouldBeNull();
         snapshot.FindProviderKey("copilot-other").ShouldBeNull();
