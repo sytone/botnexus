@@ -50,6 +50,26 @@ public class CopilotHeadersTests
     }
 
     [Fact]
+    public void InferInitiator_IgnoresRequestOnlyHostContext()
+    {
+        var host = new UserMessage(new UserMessageContent("host capacity section"), Ts) { IsRequestOnlyContext = true };
+        var continuation = new Message[]
+        {
+            new AssistantMessage(
+                Content: [new ToolCallContent("tc1", "tool", new Dictionary<string, object?>())],
+                Api: "test", Provider: "test", ModelId: "test",
+                Usage: Usage.Empty(), StopReason: StopReason.ToolUse,
+                ErrorMessage: null, ResponseId: null, Timestamp: Ts),
+            new ToolResultMessage("tc1", "tool", [new TextContent("result")], false, Ts),
+            host
+        };
+
+        CopilotHeaders.InferInitiator([host]).ShouldBe("agent");
+        CopilotHeaders.InferInitiator(continuation).ShouldBe("agent");
+        CopilotHeaders.InferInitiator([host, new UserMessage(new UserMessageContent("new real input"), Ts)]).ShouldBe("user");
+    }
+
+    [Fact]
     public void HasVisionInput_True_WhenUserMessageHasImages()
     {
         var blocks = new ContentBlock[]

@@ -6,7 +6,6 @@ using BotNexus.Agent.Core.Loop;
 using BotNexus.Agent.Core.Tests.TestUtils;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Core.Types;
-using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Models;
@@ -39,16 +38,18 @@ public sealed class ToolCapacityProviderIdentityTests
     [InlineData("completions")]
     [InlineData("responses-sse")]
     [InlineData("responses-websocket")]
-    public async Task Loop_RealCopilotHeadersPreserveOriginAcrossResultContinuationAndRetry(string transport)
+    public async Task Loop_RequestsPreserveOriginAcrossResultContinuationAndRetry(string transport)
     {
         var api = "capacity-header-" + transport;
         var requests = new List<Context>();
-        var headers = new List<string>();
+        // The origin a provider derives (for example an initiator header) is the last message that is
+        // not request-only host context: a user turn first, then agent-driven continuation and retry.
+        var origins = new List<string>();
         using var registration = TestHelpers.RegisterProvider(new TestApiProvider(api, simpleStreamFactory: (model, context, _) =>
         {
             requests.Add(context);
             var messages = transport == "messages" ? context.Messages : MessageTransformer.TransformMessages(context.Messages, model);
-            headers.Add(CopilotHeaders.BuildDynamicHeaders(messages, false)["X-Initiator"]);
+            origins.Add(messages.LastOrDefault(message => !message.IsRequestOnlyContext) is ProviderUserMessage ? "user" : "agent");
             if (requests.Count == 1) return TestStreamFactory.CreateToolCallResponse(("one", "identity_receipt", new Dictionary<string, object?>()));
             if (requests.Count == 2) throw new BotNexus.Agent.Providers.Core.ProviderRateLimitException("retry", 429, TimeSpan.FromMilliseconds(1));
             return TestStreamFactory.CreateTextResponse("done");
@@ -59,7 +60,7 @@ public sealed class ToolCapacityProviderIdentityTests
             ProviderRequestContextProvider = (context, _) => Task.FromResult<string?>($"arbitrary host section used={context.ToolCapacity.Used}")
         };
         await AgentLoopRunner.RunAsync([new AgentUserMessage("real input")], new AgentContext("stable", [], [new ReceiptTool()]), config, _ => Task.CompletedTask, CancellationToken.None);
-        headers.ShouldBe(new[] { "user", "agent", "agent" });
+        origins.ShouldBe(new[] { "user", "agent", "agent" });
         foreach (var request in requests)
         {
             var section = request.Messages.Where(m => m.IsRequestOnlyContext).ShouldHaveSingleItem().ShouldBeOfType<ProviderUserMessage>();
@@ -186,8 +187,6 @@ public sealed class ToolCapacityProviderIdentityTests
         json.ShouldContain("arbitrary visible host content");
         json.ShouldNotContain("IsRequestOnlyContext");
         (host with { Timestamp = 2 }).IsRequestOnlyContext.ShouldBeTrue();
-        CopilotHeaders.InferInitiator([host]).ShouldBe("agent");
-        CopilotHeaders.InferInitiator([host, new ProviderUserMessage(new UserMessageContent("new real input"), 2)]).ShouldBe("user");
         IntegrationMockProvider.ExtractKey(new Context(null, [host])).ShouldBe(string.Empty);
         IntegrationMockProvider.ExtractKey(new Context(null, [new ProviderUserMessage(new UserMessageContent("ORIGINAL_KEY"), 0), host])).ShouldBe("ORIGINAL_KEY");
     }
