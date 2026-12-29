@@ -103,7 +103,10 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    gateway and CLI discover both from DI by scanning provider assemblies, so **never edit core or
    gateway composition to add one**. Set `Precedence` to decide which provider an unqualified model
    id resolves to: contributors register in ascending `Precedence` and `ModelRegistry.FindModel`
-   returns the first registered match.
+   returns the first registered match. Registering the `IApiProvider` wire implementation still
+   takes one call in `src/gateway/BotNexus.Gateway.Api/Program.cs`; that host-side step is a known
+   deviation from the root [Design Quality](../../AGENTS.md#design-quality) rule, tracked by epic
+   #5291. Keep it to a single registration call and put all provider logic in the provider package.
 5. Do not reference gateway, extension, or domain projects
 
 **Provider-specific code lives only in its provider package.** Core, gateway, API, CLI and Portal
