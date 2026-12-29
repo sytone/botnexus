@@ -20,8 +20,8 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
     [Fact]
     public void CreateApiProviders_NoEnabledFoundryInstance_ServesNothing()
     {
-        var disabled = Instance("entra-default") with { Enabled = false };
-        var other = Instance("entra-default") with { Name = "other", Type = "openai" };
+        var disabled = With(Instance("entra-default"), i => i with { Enabled = false });
+        var other = With(Instance("entra-default"), i => i with { Name = "other", Type = "openai" });
 
         Contributor(disabled, other).CreateApiProviders().ShouldBeEmpty();
     }
@@ -47,12 +47,12 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
     [InlineData("https://example.services.ai.azure.com/not-openai/v1")]
     [InlineData("https://user@example.services.ai.azure.com/openai/v1")]
     public void CreateApiProviders_UnsafeInferenceEndpoint_FailsClosed(string baseUrl)
-        => Should.Throw<InvalidOperationException>(() => Contributor(Instance("entra-default") with { BaseUrl = baseUrl }).CreateApiProviders())
+        => Should.Throw<InvalidOperationException>(() => Contributor(With(Instance("entra-default"), i => i with { BaseUrl = baseUrl })).CreateApiProviders())
             .Message.ShouldContain("azure-foundry-test");
 
     [Fact]
     public void CreateApiProviders_OtherChatApi_FailsClosed()
-        => Should.Throw<InvalidOperationException>(() => Contributor(Instance("entra-default") with { ChatApi = "openai-responses" }).CreateApiProviders())
+        => Should.Throw<InvalidOperationException>(() => Contributor(With(Instance("entra-default"), i => i with { ChatApi = "openai-responses" })).CreateApiProviders())
             .Message.ShouldContain(MicrosoftFoundryApiProviderContributor.ProviderApi);
 
     [Fact]
@@ -60,18 +60,40 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
         => Should.Throw<InvalidOperationException>(() => Contributor(Instance("user-assigned-managed-identity")).CreateApiProviders())
             .Message.ShouldContain("clientId");
 
-    private static MicrosoftFoundryApiProviderContributor Contributor(params ConfiguredProviderInstance[] instances)
-        => new(new FixedInstances(instances), NullLoggerFactory.Instance);
+    [Fact]
+    public void CreateApiProviders_InstanceWithoutAnAuthenticationBlock_FailsClosed()
+        => Should.Throw<InvalidOperationException>(() => new MicrosoftFoundryApiProviderContributor(
+                new FixedInstances([Instance("entra-default").Instance]), new FixedAuthentication(new Dictionary<string, ConfiguredProviderAuthentication>()), NullLoggerFactory.Instance).CreateApiProviders())
+            .Message.ShouldContain("unsupported authentication type");
 
-    private static ConfiguredProviderInstance Instance(string authenticationType, string? clientId = null, string? apiKey = null)
-        => new("azure-foundry-test", MicrosoftFoundryApiProviderContributor.ProviderType, true, null, Endpoint)
-        {
-            ChatApi = MicrosoftFoundryApiProviderContributor.ProviderApi,
-            Authentication = new ConfiguredProviderAuthentication(authenticationType, clientId, apiKey)
-        };
+    private static MicrosoftFoundryApiProviderContributor Contributor(params (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication)[] instances)
+        => new(
+            new FixedInstances(instances.Select(i => i.Instance).ToList()),
+            new FixedAuthentication(instances.ToDictionary(i => i.Instance.Name, i => i.Authentication)),
+            NullLoggerFactory.Instance);
+
+    private static (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication) Instance(
+        string authenticationType, string? clientId = null, string? apiKey = null)
+        => (new("azure-foundry-test", MicrosoftFoundryApiProviderContributor.ProviderType, true, null, Endpoint)
+            {
+                ChatApi = MicrosoftFoundryApiProviderContributor.ProviderApi,
+            },
+            new ConfiguredProviderAuthentication(authenticationType, clientId, apiKey));
+
+    private static (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication) With(
+        (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication) configured,
+        Func<ConfiguredProviderInstance, ConfiguredProviderInstance> change)
+        => (change(configured.Instance), configured.Authentication);
 
     private sealed class FixedInstances(IReadOnlyList<ConfiguredProviderInstance> instances) : IProviderInstanceSource
     {
         public IReadOnlyList<ConfiguredProviderInstance> GetConfiguredProviderInstances() => instances;
+    }
+
+    private sealed class FixedAuthentication(IReadOnlyDictionary<string, ConfiguredProviderAuthentication> authentication)
+        : IProviderInstanceAuthenticationSource
+    {
+        public ConfiguredProviderAuthentication? GetAuthentication(string instanceName)
+            => authentication.GetValueOrDefault(instanceName);
     }
 }

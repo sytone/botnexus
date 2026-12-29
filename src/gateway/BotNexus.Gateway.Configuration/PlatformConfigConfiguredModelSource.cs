@@ -26,16 +26,8 @@ public sealed class PlatformConfigConfiguredModelSource : IConfiguredModelSource
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceName);
         var config = _platformConfig.CurrentValue;
-        if (config.Providers is not { Count: > 0 } providers)
-            return [];
-
-        // The same exact-then-case-insensitive lookup ConfiguredProviderInstance.Find applies, so a
-        // provider and this source never disagree about which declaration an instance key names.
-        var declaration = providers.FirstOrDefault(p => string.Equals(p.Key, instanceName, StringComparison.Ordinal));
-        if (declaration.Value is null)
-            declaration = providers.FirstOrDefault(p => string.Equals(p.Key, instanceName, StringComparison.OrdinalIgnoreCase));
-        return declaration.Value is null
-            ? []
-            : ConfiguredChatModelProjection.Project(config, declaration.Key, declaration.Value, declaration.Value.ResolveChatApi() ?? string.Empty);
+        return PlatformConfigProviderLookup.Find(config, instanceName) is { } declaration
+            ? ConfiguredChatModelProjection.Project(config, declaration.Key, declaration.Value, declaration.Value.ResolveChatApi() ?? string.Empty)
+            : [];
     }
 }

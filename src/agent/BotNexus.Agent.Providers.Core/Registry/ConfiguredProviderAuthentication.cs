@@ -1,9 +1,9 @@
 namespace BotNexus.Agent.Providers.Core.Registry;
 
 /// <summary>
-/// The provider-neutral projection of an instance's configured authentication block. A class rather
-/// than a record so the configured API key never appears in a generated <c>ToString</c>, including
-/// the one of the <see cref="ConfiguredProviderInstance"/> record that carries it.
+/// The provider-neutral projection of an instance's configured authentication block, served by
+/// <see cref="IProviderInstanceAuthenticationSource"/>. A class rather than a record so the configured
+/// API key never appears in a generated <c>ToString</c>.
 /// </summary>
 public sealed class ConfiguredProviderAuthentication
 {

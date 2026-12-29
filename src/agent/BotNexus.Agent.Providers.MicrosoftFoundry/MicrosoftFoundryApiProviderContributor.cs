@@ -25,21 +25,26 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
     public const string ProviderApi = "microsoft-foundry-responses";
 
     private readonly IProviderInstanceSource _instances;
+    private readonly IProviderInstanceAuthenticationSource _authentication;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ISecretRedactor? _secretRedactor;
 
     /// <summary>Creates the contributor over the host's provider-neutral ports.</summary>
     /// <param name="instances">The configured provider instances.</param>
+    /// <param name="authentication">The authentication each Foundry instance's operator configured.</param>
     /// <param name="loggerFactory">Creates the provider's logger.</param>
     /// <param name="secretRedactor">Scrubs credentials from provider error text, when the host has one.</param>
     public MicrosoftFoundryApiProviderContributor(
         IProviderInstanceSource instances,
+        IProviderInstanceAuthenticationSource authentication,
         ILoggerFactory loggerFactory,
         ISecretRedactor? secretRedactor = null)
     {
         ArgumentNullException.ThrowIfNull(instances);
+        ArgumentNullException.ThrowIfNull(authentication);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _instances = instances;
+        _authentication = authentication;
         _loggerFactory = loggerFactory;
         _secretRedactor = secretRedactor;
     }
@@ -63,9 +68,9 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
                 _secretRedactor)];
     }
 
-    private static MicrosoftFoundryAuthentication CreateAuthentication(ConfiguredProviderInstance instance)
+    private MicrosoftFoundryAuthentication CreateAuthentication(ConfiguredProviderInstance instance)
     {
-        var authentication = instance.Authentication;
+        var authentication = _authentication.GetAuthentication(instance.Name);
         var type = authentication?.Type?.Trim().ToLowerInvariant();
         return type switch
         {

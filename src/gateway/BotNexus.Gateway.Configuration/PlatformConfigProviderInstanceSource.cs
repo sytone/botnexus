@@ -31,12 +31,6 @@ public sealed class PlatformConfigProviderInstanceSource : IProviderInstanceSour
             .Select(p => new ConfiguredProviderInstance(p.Key, p.Value.Type, p.Value.Enabled, p.Value.Host, p.Value.BaseUrl)
             {
                 ChatApi = p.Value.ResolveChatApi(),
-                // Projected only when the operator wrote an authentication block: the API key is
-                // part of that block's contract (api-key authentication), not a second copy of the
-                // credential the host resolves for every other instance.
-                Authentication = p.Value.Authentication is { } authentication
-                    ? new ConfiguredProviderAuthentication(authentication.Type, authentication.ClientId, p.Value.ApiKey)
-                    : null,
             })
             .ToList();
     }
