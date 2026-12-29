@@ -83,6 +83,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
     private readonly IAgentRegistry? _agentRegistry;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<InProcessIsolationStrategy> _logger;
+    private readonly BotNexus.Gateway.Context.ProviderModelFamilyHints? _providerFamilyHints;
 
     public InProcessIsolationStrategy(
         LlmClient llmClient,
@@ -98,9 +99,11 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         IServiceProvider serviceProvider,
         ILogger<InProcessIsolationStrategy> logger,
         ISharedMemoryStoreRegistry? sharedMemoryRegistry = null,
-        IAgentRegistry? agentRegistry = null)
+        IAgentRegistry? agentRegistry = null,
+        BotNexus.Gateway.Context.ProviderModelFamilyHints? providerFamilyHints = null)
     {
         _llmClient = llmClient;
+        _providerFamilyHints = providerFamilyHints;
         _authManager = authManager;
         _contextBuilder = contextBuilder;
         _toolFactory = toolFactory;
@@ -341,7 +344,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     ? new ModelProfileTool(null, descriptor.ApiProvider, workspaceDir: workspacePath,
                         activeProfile: () => activeSnapshot?.Current is { } snapshot
                             ? new ModelProfileTool.ActiveProfile(snapshot.Model.Id, snapshot.Model.Provider, snapshot.Capabilities)
-                            : null)
+                            : null,
+                        providerFamilyHints: _providerFamilyHints)
                     : tool));
         }
 
@@ -1196,7 +1200,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             new ToolProviders.DateTimeToolProvider(platformConfig),
             new ToolProviders.FileWatcherToolProvider(_serviceProvider.GetService<IOptions<FileWatcherToolOptions>>()),
             new ToolProviders.AgentFilesToolProvider(_serviceProvider.GetService<System.IO.Abstractions.IFileSystem>()),
-            new ToolProviders.ModelProfileToolProvider(),
+            new ToolProviders.ModelProfileToolProvider(_providerFamilyHints),
             new ToolProviders.SubAgentToolProvider(
                 _serviceProvider.GetService<ISubAgentManager>(),
                 _serviceProvider.GetService<IOptions<GatewayOptions>>(),

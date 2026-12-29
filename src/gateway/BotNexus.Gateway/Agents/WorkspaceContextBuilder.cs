@@ -45,6 +45,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
     private readonly IAgentWorkspaceManager _workspaceManager;
     private readonly IFileSystem _fileSystem;
     private readonly IHookDispatcher? _hookDispatcher;
+    private readonly ProviderModelFamilyHints? _providerFamilyHints;
     private readonly IConversationStore? _conversationStore;
     private readonly ISessionStore? _sessionStore;
     private readonly IAgentMemoryFactory? _agentMemoryFactory;
@@ -174,6 +175,8 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
     /// #3468 one above: several tests construct this type directly, and they must keep compiling
     /// and keep their present behaviour. A null contributor set is treated as empty, so a prompt
     /// built through any earlier constructor is byte-identical to its pre-#3667 output.
+    /// <paramref name="providerFamilyHints"/> supplies the provider-declared family fallback for
+    /// vanity model ids (#3104); without it only the model id selects family guidance and variants.
     /// </remarks>
     public WorkspaceContextBuilder(
         IAgentWorkspaceManager workspaceManager,
@@ -184,9 +187,11 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         IAgentMemoryFactory agentMemoryFactory,
         IToolPolicyProvider toolPolicyProvider,
         IEnumerable<IContextContributor> contextContributors,
-        IHookDispatcher? hookDispatcher = null)
+        IHookDispatcher? hookDispatcher = null,
+        ProviderModelFamilyHints? providerFamilyHints = null)
     {
         ArgumentNullException.ThrowIfNull(contextContributors);
+        _providerFamilyHints = providerFamilyHints;
         _workspaceManager = workspaceManager;
         _fileSystem = fileSystem;
         _homePath = botNexusHome.RootPath;
@@ -296,6 +301,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         // actually serving the turn.
         var effectiveModelId = effectiveSettings?.Model ?? descriptor.ModelId;
         var effectiveProviderId = effectiveSettings?.Provider ?? descriptor.ApiProvider;
+        var providerFamily = _providerFamilyHints?.For(effectiveProviderId);
 
         // Prompt-file selection is also a file-read capability. Apply the descriptor's effective
         // host-owned policy to the resolved path (including model variants) before content is read.
@@ -303,7 +309,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         // remains outside this agent policy boundary.
         var pathValidator = new DefaultPathValidator(descriptor.FileAccess, workspacePath);
         var contextFiles = (await LoadContextFilesAsync(
-            _fileSystem, pathValidator, workspacePath, promptFiles, effectiveModelId, effectiveProviderId, cancellationToken,
+            _fileSystem, pathValidator, workspacePath, promptFiles, effectiveModelId, providerFamily, cancellationToken,
             fileCache, consumeBootstrap)).ToList();
 
         // Inject world-level instructions if WORLD.md exists at ~/.botnexus/WORLD.md
@@ -313,7 +319,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
             // operator who can vary AGENTS.md per model would rightly expect the same of the
             // world-level rules.
             var worldFileName = ResolveVariantFileName(
-                _fileSystem, _homePath, "WORLD.md", effectiveModelId, effectiveProviderId);
+                _fileSystem, _homePath, "WORLD.md", effectiveModelId, providerFamily);
             var worldFilePath = Path.Combine(_homePath, worldFileName);
             if (_fileSystem.File.Exists(worldFilePath))
             {
@@ -364,7 +370,8 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
                 // threaded in from the isolation strategy, never a second derivation from the
                 // descriptor. Descriptor fields are the fallback only when no run context supplied
                 // settings at all (descriptor-only prompt callers).
-                Provider = effectiveSettings?.Provider ?? descriptor.ApiProvider,
+                Provider = effectiveProviderId,
+                ProviderModelFamily = providerFamily,
                 Model = effectiveSettings?.Model ?? descriptor.ModelId,
                 DefaultModel = effectiveSettings?.DivergentDescriptorDefaultModel,
                 ContextWindow = effectiveSettings?.ContextWindow,
@@ -557,7 +564,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         string workspacePath,
         IReadOnlyList<string> promptFiles,
         string? modelId,
-        string? providerId,
+        string? providerFamily,
         CancellationToken cancellationToken,
         ContextFileCache? fileCache = null,
         bool consumeBootstrap = true)
@@ -577,7 +584,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
             // #2435: swap in the most specific model variant that exists next to the requested
             // file. Containment is re-checked below against the RESOLVED path, so a variant can
             // never widen where a prompt file may be read from.
-            var resolvedPromptFile = ResolveVariantPromptFile(fileSystem, workspacePath, promptFile, modelId, providerId);
+            var resolvedPromptFile = ResolveVariantPromptFile(fileSystem, workspacePath, promptFile, modelId, providerFamily);
 
             var filePath = Path.GetFullPath(Path.Combine(workspacePath, resolvedPromptFile));
             if (!IsPathUnderWorkspace(workspacePath, filePath)
@@ -648,7 +655,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         string workspacePath,
         string promptFile,
         string? modelId,
-        string? providerId)
+        string? providerFamily)
     {
         var directoryPart = Path.GetDirectoryName(promptFile) ?? string.Empty;
         var fileName = Path.GetFileName(promptFile);
@@ -659,7 +666,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         if (!IsPathUnderWorkspace(workspacePath, searchDirectory))
             return promptFile;
 
-        var resolvedName = ResolveVariantFileName(fileSystem, searchDirectory, fileName, modelId, providerId);
+        var resolvedName = ResolveVariantFileName(fileSystem, searchDirectory, fileName, modelId, providerFamily);
 
         return string.IsNullOrEmpty(directoryPart)
             ? resolvedName
@@ -681,7 +688,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         string directory,
         string fileName,
         string? modelId,
-        string? providerId)
+        string? providerFamily)
     {
         // Nothing can match a base name that is not itself a plain "stem.ext": the grammar needs an
         // unambiguous slot to put the suffix in.
@@ -705,7 +712,7 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         catch (IOException) { return fileName; }
         catch (UnauthorizedAccessException) { return fileName; }
 
-        return ContextFileVariants.Resolve(candidates, fileName, modelId, providerId);
+        return ContextFileVariants.Resolve(candidates, fileName, modelId, providerFamily);
     }
 
     private string ResolveWorkspaceDirectory(string workspacePath)

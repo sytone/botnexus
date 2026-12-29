@@ -191,6 +191,8 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, ConversationSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, SessionSearchContributor>());
          services.AddSingleton(BotNexus.Gateway.Context.ContextSectionRegistry.Shared);
+         // Provider packages declare single-family instances; prompt building consults them for vanity model ids.
+         services.TryAddSingleton<BotNexus.Gateway.Context.ProviderModelFamilyHints>();
          services.AddSingleton<IContextBuilder, WorkspaceContextBuilder>();
          services.AddSingleton<IAgentRegistry, DefaultAgentRegistry>();
          // #3569: the backstop workspace sweep must consult a lifecycle authority before deleting.

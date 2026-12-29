@@ -63,7 +63,7 @@ public static class SystemContextBuilder
                     stableContextFiles,
                     dynamicContextFiles),
                 [ModelGuidanceSection.ModelIdExtensionKey] = @params.Runtime?.Model,
-                [ModelGuidanceSection.ProviderIdExtensionKey] = @params.Runtime?.Provider
+                [ModelGuidanceSection.ProviderFamilyExtensionKey] = @params.Runtime?.ProviderModelFamily
             }
         };
 

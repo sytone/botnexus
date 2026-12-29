@@ -13,7 +13,7 @@ namespace BotNexus.Gateway.Context.Tests;
 /// </remarks>
 public class ModelAwarenessSectionTests
 {
-    private static IReadOnlyList<string> Build(string? modelId, string? providerId = null)
+    private static IReadOnlyList<string> Build(string? modelId, string? providerFamily = null)
     {
         var section = new ModelAwarenessSection();
         var context = new ContextResolutionContext
@@ -22,7 +22,7 @@ public class ModelAwarenessSectionTests
             Extensions = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 [ModelGuidanceSection.ModelIdExtensionKey] = modelId,
-                [ModelGuidanceSection.ProviderIdExtensionKey] = providerId
+                [ModelGuidanceSection.ProviderFamilyExtensionKey] = providerFamily
             }
         };
 
@@ -38,17 +38,17 @@ public class ModelAwarenessSectionTests
     }
 
     [Theory]
-    [InlineData("claude-opus-5", "anthropic")]
-    [InlineData("gpt-5.6", "openai")]
-    [InlineData("gemini-2.5-pro", "google")]
-    [InlineData("some-vendor-model-nobody-has-heard-of", "openrouter")]
+    [InlineData("claude-opus-5", ModelFamilyDetector.Claude)]
+    [InlineData("gpt-5.6", ModelFamilyDetector.Gpt)]
+    [InlineData("gemini-2.5-pro", ModelFamilyDetector.Gemini)]
+    [InlineData("some-vendor-model-nobody-has-heard-of", null)]
     [InlineData(null, null)]
-    public void EveryModelIncludingUnknownOnesGetsTheDefaultRung(string? modelId, string? providerId)
+    public void EveryModelIncludingUnknownOnesGetsTheDefaultRung(string? modelId, string? providerFamily)
     {
         // The regression #2433 removed was fail-open on an unrecognised family. A model-awareness
         // section that vanishes for unknown models is exactly the hole this epic is closing, so the
         // assertion is over the WHOLE default rung, not merely "non-empty".
-        var lines = Build(modelId, providerId);
+        var lines = Build(modelId, providerFamily);
 
         Assert.All(
             ModelAwarenessSection.Default().Select(rule => rule.Text!),
@@ -58,7 +58,7 @@ public class ModelAwarenessSectionTests
     [Fact]
     public void DefaultRungTellsTheAgentToClassifyBaseFileEditsAndNamesTheDiscoveryTool()
     {
-        var lines = Build("gpt-5.6", "openai");
+        var lines = Build("gpt-5.6", ModelFamilyDetector.Gpt);
 
         // The two clauses that carry the issue's intent: base file = contract, and the tool is how
         // the agnostic-vs-specific question is answered from data instead of intuition.
@@ -72,7 +72,7 @@ public class ModelAwarenessSectionTests
     {
         // "Grammar documentation reachable" is an explicit acceptance clause: an agent that authors
         // a mis-named variant gets a file that is silently never read.
-        var lines = Build("claude-opus-5", "anthropic");
+        var lines = Build("claude-opus-5", ModelFamilyDetector.Claude);
         Assert.Contains(lines, line => line.Contains("AGENTS.gpt-5.md", StringComparison.Ordinal));
     }
 
@@ -81,8 +81,8 @@ public class ModelAwarenessSectionTests
     {
         var claudeWarning = ModelAwarenessSection.Claude().Single().Text!;
 
-        Assert.Contains(claudeWarning, Build("claude-opus-5", "anthropic"));
-        Assert.DoesNotContain(claudeWarning, Build("gpt-5.6", "openai"));
+        Assert.Contains(claudeWarning, Build("claude-opus-5", ModelFamilyDetector.Claude));
+        Assert.DoesNotContain(claudeWarning, Build("gpt-5.6", ModelFamilyDetector.Gpt));
         Assert.DoesNotContain(claudeWarning, Build("some-unknown-model", null));
     }
 

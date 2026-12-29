@@ -39,7 +39,7 @@ src/gateway/BotNexus.Gateway.Configuration/GatewayAuthManager.cs|74
 src/gateway/BotNexus.Gateway.Configuration/MemoryEmbeddingsConfig.cs|3
 src/gateway/BotNexus.Gateway.Configuration/PlatformConfig.cs|15
 src/gateway/BotNexus.Gateway.Configuration/PlatformConfigValidator.cs|12
-src/gateway/BotNexus.Gateway.Context/ModelFamilyDetector.cs|18
+src/gateway/BotNexus.Gateway.Context/ModelFamilyDetector.cs|8
 src/gateway/BotNexus.Gateway.Context/Sections/ModelGuidanceSection.cs|2
 src/gateway/BotNexus.Gateway.Contracts/Sessions/CompactionOptions.cs|2
 src/gateway/BotNexus.Gateway.Sessions/TranscriptSecretRedactor.cs|2

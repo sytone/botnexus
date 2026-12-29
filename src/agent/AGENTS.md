@@ -107,7 +107,9 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    authority with `IProviderTenantBoundary`. When the provider's models are sent through another
    package's shared wire transport (OpenAI or Anthropic), add the headers its service requires with
    `IProviderRequestHeaderContributor` (`BotNexus.Agent.Providers.Core.RequestHeaders`) rather than
-   teaching that transport the provider's name.
+   teaching that transport the provider's name. When every model an instance serves belongs to one
+   model family, declare it with `IProviderModelFamilyHint`
+   (`BotNexus.Agent.Providers.Core.ModelFamilies`) so prompt guidance still applies to vanity model ids.
    Every provider contract derives from the `IProviderContract` marker; the gateway and CLI
    discover each public parameterless implementation from DI by scanning provider assemblies, so
    **never edit core or gateway composition to add one**, and a new contract needs no scanner edit. Set `Precedence` to decide which provider an unqualified model

@@ -145,16 +145,16 @@ public static class ContextFileVariants
     /// </remarks>
     /// <param name="suffix">The parsed suffix.</param>
     /// <param name="modelId">The active model id.</param>
-    /// <param name="providerId">The active provider id, used only for family fallback.</param>
+    /// <param name="providerFamily">The family the active provider exclusively serves, used only for family fallback.</param>
     /// <returns>A specificity score (higher is more specific), or null when unmatched.</returns>
-    public static int? Score(ContextFileVariantSuffix suffix, string? modelId, string? providerId = null)
+    public static int? Score(ContextFileVariantSuffix suffix, string? modelId, string? providerFamily = null)
     {
         ArgumentNullException.ThrowIfNull(suffix);
 
-        if (string.IsNullOrWhiteSpace(modelId) && string.IsNullOrWhiteSpace(providerId))
+        if (string.IsNullOrWhiteSpace(modelId) && string.IsNullOrWhiteSpace(providerFamily))
             return null;
 
-        var family = ModelFamilyDetector.GetModelFamily(modelId, providerId);
+        var family = ModelFamilyDetector.GetModelFamily(modelId, providerFamily);
 
         foreach (var token in suffix.NameTokens)
         {
@@ -198,13 +198,13 @@ public static class ContextFileVariants
     /// <param name="candidateFileNames">The bare file names present in the same directory.</param>
     /// <param name="baseFileName">The bare base file name, e.g. <c>AGENTS.md</c>.</param>
     /// <param name="modelId">The active model id.</param>
-    /// <param name="providerId">The active provider id.</param>
+    /// <param name="providerFamily">The family the active provider exclusively serves, or null.</param>
     /// <returns>The winning file name; never null.</returns>
     public static string Resolve(
         IEnumerable<string> candidateFileNames,
         string baseFileName,
         string? modelId,
-        string? providerId = null)
+        string? providerFamily = null)
     {
         ArgumentNullException.ThrowIfNull(candidateFileNames);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseFileName);
@@ -220,7 +220,7 @@ public static class ContextFileVariants
             if (!string.Equals(suffix.BaseFileName, baseFileName, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var score = Score(suffix, modelId, providerId);
+            var score = Score(suffix, modelId, providerFamily);
             if (score is null || score.Value < bestScore)
                 continue;
 

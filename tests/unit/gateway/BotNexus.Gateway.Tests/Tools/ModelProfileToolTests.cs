@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Context;
 using BotNexus.Gateway.Tools;
@@ -88,6 +89,31 @@ public class ModelProfileToolTests
 
         Assert.Contains("- family: `unknown`", report, StringComparison.Ordinal);
         Assert.Contains($"`{ModelAwarenessSection.Id}`: default", report, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "- family: `copilot`")]
+    [InlineData(false, "- family: `unknown`")]
+    public void ReportsTheFamilyTheProviderDeclares_ForAVanityModelId(bool withHint, string expected)
+    {
+        // The tool must read the family exactly as the prompt path does: a vanity id carries no
+        // family substring, so only the provider package's declared family can supply it.
+        var tool = new ModelProfileTool(
+            "house-blend-v2",
+            "vendor-x",
+            workspaceDir: "/ws",
+            listDirectory: _ => ["AGENTS.md", "AGENTS.copilot.md"],
+            providerFamilyHints: withHint ? new ProviderModelFamilyHints([new VendorFamilyHint()]) : null);
+
+        var report = tool.BuildReport(null);
+
+        report.ShouldContain(expected);
+        report.Contains("resolves to `AGENTS.copilot.md` for this turn", StringComparison.Ordinal).ShouldBe(withHint);
+    }
+
+    private sealed class VendorFamilyHint : IProviderModelFamilyHint
+    {
+        public string? FamilyFor(string providerId) => providerId == "vendor-x" ? ModelFamilyDetector.Copilot : null;
     }
 
     [Fact]

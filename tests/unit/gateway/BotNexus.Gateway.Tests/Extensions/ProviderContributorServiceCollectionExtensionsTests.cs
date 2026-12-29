@@ -3,6 +3,7 @@ using System.IO.Abstractions.TestingHelpers;
 using System.Reflection;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.RateLimits;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -10,6 +11,7 @@ using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Agent.Providers.OpenAI;
+using BotNexus.Agent.Providers.OpenAICompat;
 using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
@@ -63,6 +65,14 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
             .ShouldBe([typeof(CopilotTenantBoundary)]);
         services.GetServices<IProviderRequestHeaderContributor>().Select(c => c.GetType())
             .ShouldBe([typeof(CopilotRequestHeaderContributor)]);
+        services.GetServices<IProviderModelFamilyHint>().Select(c => c.GetType()).ShouldBe(
+            [
+                typeof(AnthropicModelFamilyHint),
+                typeof(CopilotModelFamilyHint),
+                typeof(OpenAIModelFamilyHint),
+                typeof(OpenAICompatModelFamilyHint),
+            ],
+            ignoreOrder: true);
     }
 
     [Fact]
