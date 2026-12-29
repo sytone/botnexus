@@ -105,6 +105,38 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         models.GetProviders().TakeWhile(p => p != "anthropic").ShouldContain("copilot-acme");
     }
 
+    // The endpoint and credential authorities read live configuration. An instance moved from
+    // github.com to a GHE.com tenant after the startup revision was captured must not get the
+    // tenant's endpoint or token on the revision's public catalogue, so revisions never mix.
+    [Fact]
+    public async Task InstanceMovedToATenantAfterTheRevision_RegistersNoTenantEndpointOrToken()
+    {
+        var revision = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-work"] = new() { Type = "github-copilot" },
+            }
+        };
+        var live = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-work"] = new() { Type = "github-copilot", Host = Acme.Host },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, revision, CreateManager(live, [("copilot-work", Entry(Acme, Acme.Host))]), http, live);
+
+        server.ShouldNotCrossTenants();
+        var registered = models.GetModels("copilot-work");
+        registered.ShouldNotBeEmpty("the revision's github.com instance keeps its public catalogue");
+        registered.ShouldAllBe(m => !m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public async Task FoundryDeploymentSharingABuiltInId_RegistersAheadOfTheBuiltIns_AndResolvesToFoundry()
     {
@@ -201,12 +233,19 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         return models;
     }
 
-    private static async Task ComposeIntoAsync(ModelRegistry models, PlatformConfig config, GatewayAuthManager manager, HttpClient http)
+    // A live configuration other than the revision's models a reload between capture and composition.
+    private static async Task ComposeIntoAsync(
+        ModelRegistry models,
+        PlatformConfig config,
+        GatewayAuthManager manager,
+        HttpClient http,
+        PlatformConfig? liveConfig = null)
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var composition = new ProviderModelCatalogComposition(
             services.GetRequiredService<ModelCatalogComposer>(),
             new PlatformConfigProviderConfigurationRevisionSource(new StaticOptionsMonitor(config)).Capture(),
+            new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor(liveConfig ?? config)),
             manager,
             manager,
             new SingleClientFactory(http),
