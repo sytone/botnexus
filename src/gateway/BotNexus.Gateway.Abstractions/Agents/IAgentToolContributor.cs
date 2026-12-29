@@ -87,8 +87,9 @@ public sealed record AgentToolContributionContext(
     /// provider instance, or returns <c>null</c> when that provider does not offer it. The binding's
     /// endpoint is fixed when this is called and its credential function is bound to that endpoint,
     /// so contributors call it while building tools and invoke the credential at first use. The
-    /// default (no host binding) offers no services; contributors then fall back to
-    /// <see cref="GetProviderApiKeyAsync"/>.
+    /// default (no host binding) offers no services. A missing binding never authorizes sending
+    /// <see cref="GetProviderApiKeyAsync"/> to a fallback or public endpoint: that key belongs to
+    /// the provider's own authority, so a contributor using a fallback endpoint sends no credential.
     /// </summary>
     public Func<string, CancellationToken, Task<ProviderServiceEndpoint?>> ResolveProviderServiceAsync { get; init; }
         = static (_, _) => Task.FromResult<ProviderServiceEndpoint?>(null);
