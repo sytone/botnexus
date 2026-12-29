@@ -171,11 +171,11 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
             }
             """);
 
-        Assert.Null(Record.Exception(() => root.Reload()));
+        Should.NotThrow(() => root.Reload());
 
-        Assert.Equal("http://localhost:5099", root["gateway:listenUrl"]);
-        Assert.Null(root["providers:plain:host"]);
-        Assert.Contains(failures, failure => failure.Contains("providers.plain.host", StringComparison.Ordinal));
+        root["gateway:listenUrl"].ShouldBe("http://localhost:5099");
+        root["providers:plain:host"].ShouldBeNull();
+        failures.ShouldContain(failure => failure.Contains("providers.plain.host", StringComparison.Ordinal));
     }
 
     /// <summary>
