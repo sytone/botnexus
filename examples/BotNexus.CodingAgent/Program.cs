@@ -7,8 +7,10 @@ using BotNexus.CodingAgent.Session;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.RequestHeaders;
+using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.OpenAI;
 using BotNexus.Agent.Providers.OpenAICompat;
 using System.IO.Abstractions;
@@ -326,8 +328,11 @@ internal static class Program
 
         var httpClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         IProviderRequestHeaderContributor[] headerContributors = [new CopilotRequestHeaderContributor()];
+        // The same provider-owned contracts the gateway composes, so vendor compat and OpenAI's tool-call id cap apply here too.
+        IChatCompletionsCompatDefaults[] compatDefaults = [new HostedVendorCompatDefaults()];
+        IToolCallIdLengthLimit[] toolCallIdLimits = [new OpenAIToolCallIdLengthLimit()];
         apiProviderRegistry.Register(new AnthropicProvider(httpClient, headerContributors: headerContributors));
-        apiProviderRegistry.Register(new OpenAICompletionsProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAICompletionsProvider>.Instance, headerContributors: headerContributors));
+        apiProviderRegistry.Register(new OpenAICompletionsProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAICompletionsProvider>.Instance, headerContributors: headerContributors, compatDefaults: compatDefaults, toolCallIdLimits: toolCallIdLimits));
         apiProviderRegistry.Register(new OpenAIResponsesProvider(httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenAIResponsesProvider>.Instance, headerContributors: headerContributors));
         apiProviderRegistry.Register(new OpenAICompatProvider(httpClient));
         return (apiProviderRegistry, modelRegistry);
