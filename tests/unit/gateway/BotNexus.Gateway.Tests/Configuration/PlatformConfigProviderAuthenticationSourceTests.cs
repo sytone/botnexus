@@ -8,32 +8,57 @@ namespace BotNexus.Gateway.Tests.Configuration;
 public sealed class PlatformConfigProviderAuthenticationSourceTests
 {
     [Fact]
-    public void GetAuthentication_ProjectsTheBlockWithTheInstanceKey_ExactKeyFirst()
+    public void GetAuthenticatedInstances_PairsEachInstanceOfTheTypeWithItsOwnBlock()
     {
         var source = Source(new()
         {
-            ["Foundry"] = new() { ApiKey = "upper-key", Authentication = new() { Type = "api-key" } },
-            ["foundry"] = new() { ApiKey = "lower-key", Authentication = new() { Type = "user-assigned-managed-identity", ClientId = "client" } },
+            ["first"] = new() { Type = "Microsoft-Foundry", BaseUrl = "https://first", ApiKey = "first-key", Authentication = new() { Type = "api-key" } },
+            ["other"] = new() { Type = "openai", ApiKey = "other-key", Authentication = new() { Type = "api-key" } },
+            ["second"] = new() { Type = "microsoft-foundry", Authentication = new() { Type = "user-assigned-managed-identity", ClientId = "client" } },
         });
 
-        var authentication = source.GetAuthentication("foundry").ShouldNotBeNull();
+        var instances = source.GetAuthenticatedInstances("microsoft-foundry");
 
-        authentication.Type.ShouldBe("user-assigned-managed-identity");
-        authentication.ClientId.ShouldBe("client");
-        authentication.ApiKey.ShouldBe("lower-key");
-        authentication.ToString().ShouldNotContain("lower-key");
-        source.GetAuthentication("FOUNDRY").ShouldNotBeNull().ApiKey.ShouldBe("upper-key");
+        instances.Select(i => i.Instance.Name).ShouldBe(["first", "second"]);
+        instances[0].Instance.BaseUrl.ShouldBe("https://first");
+        var first = instances[0].Authentication.ShouldNotBeNull();
+        first.Type.ShouldBe("api-key");
+        first.ApiKey.ShouldBe("first-key");
+        instances[0].ToString().ShouldNotContain("first-key");
+        var second = instances[1].Authentication.ShouldNotBeNull();
+        second.ClientId.ShouldBe("client");
+        second.ApiKey.ShouldBeNull();
     }
 
     [Fact]
-    public void GetAuthentication_WithoutAnAuthenticationBlock_ReturnsNull_SoTheKeyIsNeverProjected()
+    public void GetAuthenticatedInstances_WithoutAnAuthenticationBlock_NeverProjectsTheKey()
     {
-        var source = Source(new() { ["openai"] = new() { ApiKey = "host-resolved-key" } });
+        var source = Source(new() { ["openai"] = new() { Type = "openai", ApiKey = "host-resolved-key" } });
 
-        source.GetAuthentication("openai").ShouldBeNull();
-        source.GetAuthentication("missing").ShouldBeNull();
+        source.GetAuthenticatedInstances("openai").ShouldHaveSingleItem().Authentication.ShouldBeNull();
+        source.GetAuthenticatedInstances("missing").ShouldBeEmpty();
     }
 
+    [Fact]
+    public void GetAuthenticatedInstances_ReloadDuringTheRead_PairsTheEndpointWithItsOwnRevisionsCredential()
+    {
+        static PlatformConfig Revision(string endpoint, string key) => new()
+        {
+            Providers = new()
+            {
+                ["foundry"] = new() { Type = "microsoft-foundry", BaseUrl = endpoint, ApiKey = key, Authentication = new() { Type = "api-key" } },
+            },
+        };
+
+        var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
+        monitor.CurrentValue.Returns(Revision("https://old", "old-key"), Revision("https://new", "new-key"));
+
+        var instance = new PlatformConfigProviderAuthenticationSource(monitor).GetAuthenticatedInstances("microsoft-foundry").ShouldHaveSingleItem();
+
+        instance.Instance.BaseUrl.ShouldBe("https://old");
+        instance.Authentication.ShouldNotBeNull().ApiKey.ShouldBe("old-key");
+        _ = monitor.Received(1).CurrentValue;
+    }
     [Fact]
     public void ConfiguredInstances_NeverCarryCredentials()
     {

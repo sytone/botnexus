@@ -24,27 +24,22 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
     /// <summary>The single chat API kind a Foundry instance serves.</summary>
     public const string ProviderApi = "microsoft-foundry-responses";
 
-    private readonly IProviderInstanceSource _instances;
-    private readonly IProviderInstanceAuthenticationSource _authentication;
+    private readonly IProviderInstanceAuthenticationSource _instances;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ISecretRedactor? _secretRedactor;
 
     /// <summary>Creates the contributor over the host's provider-neutral ports.</summary>
-    /// <param name="instances">The configured provider instances.</param>
-    /// <param name="authentication">The authentication each Foundry instance's operator configured.</param>
+    /// <param name="instances">The Foundry instances, each with the authentication its operator configured.</param>
     /// <param name="loggerFactory">Creates the provider's logger.</param>
     /// <param name="secretRedactor">Scrubs credentials from provider error text, when the host has one.</param>
     public MicrosoftFoundryApiProviderContributor(
-        IProviderInstanceSource instances,
-        IProviderInstanceAuthenticationSource authentication,
+        IProviderInstanceAuthenticationSource instances,
         ILoggerFactory loggerFactory,
         ISecretRedactor? secretRedactor = null)
     {
         ArgumentNullException.ThrowIfNull(instances);
-        ArgumentNullException.ThrowIfNull(authentication);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _instances = instances;
-        _authentication = authentication;
         _loggerFactory = loggerFactory;
         _secretRedactor = secretRedactor;
     }
@@ -53,11 +48,13 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
     /// <exception cref="InvalidOperationException">An enabled Foundry instance is misconfigured.</exception>
     public IReadOnlyList<IApiProvider> CreateApiProviders()
     {
-        var instances = MicrosoftFoundryInstances.Enabled(_instances.GetConfiguredProviderInstances())
-            .Select(instance => new MicrosoftFoundryResponsesInstance(
-                instance.Name,
-                MicrosoftFoundryInstances.ValidateInferenceEndpoint(instance),
-                CreateAuthentication(instance)))
+        // Endpoint and credential come from one configuration revision, so a reload during composition can\n        // never send one revision's key to another revision's endpoint.
+        var instances = _instances.GetAuthenticatedInstances(ProviderType)
+            .Where(c => MicrosoftFoundryInstances.IsEnabled(c.Instance))
+            .Select(c => new MicrosoftFoundryResponsesInstance(
+                c.Instance.Name,
+                MicrosoftFoundryInstances.ValidateInferenceEndpoint(c.Instance),
+                CreateAuthentication(c.Instance.Name, c.Authentication)))
             .ToList();
 
         return instances.Count == 0
@@ -68,9 +65,8 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
                 _secretRedactor)];
     }
 
-    private MicrosoftFoundryAuthentication CreateAuthentication(ConfiguredProviderInstance instance)
+    private static MicrosoftFoundryAuthentication CreateAuthentication(string instanceName, ConfiguredProviderAuthentication? authentication)
     {
-        var authentication = _authentication.GetAuthentication(instance.Name);
         var type = authentication?.Type?.Trim().ToLowerInvariant();
         return type switch
         {
@@ -79,12 +75,12 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
             "user-assigned-managed-identity" when !string.IsNullOrWhiteSpace(authentication?.ClientId) =>
                 MicrosoftFoundryAuthentication.UserAssignedManagedIdentity(authentication.ClientId),
             "user-assigned-managed-identity" => throw new InvalidOperationException(
-                $"Microsoft Foundry provider '{instance.Name}' requires authentication.clientId for user-assigned managed identity."),
+                $"Microsoft Foundry provider '{instanceName}' requires authentication.clientId for user-assigned managed identity."),
             "api-key" when !string.IsNullOrWhiteSpace(authentication?.ApiKey) => MicrosoftFoundryAuthentication.ApiKey(authentication.ApiKey),
             "api-key" => throw new InvalidOperationException(
-                $"Microsoft Foundry provider '{instance.Name}' requires apiKey for API-key authentication."),
+                $"Microsoft Foundry provider '{instanceName}' requires apiKey for API-key authentication."),
             _ => throw new InvalidOperationException(
-                $"Microsoft Foundry provider '{instance.Name}' has unsupported authentication type '{authentication?.Type}'."),
+                $"Microsoft Foundry provider '{instanceName}' has unsupported authentication type '{authentication?.Type}'."),
         };
     }
 }

@@ -27,11 +27,7 @@ public sealed class PlatformConfigProviderInstanceSource : IProviderInstanceSour
         if (_platformConfig.CurrentValue.Providers is not { Count: > 0 } providers)
             return [];
 
-        return providers
-            .Select(p => new ConfiguredProviderInstance(p.Key, p.Value.Type, p.Value.Enabled, p.Value.Host, p.Value.BaseUrl)
-            {
-                ChatApi = p.Value.ResolveChatApi(),
-            })
-            .ToList();
+        return providers.Select(PlatformConfigProviderProjection.ToInstance).ToList();
+
     }
 }

@@ -1,17 +1,19 @@
 namespace BotNexus.Agent.Providers.Core.Registry;
 
 /// <summary>
-/// The authentication an operator configured for one provider instance, projected by the host from its
-/// own configuration. It is kept off <see cref="ConfiguredProviderInstance"/> on purpose: that projection
-/// is shared with every catalogue, discovery and service contributor, while an instance's credentials
-/// are read only by the provider that owns the instance, by name, when it builds its transport.
+/// The instances an operator configured for one provider type, each paired with its authentication,
+/// projected by the host from its own configuration. Credentials are kept off
+/// <see cref="ConfiguredProviderInstance"/> on purpose: that projection is shared with every catalogue,
+/// discovery and service contributor, while an instance's credentials are read only by the provider that
+/// owns its type, when it builds its transport.
 /// </summary>
 public interface IProviderInstanceAuthenticationSource
 {
     /// <summary>
-    /// Returns the authentication block configured for <paramref name="instanceName"/>, or <c>null</c>
-    /// when the operator wrote none and the instance relies on the host's credential resolution.
+    /// Returns every configured instance of <paramref name="providerType"/>, in configuration order, each
+    /// with the authentication block configured for it. Implementations must read every pair from one
+    /// configuration revision, so a reload can never pair one revision's endpoint with another's credential.
     /// </summary>
-    /// <param name="instanceName">The provider-instance key.</param>
-    ConfiguredProviderAuthentication? GetAuthentication(string instanceName);
+    /// <param name="providerType">The provider type, matched case-insensitively.</param>
+    IReadOnlyList<AuthenticatedProviderInstance> GetAuthenticatedInstances(string providerType);
 }

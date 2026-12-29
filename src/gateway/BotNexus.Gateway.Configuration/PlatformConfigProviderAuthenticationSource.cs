@@ -5,8 +5,8 @@ namespace BotNexus.Gateway.Configuration;
 
 /// <summary>
 /// Serves <see cref="IProviderInstanceAuthenticationSource"/> from the live platform configuration, so a
-/// provider package reads its own instance's authentication block without the credential travelling on
-/// the instance projection every contributor sees.
+/// provider package reads its own instances' authentication without the credential travelling on the
+/// instance projection every contributor sees.
 /// </summary>
 public sealed class PlatformConfigProviderAuthenticationSource : IProviderInstanceAuthenticationSource
 {
@@ -26,11 +26,21 @@ public sealed class PlatformConfigProviderAuthenticationSource : IProviderInstan
     /// (api-key authentication), not a second copy of the credential the host resolves for every other
     /// instance.
     /// </remarks>
-    public ConfiguredProviderAuthentication? GetAuthentication(string instanceName)
+    public IReadOnlyList<AuthenticatedProviderInstance> GetAuthenticatedInstances(string providerType)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(instanceName);
-        return PlatformConfigProviderLookup.Find(_platformConfig.CurrentValue, instanceName) is { Value.Authentication: { } authentication } declaration
-            ? new ConfiguredProviderAuthentication(authentication.Type, authentication.ClientId, declaration.Value.ApiKey)
-            : null;
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerType);
+
+        // One CurrentValue read: a reload between the endpoint and the credential must not mix revisions.
+        if (_platformConfig.CurrentValue.Providers is not { Count: > 0 } providers)
+            return [];
+
+        return providers
+            .Where(declaration => string.Equals(declaration.Value.Type, providerType, StringComparison.OrdinalIgnoreCase))
+            .Select(declaration => new AuthenticatedProviderInstance(
+                PlatformConfigProviderProjection.ToInstance(declaration),
+                declaration.Value.Authentication is { } authentication
+                    ? new ConfiguredProviderAuthentication(authentication.Type, authentication.ClientId, declaration.Value.ApiKey)
+                    : null))
+            .ToList();
     }
 }

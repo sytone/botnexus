@@ -11,8 +11,12 @@ internal static class MicrosoftFoundryInstances
 {
     /// <summary>The enabled instances that declare the Foundry provider type, in configuration order.</summary>
     public static IEnumerable<ConfiguredProviderInstance> Enabled(IEnumerable<ConfiguredProviderInstance> instances) =>
-        instances.Where(instance => instance.Enabled
-            && string.Equals(instance.Type, MicrosoftFoundryApiProviderContributor.ProviderType, StringComparison.OrdinalIgnoreCase));
+        instances.Where(IsEnabled);
+
+    /// <summary>Whether the instance is enabled and declares the Foundry provider type.</summary>
+    public static bool IsEnabled(ConfiguredProviderInstance instance) =>
+        instance.Enabled
+        && string.Equals(instance.Type, MicrosoftFoundryApiProviderContributor.ProviderType, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Returns the instance's inference endpoint, refusing any chat API other than Foundry Responses

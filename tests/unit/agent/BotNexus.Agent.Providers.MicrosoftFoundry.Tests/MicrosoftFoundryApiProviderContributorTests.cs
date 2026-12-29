@@ -63,13 +63,12 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
     [Fact]
     public void CreateApiProviders_InstanceWithoutAnAuthenticationBlock_FailsClosed()
         => Should.Throw<InvalidOperationException>(() => new MicrosoftFoundryApiProviderContributor(
-                new FixedInstances([Instance("entra-default").Instance]), new FixedAuthentication(new Dictionary<string, ConfiguredProviderAuthentication>()), NullLoggerFactory.Instance).CreateApiProviders())
+                new FixedInstances([new AuthenticatedProviderInstance(Instance("entra-default").Instance, null)]), NullLoggerFactory.Instance).CreateApiProviders())
             .Message.ShouldContain("unsupported authentication type");
 
     private static MicrosoftFoundryApiProviderContributor Contributor(params (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication)[] instances)
         => new(
-            new FixedInstances(instances.Select(i => i.Instance).ToList()),
-            new FixedAuthentication(instances.ToDictionary(i => i.Instance.Name, i => i.Authentication)),
+            new FixedInstances(instances.Select(i => new AuthenticatedProviderInstance(i.Instance, i.Authentication)).ToList()),
             NullLoggerFactory.Instance);
 
     private static (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication) Instance(
@@ -85,15 +84,9 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
         Func<ConfiguredProviderInstance, ConfiguredProviderInstance> change)
         => (change(configured.Instance), configured.Authentication);
 
-    private sealed class FixedInstances(IReadOnlyList<ConfiguredProviderInstance> instances) : IProviderInstanceSource
+    private sealed class FixedInstances(IReadOnlyList<AuthenticatedProviderInstance> instances) : IProviderInstanceAuthenticationSource
     {
-        public IReadOnlyList<ConfiguredProviderInstance> GetConfiguredProviderInstances() => instances;
-    }
-
-    private sealed class FixedAuthentication(IReadOnlyDictionary<string, ConfiguredProviderAuthentication> authentication)
-        : IProviderInstanceAuthenticationSource
-    {
-        public ConfiguredProviderAuthentication? GetAuthentication(string instanceName)
-            => authentication.GetValueOrDefault(instanceName);
+        public IReadOnlyList<AuthenticatedProviderInstance> GetAuthenticatedInstances(string providerType)
+            => providerType == MicrosoftFoundryApiProviderContributor.ProviderType ? instances : [];
     }
 }
