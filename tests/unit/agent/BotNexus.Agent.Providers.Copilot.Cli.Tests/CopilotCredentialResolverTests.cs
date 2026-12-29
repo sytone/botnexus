@@ -120,6 +120,61 @@ public sealed class CopilotCredentialResolverTests
         exception.Message.ShouldNotContain("refreshed-access");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoadAsync_InstanceRetypedWhileItsSignInIsRead_RefusesBeforeAnyExchangeOrRelease(bool expired)
+    {
+        var entry = Entry("other-refresh", "other-access", "https://api.individual.githubcopilot.com");
+        _store.Seed("work", expired ? entry with { ExpiresUnixMs = 1 } : entry);
+        ConfigureProvider("work", "github-copilot");
+        var store = new InterceptingStore(_store) { OnRead = () => _configuration.Set("work", "type", "openai") };
+        var exchanges = 0;
+        var resolver = new CopilotCredentialResolver(store, _configuration, (credentials, _) =>
+        {
+            exchanges++;
+            return Task.FromResult(credentials);
+        });
+
+        var exception = await Should.ThrowAsync<InvalidOperationException>(
+            () => resolver.LoadAsync(Home, "work", CancellationToken.None));
+
+        exception.Message.ShouldContain("is not configured with type");
+        exchanges.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task LoadAsync_RefreshWhoseSaveFailsAfterAConcurrentSignIn_UsesTheNewerSignIn()
+    {
+        var concurrent = Entry("login-refresh", "login-access", "https://api.individual.githubcopilot.com");
+        _store.Seed("github-copilot", Entry("stale-refresh", "stale-access", "https://api.individual.githubcopilot.com") with { ExpiresUnixMs = 1 });
+        var store = new InterceptingStore(_store) { FailReplace = true };
+        var resolver = new CopilotCredentialResolver(store, _configuration, (credentials, _) =>
+        {
+            _store.Seed("github-copilot", concurrent);
+            return Task.FromResult(credentials with { AccessToken = "refreshed-access", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() });
+        });
+
+        var resolved = (await resolver.LoadAsync(Home, "github-copilot", CancellationToken.None)).ShouldNotBeNull();
+
+        resolved.CopilotSessionToken.ShouldBe("login-access");
+        resolved.GitHubToken.ShouldBe("login-refresh");
+    }
+
+    [Fact]
+    public async Task LoadAsync_RefreshWhoseSaveFails_StillServesThisCommandWhileItsSignInIsCurrent()
+    {
+        _store.Seed("github-copilot", Entry("stale-refresh", "stale-access", "https://api.individual.githubcopilot.com") with { ExpiresUnixMs = 1 });
+        var store = new InterceptingStore(_store) { FailReplace = true };
+        var resolver = new CopilotCredentialResolver(store, _configuration, (credentials, _) =>
+            Task.FromResult(credentials with { AccessToken = "refreshed-access", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() }));
+
+        var resolved = (await resolver.LoadAsync(Home, "github-copilot", CancellationToken.None)).ShouldNotBeNull();
+
+        resolved.CopilotSessionToken.ShouldBe("refreshed-access");
+        _store.Entries["github-copilot"].Access.ShouldBe("stale-access");
+    }
+
     // Every entry here is fresh, so a refresh would mean the resolver ignored the stored session.
     private CopilotCredentialResolver Resolver() => new(
         _store,
@@ -139,4 +194,34 @@ public sealed class CopilotCredentialResolverTests
         DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(),
         endpoint,
         Host: null);
+
+    // Runs a hook on the first read and can fail every replace, so a test can land a reconfiguration
+    // inside the read or a lock timeout inside the save.
+    private sealed class InterceptingStore(InMemoryOAuthCredentialStore inner) : IOAuthCredentialStore
+    {
+        private Action? _onRead;
+
+        public Action? OnRead { init => _onRead = value; }
+
+        public bool FailReplace { get; init; }
+
+        public Task<OAuthCredentialRecord?> ReadAsync(string home, string entry, CancellationToken cancellationToken)
+        {
+            Interlocked.Exchange(ref _onRead, null)?.Invoke();
+            return inner.ReadAsync(home, entry, cancellationToken);
+        }
+
+        public Task SaveAsync(string home, string entry, OAuthCredentialRecord record, CancellationToken cancellationToken)
+            => inner.SaveAsync(home, entry, record, cancellationToken);
+
+        public Task<bool> ReplaceAsync(
+            string home,
+            string entry,
+            OAuthCredentialRecord expected,
+            OAuthCredentialRecord replacement,
+            CancellationToken cancellationToken)
+            => FailReplace
+                ? Task.FromException<bool>(new IOException("The auth file lock timed out."))
+                : inner.ReplaceAsync(home, entry, expected, replacement, cancellationToken);
+    }
 }

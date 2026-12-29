@@ -67,6 +67,11 @@ internal sealed class CopilotCredentialResolver
 
         var authority = ResolveBoundAuthority(providerInstance, configuredHost, entry.Host);
 
+        // A reconfiguration that lands while the sign-in is read could pair it with a selection that
+        // no longer holds, so the selection is confirmed before any token is exchanged or released.
+        if (!await IsStillBoundAsync(home, requestedInstance, providerInstance, authority, entry.Host, cancellationToken).ConfigureAwait(false))
+            return (null, true);
+
         // The GitHub OAuth token lives in Refresh; if that's empty (older auth.json
         // shape) Access doubles as the GitHub token until the first refresh.
         var githubToken = !string.IsNullOrWhiteSpace(entry.Refresh) ? entry.Refresh : entry.Access;
@@ -108,11 +113,11 @@ internal sealed class CopilotCredentialResolver
                 // A sign-in that completed during the refresh is newer than this exchange, so it is kept.
                 replaced = await _store.ReplaceAsync(home, providerInstance, stored, entry, cancellationToken).ConfigureAwait(false);
             }
-            catch
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                // Non-fatal: even if we cannot persist, the in-memory tokens
-                // remain usable for the current invocation.
-                replaced = true;
+                // Persisting is best-effort, but a failed write does not show that this sign-in is still
+                // the stored one; the refreshed tokens serve this invocation only while it is.
+                replaced = Equals(await _store.ReadAsync(home, providerInstance, cancellationToken).ConfigureAwait(false), stored);
             }
 
             if (!replaced || !await IsStillBoundAsync(home, requestedInstance, providerInstance, authority, entry.Host, cancellationToken).ConfigureAwait(false))
@@ -139,8 +144,8 @@ internal sealed class CopilotCredentialResolver
             Authority: authority), false);
     }
 
-    // The configuration may have moved during the awaited exchange; the refreshed tokens are used only
-    // while the request still names the same instance and that instance still binds the same authority.
+    // The configuration may move during any awaited read or exchange; a sign-in is used only while the
+    // request still names the same Copilot instance and that instance still binds the same authority.
     private async Task<bool> IsStillBoundAsync(
         string home,
         string requestedInstance,
