@@ -159,16 +159,6 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     }
 
     /// <summary>
-    /// Returns the other keys that name the same instance as <paramref name="instance"/> under the
-    /// current configuration and the owning provider's alias rules. Callers that key per-instance state
-    /// use it so that state follows an alias only while the alias still applies, never onto an instance
-    /// another provider now owns.
-    /// </summary>
-    /// <param name="instance">The provider instance key.</param>
-    public IReadOnlyList<string> GetEquivalentInstanceKeys(string instance)
-        => string.IsNullOrWhiteSpace(instance) ? [] : Context(instance).EquivalentKeys;
-
-    /// <summary>
     /// Resolves an API key from <c>~/.botnexus/auth.json</c>, environment variables, or platform config.
     /// </summary>
     public async Task<string?> GetApiKeyAsync(string provider, CancellationToken cancellationToken = default)

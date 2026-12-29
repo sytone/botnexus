@@ -102,6 +102,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
             advertised.Add(new AdvertisedUsageInstance(CopilotProviderInstances.Canonical, IsConfigured: false));
         return advertised.OrderBy(a => a.Name, StringComparer.Ordinal).Take(MaxAccounts).ToList();
     }
+
     /// <inheritdoc />
     public bool Serves(string instance) =>
         !string.IsNullOrWhiteSpace(instance) && instance.Length <= MaxInstanceLength &&
@@ -246,8 +247,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
 
     private Entry? ResolveEntry(string requested, ProviderAccountCredential? credential)
     {
-        var scope = credential?.Instance ?? (string.Equals(requested, CopilotProviderInstances.LegacyAlias, StringComparison.OrdinalIgnoreCase)
-            ? CopilotProviderInstances.Canonical : requested.Trim().ToLowerInvariant());
+        var scope = credential?.Instance ?? UnattributedScope(requested);
         if (credential is null)
         {
             if (_entries.TryGetValue(scope, out var unavailable))
@@ -284,6 +284,19 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
         return entry;
     }
 
+    // Without an attributed account the requested key still names its cache entry: a canonical key
+    // shares the canonical entry only while both canonical keys are Copilot's one instance, so an alias
+    // another provider now owns never clears the canonical account's cached quota.
+    private string UnattributedScope(string requested)
+    {
+        var key = requested.Trim().ToLowerInvariant();
+        var configured = _instances.GetConfiguredProviderInstances();
+        return CopilotProviderInstances.IsCopilotType(key)
+            && CopilotProviderInstances.IsCopilotInstance(configured, CopilotProviderInstances.Canonical)
+            && CopilotProviderInstances.IsCopilotInstance(configured, key)
+                ? CopilotProviderInstances.Canonical
+                : key;
+    }
     private static ProviderAccountQuotaState Unavailable(ProviderAccountCredential? credential) => new()
     {
         Reason = credential is null ? "identity-unavailable" : "capacity-unavailable"

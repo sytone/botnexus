@@ -550,7 +550,6 @@ public sealed class GatewayAuthManagerProviderContractTests
         (await manager.GetApiKeyAsync("alpha")).ShouldBe("alpha-key");
         (await manager.GetApiKeyAsync("beta")).ShouldBeNull();
         manager.ResolveAccountCredential("beta").ShouldBeNull();
-        manager.GetEquivalentInstanceKeys("beta").ShouldBeEmpty();
     }
 
     [Fact]

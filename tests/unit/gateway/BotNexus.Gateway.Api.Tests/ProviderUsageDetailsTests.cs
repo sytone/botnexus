@@ -106,6 +106,30 @@ public sealed partial class CopilotQuotaControllerTests
     }
 
     [Fact]
+    public async Task Details_AvailableInstances_ListTheLegacyKeyUnderItsOwnNameWhileAnotherProviderOwnsTheCanonicalKey()
+    {
+        var fixture = DetailsFixture();
+        var providers = fixture.Config.Providers.ShouldNotBeNull();
+        providers["github-copilot"] = new() { Type = "openai" };
+        providers["copilot"] = new() { Type = "github-copilot" };
+
+        var result = await fixture.Service.ReadAsync();
+
+        result.AvailableInstances.Select(x => x.Instance).ShouldBe(new[] { "copilot", "second", "enterprise" }.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Details_AvailableInstances_KeepTheServedCanonicalInstanceWhileAnotherProviderOwnsTheLegacyKey()
+    {
+        var fixture = DetailsFixture();
+        fixture.Config.Providers.ShouldNotBeNull()["copilot"] = new() { Type = "openai" };
+
+        var result = await fixture.Service.ReadAsync();
+
+        result.AvailableInstances.Select(x => x.Instance).ShouldBe(new[] { "github-copilot", "second", "enterprise" }.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task Details_TwoInstancesAndRotation_NeverMixGenerations()
     {
         var fixture = DetailsFixture();
@@ -207,17 +231,20 @@ public sealed partial class CopilotQuotaControllerTests
         var fixture = DetailsFixture();
         await fixture.Account.RefreshAsync();
         var reads = 0;
+        // The instance listing reads the configuration once and each account resolution four times (its
+        // context, the current-ownership check, the alias and the final recheck). Read 3 lands inside the
+        // first attempt's first resolution and read 11 inside the retry's.
         fixture.Options.CurrentValue.Returns(_ =>
         {
             reads++;
-            if (reads == 3 || (continuous && reads == 5)) fixture.SetCredential(new string('r', reads));
+            if (reads == 3 || (continuous && reads == 11)) fixture.SetCredential(new string('r', reads));
             return fixture.Config;
         });
         var result = await fixture.Service.ReadAsync();
         result.Account.Snapshots.ShouldBeEmpty();
         result.Headers.ShouldBeEmpty();
         if (continuous) result.Instance.ShouldBeNull();
-        reads.ShouldBeLessThanOrEqualTo(7);
+        reads.ShouldBeLessThanOrEqualTo(17);
         fixture.Handler.Requests.Count.ShouldBe(1);
     }
 
