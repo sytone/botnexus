@@ -181,6 +181,25 @@ public sealed class ProviderAccountUsageSourcesTests
         sources.LegacyUnattributedObservations.ShouldBe(5);
     }
 
+    /// <summary>
+    /// The cap keeps configured accounts ahead of implicit ones, so a provider offering many implicit
+    /// accounts can neither hide the operator's configured account nor take the default from it.
+    /// </summary>
+    [Fact]
+    public void Snapshot_Cap_KeepsConfiguredInstancesAheadOfImplicitOnes_AndTheDefaultAmongThem()
+    {
+        var implicitAccounts = Enumerable.Range(0, 64).Select(i => $"alpha-{i:D2}").ToArray();
+        var alpha = new FakeSource("alpha", "alpha-00", implicitAccounts) { Implicit = new HashSet<string>(implicitAccounts) };
+        var zulu = new FakeSource("zulu", "z-default", "z-work");
+        var snapshot = new ProviderAccountUsageSources([alpha, zulu]).Snapshot();
+
+        snapshot.Instances.Count.ShouldBe(64);
+        snapshot.Instances.ShouldContain(new ProviderUsageInstance("z-work", "zulu"));
+        snapshot.Instances.Select(i => i.Instance).ShouldBe(snapshot.Instances.Select(i => i.Instance).Order(StringComparer.Ordinal));
+        snapshot.DefaultInstance.ShouldBe("z-work");
+        snapshot.Resolve(null).ShouldBe(Route(zulu, "z-work"));
+    }
+
     [Fact]
     public async Task Details_ServeEverySnapshotTheProviderReports_SoAPartialAccountIsNeverShownComplete()
     {

@@ -30,16 +30,23 @@ public sealed class ProviderAccountUsageSources
     /// </summary>
     public ProviderUsageSnapshot Snapshot()
     {
-        var advertised = _sources
+        var offered = _sources
             .SelectMany(s => s.ListInstances().Select(instance => (Instance: instance.Name, Source: s, instance.IsConfigured)))
             .DistinctBy(x => x.Instance, StringComparer.Ordinal)
             .OrderBy(x => x.Instance, StringComparer.Ordinal)
-            .Take(MaxInstances)
             .ToList();
-        return new ProviderUsageSnapshot(
-            _sources,
-            advertised.Select(a => (a.Instance, a.Source)).ToList(),
-            SelectDefault(advertised));
+        var defaultRoute = SelectDefault(offered);
+        // The cap keeps the default and then configured instances ahead of implicit ones, so a
+        // provider offering many implicit accounts cannot push the operator's accounts out of the
+        // picker; the retained instances are then shown in ordinal order.
+        var advertised = offered
+            .OrderBy(x => defaultRoute is { } d && string.Equals(d.Instance, x.Instance, StringComparison.Ordinal) ? 0 : x.IsConfigured ? 1 : 2)
+            .ThenBy(x => x.Instance, StringComparer.Ordinal)
+            .Take(MaxInstances)
+            .OrderBy(x => x.Instance, StringComparer.Ordinal)
+            .Select(x => (x.Instance, x.Source))
+            .ToList();
+        return new ProviderUsageSnapshot(_sources, advertised, defaultRoute);
     }
 
     // Providers the operator configured outrank providers that only offer an implicit account, so a
