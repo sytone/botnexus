@@ -42,22 +42,6 @@ public static class PlatformConfigurationSources
     internal static string ProjectionPathForHome(string homePath) => Path.Combine(homePath, GeneratedProjectionFileName);
 
     /// <summary>
-    /// Builds the effective configuration rooted at a BotNexus home.
-    /// </summary>
-    /// <remarks>
-    /// This is the ordinary runtime composition boundary. Backend names are resolved here rather
-    /// than accepted from callers, so generated projections cannot become configuration identity.
-    /// </remarks>
-    public static IOptionsMonitor<PlatformConfig> BuildMonitorForHome(
-        string homePath,
-        Action<string, Exception?>? onLoadFailure = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-
-        return BuildMonitor(ProjectionPathForHome(homePath), onLoadFailure);
-    }
-
-    /// <summary>
     /// Adds the platform configuration sources for <paramref name="configPath"/>, in precedence
     /// order.
     /// </summary>
@@ -213,12 +197,19 @@ public static class PlatformConfigurationSources
     /// last-known-good - is performed by the framework and by the sources added above.
     /// </para>
     /// </remarks>
+    /// <param name="configPath">Absolute path to the generated configuration projection.</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a reloaded file must also satisfy before it replaces the last-known-good
+    /// configuration. Required so a composition that applies none says so with an explicit <c>null</c>.
+    /// </param>
+    /// <param name="onLoadFailure">Invoked with a reason when a source rejects a load and keeps its previous values.</param>
     public static IOptionsMonitor<PlatformConfig> BuildMonitor(
         string configPath,
+        ProviderAuthConfigurationValidator? providerAuth,
         Action<string, Exception?>? onLoadFailure = null)
     {
         var configuration = new ConfigurationBuilder()
-            .AddPlatformConfiguration(configPath, providerAuth: null, onLoadFailure)
+            .AddPlatformConfiguration(configPath, providerAuth, onLoadFailure)
             .Build();
 
         return BuildMonitor(configuration, configPath);

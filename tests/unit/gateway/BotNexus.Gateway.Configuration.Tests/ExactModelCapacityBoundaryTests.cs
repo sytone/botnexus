@@ -41,7 +41,7 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
         if (physical)
         {
             File.WriteAllText(path, Document(Map));
-            monitor = PlatformConfigurationSources.BuildMonitor(path);
+            monitor = PlatformConfigurationSources.BuildMonitor(path, providerAuth: null);
         }
         else
         {
