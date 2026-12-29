@@ -202,4 +202,4 @@ To stop using a provider, select a different configured provider/model for affec
 - [Configuration](configuration.md) for settings and storage details.
 - [Troubleshooting](troubleshooting.md) for broader failures.
 
-For maintainers, the setup and listing commands are implemented by `ProviderCommand.Build` and `ExecuteSetupAsync`; Copilot diagnostics by `CopilotProviderSubcommand.Build`; home selection by `CliPaths.ResolveTarget` in `src/gateway/BotNexus.Cli/`. This guide was checked against those source paths, not through a live provider login.
+For maintainers, the setup and listing commands are implemented by `ProviderCommand.Build` and `ExecuteSetupAsync`; provider-specific subcommands and setup flows by the provider CLI packages under `src/agent/BotNexus.Agent.Providers.*.Cli/` (Copilot diagnostics in `CopilotProviderCliContributor`); home selection by `CliPaths.ResolveTarget` in `src/gateway/BotNexus.Cli/`. This guide was checked against those source paths, not through a live provider login.

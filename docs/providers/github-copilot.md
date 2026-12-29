@@ -43,7 +43,7 @@ The gateway's `GatewayAuthManager.GetApiKeyAsync` resolves credentials in this o
 
 For stored OAuth credentials, BotNexus refreshes the Copilot session token by re-exchanging the retained GitHub credential directly over HTTP through `CopilotOAuth.RefreshAsync`. It does not invoke `gh` or read GitHub CLI auth state.
 
-The CLI diagnostics have a different entry point: `CopilotAuthLoader` loads the `github-copilot` entry from BotNexus `auth.json` in the selected target directory. It does not fall back to gateway provider configuration, environment variables or GitHub CLI auth state. When necessary it refreshes the session token over HTTP and attempts to persist the refreshed credentials. An ambient variable that works for the gateway therefore does not by itself configure these diagnostics.
+The CLI diagnostics have a different entry point: `CopilotCredentialResolver` in `BotNexus.Agent.Providers.Copilot.Cli` loads the `github-copilot` entry from BotNexus `auth.json` in the selected target directory. It does not fall back to gateway provider configuration, environment variables or GitHub CLI auth state. When necessary it refreshes the session token over HTTP and attempts to persist the refreshed credentials. An ambient variable that works for the gateway therefore does not by itself configure these diagnostics.
 
 ### CLI Setup
 
