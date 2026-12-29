@@ -764,7 +764,7 @@ public static class GatewayServiceCollectionExtensions
     public static IServiceCollection AddProviderHost(this IServiceCollection services)
     {
         services.TryAddSingleton<GatewayAuthManager>();
-        services.AddProviderContributors();
+        services.AddProviderContributors().AddProviderModules();
         services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
         services.TryAddSingleton<IProviderConfigurationRevisionSource, PlatformConfigProviderConfigurationRevisionSource>();
         // Transports and catalogues are composed once at startup; both read this one revision so a

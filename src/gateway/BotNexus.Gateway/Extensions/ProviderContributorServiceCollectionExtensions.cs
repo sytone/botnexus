@@ -25,8 +25,9 @@ public static class ProviderContributorServiceCollectionExtensions
 
     /// <summary>
     /// Registers, as singletons, every implementation of the provider contracts found in the provider
-    /// package assemblies next to the host, runs each package's <see cref="IProviderModule"/>, and
-    /// adds the <see cref="ModelCatalogComposer"/> that orders and runs the catalogue contributors.
+    /// package assemblies next to the host, and adds the <see cref="ModelCatalogComposer"/> that
+    /// orders and runs the catalogue contributors. Provider modules are applied separately by
+    /// <see cref="AddProviderModules(IServiceCollection)"/>.
     /// Registration is idempotent; catalogue ordering is decided by the composer, never by DI order.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -86,8 +87,41 @@ public static class ProviderContributorServiceCollectionExtensions
             Register(services, type, ProviderContracts(type));
             if (type.GetConstructors().Length > 0)
                 Register(services, type, hostContracts.Where(contract => contract.IsAssignableFrom(type)));
+        }
 
-            if (typeof(IProviderModule).IsAssignableFrom(type))
+        return services;
+    }
+
+    /// <summary>
+    /// Runs the <see cref="IProviderModule"/> of every provider package deployed with the host, so
+    /// each package registers the runtime services its transports use, including its provider HTTP
+    /// clients and the host's provider HTTP pipeline. Only a host that runs provider transports (the
+    /// gateway) calls this; a host that merely composes provider contracts, such as the CLI, must not
+    /// take on the pipeline, which replaces the container's unnamed <see cref="HttpClient"/>.
+    /// Idempotent: each module runs once per container.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    public static IServiceCollection AddProviderModules(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        foreach (var assembly in ProviderAssemblies())
+            AddProviderModules(services, assembly);
+        return services;
+    }
+
+    /// <summary>
+    /// Runs the <see cref="IProviderModule"/>s declared in <paramref name="assembly"/>, as
+    /// <see cref="AddProviderModules(IServiceCollection)"/> does for the deployed provider packages.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="assembly">The provider package assembly to scan.</param>
+    public static IServiceCollection AddProviderModules(this IServiceCollection services, Assembly assembly)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(assembly);
+        foreach (var type in ExportedTypes(assembly))
+        {
+            if (type.IsClass && !type.IsAbstract && !type.ContainsGenericParameters)
                 TryApplyProviderModule(services, type);
         }
 
@@ -125,7 +159,7 @@ public static class ProviderContributorServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
     }
 
-    // A module runs once per container even though hosts call AddProviderContributors from several
+    // A module runs once per container even though hosts call AddProviderModules from several
     // composition roots and the extension loader applies extension modules through the same path:
     // its descriptor marks it as applied, because running it twice would attach the provider handlers
     // to its HTTP clients twice. Returns whether this call applied the module. A module that cannot be

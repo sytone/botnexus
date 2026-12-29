@@ -217,12 +217,18 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
 
     /// <summary>
     /// Hosts call the composition from more than one root; a module that ran twice would attach the
-    /// provider handlers to its HTTP clients twice and register its services twice.
+    /// provider handlers to its HTTP clients twice and register its services twice. Discovering the
+    /// contracts alone applies no module, so a host such as the CLI never takes on the pipeline.
     /// </summary>
     [Fact]
-    public void AddProviderContributors_AppliesEachProviderModuleOnce()
+    public void AddProviderModules_AppliesEachProviderModuleOnce_AndContractDiscoveryAppliesNone()
     {
-        var services = new ServiceCollection().AddProviderContributors().AddProviderContributors();
+        new ServiceCollection().AddProviderContributors()
+            .ShouldNotContain(d => d.ServiceType == typeof(IProviderModule) || d.ServiceType == typeof(HttpClient));
+
+        var services = new ServiceCollection()
+            .AddProviderContributors().AddProviderModules()
+            .AddProviderContributors().AddProviderModules();
 
         services.Where(d => d.ServiceType == typeof(IProviderModule)).Select(d => d.ImplementationType)
             .ShouldBe([typeof(CopilotProviderModule)]);
@@ -236,9 +242,20 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
 
         var registry = provider.GetRequiredService<ApiProviderRegistry>();
 
-        registry.GetAll().Select(p => p.Api).ShouldContain("anthropic-messages");
-        registry.GetAll().Select(p => p.Api).ShouldContain("openai-completions");
-        registry.GetAll().Select(p => p.Api).ShouldBeUnique();
+        // Microsoft Foundry contributes a transport per configured instance, and this host configures none.
+        registry.GetAll().Select(p => p.Api).ShouldBe(
+            [
+                "anthropic-messages",
+                "github-copilot-completions",
+                "github-copilot-fusion",
+                "github-copilot-messages",
+                "github-copilot-responses",
+                "integration-mock",
+                "openai-compat",
+                "openai-completions",
+                "openai-responses",
+            ],
+            ignoreOrder: true);
     }
 
     [Fact]
