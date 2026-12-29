@@ -351,7 +351,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             (provider, ct) => _authManager.GetApiKeyAsync(provider, ct))
         {
             ResolveProviderServiceAsync = (serviceKind, _) =>
-                Task.FromResult(providerServices.Resolve(serviceKind, descriptor.ApiProvider))
+                Task.FromResult(providerServices.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
+                    ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync)
+                    : null)
         };
 
         foreach (var contributor in _toolContributors)

@@ -1,7 +1,6 @@
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Agent.Core.Tools;
-using BotNexus.Agent.Providers.Core.ProviderServices;
 
 namespace BotNexus.Gateway.Abstractions.Agents;
 
@@ -83,16 +82,31 @@ public sealed record AgentToolContributionContext(
     Func<string, CancellationToken, Task<string?>> GetProviderApiKeyAsync)
 {
     /// <summary>
-    /// Resolves a provider-hosted service (see <c>ProviderServiceKinds</c>) for the agent's
+    /// Resolves a provider-hosted service (identified by a provider-neutral service kind such as
+    /// <c>web-search-mcp</c>) for the agent's
     /// provider instance, or returns <c>null</c> when that provider does not offer it. The binding's
     /// endpoint is fixed when this is called and its credential function is bound to that endpoint,
     /// so contributors call it while building tools and invoke the credential at first use. The
     /// default (no host binding) offers no services; contributors then fall back to
     /// <see cref="GetProviderApiKeyAsync"/>.
     /// </summary>
-    public Func<string, CancellationToken, Task<ProviderServiceBinding?>> ResolveProviderServiceAsync { get; init; }
-        = static (_, _) => Task.FromResult<ProviderServiceBinding?>(null);
+    public Func<string, CancellationToken, Task<ProviderServiceEndpoint?>> ResolveProviderServiceAsync { get; init; }
+        = static (_, _) => Task.FromResult<ProviderServiceEndpoint?>(null);
 }
+
+/// <summary>
+/// A provider-hosted service resolved for the agent's provider instance, exposed to tool
+/// contributors without publishing the provider layer's own binding type from this abstraction.
+/// </summary>
+/// <param name="Endpoint">The absolute endpoint, fixed at resolution. Send requests only here.</param>
+/// <param name="GetCredentialAsync">
+/// Resolves the credential for <see cref="Endpoint"/> at the time of use. <c>null</c> means "send
+/// nothing" (for example the instance was re-authorised against another tenant), never "fall back
+/// to another credential".
+/// </param>
+public sealed record ProviderServiceEndpoint(
+    string Endpoint,
+    Func<CancellationToken, Task<string?>> GetCredentialAsync);
 
 /// <summary>
 /// Result returned by an <see cref="IAgentToolContributor"/> containing tools and

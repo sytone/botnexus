@@ -128,8 +128,8 @@ public class WebToolsContributorTests
         var context = BuildContext(searchProvider: "copilot")
             with
             {
-                ResolveProviderServiceAsync = (_, _) => Task.FromResult<ProviderServiceBinding?>(
-                    new ProviderServiceBinding("https://copilot-api.acme.ghe.com/mcp", bound))
+                ResolveProviderServiceAsync = (_, _) => Task.FromResult<ProviderServiceEndpoint?>(
+                    new ProviderServiceEndpoint("https://copilot-api.acme.ghe.com/mcp", bound))
             };
 
         var contribution = await new WebToolsContributor().ContributeAsync(context);
@@ -148,7 +148,7 @@ public class WebToolsContributorTests
             ResolveProviderServiceAsync = (kind, _) =>
             {
                 requested.Add(kind);
-                return Task.FromResult<ProviderServiceBinding?>(null);
+                return Task.FromResult<ProviderServiceEndpoint?>(null);
             }
         };
 
@@ -206,7 +206,7 @@ public class WebToolsContributorTests
             ResolveProviderServiceAsync = (_, _) =>
             {
                 resolved = true;
-                return Task.FromResult<ProviderServiceBinding?>(null);
+                return Task.FromResult<ProviderServiceEndpoint?>(null);
             }
         };
 
@@ -342,9 +342,9 @@ public class WebToolsContributorTests
             new AllowAllPathValidator(),
             (_, _) => Task.FromResult<string?>("copilot-token"))
         {
-            ResolveProviderServiceAsync = (kind, _) => Task.FromResult<ProviderServiceBinding?>(
+            ResolveProviderServiceAsync = (kind, _) => Task.FromResult<ProviderServiceEndpoint?>(
                 copilotMcpEndpoint is not null && kind == ProviderServiceKinds.WebSearchMcp
-                    ? new ProviderServiceBinding(copilotMcpEndpoint, _ => Task.FromResult<string?>("bound-token"))
+                    ? new ProviderServiceEndpoint(copilotMcpEndpoint, _ => Task.FromResult<string?>("bound-token"))
                     : null)
         };
     }
