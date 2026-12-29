@@ -22,6 +22,7 @@ internal sealed class ProviderMcpSearchProvider : ISearchProvider, IAsyncDisposa
     private readonly Func<CancellationToken, Task<string?>> _credential;
     private readonly HttpClient _httpClient;
     private readonly string _endpoint;
+    private readonly IReadOnlyDictionary<string, string> _bindingHeaders;
     private readonly ILogger<ProviderMcpSearchProvider> _logger;
     private readonly SemaphoreSlim _clientGate = new(1, 1);
     private McpClient? _client;
@@ -36,6 +37,7 @@ internal sealed class ProviderMcpSearchProvider : ISearchProvider, IAsyncDisposa
         _credential = binding.GetCredentialAsync;
         _httpClient = httpClient;
         _endpoint = binding.Endpoint;
+        _bindingHeaders = binding.Headers;
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderMcpSearchProvider>.Instance;
     }
 
@@ -148,13 +150,12 @@ internal sealed class ProviderMcpSearchProvider : ISearchProvider, IAsyncDisposa
             }
             _logger.LogDebug("ProviderMcpSearch: initialising MCP client at {Endpoint}", _endpoint);
 
-            var headers = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["Authorization"] = $"Bearer {apiKey}",
-                ["X-MCP-Toolsets"] = "web_search",
-                ["X-MCP-Host"] = "github-coding-agent",
-                ["X-Initiator"] = "agent"
-            };
+            // The binding's headers are the provider's own service selectors; the credential header is
+            // set last so a binding can never replace the credential the endpoint is bound to.
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, value) in _bindingHeaders)
+                headers[name] = value;
+            headers["Authorization"] = $"Bearer {apiKey}";
 
             var transport = new HttpSseMcpTransport(new Uri(_endpoint, UriKind.Absolute), headers, _httpClient);
             var client = new McpClient(transport, ServerId);

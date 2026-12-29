@@ -15,6 +15,61 @@ public class ProviderMcpSearchProviderTests
     [Fact]
     public async Task SearchAsync_InitializesClientCallsWebSearch_AndParsesJsonResults()
     {
+        var handler = McpServer();
+
+        await using var provider = new ProviderMcpSearchProvider(
+            Binding("provider-token", "https://unit.test/mcp"),
+            new HttpClient(handler));
+
+        var results = await provider.SearchAsync("botnexus", 5, CancellationToken.None);
+
+        results.ShouldHaveSingleItem();
+        results[0].Title.ShouldBe("Doc");
+        handler.Requests.Select(r => r.Body).Where(b => b is not null)
+            .ShouldContain(body => body!.Contains("\"method\":\"initialize\""));
+        handler.Requests.Select(r => r.Body).Where(b => b is not null)
+            .ShouldContain(body => body!.Contains("\"method\":\"tools/call\""));
+    }
+
+    [Fact]
+    public async Task SearchAsync_ABindingWithoutHeaders_SendsOnlyTheCredential()
+    {
+        var handler = McpServer();
+        await using var provider = new ProviderMcpSearchProvider(
+            Binding("acme-token", "https://search.acme.test/mcp"),
+            new HttpClient(handler));
+
+        _ = await provider.SearchAsync("botnexus", 5, CancellationToken.None);
+
+        handler.Requests.ShouldNotBeEmpty();
+        handler.Requests.ShouldAllBe(request => request.Headers["Authorization"].Single() == "Bearer acme-token");
+        handler.Requests.ShouldAllBe(request =>
+            !request.Headers.ContainsKey("X-MCP-Host") && !request.Headers.ContainsKey("X-MCP-Toolsets") && !request.Headers.ContainsKey("X-Initiator"));
+    }
+
+    [Fact]
+    public async Task SearchAsync_SendsTheBindingsHeaders_ButNeverLetsThemReplaceTheCredential()
+    {
+        var handler = McpServer();
+        var binding = new ProviderServiceEndpoint("https://search.acme.test/mcp", _ => Task.FromResult<string?>("acme-token"))
+        {
+            Headers = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["X-Acme-Service"] = "web",
+                ["authorization"] = "Bearer injected"
+            }
+        };
+        await using var provider = new ProviderMcpSearchProvider(binding, new HttpClient(handler));
+
+        _ = await provider.SearchAsync("botnexus", 5, CancellationToken.None);
+
+        handler.Requests.ShouldAllBe(request => request.Headers["X-Acme-Service"].Single() == "web");
+        handler.Requests.ShouldAllBe(request => request.Headers["Authorization"].Single() == "Bearer acme-token");
+    }
+
+    // A minimal MCP server over HTTP that answers initialize and a single web_search tool call.
+    private static MockHttpMessageHandler McpServer()
+    {
         var handler = new MockHttpMessageHandler();
         handler.SetResponder((request, _) =>
         {
@@ -53,19 +108,7 @@ public class ProviderMcpSearchProviderTests
                 _ => new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
             });
         });
-
-        await using var provider = new ProviderMcpSearchProvider(
-            Binding("provider-token", "https://unit.test/mcp"),
-            new HttpClient(handler));
-
-        var results = await provider.SearchAsync("botnexus", 5, CancellationToken.None);
-
-        results.ShouldHaveSingleItem();
-        results[0].Title.ShouldBe("Doc");
-        handler.Requests.Select(r => r.Body).Where(b => b is not null)
-            .ShouldContain(body => body!.Contains("\"method\":\"initialize\""));
-        handler.Requests.Select(r => r.Body).Where(b => b is not null)
-            .ShouldContain(body => body!.Contains("\"method\":\"tools/call\""));
+        return handler;
     }
 
     [Fact]

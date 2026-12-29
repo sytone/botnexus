@@ -359,7 +359,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         {
             ResolveProviderServiceAsync = (serviceKind, _) =>
                 Task.FromResult(_providerServices.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
-                    ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync)
+                    ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync) { Headers = binding.Headers }
                     : null)
         };
 

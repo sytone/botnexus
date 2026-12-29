@@ -30,6 +30,15 @@ public sealed class CopilotProviderServiceContributor : IProviderServiceContribu
     /// </summary>
     public const string PublicMcpEndpoint = "https://api.githubcopilot.com/mcp";
 
+    // The Copilot MCP server selects its host profile and toolset from these headers; without them it
+    // does not expose web_search to an agent caller.
+    private static readonly IReadOnlyDictionary<string, string> WebSearchHeaders = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["X-MCP-Toolsets"] = "web_search",
+        ["X-MCP-Host"] = "github-coding-agent",
+        ["X-Initiator"] = "agent"
+    }.AsReadOnly();
+
     /// <inheritdoc />
     public ProviderServiceBinding? Bind(string serviceKind, string providerInstance, ProviderServiceContext context)
     {
@@ -43,7 +52,10 @@ public sealed class CopilotProviderServiceContributor : IProviderServiceContribu
         var boundEndpoint = ResolveMcpEndpoint(providerInstance, context);
         return new ProviderServiceBinding(
             boundEndpoint,
-            ct => GetTokenForBoundEndpointAsync(providerInstance, boundEndpoint, context, ct));
+            ct => GetTokenForBoundEndpointAsync(providerInstance, boundEndpoint, context, ct))
+        {
+            Headers = WebSearchHeaders
+        };
     }
 
     private static string ResolveMcpEndpoint(string providerInstance, ProviderServiceContext context)

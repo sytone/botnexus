@@ -21,6 +21,19 @@ public sealed class CopilotProviderServiceContributorTests
         binding.ShouldNotBeNull().Endpoint.ShouldBe(CopilotProviderServiceContributor.PublicMcpEndpoint);
     }
 
+    [Fact]
+    public void Bind_WebSearch_SuppliesTheCopilotMcpHostHeaders()
+    {
+        var binding = Bind([], CopilotProviderInstances.Canonical, endpoint: null).ShouldNotBeNull();
+
+        binding.Headers.ShouldBe(new Dictionary<string, string>
+        {
+            ["X-MCP-Toolsets"] = "web_search",
+            ["X-MCP-Host"] = "github-coding-agent",
+            ["X-Initiator"] = "agent"
+        }, ignoreOrder: true);
+    }
+
     [Theory]
     [InlineData("https://copilot-api.acme.example.com", "https://copilot-api.acme.example.com/mcp")]
     [InlineData("https://copilot-api.acme.example.com/mcp/", "https://copilot-api.acme.example.com/mcp")]
