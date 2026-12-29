@@ -47,15 +47,7 @@ public static class ProviderContributorServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(assembly);
-        foreach (var type in ExportedTypes(assembly))
-        {
-            if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || type.GetConstructor(Type.EmptyTypes) is null)
-                continue;
-
-            foreach (var contract in ProviderContracts(type))
-                services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
-        }
-
+        RegisterImplementations(services, assembly, ProviderContracts, type => type.GetConstructor(Type.EmptyTypes) is not null);
         return services;
     }
 
@@ -69,6 +61,60 @@ public static class ProviderContributorServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(implementation);
         return implementation.GetInterfaces().Where(contract =>
             contract != typeof(IProviderContract) && typeof(IProviderContract).IsAssignableFrom(contract));
+    }
+
+    /// <summary>
+    /// Registers, as singletons, every public concrete implementation of <paramref name="contracts"/>
+    /// found in the provider package assemblies next to the host. Unlike the provider contracts,
+    /// these implementations may take constructor dependencies, which the host satisfies from the
+    /// container; a host uses this for its own provider-facing extension points (for example the
+    /// CLI's provider commands) without naming any provider.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="contracts">The contract types to discover implementations of.</param>
+    public static IServiceCollection AddProviderContracts(this IServiceCollection services, IReadOnlyCollection<Type> contracts)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(contracts);
+        foreach (var assembly in ProviderAssemblies())
+            AddProviderContracts(services, assembly, contracts);
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the implementations of <paramref name="contracts"/> declared in
+    /// <paramref name="assembly"/>. Exposed for hosts and tests that compose an explicit assembly set.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="assembly">The provider package assembly to scan.</param>
+    /// <param name="contracts">The contract types to discover implementations of.</param>
+    public static IServiceCollection AddProviderContracts(this IServiceCollection services, Assembly assembly, IReadOnlyCollection<Type> contracts)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(assembly);
+        ArgumentNullException.ThrowIfNull(contracts);
+        RegisterImplementations(
+            services,
+            assembly,
+            type => contracts.Where(contract => contract.IsAssignableFrom(type)),
+            type => type.GetConstructors().Length > 0);
+        return services;
+    }
+
+    private static void RegisterImplementations(
+        IServiceCollection services,
+        Assembly assembly,
+        Func<Type, IEnumerable<Type>> contractsOf,
+        Func<Type, bool> isConstructible)
+    {
+        foreach (var type in ExportedTypes(assembly))
+        {
+            if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || !isConstructible(type))
+                continue;
+
+            foreach (var contract in contractsOf(type))
+                services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
+        }
     }
 
     // The provider packages are ordinary project references of the host, so they sit next to it in

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Microsoft Foundry `botnexus provider add` form and `provider list` authentication display
+    (#5288). Needs only the provider CLI contract; the runtime package ships with the gateway.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BotNexus.Agent.Providers.MicrosoftFoundry.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Core.Cli\BotNexus.Agent.Providers.Core.Cli.csproj" />
+  </ItemGroup>
+
+</Project>

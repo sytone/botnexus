@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The OpenAI `botnexus provider setup` flow (#5288). References the runtime package so the
+    CLI ships its model catalogue for the setup wizard's default-model picker.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BotNexus.Agent.Providers.OpenAI.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Core.Cli\BotNexus.Agent.Providers.Core.Cli.csproj" />
+    <ProjectReference Include="..\BotNexus.Agent.Providers.OpenAI\BotNexus.Agent.Providers.OpenAI.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -33,10 +33,10 @@
   <ItemGroup>
     <ProjectReference Include="..\BotNexus.Gateway\BotNexus.Gateway.csproj" />
     <ProjectReference Include="..\BotNexus.Cron\BotNexus.Cron.csproj" />
-    <!-- Provider packages ship with the CLI so their catalogue contributors are discovered for the
-         setup wizard's model picker (#5286); the CLI code names none of them. -->
-    <ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.Anthropic\BotNexus.Agent.Providers.Anthropic.csproj" />
-    <ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.OpenAI\BotNexus.Agent.Providers.OpenAI.csproj" />
+    <!-- Every provider-owned CLI package ships with the CLI. Each one brings its provider runtime,
+         so catalogue contributors (#5286) and CLI contributors (#5288) are discovered without the
+         CLI naming any provider: a new provider adds its own .Cli package and nothing here changes. -->
+    <ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.*.Cli\*.csproj" />
   </ItemGroup>
 
   <!--

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The GitHub Copilot `botnexus provider` commands and setup flow (#5288): `provider copilot`
+    diagnostics, the device-code sign-in, and the restart notice. Kept out of the runtime
+    package so the gateway-loaded provider takes no System.CommandLine or Spectre.Console
+    dependency; the dependency runs CLI package -> runtime package, never the reverse.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BotNexus.Agent.Providers.Copilot.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BotNexus.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Core.Cli\BotNexus.Agent.Providers.Core.Cli.csproj" />
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Copilot\BotNexus.Agent.Providers.Copilot.csproj" />
+  </ItemGroup>
+
+</Project>
