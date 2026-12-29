@@ -506,6 +506,8 @@ public sealed class AssemblyLoadContextExtensionLoader : IExtensionLoader
                     contract == typeof(IMediaHandler) ||
                     contract == typeof(IEndpointContributor) ||
                     contract == typeof(IApiContributor) ||
+                    contract == typeof(IModelCatalogContributor) ||
+                    contract == typeof(IProviderServiceContributor) ||
                     contract == typeof(IHostedService);
 
                 if (contractsToRegister.Length > 1)

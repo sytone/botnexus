@@ -86,19 +86,41 @@ public static class ProviderContributorServiceCollectionExtensions
             if (string.Equals(name.Name, coreName, StringComparison.Ordinal))
                 continue;
 
-            yield return AssemblyLoadContext.Default.LoadFromAssemblyName(name);
+            if (TryLoad(name) is { } assembly)
+                yield return assembly;
         }
     }
 
-    private static IEnumerable<Type> ExportedTypes(Assembly assembly)
+    // A provider DLL left in the output directory by an earlier build is not in the host's
+    // dependency graph and may not resolve by name. It is not part of this host, so skip it
+    // instead of letting an unrelated stale file abort startup.
+    internal static Assembly? TryLoad(AssemblyName name)
     {
         try
         {
-            return assembly.GetExportedTypes();
+            return AssemblyLoadContext.Default.LoadFromAssemblyName(name);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or FileLoadException or BadImageFormatException)
+        {
+            return null;
+        }
+    }
+
+    // GetExportedTypes throws the raw loader exception for a single unloadable public type, which
+    // would discard every other contributor in the assembly. GetTypes reports the loadable types
+    // alongside the failures, matching the extension loader's partial-result handling.
+    internal static IEnumerable<Type> ExportedTypes(Assembly assembly)
+    {
+        Type?[] types;
+        try
+        {
+            types = assembly.GetTypes();
         }
         catch (ReflectionTypeLoadException ex)
         {
-            return ex.Types.OfType<Type>().Where(t => t.IsPublic);
+            types = ex.Types;
         }
+
+        return types.OfType<Type>().Where(type => type.IsVisible);
     }
 }

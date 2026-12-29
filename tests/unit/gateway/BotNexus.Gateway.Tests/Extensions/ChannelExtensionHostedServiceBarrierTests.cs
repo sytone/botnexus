@@ -40,9 +40,12 @@ public sealed class ChannelExtensionHostedServiceBarrierTests
     /// Drives the loader's real registration path rather than a reimplementation of it, so the
     /// assertions cannot drift from the branch actually taken at startup.
     /// </summary>
-    private static IServiceCollection RegisterHostedService(ExtensionManifest manifest)
+    private static IServiceCollection RegisterHostedService(ExtensionManifest manifest) =>
+        RegisterExtensionService(new ServiceCollection(), manifest, typeof(IHostedService), typeof(StubHostedService));
+
+    internal static IServiceCollection RegisterExtensionService(
+        IServiceCollection services, ExtensionManifest manifest, Type contract, Type implementation)
     {
-        var services = new ServiceCollection();
         var loader = (AssemblyLoadContextExtensionLoader)System.Runtime.CompilerServices
             .RuntimeHelpers.GetUninitializedObject(typeof(AssemblyLoadContextExtensionLoader));
 
@@ -62,7 +65,7 @@ public sealed class ChannelExtensionHostedServiceBarrierTests
         register.Invoke(loader, [
             new List<(Type ServiceContract, Type Implementation)>
             {
-                (typeof(IHostedService), typeof(StubHostedService)),
+                (contract, implementation),
             },
             manifest,
         ]);

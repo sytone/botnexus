@@ -1,3 +1,4 @@
+using System.Reflection;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.ProviderServices;
@@ -5,6 +6,7 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Agent.Providers.OpenAI;
+using BotNexus.Gateway.Abstractions.Extensions;
 using BotNexus.Gateway.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -103,5 +105,59 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         // gpt-4o ships in the Copilot, OpenAI and GitHub Models catalogues; Copilot's precedence wins.
         registry.FindModel("gpt-4o").ShouldNotBeNull().Provider.ShouldBe("github-copilot");
         registry.FindModel("gpt-4o", p => p != "github-copilot").ShouldNotBeNull().Provider.ShouldBe("openai");
+    }
+
+    [Fact]
+    public void TryLoad_AProviderAssemblyOutsideTheHostGraph_IsSkippedInsteadOfThrowing()
+    {
+        ProviderContributorServiceCollectionExtensions
+            .TryLoad(new AssemblyName(ProviderContributorServiceCollectionExtensions.ProviderAssemblyPrefix + "DoesNotExist"))
+            .ShouldBeNull();
+    }
+
+    [Fact]
+    public void ExportedTypes_ReturnsOnlyTypesVisibleOutsideTheAssembly()
+    {
+        var types = ProviderContributorServiceCollectionExtensions.ExportedTypes(typeof(ProviderContributorServiceCollectionExtensionsTests).Assembly).ToList();
+
+        types.ShouldContain(typeof(ProviderContributorServiceCollectionExtensionsTests));
+        types.ShouldNotContain(typeof(HiddenContributor));
+        types.ShouldAllBe(type => type.IsVisible);
+    }
+
+    /// <summary>
+    /// An extension-loaded provider contributes through the same contracts: the extension loader
+    /// must add its contributors to the set rather than skip them because a shipped one is present.
+    /// </summary>
+    [Fact]
+    public void ExtensionLoadedContributors_JoinTheShippedContributors()
+    {
+        var services = new ServiceCollection().AddProviderContributors();
+        var manifest = new ExtensionManifest { Id = "acme", Name = "acme", Version = "1.0.0", EntryAssembly = "acme.dll" };
+
+        ChannelExtensionHostedServiceBarrierTests.RegisterExtensionService(services, manifest, typeof(IModelCatalogContributor), typeof(AcmeCatalogContributor));
+        ChannelExtensionHostedServiceBarrierTests.RegisterExtensionService(services, manifest, typeof(IProviderServiceContributor), typeof(AcmeServiceContributor));
+
+        using var provider = services.BuildServiceProvider();
+        var catalogues = provider.GetServices<IModelCatalogContributor>().ToList();
+        catalogues.Count.ShouldBe(6);
+        catalogues.ShouldContain(c => c is AcmeCatalogContributor);
+        catalogues.ShouldContain(c => c is CopilotModelCatalogContributor);
+        provider.GetServices<IProviderServiceContributor>().Select(c => c.GetType())
+            .ShouldBe([typeof(CopilotProviderServiceContributor), typeof(AcmeServiceContributor)], ignoreOrder: true);
+    }
+
+    private sealed class HiddenContributor;
+
+    private sealed class AcmeCatalogContributor : IModelCatalogContributor
+    {
+        public int Precedence => 1000;
+        public void RegisterCatalog(ModelCatalogContext context) { }
+        public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
+    }
+
+    private sealed class AcmeServiceContributor : IProviderServiceContributor
+    {
+        public ProviderServiceBinding? Bind(string serviceKind, string providerInstance, ProviderServiceContext context) => null;
     }
 }
