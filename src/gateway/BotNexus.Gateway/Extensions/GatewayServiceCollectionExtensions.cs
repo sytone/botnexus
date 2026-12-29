@@ -814,17 +814,27 @@ public static class GatewayServiceCollectionExtensions
     // #2855: the OPTIONAL embeddings capability for the configured backend. Embeddings and chat are
     // different endpoints, so this is a separate registry from the API providers. When the section
     // is absent, disabled or names a protocol no provider package speaks, nothing is registered,
-    // every lookup misses, and memory retrieval stays lexical-only.
+    // every lookup misses, and memory retrieval stays lexical-only. Two factories claiming one
+    // protocol is a packaging defect, so it fails composition whatever the configuration says,
+    // exactly as a duplicate chat API does in ComposeApiProviders.
     private static EmbeddingProviderRegistry ComposeEmbeddingProviders(
         MemoryEmbeddingsConfig? config,
         IEnumerable<IEmbeddingProviderFactory> factories)
     {
+        var byApi = new Dictionary<string, IEmbeddingProviderFactory>(StringComparer.Ordinal);
+        foreach (var candidate in factories)
+        {
+            if (byApi.TryGetValue(candidate.Api, out var owner))
+                throw new InvalidOperationException(
+                    $"Embeddings protocol '{candidate.Api}' is contributed by both {owner.GetType().FullName} and {candidate.GetType().FullName}.");
+            byApi.Add(candidate.Api, candidate);
+        }
+
         var registry = new EmbeddingProviderRegistry();
         if (config is not { Provider: { } provider, BaseUrl: { } baseUrl, Model: { } model } || !config.IsComplete())
             return registry;
 
-        var factory = factories.FirstOrDefault(f => string.Equals(f.Api, MemoryEmbeddingsConfig.ProviderApi, StringComparison.Ordinal));
-        if (factory is not null)
+        if (byApi.GetValueOrDefault(MemoryEmbeddingsConfig.ProviderApi) is { } factory)
             registry.Register(factory.Create(new EmbeddingEndpoint(provider, baseUrl, model, config.Dimensions, config.ApiKey)));
 
         return registry;

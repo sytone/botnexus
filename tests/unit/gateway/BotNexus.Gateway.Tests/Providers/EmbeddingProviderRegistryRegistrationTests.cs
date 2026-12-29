@@ -83,6 +83,30 @@ public sealed class EmbeddingProviderRegistryRegistrationTests
         registry.Get("ollama").ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TwoFactoriesForOneProtocol_FailComposition_RatherThanLettingRegistrationOrderPick(bool enabled)
+    {
+        var first = new RecordingFactory(MemoryEmbeddingsConfig.ProviderApi);
+        var second = new RecordingFactory(MemoryEmbeddingsConfig.ProviderApi);
+        var config = new MemoryEmbeddingsConfig
+        {
+            Enabled = enabled,
+            Backend = "provider",
+            Provider = "ollama",
+            BaseUrl = "http://localhost:11434/v1",
+            Model = "nomic-embed-text",
+            Dimensions = 768,
+        };
+
+        var failure = Should.Throw<InvalidOperationException>(() => ResolveRegistry(config, first, second));
+
+        failure.Message.ShouldContain(MemoryEmbeddingsConfig.ProviderApi, Case.Sensitive);
+        first.Endpoints.ShouldBeEmpty();
+        second.Endpoints.ShouldBeEmpty();
+    }
+
     // Runs the gateway's own registration against a container holding only the inputs it reads,
     // so the test exercises the real wiring without composing the whole gateway.
     private static EmbeddingProviderRegistry ResolveRegistry(MemoryEmbeddingsConfig config, params IEmbeddingProviderFactory[] factories)
