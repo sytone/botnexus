@@ -24,6 +24,8 @@
     <None Include="PrimitiveIdParameterBaseline.baseline" CopyToOutputDirectory="PreserveNewest" />
     <!-- #5291: the provider-leak ratchet reads its shrink-only baseline from the output dir. -->
     <None Include="ProviderLeakBaseline.baseline" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Quality ratchets for recurring review defects; each baseline is a shrink-only ceiling. -->
+    <None Include="QualityRatchets\*.baseline" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
     <!-- The #2888 config-path resolution fence reads its baseline at runtime from the output dir. -->
     <None Include="ConfigPathResolutionBaseline.baseline" CopyToOutputDirectory="PreserveNewest" />
     <!-- #4567: production configuration authority debt is an exact shrink-only ceiling. -->

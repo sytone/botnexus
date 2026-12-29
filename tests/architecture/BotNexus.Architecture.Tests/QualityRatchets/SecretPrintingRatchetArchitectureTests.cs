@@ -1,0 +1,334 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace BotNexus.Architecture.Tests.QualityRatchets;
+
+/// <summary>
+/// Quality ratchet: a type that holds a secret as a <c>string</c> must not print or serialise it.
+/// <list type="number">
+///   <item><description>A <c>record</c> / <c>record struct</c> with a public secret-named string
+///   member must override <c>PrintMembers</c> or <c>ToString</c>, because the compiler-generated
+///   <c>ToString</c> prints every public property into logs, exception messages and
+///   interpolated strings. Frozen in <c>SecretPrintingBaseline.baseline</c>.</description></item>
+///   <item><description>A JSON-serialised type must mark such a member <c>[JsonIgnore]</c>.
+///   Persistence DTOs whose job is to store or transmit the value are listed, each with its
+///   reason, in <c>SecretSerialisationBaseline.baseline</c>.</description></item>
+/// </list>
+/// Both baselines may only shrink.
+/// </summary>
+/// <remarks>
+/// Secret names are matched word by word (<see cref="SecretMemberName"/>): <c>Token</c>,
+/// <c>Secret</c>, <c>Password</c>, <c>ApiKey</c>, <c>Credential</c> and their compounds, minus
+/// metadata (<c>TokenCount</c>, <c>MaxTokens</c>, <c>SecretName</c>, <c>ApiKeyEnvVar</c>) and
+/// opaque coordination tokens (<c>FencingToken</c>, <c>ConcurrencyToken</c>). Only
+/// <c>string</c> members count: <see cref="BotNexus.Domain.Security.Secret"/> already redacts
+/// itself, and <c>CancellationToken</c> or <c>TokenUsage</c> are not strings. The source scan is
+/// the gate; a runtime check constructs every loaded record that keeps the generated printer and
+/// proves the scan saw each one that actually leaks.
+/// </remarks>
+public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
+{
+    private const string PrintingBaselineFileName = "SecretPrintingBaseline.baseline";
+    private const string SerialisationBaselineFileName = "SecretSerialisationBaseline.baseline";
+    private const string PrintingRule = "Records with a secret-named string member must not use the compiler-generated ToString.";
+    private const string SerialisationRule = "Secret-named string members of JSON-serialised types must be [JsonIgnore].";
+    private const string Sentinel = "sentinel-secret-7d1f0c";
+
+    private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Printed = new(() =>
+    {
+        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(QualityRatchet.ProductionSources.Select(file => file.Root));
+        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindPrintedSecrets(root, custom));
+    });
+
+    private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Serialised = new(() =>
+    {
+        var serialised = SecretPrintingDetector.JsonSerialisedTypeNames(QualityRatchet.ProductionSources.Select(file => file.Root));
+        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised));
+    });
+
+    /// <summary>Upward direction for printing: no file may gain a record that prints a secret.</summary>
+    [Fact]
+    public void SecretBearingRecords_AddNoGeneratedToStringPrinting() =>
+        QualityRatchet.ShouldNotRegress(
+            ShrinkOnlyBaseline.Load(PrintingBaselineFileName, requireReason: false),
+            Printed.Value,
+            PrintingRule,
+            "The generated ToString prints every public property, so the secret reaches logs, exception messages and interpolated strings.",
+            "Carry the value as BotNexus.Domain.Security.Secret, or override PrintMembers to omit it (see Secret.cs), or make it a non-public member.");
+
+    /// <summary>Downward direction for printing.</summary>
+    [Fact]
+    public void SecretPrintingBaseline_HasNoStaleEntries() =>
+        QualityRatchet.ShouldHaveNoStaleEntries(
+            ShrinkOnlyBaseline.Load(PrintingBaselineFileName, requireReason: false), Printed.Value, Repository, PrintingRule);
+
+    /// <summary>Upward direction for serialisation: no file may gain a serialised secret.</summary>
+    [Fact]
+    public void JsonSerialisedTypes_AddNoUnignoredSecretMembers() =>
+        QualityRatchet.ShouldNotRegress(
+            ShrinkOnlyBaseline.Load(SerialisationBaselineFileName, requireReason: true),
+            Serialised.Value,
+            SerialisationRule,
+            "A serialised secret is written to every API response, file or log the type is serialised into.",
+            "Add [JsonIgnore] (or [property: JsonIgnore] on a positional record parameter), or carry the value as BotNexus.Domain.Security.Secret with an explicit converter at the persistence boundary.");
+
+    /// <summary>Downward direction for serialisation.</summary>
+    [Fact]
+    public void SecretSerialisationBaseline_HasNoStaleEntries() =>
+        QualityRatchet.ShouldHaveNoStaleEntries(
+            ShrinkOnlyBaseline.Load(SerialisationBaselineFileName, requireReason: true), Serialised.Value, Repository, SerialisationRule);
+
+    /// <summary>
+    /// Runtime proof for the source scan: every loaded BotNexus record that keeps the generated
+    /// printer is constructed with a sentinel in each secret-named string property, and every one
+    /// whose <c>ToString</c> prints the sentinel must be a source finding.
+    /// </summary>
+    [Fact]
+    public void LoadedRecordsThatPrintSecretsAtRuntime_AreAllSourceFindings()
+    {
+        var sourceFindings = Printed.Value.Values
+            .SelectMany(sites => sites)
+            .Select(site => site.Detail[..site.Detail.IndexOf(' ', StringComparison.Ordinal)])
+            .ToHashSet(StringComparer.Ordinal);
+
+        var probed = 0;
+        var missed = new List<string>();
+        foreach (var type in LoadedBotNexusTypes())
+        {
+            foreach (var property in SecretStringProperties(type))
+            {
+                if (!TryPrintWithSentinel(type, property, out var printed))
+                    continue;
+
+                probed++;
+                var name = $"{RuntimeDisplayName(type)}.{property.Name}";
+                if (printed.Contains(Sentinel, StringComparison.Ordinal) && !sourceFindings.Contains(name))
+                    missed.Add($"{type.Assembly.GetName().Name}: {name}");
+            }
+        }
+
+        probed.ShouldBeGreaterThan(0, "the runtime probe constructed no record; it would pass vacuously.");
+        missed.ShouldBeEmpty(QualityRatchet.Message(
+            PrintingRule,
+            "These records print a secret at runtime but the source scan did not see them, so the gate would let new ones through.",
+            "Fix SecretPrintingDetector so it recognises the declaration shape of each listed record.",
+            missed));
+    }
+
+    /// <summary>Non-vacuity at runtime: the generated printer leaks, a PrintMembers override does not.</summary>
+    [Fact]
+    public void RuntimeProbe_SeesGeneratedPrinterLeak_AndRespectsPrintMembersOverride()
+    {
+        var leakyProperty = typeof(LeakyCredentialFixture).GetProperty(nameof(LeakyCredentialFixture.ApiKey));
+        leakyProperty.ShouldNotBeNull();
+        TryPrintWithSentinel(typeof(LeakyCredentialFixture), leakyProperty, out var leaky).ShouldBeTrue();
+        leaky.ShouldContain(Sentinel);
+
+        SecretStringProperties(typeof(RedactedCredentialFixture)).ShouldBeEmpty(
+            "a record with a PrintMembers override is not a generated printer and must not be probed.");
+        new RedactedCredentialFixture("user", Sentinel).ToString().ShouldNotContain(Sentinel);
+    }
+
+    /// <summary>Non-vacuity for names: secrets are recognised and metadata about them is not.</summary>
+    [Theory]
+    [InlineData("ApiKey", true)]
+    [InlineData("API_KEY", true)]
+    [InlineData("AccessToken", true)]
+    [InlineData("RefreshToken", true)]
+    [InlineData("Token", true)]
+    [InlineData("ClientSecret", true)]
+    [InlineData("WebhookSecretToken", true)]
+    [InlineData("Password", true)]
+    [InlineData("Credential", true)]
+    [InlineData("SecretKey", true)]
+    [InlineData("TokenCount", false)]
+    [InlineData("MaxTokens", false)]
+    [InlineData("InputTokens", false)]
+    [InlineData("TokenUsage", false)]
+    [InlineData("CancellationToken", false)]
+    [InlineData("FencingToken", false)]
+    [InlineData("ConcurrencyToken", false)]
+    [InlineData("SecretName", false)]
+    [InlineData("ApiKeyEnvVar", false)]
+    [InlineData("CredentialId", false)]
+    [InlineData("TokenEndpoint", false)]
+    [InlineData("PasswordHash", false)]
+    [InlineData("Name", false)]
+    public void SecretMemberName_SeparatesSecretsFromMetadata(string name, bool expected) =>
+        SecretMemberName.IsSecret(name).ShouldBe(expected, name);
+
+    /// <summary>Non-vacuity for rule 1a: seeded leaking records are flagged; redacted or non-public ones are not.</summary>
+    [Fact]
+    public void PrintingDetector_FlagsSeededRecords_AndHonoursCustomPrinting()
+    {
+        FindPrinted("public sealed record R(string User, string ApiKey);").Count.ShouldBe(1);
+        FindPrinted("public readonly record struct R(string? AccessToken, string? RefreshToken);").Count.ShouldBe(2);
+        FindPrinted("public sealed record R { public required string Password { get; init; } }").Count.ShouldBe(1);
+        FindPrinted("public sealed record R { public string Secret; }").Count.ShouldBe(1);
+
+        FindPrinted("public sealed record R(string ApiKey) { private bool PrintMembers(System.Text.StringBuilder b) => false; }").ShouldBeEmpty();
+        FindPrinted("public sealed record R(string ApiKey) { public override string ToString() => \"R\"; }").ShouldBeEmpty();
+        FindPrinted("""
+            namespace N { public sealed partial record R(string ApiKey); }
+            namespace N { public sealed partial record R { private bool PrintMembers(System.Text.StringBuilder b) => false; } }
+            """).ShouldBeEmpty();
+        FindPrinted("public sealed record R(Secret ApiKey, int TokenCount, CancellationToken CancellationToken);").ShouldBeEmpty();
+        FindPrinted("public sealed record R { internal string ApiKey { get; init; } = \"\"; }").ShouldBeEmpty();
+        FindPrinted("public sealed class C { public string ApiKey { get; set; } }").ShouldBeEmpty();
+    }
+
+    /// <summary>Non-vacuity for rule 1b: seeded serialised secrets are flagged; ignored or unserialised ones are not.</summary>
+    [Fact]
+    public void SerialisationDetector_FlagsSeededJsonTypes_AndHonoursJsonIgnore()
+    {
+        FindSerialised("public sealed class C { [JsonPropertyName(\"apiKey\")] public string? ApiKey { get; set; } }").Count.ShouldBe(1);
+        FindSerialised("""
+            [JsonSerializable(typeof(Root))] internal partial class Ctx : JsonSerializerContext { }
+            public sealed class Root { public Section? Section { get; set; } }
+            public sealed class Section { public string? Password { get; set; } }
+            """).Count.ShouldBe(1);
+        FindSerialised("""
+            public sealed record Payload(string Token);
+            public static class Use { public static Payload? Read(string s) => JsonSerializer.Deserialize<Payload>(s); }
+            """).Count.ShouldBe(1);
+
+        FindSerialised("public sealed class C { [JsonIgnore] public string? ApiKey { get; set; } [JsonPropertyName(\"n\")] public string? Name { get; set; } }").ShouldBeEmpty();
+        FindSerialised("""
+            public sealed record Payload([property: JsonIgnore] string Token, int TokenCount);
+            public static class Use { public static Payload? Read(string s) => JsonSerializer.Deserialize<Payload>(s); }
+            """).ShouldBeEmpty();
+        FindSerialised("public sealed class NotSerialised { public string? ApiKey { get; set; } }").ShouldBeEmpty();
+    }
+
+    /// <summary>Non-vacuity for the baseline format: a regression and a stale ceiling are both reported.</summary>
+    [Fact]
+    public void ShrinkOnlyBaseline_ReportsRegressionsAndStaleCeilings()
+    {
+        var baseline = ShrinkOnlyBaseline.Parse("seed.baseline", ["# comment", "src/a.cs|2", "src/b.cs|1"], requireReason: false);
+        var actual = new Dictionary<string, IReadOnlyList<RatchetSite>>(StringComparer.Ordinal)
+        {
+            ["src/a.cs"] = [new RatchetSite(1, "x")],
+            ["src/c.cs"] = [new RatchetSite(4, "new")],
+        };
+
+        baseline.Regressions(actual).ShouldHaveSingleItem().ShouldStartWith("src/c.cs: 1 finding(s), seed.baseline allows 0.");
+        baseline.StaleEntries(actual, path => path != "src/b.cs").ShouldBe(new[]
+        {
+            "src/a.cs: seed.baseline allows 2 but only 1 remain. Lower the entry to 1.",
+            "src/b.cs: the file no longer exists. Remove the entry from seed.baseline.",
+        });
+
+        Should.Throw<ShouldAssertException>(() => ShrinkOnlyBaseline.Parse("seed.baseline", ["src/b.cs|1", "src/a.cs|1"], requireReason: false));
+        Should.Throw<ShouldAssertException>(() => ShrinkOnlyBaseline.Parse("seed.baseline", ["src/a.cs|1"], requireReason: true));
+        Should.Throw<ShouldAssertException>(() => ShrinkOnlyBaseline.Parse("seed.baseline", ["src/a.cs|0"], requireReason: false));
+    }
+
+    private static IReadOnlyList<RatchetSite> FindPrinted(string source)
+    {
+        var root = QualityRatchet.Parse(source);
+        return SecretPrintingDetector.FindPrintedSecrets(root, SecretPrintingDetector.RecordsWithCustomPrinting([root]));
+    }
+
+    private static IReadOnlyList<RatchetSite> FindSerialised(string source)
+    {
+        var root = QualityRatchet.Parse(source);
+        return SecretPrintingDetector.FindSerialisedSecrets(root, SecretPrintingDetector.JsonSerialisedTypeNames([root]));
+    }
+
+    // Production assemblies only: test assemblies hold deliberate fixtures such as the ones below.
+    private static IEnumerable<Type> LoadedBotNexusTypes()
+    {
+        var assemblies = Directory.EnumerateFiles(AppContext.BaseDirectory, "BotNexus.*.dll")
+            .Where(path => !Path.GetFileName(path).Contains(".Tests", StringComparison.Ordinal)
+                && !Path.GetFileName(path).Contains(".Scenarios.", StringComparison.Ordinal))
+            .Select(path => Assembly.Load(AssemblyName.GetAssemblyName(path)));
+
+        return assemblies.SelectMany(LoadableTypes);
+    }
+
+    private static IEnumerable<Type> LoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException partial)
+        {
+            return partial.Types.OfType<Type>();
+        }
+    }
+
+    // A record that still uses the compiler-generated printer: both ToString and PrintMembers are
+    // compiler-generated. A hand-written override of either drops the type out of the probe.
+    private static IEnumerable<PropertyInfo> SecretStringProperties(Type type)
+    {
+        const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        if (type.IsAbstract || type.ContainsGenericParameters)
+            return [];
+
+        var printMembers = type.GetMethod("PrintMembers", Declared, [typeof(StringBuilder)]);
+        var toString = type.GetMethod(nameof(ToString), Declared, Type.EmptyTypes);
+        if (printMembers?.GetCustomAttribute<CompilerGeneratedAttribute>() is null
+            || toString?.GetCustomAttribute<CompilerGeneratedAttribute>() is null)
+        {
+            return [];
+        }
+
+        return type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)
+            .Where(property => property.PropertyType == typeof(string)
+                && property.GetIndexParameters().Length == 0
+                && SecretMemberName.IsSecret(property.Name));
+    }
+
+    // Builds an instance without running constructors, writes the sentinel to the property's
+    // backing field and prints it. Types whose printer throws on the uninitialised state (a
+    // computed property dereferencing null) are not provable at runtime and are skipped; the
+    // source scan still covers them.
+    private static bool TryPrintWithSentinel(Type type, PropertyInfo property, out string printed)
+    {
+        printed = string.Empty;
+        var backingField = type.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (backingField is null)
+            return false;
+
+        var instance = RuntimeHelpers.GetUninitializedObject(type);
+        backingField.SetValue(instance, Sentinel);
+        try
+        {
+            printed = instance.ToString() ?? string.Empty;
+            return true;
+        }
+        catch (NullReferenceException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static string RuntimeDisplayName(Type type)
+    {
+        var names = new List<string>();
+        for (var current = type; current is not null; current = current.DeclaringType)
+        {
+            var tick = current.Name.IndexOf('`', StringComparison.Ordinal);
+            names.Insert(0, tick < 0 ? current.Name : current.Name[..tick]);
+        }
+
+        return string.Join('.', names);
+    }
+
+    private sealed record LeakyCredentialFixture(string User, string ApiKey);
+
+    private sealed record RedactedCredentialFixture(string User, string ApiKey)
+    {
+        private bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("User = ").Append(User);
+            return true;
+        }
+    }
+}
