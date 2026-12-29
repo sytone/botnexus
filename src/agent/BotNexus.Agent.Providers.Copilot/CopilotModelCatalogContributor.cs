@@ -33,7 +33,7 @@ public sealed class CopilotModelCatalogContributor : IModelCatalogContributor
         foreach (var instance in CopilotProviderInstances.Enumerate(context.ConfiguredInstances))
         {
             if (CopilotProviderInstances.ConfiguredAuthority(context.ConfiguredInstances, instance) is { IsGitHubDotCom: true })
-                CopilotModelCatalog.RegisterInstance(context.Registry, instance, context.ResolveEndpoint);
+                CopilotModelCatalog.RegisterInstance(context.Registry, instance, context.Endpoints.GetApiEndpoint);
         }
     }
 
@@ -52,8 +52,8 @@ public sealed class CopilotModelCatalogContributor : IModelCatalogContributor
                 discoveryClient,
                 async ct =>
                 {
-                    var apiKey = await context.ResolveApiKeyAsync(providerInstance, ct).ConfigureAwait(false);
-                    var endpoint = context.ResolveEndpoint(providerInstance);
+                    var apiKey = await context.Credentials.GetApiKeyAsync(providerInstance, ct).ConfigureAwait(false);
+                    var endpoint = context.Endpoints.GetApiEndpoint(providerInstance);
                     return (apiKey, endpoint);
                 },
                 context.LoggerFactory.CreateLogger<CopilotModelDiscoveryProvider>(),

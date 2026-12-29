@@ -95,13 +95,14 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
             ("acme-default", Entry(Acme, Acme.Host, expired: false, endpoint: null)),
             ("acme-foreign", Entry(Acme, Acme.Host, expired: false, endpoint: "https://api.individual.githubcopilot.com")),
             ("acme-other-tenant", Entry(Acme, Acme.Host, expired: false, endpoint: "https://copilot-api.contoso.ghe.com")));
-        var manager = CreateManager(Config(("acme-default", Acme.Host), ("acme-foreign", Acme.Host), ("acme-other-tenant", Acme.Host)));
+        var config = Config(("acme-default", Acme.Host), ("acme-foreign", Acme.Host), ("acme-other-tenant", Acme.Host));
+        var manager = CreateManager(config);
 
         manager.GetApiEndpoint("acme-default").ShouldBe("https://copilot-api.acme.ghe.com");
         manager.GetApiEndpoint("acme-foreign").ShouldBeNull();
         manager.GetApiEndpoint("acme-other-tenant").ShouldBeNull();
-        McpBinding(manager, "acme-foreign").Endpoint.ShouldBe("https://copilot-api.acme.ghe.com/mcp");
-        McpBinding(manager, "acme-default").Endpoint.ShouldStartWith("https://copilot-api.acme.ghe.com");
+        McpBinding(config, manager, "acme-foreign").Endpoint.ShouldBe("https://copilot-api.acme.ghe.com/mcp");
+        McpBinding(config, manager, "acme-default").Endpoint.ShouldStartWith("https://copilot-api.acme.ghe.com");
     }
 
     // The transport compares this against the endpoint each model was registered with, so a model
@@ -162,8 +163,8 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
             ("copilot-team", Entry(Acme, Acme.Host, expired: false)));
         var config = Config(("github-copilot", null), ("copilot-team", Acme.Host));
         var manager = CreateManager(config);
-        var acmeBinding = McpBinding(manager, "copilot-team");
-        var publicBinding = McpBinding(manager, "github-copilot");
+        var acmeBinding = McpBinding(config, manager, "copilot-team");
+        var publicBinding = McpBinding(config, manager, "github-copilot");
 
         (await acmeBinding.GetCredentialAsync(CancellationToken.None)).ShouldBe(Acme.CopilotToken);
         (await publicBinding.GetCredentialAsync(CancellationToken.None)).ShouldBe(GitHub.CopilotToken);
@@ -179,7 +180,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         manager.InvalidateCache();
 
         (await acmeBinding.GetCredentialAsync(CancellationToken.None)).ShouldBeNull();
-        var rebound = McpBinding(manager, "copilot-team");
+        var rebound = McpBinding(config, manager, "copilot-team");
         rebound.Endpoint.ShouldNotBe(acmeBinding.Endpoint);
         (await rebound.GetCredentialAsync(CancellationToken.None)).ShouldBe(Contoso.CopilotToken);
     }
@@ -195,7 +196,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         provider.ApiKey = "declared-public-key";
         var manager = CreateManager(config);
 
-        var binding = McpBinding(manager, "github-copilot");
+        var binding = McpBinding(config, manager, "github-copilot");
         new Uri(binding.Endpoint).Host.ShouldStartWith("copilot-api.acme.ghe.com");
         (await binding.GetCredentialAsync(CancellationToken.None)).ShouldBeNull();
     }
@@ -235,7 +236,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         if (mcp)
         {
             // The tool binds Acme's endpoint; the refresh it triggers lands after the host moved.
-            var binding = McpBinding(manager, "copilot-team");
+            var binding = McpBinding(config, manager, "copilot-team");
             (await binding.GetCredentialAsync(CancellationToken.None)).ShouldBeNull();
         }
         else
@@ -412,15 +413,23 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
 
     // The Copilot MCP binding the gateway hands web search, resolved through the provider-neutral
     // resolver exactly as agent tool construction does.
-    private static ProviderServiceBinding McpBinding(GatewayAuthManager manager, string instance)
-        => new ProviderServiceResolver([new CopilotProviderServiceContributor()], manager)
+    private static ProviderServiceBinding McpBinding(PlatformConfig config, GatewayAuthManager manager, string instance)
+        => new ProviderServiceResolver([new CopilotProviderServiceContributor()], Instances(config), manager, manager)
             .Resolve(ProviderServiceKinds.WebSearchMcp, instance)
             .ShouldNotBeNull();
 
-    // Composes only the Copilot catalogue contributor through the gateway composition point.
+    // Composes only the Copilot catalogue contributor over the gateway's own ports, returning its
+    // discovery providers so each test drives discovery itself.
     private IReadOnlyList<IModelDiscoveryProvider> ComposeCopilotCatalog(ModelRegistry models, PlatformConfig config, GatewayAuthManager manager)
-        => ProviderModelCatalogComposition.Compose(
-            [new CopilotModelCatalogContributor()], models, config, manager, _ => _http, NullLoggerFactory.Instance);
+    {
+        var instances = Instances(config).GetConfiguredProviderInstances();
+        var composer = new ModelCatalogComposer([new CopilotModelCatalogContributor()]);
+        composer.RegisterCatalogs(new ModelCatalogContext(models, instances, manager));
+        return composer.CreateDiscoveryProviders(new ModelDiscoveryContext(instances, manager, manager, _ => _http, NullLoggerFactory.Instance));
+    }
+
+    private static PlatformConfigProviderInstanceSource Instances(PlatformConfig config)
+        => new(new StaticOptionsMonitor(config));
 
     private static PlatformConfig Config(params (string Name, string? Host)[] instances)
         => new()

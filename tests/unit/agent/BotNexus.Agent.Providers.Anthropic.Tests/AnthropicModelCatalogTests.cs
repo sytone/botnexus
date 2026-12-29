@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Providers.Conformance.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.Anthropic.Tests;
@@ -72,7 +73,7 @@ public sealed class AnthropicModelCatalogTests
         var contributor = new AnthropicModelCatalogContributor();
         var registry = new ModelRegistry();
 
-        contributor.RegisterCatalog(new ModelCatalogContext(registry, [], _ => "https://ignored.example"));
+        contributor.RegisterCatalog(new ModelCatalogContext(registry, [], new FakeProviderHost { Endpoint = _ => "https://ignored.example" }));
 
         contributor.Precedence.ShouldBe(100);
         registry.GetProviders().ShouldBe(["anthropic"]);
@@ -88,11 +89,14 @@ public sealed class AnthropicModelCatalogTests
 
         var discoveries = new AnthropicModelCatalogContributor().CreateDiscoveryProviders(new ModelDiscoveryContext(
             [],
-            _ => null,
-            (provider, _) =>
+            FakeProviderHost.Empty,
+            new FakeProviderHost
             {
-                requestedKeys.Add(provider);
-                return Task.FromResult<string?>(null);
+                ApiKey = provider =>
+                {
+                    requestedKeys.Add(provider);
+                    return null;
+                },
             },
             name =>
             {

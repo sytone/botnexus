@@ -341,8 +341,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<object> extensionResourcesToDispose = [];
-        var providerServices = new ProviderServiceResolver(
-            _serviceProvider.GetServices<IProviderServiceContributor>(), _authManager);
+        // The resolver is the gateway's DI singleton; a host composed without provider contributors
+        // offers no provider services, so contributors fall back to their no-binding behaviour.
+        var providerServices = _serviceProvider.GetService<IProviderServiceResolver>();
         var toolContributionContext = new AgentToolContributionContext(
             descriptor,
             context,
@@ -351,7 +352,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             (provider, ct) => _authManager.GetApiKeyAsync(provider, ct))
         {
             ResolveProviderServiceAsync = (serviceKind, _) =>
-                Task.FromResult(providerServices.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
+                Task.FromResult(providerServices?.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
                     ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync)
                     : null)
         };

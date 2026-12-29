@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Providers.Conformance.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.OpenAI.Tests;
@@ -45,15 +46,15 @@ public sealed class OpenAIModelCatalogTests
         var contributor = new OpenAIModelCatalogContributor();
         var registry = new ModelRegistry();
 
-        contributor.RegisterCatalog(new ModelCatalogContext(registry, [], _ => "https://ignored.example"));
+        contributor.RegisterCatalog(new ModelCatalogContext(registry, [], new FakeProviderHost { Endpoint = _ => "https://ignored.example" }));
 
         contributor.Precedence.ShouldBe(200);
         registry.GetProviders().ShouldBe(["openai"]);
         registry.GetModels("openai").ShouldAllBe(m => m.BaseUrl == "https://api.openai.com/v1");
         contributor.CreateDiscoveryProviders(new ModelDiscoveryContext(
             [],
-            _ => null,
-            (_, _) => Task.FromResult<string?>(null),
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
             _ => throw new InvalidOperationException("OpenAI has no discovery overlay."),
             NullLoggerFactory.Instance)).ShouldBeEmpty();
     }

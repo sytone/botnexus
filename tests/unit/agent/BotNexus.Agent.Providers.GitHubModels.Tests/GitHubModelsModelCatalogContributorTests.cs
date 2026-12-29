@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Providers.Conformance.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.GitHubModels.Tests;
@@ -15,7 +16,7 @@ public sealed class GitHubModelsModelCatalogContributorTests
         var contributor = new GitHubModelsModelCatalogContributor();
         var registry = new ModelRegistry();
 
-        contributor.RegisterCatalog(new ModelCatalogContext(registry, [], _ => "https://ignored.example"));
+        contributor.RegisterCatalog(new ModelCatalogContext(registry, [], new FakeProviderHost { Endpoint = _ => "https://ignored.example" }));
 
         contributor.Precedence.ShouldBe(400);
         registry.GetProviders().ShouldBe([GitHubModelsProvider.ProviderName]);
@@ -28,8 +29,8 @@ public sealed class GitHubModelsModelCatalogContributorTests
     {
         new GitHubModelsModelCatalogContributor().CreateDiscoveryProviders(new ModelDiscoveryContext(
             [],
-            _ => null,
-            (_, _) => Task.FromResult<string?>(null),
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
             _ => throw new InvalidOperationException("GitHub Models has no discovery overlay."),
             NullLoggerFactory.Instance)).ShouldBeEmpty();
     }

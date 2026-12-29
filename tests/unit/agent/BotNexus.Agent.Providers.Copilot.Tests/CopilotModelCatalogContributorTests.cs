@@ -1,4 +1,5 @@
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Providers.Conformance.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.Copilot.Tests;
@@ -23,7 +24,7 @@ public sealed class CopilotModelCatalogContributorTests
     {
         var registry = new ModelRegistry();
 
-        _contributor.RegisterCatalog(new ModelCatalogContext(registry, [], _ => null));
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, [], FakeProviderHost.Empty));
 
         registry.GetProviders().ShouldBe([CopilotProviderInstances.Canonical]);
         registry.GetModels(CopilotProviderInstances.Canonical).ShouldNotBeEmpty();
@@ -43,7 +44,7 @@ public sealed class CopilotModelCatalogContributorTests
             new("home", "GitHub-Copilot", true, null, null),
         ];
 
-        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, _ => null));
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
 
         registry.GetProviders().ShouldBe(["github-copilot", "work", "home"]);
     }
@@ -57,7 +58,7 @@ public sealed class CopilotModelCatalogContributorTests
         _contributor.RegisterCatalog(new ModelCatalogContext(
             registry,
             configured,
-            key => key == "work" ? "https://api.enterprise.githubcopilot.com" : null));
+            new FakeProviderHost { Endpoint = key => key == "work" ? "https://api.enterprise.githubcopilot.com" : null }));
 
         registry.GetModels("work").ShouldAllBe(m => m.BaseUrl == "https://api.enterprise.githubcopilot.com");
         registry.GetModels("github-copilot").ShouldAllBe(m => m.BaseUrl == "https://api.individual.githubcopilot.com");
@@ -69,7 +70,7 @@ public sealed class CopilotModelCatalogContributorTests
         var registry = new ModelRegistry();
         ConfiguredProviderInstance[] configured = [new("acme", "github-copilot", true, "acme.ghe.com", null)];
 
-        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, _ => null));
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
 
         registry.GetModels("acme").ShouldBeEmpty();
         registry.GetModels("github-copilot").ShouldNotBeEmpty();
@@ -81,7 +82,7 @@ public sealed class CopilotModelCatalogContributorTests
         var registry = new ModelRegistry();
         ConfiguredProviderInstance[] configured = [new("broken", "github-copilot", true, "not a host", null)];
 
-        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, _ => null));
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
 
         registry.GetModels("broken").ShouldBeEmpty();
     }
@@ -99,8 +100,8 @@ public sealed class CopilotModelCatalogContributorTests
 
         var discoveries = _contributor.CreateDiscoveryProviders(new ModelDiscoveryContext(
             configured,
-            _ => null,
-            (_, _) => Task.FromResult<string?>(null),
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
             name =>
             {
                 requestedClients.Add(name);
@@ -118,8 +119,8 @@ public sealed class CopilotModelCatalogContributorTests
         using var http = new HttpClient();
         var discoveries = _contributor.CreateDiscoveryProviders(new ModelDiscoveryContext(
             [],
-            _ => null,
-            (_, _) => Task.FromResult<string?>(null),
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
             _ => http,
             NullLoggerFactory.Instance));
 

@@ -1,6 +1,7 @@
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Providers.Conformance.Tests;
 
 namespace BotNexus.Agent.Providers.Copilot.Tests;
 
@@ -79,8 +80,13 @@ public sealed class CopilotProviderServiceContributorTests
         => new CopilotProviderServiceContributor().Bind(ProviderServiceKinds.WebSearchMcp, instance, Context(configured, endpoint, issuerHost));
 
     private static ProviderServiceContext Context(IReadOnlyList<ConfiguredProviderInstance> configured, string? endpoint, string? issuerHost)
-        => new(
-            () => configured,
-            _ => endpoint,
-            (_, _) => Task.FromResult(new ProviderCredential(Token, issuerHost is null ? null : new ProviderCredentialIssuer(issuerHost))));
+    {
+        var host = new FakeProviderHost
+        {
+            Instances = configured,
+            Endpoint = _ => endpoint,
+            Credential = _ => new ProviderCredential(Token, issuerHost is null ? null : new ProviderCredentialIssuer(issuerHost)),
+        };
+        return new(host, host, host);
+    }
 }

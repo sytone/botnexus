@@ -27,8 +27,9 @@ public static class ProviderContributorServiceCollectionExtensions
 
     /// <summary>
     /// Registers, as singletons, every public parameterless implementation of the provider
-    /// contracts found in the provider package assemblies next to the host. Registration is
-    /// idempotent; ordering is decided later by the contracts' own composers, never by DI order.
+    /// contracts found in the provider package assemblies next to the host, plus the
+    /// <see cref="ModelCatalogComposer"/> that orders and runs the catalogue contributors.
+    /// Registration is idempotent; ordering is decided by the composers, never by DI order.
     /// </summary>
     /// <param name="services">The service collection.</param>
     public static IServiceCollection AddProviderContributors(this IServiceCollection services)
@@ -36,6 +37,7 @@ public static class ProviderContributorServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         foreach (var assembly in ProviderAssemblies())
             AddProviderContributors(services, assembly);
+        services.TryAddSingleton<ModelCatalogComposer>();
         return services;
     }
 

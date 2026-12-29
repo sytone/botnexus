@@ -502,20 +502,8 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     // to (ModelRegistry.FindModel). Each model is born with its instance's correct BaseUrl (#1639),
     // so no downstream consumer patches model.BaseUrl. Discovery is best-effort and overlays the
     // static catalogues.
-    var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
-    var discoveryProviders = ProviderModelCatalogComposition.Compose(
-        serviceProvider.GetServices<IModelCatalogContributor>(),
-        models,
-        platformConfig,
-        authManager,
-        httpClientFactory.CreateClient,
-        loggerFactory);
-
-    var discoveryService = new ModelDiscoveryService(
-        models,
-        discoveryProviders,
-        loggerFactory.CreateLogger<ModelDiscoveryService>());
-    discoveryService.DiscoverAndRegisterAsync().GetAwaiter().GetResult();
+    serviceProvider.GetRequiredService<ProviderModelCatalogComposition>()
+        .ComposeAsync(models).GetAwaiter().GetResult();
 
     // Config-defined providers are projected by ConfigDefinedModelRegistryReconciler. It owns one
     // atomic overlay and watches IOptionsMonitor, so startup and later reloads use the same path.

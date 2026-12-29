@@ -677,7 +677,11 @@ public sealed class GatewayAuthManagerTests : IDisposable
     // The MCP endpoint is derived by the Copilot provider package and resolved through the
     // provider-neutral service resolver, exactly as agent tool construction does (#5286).
     private static BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceBinding CopilotMcpBinding(GatewayAuthManager manager)
-        => new ProviderServiceResolver([new BotNexus.Agent.Providers.Copilot.CopilotProviderServiceContributor()], manager)
+        => new BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceResolver(
+                [new BotNexus.Agent.Providers.Copilot.CopilotProviderServiceContributor()],
+                new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig())),
+                manager,
+                manager)
             .Resolve(BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceKinds.WebSearchMcp, "github-copilot")
             .ShouldNotBeNull();
 

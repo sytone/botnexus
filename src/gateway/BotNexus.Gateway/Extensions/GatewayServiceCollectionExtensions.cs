@@ -1,3 +1,6 @@
+using BotNexus.Gateway.Models;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using System.Text.Json;
 using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -601,11 +604,7 @@ public static class GatewayServiceCollectionExtensions
                 serviceProvider.GetRequiredService<ILogger<WorldEventProviderHealthObserver>>(),
                 serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System));
 
-        services.TryAddSingleton<GatewayAuthManager>();
-
-        // #5286: provider packages contribute catalogues and services through provider-neutral
-        // contracts; the gateway discovers them rather than naming each provider.
-        services.AddProviderContributors();
+        services.AddProviderHost();
 
         // #3015: singleton by design. The whole point of the exhaustion lane is that the condition
         // is REMEMBERED between turns -- a per-scope registry would forget it immediately and
@@ -739,6 +738,30 @@ public static class GatewayServiceCollectionExtensions
         // from BuiltInArchetypes, cloning the parent descriptor and applying the archetype tool set.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentConfigurationHostedService>());
 
+        return services;
+    }
+
+    /// <summary>
+    /// Hosts the provider-neutral contracts (#5286): provider packages contribute catalogues and
+    /// services, and the gateway discovers them rather than naming each provider. The ports those
+    /// contracts read are bound to the gateway's single configuration and credential authorities,
+    /// so a provider never sees a second copy of either.
+    /// </summary>
+    /// <remarks>
+    /// Requires <see cref="IOptionsMonitor{TOptions}"/> of <see cref="PlatformConfig"/>, logging and
+    /// <see cref="IFileSystem"/>, which <see cref="AddPlatformConfiguration"/> supplies.
+    /// </remarks>
+    public static IServiceCollection AddProviderHost(this IServiceCollection services)
+    {
+        services.TryAddSingleton<GatewayAuthManager>();
+        services.AddProviderContributors();
+        services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
+        services.TryAddSingleton<IProviderEndpointResolver>(sp => sp.GetRequiredService<GatewayAuthManager>());
+        services.TryAddSingleton<IProviderCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
+        services.TryAddSingleton<IProviderServiceResolver, ProviderServiceResolver>();
+        // Discovery uses the host's HTTP client factory so the host owns handler lifetimes.
+        services.AddHttpClient();
+        services.TryAddSingleton<ProviderModelCatalogComposition>();
         return services;
     }
 

@@ -1,0 +1,73 @@
+using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core.Registry;
+using Microsoft.Extensions.Logging;
+
+namespace BotNexus.Gateway.Models;
+
+/// <summary>
+/// Populates the gateway's model registry from every registered <see cref="IModelCatalogContributor"/>:
+/// static catalogues first, in precedence order, then each contributor's live discovery overlaid on
+/// top. This is the gateway's only model-catalogue composition point and it names no provider, so a
+/// provider package contributes its catalogue by registering a contributor, never by editing the host.
+/// </summary>
+public sealed class ProviderModelCatalogComposition
+{
+    private readonly ModelCatalogComposer _composer;
+    private readonly IProviderInstanceSource _instances;
+    private readonly IProviderEndpointResolver _endpoints;
+    private readonly IProviderCredentialSource _credentials;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILoggerFactory _loggerFactory;
+
+    /// <summary>Creates the composition over the provider-neutral ports registered in DI.</summary>
+    /// <param name="composer">Orders and runs the catalogue contributors.</param>
+    /// <param name="instances">The configured provider instances.</param>
+    /// <param name="endpoints">Resolves each instance's endpoint override.</param>
+    /// <param name="credentials">Resolves each instance's credential for discovery.</param>
+    /// <param name="httpClientFactory">Supplies the host-configured named HTTP clients.</param>
+    /// <param name="loggerFactory">Creates per-provider loggers.</param>
+    public ProviderModelCatalogComposition(
+        ModelCatalogComposer composer,
+        IProviderInstanceSource instances,
+        IProviderEndpointResolver endpoints,
+        IProviderCredentialSource credentials,
+        IHttpClientFactory httpClientFactory,
+        ILoggerFactory loggerFactory)
+    {
+        ArgumentNullException.ThrowIfNull(composer);
+        ArgumentNullException.ThrowIfNull(instances);
+        ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentNullException.ThrowIfNull(credentials);
+        ArgumentNullException.ThrowIfNull(httpClientFactory);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
+        _composer = composer;
+        _instances = instances;
+        _endpoints = endpoints;
+        _credentials = credentials;
+        _httpClientFactory = httpClientFactory;
+        _loggerFactory = loggerFactory;
+    }
+
+    /// <summary>
+    /// Registers every contributor's static catalogue into <paramref name="models"/> and then runs
+    /// their discovery, in contributor order. Discovery is best-effort: a failing provider keeps its
+    /// static catalogue and does not stop the others. Each model is born with its instance's correct
+    /// BaseUrl (#1639), so no downstream consumer patches it.
+    /// </summary>
+    /// <param name="models">The registry to populate.</param>
+    /// <param name="cancellationToken">Cancels discovery.</param>
+    public Task ComposeAsync(ModelRegistry models, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(models);
+        var configured = _instances.GetConfiguredProviderInstances();
+        _composer.RegisterCatalogs(new ModelCatalogContext(models, configured, _endpoints));
+        var discoveries = _composer.CreateDiscoveryProviders(new ModelDiscoveryContext(
+            configured,
+            _endpoints,
+            _credentials,
+            _httpClientFactory.CreateClient,
+            _loggerFactory));
+        return new ModelDiscoveryService(models, discoveries, _loggerFactory.CreateLogger<ModelDiscoveryService>())
+            .DiscoverAndRegisterAsync(cancellationToken);
+    }
+}

@@ -889,6 +889,15 @@ internal sealed class ProviderCommand
     /// </summary>
     private sealed class PickModelStep : IWizardStep
     {
+        // The wizard offers the public built-ins for an instance that is not saved yet, so there is
+        // no configured endpoint override to apply.
+        private sealed class NoEndpointOverrides : IProviderEndpointResolver
+        {
+            public static readonly NoEndpointOverrides Instance = new();
+
+            public string? GetApiEndpoint(string providerInstance) => null;
+        }
+
         public string Name => "pick-model";
 
         public Task<StepResult> ExecuteAsync(WizardContext context, CancellationToken cancellationToken)
@@ -908,12 +917,11 @@ internal sealed class ProviderCommand
             using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
             var modelRegistry = new ModelRegistry();
             context.TryGet<string>("providerType", out var providerType);
-            ModelCatalogComposer.RegisterCatalogs(
-                services.GetServices<IModelCatalogContributor>(),
+            services.GetRequiredService<ModelCatalogComposer>().RegisterCatalogs(
                 new ModelCatalogContext(
                     modelRegistry,
                     [new ConfiguredProviderInstance(providerName, providerType, Enabled: true, Host: null, BaseUrl: null)],
-                    _ => null));
+                    NoEndpointOverrides.Instance));
 
             var registryKey = GetModelRegistryKey(providerName);
             var availableModels = modelRegistry.GetModels(registryKey);

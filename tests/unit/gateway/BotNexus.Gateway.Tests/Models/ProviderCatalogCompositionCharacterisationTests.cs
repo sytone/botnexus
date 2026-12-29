@@ -93,22 +93,27 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
 
     // The gateway's startup sequence for model catalogues, minus the config-driven Microsoft
     // Foundry composition (which registers before it and is not moved by #5286). The contributors
-    // come from the same DI scan the gateway uses, so this names no provider catalogue.
+    // come from the same DI scan the gateway uses, so this names no provider catalogue. Instances
+    // come from the real configuration; endpoints and credentials from the isolated auth manager.
     private static async Task<ModelRegistry> ComposeAsync(PlatformConfig config, GatewayAuthManager manager, HttpClient http)
     {
         var models = new ModelRegistry();
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
-        var discoveries = ProviderModelCatalogComposition.Compose(
-            services.GetServices<IModelCatalogContributor>(),
-            models,
-            config,
+        var composition = new ProviderModelCatalogComposition(
+            services.GetRequiredService<ModelCatalogComposer>(),
+            new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor(config)),
             manager,
-            _ => http,
+            manager,
+            new SingleClientFactory(http),
             NullLoggerFactory.Instance);
 
-        await new ModelDiscoveryService(models, discoveries, NullLogger<ModelDiscoveryService>.Instance)
-            .DiscoverAndRegisterAsync();
+        await composition.ComposeAsync(models);
         return models;
+    }
+
+    private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
     }
 
     private static string Render(ModelRegistry models)

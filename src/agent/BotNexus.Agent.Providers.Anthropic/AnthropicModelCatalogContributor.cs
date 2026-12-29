@@ -27,7 +27,7 @@ public sealed class AnthropicModelCatalogContributor : IModelCatalogContributor
         [
             new AnthropicModelDiscoveryProvider(
                 context.CreateHttpClient(ModelDiscoveryContext.DefaultHttpClientName),
-                ct => context.ResolveApiKeyAsync(AnthropicModelCatalog.ProviderKey, ct),
+                ct => context.Credentials.GetApiKeyAsync(AnthropicModelCatalog.ProviderKey, ct),
                 context.LoggerFactory.CreateLogger<AnthropicModelDiscoveryProvider>())
         ];
     }

@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Providers.Conformance.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Agent.Providers.Core.Tests.Registry;
@@ -13,7 +14,7 @@ namespace BotNexus.Agent.Providers.Core.Tests.Registry;
 public sealed class ModelCatalogComposerTests
 {
     [Fact]
-    public void Order_SortsByPrecedenceThenTypeName_AndDropsDuplicateRegistrations()
+    public void Contributors_SortByPrecedenceThenTypeName_AndDropDuplicateRegistrations()
     {
         IModelCatalogContributor[] contributors =
         [
@@ -24,7 +25,7 @@ public sealed class ModelCatalogComposerTests
             new EarlyContributor(),
         ];
 
-        ModelCatalogComposer.Order(contributors).Select(c => c.GetType().Name).ShouldBe(
+        new ModelCatalogComposer(contributors).Contributors.Select(c => c.GetType().Name).ShouldBe(
             ["EarlyContributor", "AlphaContributor", "BetaContributor", "LateContributor"]);
     }
 
@@ -33,9 +34,8 @@ public sealed class ModelCatalogComposerTests
     {
         var registry = new ModelRegistry();
 
-        ModelCatalogComposer.RegisterCatalogs(
-            [new LateContributor(), new EarlyContributor(), new BetaContributor()],
-            new ModelCatalogContext(registry, [], _ => null));
+        new ModelCatalogComposer([new LateContributor(), new EarlyContributor(), new BetaContributor()])
+            .RegisterCatalogs(new ModelCatalogContext(registry, [], FakeProviderHost.Empty));
 
         registry.GetProviders().ShouldBe(["early", "beta", "late"]);
         registry.FindModel("shared")!.Provider.ShouldBe("early");
@@ -46,9 +46,8 @@ public sealed class ModelCatalogComposerTests
     public void FindModel_SkipsProvidersTheFilterRejects()
     {
         var registry = new ModelRegistry();
-        ModelCatalogComposer.RegisterCatalogs(
-            [new EarlyContributor(), new BetaContributor()],
-            new ModelCatalogContext(registry, [], _ => null));
+        new ModelCatalogComposer([new EarlyContributor(), new BetaContributor()])
+            .RegisterCatalogs(new ModelCatalogContext(registry, [], FakeProviderHost.Empty));
 
         registry.FindModel("shared", provider => provider != "early")!.Provider.ShouldBe("beta");
         registry.FindModel("shared", _ => false).ShouldBeNull();
@@ -61,14 +60,13 @@ public sealed class ModelCatalogComposerTests
     {
         var context = new ModelDiscoveryContext(
             [],
-            _ => null,
-            (_, _) => Task.FromResult<string?>(null),
+            FakeProviderHost.Empty,
+            FakeProviderHost.Empty,
             _ => throw new InvalidOperationException("No client is needed."),
             NullLoggerFactory.Instance);
 
-        var providers = ModelCatalogComposer.CreateDiscoveryProviders(
-            [new LateContributor(), new EarlyContributor()],
-            context);
+        var providers = new ModelCatalogComposer([new LateContributor(), new EarlyContributor()])
+            .CreateDiscoveryProviders(context);
 
         providers.Select(p => p.ProviderKey).ShouldBe(["early", "late"]);
     }

@@ -6,11 +6,11 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// </summary>
 /// <param name="Registry">The registry to populate.</param>
 /// <param name="ConfiguredInstances">Every provider instance the operator configured, in configuration order.</param>
-/// <param name="ResolveEndpoint">
-/// Resolves the effective API endpoint override for a provider-instance key (from credentials or
-/// configuration), or <c>null</c> when the instance declares none and the provider's default applies.
+/// <param name="Endpoints">
+/// Resolves each instance's effective API endpoint override; <c>null</c> means the provider's
+/// default applies.
 /// </param>
 public sealed record ModelCatalogContext(
     ModelRegistry Registry,
     IReadOnlyList<ConfiguredProviderInstance> ConfiguredInstances,
-    Func<string, string?> ResolveEndpoint);
+    IProviderEndpointResolver Endpoints);

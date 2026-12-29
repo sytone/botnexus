@@ -15,7 +15,7 @@ namespace BotNexus.Gateway.Configuration;
 /// <summary>
 /// Resolves provider API keys for Gateway-hosted agents.
 /// </summary>
-public sealed class GatewayAuthManager
+public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCredentialSource
 {
     private const string AuthFileName = "auth.json";
     private readonly IOptionsMonitor<PlatformConfig> _platformConfig;
@@ -317,13 +317,6 @@ public sealed class GatewayAuthManager
             resolved.ApiKey,
             resolved.Issuer is { } issuer ? new ProviderCredentialIssuer(issuer.Host) : null);
     }
-
-    /// <summary>
-    /// Returns the current configuration's provider instances in their provider-neutral form, read
-    /// from the live configuration on every call so callers see reloads.
-    /// </summary>
-    public IReadOnlyList<ConfiguredProviderInstance> GetConfiguredProviderInstances()
-        => ConfiguredProviderInstances.From(_platformConfig.CurrentValue);
 
     /// <summary>
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.

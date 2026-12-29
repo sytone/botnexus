@@ -192,24 +192,22 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
     }
 
     /// <summary>
-    /// Gateway startup builds the model registry by enumerating <see cref="IModelCatalogContributor"/>
-    /// from DI. Naming a provider catalogue or registration helper there would bring back the
-    /// per-provider edit this contract removed (#5286).
+    /// Gateway startup and the CLI build the model registry through the DI-registered composers,
+    /// which enumerate <see cref="IModelCatalogContributor"/>. Naming a provider catalogue or
+    /// registration helper at any of these sites would bring back the per-provider edit this
+    /// contract removed (#5286).
     /// </summary>
-    [Fact]
-    public void GatewayComposition_EnumeratesCatalogueContributors_AndNamesNoProviderCatalogue()
+    [Theory]
+    [InlineData("src/gateway/BotNexus.Gateway.Api/Program.cs", "ProviderModelCatalogComposition")]
+    [InlineData("src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs", "ModelCatalogComposer")]
+    [InlineData("src/gateway/BotNexus.Gateway/Models/ProviderModelCatalogComposition.cs", "ModelCatalogComposer")]
+    [InlineData("src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCatalogComposer.cs", "IEnumerable<IModelCatalogContributor>")]
+    public void GatewayComposition_EnumeratesCatalogueContributors_AndNamesNoProviderCatalogue(string relative, string composesThrough)
     {
-        foreach (var relative in new[]
-                 {
-                     "src/gateway/BotNexus.Gateway.Api/Program.cs",
-                     "src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs"
-                 })
-        {
-            var code = StripComments(File.ReadAllText(Path.Combine(Repository.Root, relative)), razor: false);
+        var code = StripComments(File.ReadAllText(Path.Combine(Repository.Root, relative)), razor: false);
 
-            code.ShouldContain("IModelCatalogContributor", customMessage: $"{relative} must enumerate IModelCatalogContributor from DI.");
-            NamedCatalogueTypes(code).ShouldBeEmpty($"{relative} must not name a provider catalogue or registration helper (#5286).");
-        }
+        code.ShouldContain(composesThrough, customMessage: $"{relative} must compose catalogues through {composesThrough}, which enumerates IModelCatalogContributor from DI.");
+        NamedCatalogueTypes(code).ShouldBeEmpty($"{relative} must not name a provider catalogue or registration helper (#5286).");
     }
 
     /// <summary>Non-vacuity for the composition rule: the legacy shapes it forbids are detected.</summary>
@@ -224,8 +222,8 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
         NamedCatalogueTypes("services.AddSingleton<IModelCatalogContributor, OpenAIModelCatalogContributor>();").ShouldNotBeEmpty();
 
         NamedCatalogueTypes(
-            "var d = ProviderModelCatalogComposition.Compose(sp.GetServices<IModelCatalogContributor>(), models); " +
-            "IEnumerable<IModelDiscoveryProvider> p = d;").ShouldBeEmpty();
+            "await sp.GetRequiredService<ProviderModelCatalogComposition>().ComposeAsync(models); " +
+            "IEnumerable<IModelDiscoveryProvider> p = composer.CreateDiscoveryProviders(context);").ShouldBeEmpty();
     }
 
     private static string[] NamedCatalogueTypes(string code) =>

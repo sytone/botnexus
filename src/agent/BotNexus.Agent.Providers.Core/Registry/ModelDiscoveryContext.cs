@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Agent.Providers.Core.Registry;
@@ -8,8 +9,8 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// provider must not perform I/O.
 /// </summary>
 /// <param name="ConfiguredInstances">Every provider instance the operator configured, in configuration order.</param>
-/// <param name="ResolveEndpoint">Resolves the effective API endpoint override for a provider-instance key, or <c>null</c>.</param>
-/// <param name="ResolveApiKeyAsync">Resolves the current credential for a provider-instance key, or <c>null</c> when none is available.</param>
+/// <param name="Endpoints">Resolves each instance's effective API endpoint override.</param>
+/// <param name="Credentials">Resolves each instance's current credential when discovery runs.</param>
 /// <param name="CreateHttpClient">
 /// Creates the host-configured HTTP client with the given logical name. A provider that needs its
 /// own handler pipeline names it; <see cref="DefaultHttpClientName"/> selects the shared client.
@@ -17,8 +18,8 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// <param name="LoggerFactory">Creates loggers for the discovery providers.</param>
 public sealed record ModelDiscoveryContext(
     IReadOnlyList<ConfiguredProviderInstance> ConfiguredInstances,
-    Func<string, string?> ResolveEndpoint,
-    Func<string, CancellationToken, Task<string?>> ResolveApiKeyAsync,
+    IProviderEndpointResolver Endpoints,
+    IProviderCredentialSource Credentials,
     Func<string, HttpClient> CreateHttpClient,
     ILoggerFactory LoggerFactory)
 {

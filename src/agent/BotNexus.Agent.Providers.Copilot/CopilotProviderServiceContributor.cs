@@ -35,7 +35,7 @@ public sealed class CopilotProviderServiceContributor : IProviderServiceContribu
     {
         ArgumentNullException.ThrowIfNull(context);
         if (!string.Equals(serviceKind, ProviderServiceKinds.WebSearchMcp, StringComparison.Ordinal) ||
-            !CopilotProviderInstances.IsCopilotInstance(context.GetConfiguredInstances(), providerInstance))
+            !CopilotProviderInstances.IsCopilotInstance(context.Instances.GetConfiguredProviderInstances(), providerInstance))
         {
             return null;
         }
@@ -48,11 +48,11 @@ public sealed class CopilotProviderServiceContributor : IProviderServiceContribu
 
     private static string ResolveMcpEndpoint(string providerInstance, ProviderServiceContext context)
     {
-        var endpoint = context.ResolveEndpoint(providerInstance);
+        var endpoint = context.Endpoints.GetApiEndpoint(providerInstance);
         // #4789: the public MCP fallback is only valid for github.com. A GHE.com instance whose
         // endpoint is unusable derives from its own tenant default so its token never leaves it.
         if (endpoint is null
-            && CopilotProviderInstances.ConfiguredAuthority(context.GetConfiguredInstances(), providerInstance) is { IsGitHubDotCom: false } authority)
+            && CopilotProviderInstances.ConfiguredAuthority(context.Instances.GetConfiguredProviderInstances(), providerInstance) is { IsGitHubDotCom: false } authority)
         {
             endpoint = CopilotAuthorityEndpoints.DefaultApiBaseUrl(authority);
         }
@@ -66,8 +66,8 @@ public sealed class CopilotProviderServiceContributor : IProviderServiceContribu
         ProviderServiceContext context,
         CancellationToken cancellationToken)
     {
-        var credential = await context.ResolveCredentialAsync(providerInstance, cancellationToken).ConfigureAwait(false);
-        var configured = context.GetConfiguredInstances();
+        var credential = await context.Credentials.ResolveProviderCredentialAsync(providerInstance, cancellationToken).ConfigureAwait(false);
+        var configured = context.Instances.GetConfiguredProviderInstances();
         if (!CopilotProviderInstances.TryParseHost(CopilotProviderInstances.FindConfiguration(configured, providerInstance)?.Host, out var authority))
             return null;
         if (credential.Issuer is { } issuer

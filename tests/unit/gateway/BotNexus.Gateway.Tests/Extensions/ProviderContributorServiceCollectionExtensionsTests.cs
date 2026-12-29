@@ -1,3 +1,5 @@
+using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
 using System.Reflection;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
@@ -7,7 +9,9 @@ using BotNexus.Agent.Providers.GitHubModels;
 using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Agent.Providers.OpenAI;
 using BotNexus.Gateway.Abstractions.Extensions;
+using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
+using BotNexus.Gateway.Models;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BotNexus.Gateway.Tests.Extensions;
@@ -58,9 +62,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var registry = new ModelRegistry();
 
-        ModelCatalogComposer.RegisterCatalogs(
-            services.GetServices<IModelCatalogContributor>(),
-            new ModelCatalogContext(registry, [], _ => null));
+        services.GetRequiredService<ModelCatalogComposer>()
+            .RegisterCatalogs(new ModelCatalogContext(registry, [], FixedEndpoint.None));
 
         registry.GetProviders().ShouldBe(["github-copilot", "anthropic", "openai", "integration-mock", "github-models"]);
         foreach (var provider in registry.GetProviders())
@@ -82,9 +85,8 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var registry = new ModelRegistry();
 
-        ModelCatalogComposer.RegisterCatalogs(
-            services.GetServices<IModelCatalogContributor>(),
-            new ModelCatalogContext(registry, [], _ => enterprise));
+        services.GetRequiredService<ModelCatalogComposer>()
+            .RegisterCatalogs(new ModelCatalogContext(registry, [], new FixedEndpoint(enterprise)));
 
         registry.GetModels("github-copilot").ShouldAllBe(m => m.BaseUrl == enterprise);
         registry.GetModels("anthropic").ShouldAllBe(m => m.BaseUrl == "https://api.anthropic.com");
@@ -98,13 +100,34 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var registry = new ModelRegistry();
 
-        ModelCatalogComposer.RegisterCatalogs(
-            services.GetServices<IModelCatalogContributor>(),
-            new ModelCatalogContext(registry, [], _ => null));
+        services.GetRequiredService<ModelCatalogComposer>()
+            .RegisterCatalogs(new ModelCatalogContext(registry, [], FixedEndpoint.None));
 
         // gpt-4o ships in the Copilot, OpenAI and GitHub Models catalogues; Copilot's precedence wins.
         registry.FindModel("gpt-4o").ShouldNotBeNull().Provider.ShouldBe("github-copilot");
         registry.FindModel("gpt-4o", p => p != "github-copilot").ShouldNotBeNull().Provider.ShouldBe("openai");
+    }
+
+    /// <summary>
+    /// The provider contracts read the gateway's configuration and credential authorities through
+    /// ports; each port is the gateway's single authority, never a second copy.
+    /// </summary>
+    [Fact]
+    public void AddProviderHost_WiresTheProviderPortsToTheGatewayAuthorities()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddOptions<PlatformConfig>();
+        services.AddSingleton<IFileSystem>(new MockFileSystem());
+        services.AddProviderHost();
+        using var provider = services.BuildServiceProvider();
+
+        var authManager = provider.GetRequiredService<GatewayAuthManager>();
+        provider.GetRequiredService<IProviderEndpointResolver>().ShouldBeSameAs(authManager);
+        provider.GetRequiredService<IProviderCredentialSource>().ShouldBeSameAs(authManager);
+        provider.GetRequiredService<IProviderInstanceSource>().ShouldBeOfType<PlatformConfigProviderInstanceSource>();
+        provider.GetRequiredService<IProviderServiceResolver>().ShouldBeOfType<ProviderServiceResolver>();
+        provider.GetRequiredService<ProviderModelCatalogComposition>().ShouldNotBeNull();
     }
 
     [Fact]
@@ -145,9 +168,17 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         catalogues.ShouldContain(c => c is CopilotModelCatalogContributor);
         provider.GetServices<IProviderServiceContributor>().Select(c => c.GetType())
             .ShouldBe([typeof(CopilotProviderServiceContributor), typeof(AcmeServiceContributor)], ignoreOrder: true);
+        provider.GetRequiredService<ModelCatalogComposer>().Contributors[^1].ShouldBeOfType<AcmeCatalogContributor>();
     }
 
     private sealed class HiddenContributor;
+
+    private sealed class FixedEndpoint(string? endpoint) : IProviderEndpointResolver
+    {
+        public static readonly FixedEndpoint None = new(null);
+
+        public string? GetApiEndpoint(string providerInstance) => endpoint;
+    }
 
     private sealed class AcmeCatalogContributor : IModelCatalogContributor
     {
