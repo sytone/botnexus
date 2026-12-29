@@ -164,10 +164,10 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
             verbose,
             cancellationToken,
             namedSections: [ProviderConfigPath.ProvidersSection]);
-        // The canonical writer has already reported the failure; the setup ends without
+        // The canonical writer has already reported the failure; the setup fails without
         // committing anything the provider staged.
         if (exit != 0)
-            return 0;
+            return exit;
 
         await session.CommitAsync(cancellationToken);
 

@@ -320,8 +320,9 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
         // An invalid host on another instance fails whole-document validation, so the write is rejected.
         await WriteConfigAsync(("copilot-acme", Acme.Host), ("copilot-other", "acme.ghe.com.evil"));
 
-        await LoginThroughWizardAsync("copilot-acme", CopilotAuthority.From(Contoso.Host));
+        var (exit, _) = await RunWizardAsync("copilot-acme", CopilotAuthority.From(Contoso.Host));
 
+        exit.ShouldNotBe(0);
         (await File.ReadAllBytesAsync(Path.Combine(_home, "auth.json"))).ShouldBe(before);
         _server.Requests.ShouldContain(r => r.Uri.Host == Contoso.Host);
     }
@@ -357,6 +358,14 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
     private async Task<OAuthCredentials> LoginThroughWizardAsync(
         string instance, CopilotAuthority authority, Func<string, string?, Task>? onAuth = null)
     {
+        var (exit, exchanged) = await RunWizardAsync(instance, authority, onAuth);
+        exit.ShouldBe(0);
+        return exchanged.ShouldNotBeNull();
+    }
+
+    private async Task<(int Exit, OAuthCredentials? Exchanged)> RunWizardAsync(
+        string instance, CopilotAuthority authority, Func<string, string?, Task>? onAuth = null)
+    {
         OAuthCredentials? exchanged = null;
         var setup = new CopilotProviderSetup(
             Store,
@@ -373,9 +382,8 @@ public sealed class CopilotGheAuthorityCliTests : IDisposable
             .BuildServiceProvider();
         var wizard = services.GetRequiredService<ProviderSetupWizard>();
 
-        (await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, "github-copilot", _home, Verbose: false), CancellationToken.None))
-            .ShouldBe(0);
-        return exchanged.ShouldNotBeNull();
+        var exit = await wizard.RunAsync(new ProviderSetupLaunch(setup, instance, "github-copilot", _home, Verbose: false), CancellationToken.None);
+        return (exit, exchanged);
     }
 
     private HttpClient Http() => new(_server, disposeHandler: false);
