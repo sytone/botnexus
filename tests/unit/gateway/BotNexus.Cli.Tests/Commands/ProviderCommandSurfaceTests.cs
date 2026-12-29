@@ -27,7 +27,7 @@ public sealed partial class ProviderCommandSurfaceTests
     }
 
     [Fact]
-    public void Provider_options_keep_the_shipped_setup_providers_in_order()
+    public void Provider_options_list_exactly_the_shipped_setup_providers_in_order()
     {
         var rendered = CommandSurfaceRenderer.Render(CommandSurfaceRenderer.ProviderCommand());
 
@@ -35,7 +35,18 @@ public sealed partial class ProviderCommandSurfaceTests
 
         lists.Count.ShouldBe(2);
         foreach (var list in lists)
-            list.Split(" | ").Where(ShippedSetupProviders.Contains).ShouldBe(ShippedSetupProviders);
+            list.Split(" | ").ShouldBe(ShippedSetupProviders);
+    }
+
+    [Theory]
+    [InlineData("  --provider (hidden) [default: null]: Pre-select the provider to configure (github-copilot | openai | anthropic | ollama). Skips the interactive provider-selection prompt.")]
+    [InlineData("    --provider [default: null]: Pre-select the provider to configure (github-copilot | openai | anthropic | ollama). Skips the interactive provider-selection prompt and runs the rest of the setup flow (API-key prompt or OAuth device-code flow). Useful for scripting and integration tests.")]
+    [InlineData("    --type [default: null]: Built-in provider type. Use 'microsoft-foundry' for Microsoft Foundry Responses instances.")]
+    public void Composed_tree_with_every_shipped_provider_keeps_the_pre_decomposition_help(string expectedLine)
+    {
+        var rendered = CommandSurfaceRenderer.Render(CommandSurfaceRenderer.ProviderCommand());
+
+        rendered.Split('\n').ShouldContain(expectedLine);
     }
 
     [GeneratedRegex(@"Pre-select the provider to configure \((?<keys>[^)]*)\)")]
