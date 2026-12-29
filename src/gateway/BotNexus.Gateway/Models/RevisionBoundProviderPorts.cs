@@ -15,8 +15,9 @@ namespace BotNexus.Gateway.Models;
 /// the newer revision.
 /// </summary>
 /// <remarks>
-/// Liveness is per instance and monotonic, and it is checked after each delegated lookup (including
-/// across an asynchronous credential refresh). A reload before or during a lookup, even one a later
+/// Liveness is per instance and monotonic: an instance is current while every key that names it (its
+/// canonical key and each alias, any of which an operator may declare it under) is. It is checked after
+/// each delegated lookup (including across an asynchronous credential refresh). A reload before or during a lookup, even one a later
 /// reload reverts, is therefore rejected; and because an earlier endpoint was returned only while the
 /// instance was current, a later credential can never come from a different revision than that endpoint.
 /// A reload after an instance's last lookup (for example while its discovery request is in flight) is
@@ -28,6 +29,7 @@ internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IP
     private static readonly ProviderCredential NoCredential = new(null, null);
 
     private readonly IProviderConfigurationRevisionLiveness _revision;
+    private readonly Func<string, IReadOnlyList<string>> _keysOf;
     private readonly IProviderEndpointResolver _endpoints;
     private readonly IProviderCredentialSource _credentials;
     private readonly ConcurrentDictionary<string, byte> _queried = new(StringComparer.OrdinalIgnoreCase);
@@ -35,10 +37,12 @@ internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IP
 
     public RevisionBoundProviderPorts(
         IProviderConfigurationRevisionLiveness revision,
+        Func<string, IReadOnlyList<string>> keysOf,
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials)
     {
         _revision = revision;
+        _keysOf = keysOf;
         _endpoints = endpoints;
         _credentials = credentials;
     }
@@ -77,7 +81,7 @@ internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IP
     private bool IsCurrent(string providerInstance)
     {
         _queried.TryAdd(providerInstance, 0);
-        if (_revision.IsCurrent(providerInstance))
+        if (_keysOf(providerInstance).All(_revision.IsCurrent))
             return true;
         _refused.TryAdd(providerInstance, 0);
         return false;

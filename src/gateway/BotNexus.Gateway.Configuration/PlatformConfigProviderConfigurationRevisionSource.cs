@@ -12,19 +12,18 @@ namespace BotNexus.Gateway.Configuration;
 /// authentication without referencing gateway configuration types, all from the same revision.
 /// </summary>
 /// <remarks>
-/// The source numbers provider-configuration generations, for the whole providers section and for each
-/// declaration: a reload advances a generation only when those values actually changed, so a reload
-/// that rewrites identical values (a repeated file-watcher event, a regenerated projection) never
-/// invalidates a captured revision, and an edit to one instance never invalidates another's.
+/// The source numbers each declaration's generations: a reload advances a declaration's generation only
+/// when its values actually changed, so a reload that rewrites identical values (a repeated file-watcher
+/// event, a regenerated projection) never invalidates a captured revision, and an edit to one instance
+/// never invalidates another's.
 /// </remarks>
 public sealed class PlatformConfigProviderConfigurationRevisionSource : IProviderConfigurationRevisionSource, IDisposable
 {
     private readonly IOptionsMonitor<PlatformConfig> _platformConfig;
     private readonly IDisposable? _subscription;
     private readonly Lock _gate = new();
-    // Fingerprints of the latest observed configuration; null until the first observation.
+    // Fingerprint of the latest observed providers section; null until the first observation.
     private string? _section;
-    private long _sectionGeneration;
     // Per declaration key: its latest fingerprint (null once removed) and the generation it changed at.
     private readonly Dictionary<string, (string? Fingerprint, long Generation)> _declarations = new(StringComparer.OrdinalIgnoreCase);
     private long _clock;
@@ -78,7 +77,7 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
             var declarations = _declarations
                 .Where(declaration => declaration.Value.Fingerprint is not null)
                 .ToDictionary(declaration => declaration.Key, declaration => declaration.Value.Generation, StringComparer.OrdinalIgnoreCase);
-            return new Liveness(this, _sectionGeneration, declarations);
+            return new Liveness(this, _clock, declarations);
         }
     }
 
@@ -108,7 +107,6 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
             if (string.Equals(section, _section, StringComparison.Ordinal))
                 return;
             _section = section;
-            _sectionGeneration++;
             foreach (var key in declarations.Keys.Union(_declarations.Keys, StringComparer.OrdinalIgnoreCase).ToList())
             {
                 var fingerprint = declarations.GetValueOrDefault(key);
@@ -118,14 +116,15 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
         }
     }
 
-    private bool IsUnchanged(string providerInstance, long sectionGeneration, IReadOnlyDictionary<string, long> declarations)
+    private bool IsUnchanged(string providerInstance, long clock, IReadOnlyDictionary<string, long> declarations)
     {
         lock (_gate)
         {
             Observe(_platformConfig.CurrentValue);
+            var observed = _declarations.TryGetValue(providerInstance, out var current);
             return declarations.TryGetValue(providerInstance, out var generation)
-                ? _declarations.TryGetValue(providerInstance, out var current) && current.Generation == generation
-                : _sectionGeneration == sectionGeneration;
+                ? observed && current.Generation == generation
+                : !observed || current.Generation <= clock;
         }
     }
 
@@ -134,20 +133,20 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
     private static string Fingerprint<T>(T value)
         => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 
-    // A declared instance is current while its own declaration is unchanged. Any other name may
-    // resolve through any declaration (an alias, or a key renamed to the name), so it is current only
-    // while the whole section is. Also observes the configuration it is asked about, so it stays
-    // correct for a monitor that does not raise change callbacks.
+    // A declared name is current while its own declaration is unchanged, and an undeclared name while
+    // it stays undeclared. Whatever else backs a name (an alias declaration) is asked about under its
+    // own name by the caller, which knows the aliases. Also observes the configuration it is asked
+    // about, so it stays correct for a monitor that does not raise change callbacks.
     private sealed class Liveness(
         PlatformConfigProviderConfigurationRevisionSource source,
-        long sectionGeneration,
+        long clock,
         IReadOnlyDictionary<string, long> declarations)
         : IProviderConfigurationRevisionLiveness
     {
         public bool IsCurrent(string providerInstance)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(providerInstance);
-            return source.IsUnchanged(providerInstance, sectionGeneration, declarations);
+            return source.IsUnchanged(providerInstance, clock, declarations);
         }
     }
 

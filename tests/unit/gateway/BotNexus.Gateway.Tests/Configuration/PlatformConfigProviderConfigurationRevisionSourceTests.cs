@@ -151,16 +151,18 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     }
 
     [Fact]
-    public void Liveness_AnInstanceTheRevisionDoesNotDeclare_IsStaleAfterAnyProviderEdit()
+    public void Liveness_AnInstanceTheRevisionDoesNotDeclare_StaysCurrentUntilItIsDeclared()
     {
         var monitor = new ReloadingMonitor(TwoInstances(acmeHost: "acme.ghe.com", otherKey: null));
         using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
         var revision = source.Capture();
 
-        revision.Liveness.IsCurrent("copilot").ShouldBeTrue();
         monitor.Reload(TwoInstances(acmeHost: "acme.ghe.com", otherKey: "rotated"));
+        revision.Liveness.IsCurrent("copilot").ShouldBeTrue("an edit to another instance leaves an undeclared key undeclared");
 
-        // An undeclared key may resolve through another instance (an alias), so any edit can change it.
+        var declared = TwoInstances(acmeHost: "acme.ghe.com", otherKey: "rotated");
+        declared.Providers!["copilot"] = new() { Type = "github-copilot", Host = "acme.ghe.com" };
+        monitor.Reload(declared);
         revision.Liveness.IsCurrent("copilot").ShouldBeFalse();
     }
 

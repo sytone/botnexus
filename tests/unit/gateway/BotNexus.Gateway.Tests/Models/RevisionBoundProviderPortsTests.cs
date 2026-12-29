@@ -18,7 +18,7 @@ public sealed class RevisionBoundProviderPortsTests
     public async Task CurrentRevision_ReturnsTheAuthoritiesValues()
     {
         var authority = new FakeAuthority();
-        var ports = new RevisionBoundProviderPorts(new FakeLiveness(), authority, authority);
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness(), OwnKey, authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBe(Endpoint);
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBe("key");
@@ -30,7 +30,7 @@ public sealed class RevisionBoundProviderPortsTests
     public async Task StaleInstance_ReturnsNothingAndIsRecordedAsRefused()
     {
         var authority = new FakeAuthority();
-        var ports = new RevisionBoundProviderPorts(new FakeLiveness("copilot-work"), authority, authority);
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness("copilot-work"), OwnKey, authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBeNull();
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBeNull();
@@ -42,7 +42,7 @@ public sealed class RevisionBoundProviderPortsTests
     public async Task AnotherInstanceGoingStale_DoesNotWithholdThisInstancesValues()
     {
         var authority = new FakeAuthority();
-        var ports = new RevisionBoundProviderPorts(new FakeLiveness("openai"), authority, authority);
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness("openai"), OwnKey, authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBe(Endpoint);
         (await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None)).ApiKey.ShouldBe("key");
@@ -55,7 +55,7 @@ public sealed class RevisionBoundProviderPortsTests
     {
         var liveness = new FakeLiveness();
         var authority = new FakeAuthority { DuringLookup = () => liveness.Stale.Add("copilot-work") };
-        var ports = new RevisionBoundProviderPorts(liveness, authority, authority);
+        var ports = new RevisionBoundProviderPorts(liveness, OwnKey, authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBeNull();
 
@@ -68,6 +68,25 @@ public sealed class RevisionBoundProviderPortsTests
         credential.Issuer.ShouldBeNull();
         authority.Lookups.ShouldBe(3);
     }
+
+    // The canonical instance resolves through its legacy alias declaration, so editing the alias
+    // makes the canonical instance's values stale too.
+    [Fact]
+    public async Task AliasOfTheInstanceGoingStale_WithholdsTheInstancesValues()
+    {
+        var authority = new FakeAuthority();
+        var ports = new RevisionBoundProviderPorts(
+            new FakeLiveness("copilot"),
+            name => name == "github-copilot" ? ["copilot", "github-copilot"] : [name],
+            authority,
+            authority);
+
+        ports.GetApiEndpoint("github-copilot").ShouldBeNull();
+        (await ports.GetApiKeyAsync("github-copilot", CancellationToken.None)).ShouldBeNull();
+        ports.Refused.ShouldBe(["github-copilot"]);
+    }
+
+    private static IReadOnlyList<string> OwnKey(string name) => [name];
 
     private sealed class FakeLiveness(params string[] stale) : IProviderConfigurationRevisionLiveness
     {

@@ -45,6 +45,17 @@ public class ModelRegistryTests : IDisposable
     }
 
     [Fact]
+    public void GetProviderKeys_NamesTheCanonicalKeyAndEveryAlias_FromAnyOfThem()
+    {
+        _registry.RegisterProviderAlias("short", "canonical");
+        _registry.RegisterProviderAlias("legacy", "canonical");
+
+        _registry.GetProviderKeys("SHORT").ShouldBe(["canonical", "legacy", "short"]);
+        _registry.GetProviderKeys("canonical").ShouldBe(["canonical", "legacy", "short"]);
+        _registry.GetProviderKeys("other").ShouldBe(["other"]);
+    }
+
+    [Fact]
     public void RemoveBaseRegistrations_ForgetsOnlyThatProvidersCatalogue_AndKeepsItsPrecedence()
     {
         var stale = MakeModel("shared", provider: "first");

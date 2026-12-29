@@ -209,6 +209,21 @@ public sealed class ModelRegistry
     }
 
     /// <summary>
+    /// Every key that names the same provider instance as <paramref name="provider"/>: its canonical
+    /// key followed by each alias of it. A host uses this to find every configuration declaration
+    /// that can back an instance, since an operator may declare it under any of these names.
+    /// </summary>
+    /// <param name="provider">A provider key or alias.</param>
+    public IReadOnlyList<string> GetProviderKeys(string provider)
+    {
+        var canonical = ResolveProviderKey(provider);
+        return [canonical, .. _providerAliases
+            .Where(alias => string.Equals(alias.Value, canonical, StringComparison.OrdinalIgnoreCase))
+            .Select(alias => alias.Key)
+            .Order(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
     /// Executes get model.
     /// </summary>
     /// <param name="provider">The provider.</param>

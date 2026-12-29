@@ -15,6 +15,7 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
     private readonly IOptionsMonitor<PlatformConfig> _config;
     private readonly ModelRegistry _registry;
     private readonly ApiProviderRegistry? _apiProviders;
+    private readonly WithheldProviderInstances? _withheld;
     private readonly ILogger<ConfigDefinedModelRegistryReconciler> _logger;
     private volatile IReadOnlyDictionary<string, string> _activationFailures =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -39,10 +40,25 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
         ModelRegistry registry,
         ApiProviderRegistry? apiProviders,
         ILogger<ConfigDefinedModelRegistryReconciler> logger)
+        : this(config, registry, apiProviders, withheld: null, logger)
+    {
+    }
+
+    /// <summary>
+    /// Creates the gateway reconciler, which also leaves without models every instance the startup
+    /// catalogue composition withheld until restart: the transports cannot serve its live declaration.
+    /// </summary>
+    public ConfigDefinedModelRegistryReconciler(
+        IOptionsMonitor<PlatformConfig> config,
+        ModelRegistry registry,
+        ApiProviderRegistry? apiProviders,
+        WithheldProviderInstances? withheld,
+        ILogger<ConfigDefinedModelRegistryReconciler> logger)
     {
         _config = config;
         _registry = registry;
         _apiProviders = apiProviders;
+        _withheld = withheld;
         _logger = logger;
     }
 
@@ -123,6 +139,7 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
         foreach (var (providerName, providerConfig) in config.Providers)
         {
             if (!providerConfig.Enabled ||
+                _withheld?.Contains(providerName) == true ||
                 string.Equals(providerConfig.Type, "github-copilot", StringComparison.OrdinalIgnoreCase) ||
                 IsLegacyCanonicalCopilot(providerName, providerConfig))
                 continue;

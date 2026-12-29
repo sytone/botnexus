@@ -419,6 +419,106 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         models.FindModel("gpt-4o").ShouldNotBeNull().Provider.ShouldBe(FoundryInstance);
     }
 
+    // Disabling one instance leaves every other instance, declared or not, as it was composed: an
+    // undeclared instance is judged by its own keys, not by the whole provider section.
+    [Fact]
+    public async Task UnrelatedInstanceDisabledDuringComposition_LeavesUndeclaredInstancesCatalogues()
+    {
+        var startup = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["openai"] = new() { Type = "openai" },
+            }
+        };
+        var live = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["openai"] = new() { Type = "openai", Enabled = false },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, startup, CreateManager(live, authEntries: []), http, live, logger);
+
+        models.GetModels("github-copilot").ShouldNotBeEmpty();
+        models.GetModels("anthropic").ShouldNotBeEmpty();
+        logger.Warnings.ShouldAllBe(w => !w.Contains("github-copilot") && !w.Contains("anthropic"));
+    }
+
+    // Recomposing a changed instance composes only the declarations that back it, so another
+    // declaration that became invalid meanwhile neither aborts startup nor costs its startup catalogue.
+    [Fact]
+    public async Task RecomposingAChangedInstance_IgnoresAnUnrelatedDeclarationThatBecameInvalid()
+    {
+        static PlatformConfig Config(string? workHost, int? contextWindow)
+        {
+            var chat = new ProviderChatConfig { Api = FoundryApi, Models = ["gpt-4o"] };
+            if (contextWindow is { } window)
+                chat.ModelCapacities["gpt-4o"] = new ProviderModelCapacityConfig { ContextWindow = window };
+            var config = FoundryConfig(chat);
+            config.Providers!.Remove("openai");
+            config.Providers!["copilot-work"] = new() { Type = "github-copilot", Host = workHost };
+            return config;
+        }
+        var live = Config(Acme.Host, contextWindow: 1);
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, Config(workHost: null, contextWindow: null), CreateManager(live, [("copilot-work", Entry(Acme, Acme.Host))]), http, live, logger);
+
+        server.ShouldNotCrossTenants();
+        models.GetModels("copilot-work").ShouldNotBeEmpty("the changed instance is recomposed on its tenant");
+        models.GetModels("copilot-work").ShouldAllBe(m => m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+        models.FindModel("gpt-4o").ShouldNotBeNull().Provider.ShouldBe(FoundryInstance);
+    }
+
+    // An instance withheld at startup stays without models through the config-defined overlay too:
+    // its live declaration (here retyped to Foundry) has no transport until restart.
+    [Fact]
+    public async Task InstanceWithheldAtStartup_GetsNoModelsFromTheConfigDefinedOverlay()
+    {
+        static PlatformConfig Config()
+        {
+            var config = FoundryConfig(new ProviderChatConfig { Api = FoundryApi, Models = ["gpt-4o"] });
+            config.Providers!.Remove("openai");
+            config.Providers!["local"] = new() { BaseUrl = "http://localhost:1234/v1", Chat = new ProviderChatConfig { Models = ["local-model"] } };
+            return config;
+        }
+        var startup = Config();
+        startup.Providers!["work"] = new() { Type = "github-copilot" };
+        var live = Config();
+        live.Providers!["work"] = new()
+        {
+            Type = "microsoft-foundry",
+            BaseUrl = FoundryEndpoint,
+            Authentication = new ProviderAuthenticationConfig { Type = "entra-default" },
+            Chat = new ProviderChatConfig { Api = FoundryApi, Models = ["work-deployment"] },
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var withheld = new WithheldProviderInstances();
+        var models = new ModelRegistry();
+        await ComposeIntoAsync(models, startup, CreateManager(live, authEntries: []), http, live, withheld: withheld);
+        using var reconciler = new ConfigDefinedModelRegistryReconciler(
+            new StaticOptionsMonitor(live), models, apiProviders: null, withheld, NullLogger<ConfigDefinedModelRegistryReconciler>.Instance);
+
+        await reconciler.StartAsync(CancellationToken.None);
+
+        reconciler.GetActivationFailure("local").ShouldBeNull();
+        models.FindModel("local-model").ShouldNotBeNull("the overlay applies every other declaration");
+        withheld.Contains("work").ShouldBeTrue();
+        models.GetModels("work").ShouldBeEmpty();
+        models.FindModel("work-deployment").ShouldBeNull();
+        models.FindModel("gpt-4o").ShouldNotBeNull().Provider.ShouldBe(FoundryInstance);
+    }
+
     private const string FoundryInstance = "azure-foundry";
     private const string FoundryApi = "microsoft-foundry-responses";
     private const string FoundryEndpoint = "https://example.services.ai.azure.com/openai/v1";
@@ -471,7 +571,8 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         GatewayAuthManager manager,
         HttpClient http,
         PlatformConfig? liveConfig = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        WithheldProviderInstances? withheld = null)
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var monitor = new ReloadingOptionsMonitor(config);
@@ -486,9 +587,10 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
             manager,
             manager,
             new SingleClientFactory(http),
-            loggerFactory ?? NullLoggerFactory.Instance);
+            loggerFactory ?? NullLoggerFactory.Instance,
+            withheld ?? new WithheldProviderInstances());
 
-        await composition.ComposeAsync(models);
+        await new ProviderCatalogStartupService(composition, models).StartingAsync(CancellationToken.None);
     }
 
     // Composes against a monitor the test reloads while composition runs, with the given endpoint
@@ -510,7 +612,8 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
             endpoints,
             credentials,
             new SingleClientFactory(http),
-            loggerFactory);
+            loggerFactory,
+            new WithheldProviderInstances());
 
         await composition.ComposeAsync(models);
     }

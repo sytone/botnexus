@@ -19,24 +19,26 @@ internal static class ProviderTransportInputs
 {
     /// <summary>
     /// <c>true</c> when the transports built from <paramref name="startup"/> would be built identically
-    /// for <paramref name="providerInstance"/> from <paramref name="latest"/>. A declared instance is
-    /// compared by its own declaration; any other name (an alias or an implicit instance) may resolve
-    /// through any declaration, so it is compared by the whole provider section, and an instance
-    /// declared in only one of the revisions has changed.
+    /// from <paramref name="latest"/> for the instance named by <paramref name="keys"/>: every key an
+    /// operator may declare the instance under (its canonical key and each alias) is undeclared in both
+    /// revisions or declared in both with the same pinned values. A key declared in only one of the
+    /// revisions has changed.
     /// </summary>
     /// <param name="startup">The revision the transports were built from.</param>
     /// <param name="latest">A revision captured after the startup one.</param>
-    /// <param name="providerInstance">The instance key.</param>
-    public static bool AreUnchanged(ProviderConfigurationRevision startup, ProviderConfigurationRevision latest, string providerInstance)
-    {
-        var before = ConfiguredProviderInstance.Find(startup.Instances, providerInstance);
-        var after = ConfiguredProviderInstance.Find(latest.Instances, providerInstance);
-        if (before is null && after is null)
-            return startup.Instances.Select(instance => Of(startup, instance))
-                .SequenceEqual(latest.Instances.Select(instance => Of(latest, instance)));
-
-        return before is not null && after is not null && Of(startup, before) == Of(latest, after);
-    }
+    /// <param name="keys">Every key that names the instance.</param>
+    public static bool AreUnchanged(ProviderConfigurationRevision startup, ProviderConfigurationRevision latest, IReadOnlyList<string> keys)
+        => keys.All(key =>
+        {
+            var before = ConfiguredProviderInstance.Find(startup.Instances, key);
+            var after = ConfiguredProviderInstance.Find(latest.Instances, key);
+            return (before, after) switch
+            {
+                (null, null) => true,
+                ({ } b, { } a) => Of(startup, b) == Of(latest, a),
+                _ => false,
+            };
+        });
 
     private static Pinned Of(ProviderConfigurationRevision revision, ConfiguredProviderInstance instance)
     {

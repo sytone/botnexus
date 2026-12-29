@@ -780,6 +780,7 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddSingleton(sp => ComposeApiProviders(sp.GetServices<IApiProviderContributor>()));
         services.TryAddSingleton<ModelRegistry>();
         services.TryAddSingleton<LlmClient>();
+        services.TryAddSingleton<WithheldProviderInstances>();
         services.TryAddSingleton<ProviderModelCatalogComposition>();
         // Auxiliary model selection applies provider-declared tenant boundaries (#4789).
         services.TryAddSingleton<AuxiliaryModelBoundary>();

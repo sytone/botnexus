@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Gateway.Models;
@@ -19,6 +20,7 @@ public sealed class ProviderModelCatalogComposition
     private readonly IProviderCredentialSource _credentials;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILoggerFactory _loggerFactory;
+    private readonly WithheldProviderInstances _withheld;
     private readonly ILogger _logger;
 
     /// <summary>Creates the composition over the provider-neutral ports registered in DI.</summary>
@@ -34,6 +36,7 @@ public sealed class ProviderModelCatalogComposition
     /// <param name="credentials">Resolves each instance's credential for discovery.</param>
     /// <param name="httpClientFactory">Supplies the host-configured named HTTP clients.</param>
     /// <param name="loggerFactory">Creates per-provider loggers.</param>
+    /// <param name="withheld">Records the instances left without models until restart, for later catalogue writers.</param>
     public ProviderModelCatalogComposition(
         ModelCatalogComposer composer,
         ProviderConfigurationRevision configuration,
@@ -41,7 +44,8 @@ public sealed class ProviderModelCatalogComposition
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials,
         IHttpClientFactory httpClientFactory,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        WithheldProviderInstances withheld)
     {
         ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -50,6 +54,7 @@ public sealed class ProviderModelCatalogComposition
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         ArgumentNullException.ThrowIfNull(loggerFactory);
+        ArgumentNullException.ThrowIfNull(withheld);
         _composer = composer;
         _configuration = configuration;
         _revisions = revisions;
@@ -57,6 +62,7 @@ public sealed class ProviderModelCatalogComposition
         _credentials = credentials;
         _httpClientFactory = httpClientFactory;
         _loggerFactory = loggerFactory;
+        _withheld = withheld;
         _logger = loggerFactory.CreateLogger<ProviderModelCatalogComposition>();
     }
 
@@ -90,34 +96,61 @@ public sealed class ProviderModelCatalogComposition
 
         var latest = _revisions.Capture();
         var recompose = refused
-            .Where(instance => ProviderTransportInputs.AreUnchanged(_configuration, latest, instance))
+            .Where(instance => ProviderTransportInputs.AreUnchanged(_configuration, latest, models.GetProviderKeys(instance)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var skipped = refused.Where(instance => !recompose.Contains(instance)).ToList();
+        var withheld = refused.Where(instance => !recompose.Contains(instance)).ToList();
         if (recompose.Count > 0)
-        {
-            // Composed apart from the live registry, so a second failure or refusal can never touch the
-            // instances that already composed; only the recomposed instances' models are taken from it.
-            var staging = new ModelRegistry();
-            var refusedAgain = await ComposeAsync(staging, latest, recompose, cancellationToken).ConfigureAwait(false);
-            foreach (var instance in recompose)
-            {
-                if (refusedAgain.Contains(instance, StringComparer.OrdinalIgnoreCase))
-                {
-                    skipped.Add(instance);
-                    continue;
-                }
+            withheld.AddRange(await RecomposeAsync(models, latest, recompose, cancellationToken).ConfigureAwait(false));
 
-                foreach (var model in staging.GetModels(instance))
-                    models.Register(instance, model);
-            }
-        }
-
-        if (skipped.Count > 0)
+        if (withheld.Count > 0)
         {
+            _withheld.Withhold(withheld.SelectMany(models.GetProviderKeys));
             _logger.LogWarning(
                 "Provider configuration changed during catalogue composition; {Instances} have no models until the next restart",
-                string.Join(", ", skipped.Order(StringComparer.OrdinalIgnoreCase)));
+                string.Join(", ", withheld.Order(StringComparer.OrdinalIgnoreCase)));
         }
+    }
+
+    // Composes the recompose set from the latest revision into a staging registry, so a second failure or
+    // refusal can never touch the instances that already composed, and copies only those instances'
+    // models. Only the declarations that back the targets are composed, so another declaration (even one
+    // that is now invalid) is neither validated nor registered. Returns the instances left without models.
+    private async Task<IReadOnlyList<string>> RecomposeAsync(
+        ModelRegistry models,
+        ProviderConfigurationRevision latest,
+        IReadOnlySet<string> recompose,
+        CancellationToken cancellationToken)
+    {
+        var keys = recompose.SelectMany(models.GetProviderKeys).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scoped = latest with { Instances = latest.Instances.Where(instance => keys.Contains(instance.Name)).ToList() };
+        var staging = new ModelRegistry();
+        IReadOnlyCollection<string> refusedAgain;
+        try
+        {
+            refusedAgain = await ComposeAsync(staging, scoped, recompose, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A contributor rejects a misconfigured declaration this way; the latest revision's
+            // declaration would fail the next restart, but it must not abort this one.
+            _logger.LogWarning(ex, "Provider configuration changed during catalogue composition could not be recomposed");
+            return [.. recompose];
+        }
+
+        var withheld = new List<string>();
+        foreach (var instance in recompose)
+        {
+            if (refusedAgain.Contains(instance, StringComparer.OrdinalIgnoreCase))
+            {
+                withheld.Add(instance);
+                continue;
+            }
+
+            foreach (var model in staging.GetModels(instance))
+                models.Register(instance, model);
+        }
+
+        return withheld;
     }
 
     // Composes every contributor's static catalogue from the revision and runs the discovery of every
@@ -129,7 +162,7 @@ public sealed class ProviderModelCatalogComposition
         IReadOnlySet<string>? recompose,
         CancellationToken cancellationToken)
     {
-        var ports = new RevisionBoundProviderPorts(revision.Liveness, _endpoints, _credentials);
+        var ports = new RevisionBoundProviderPorts(revision.Liveness, models.GetProviderKeys, _endpoints, _credentials);
         var configured = revision.Instances;
         var discoveries = _composer.ComposeCatalogs(
             new ModelCatalogContext(models, configured, ports) { ConfiguredModels = revision.ConfiguredModels },
