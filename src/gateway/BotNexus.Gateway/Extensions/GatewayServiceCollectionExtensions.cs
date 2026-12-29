@@ -410,7 +410,10 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetService<ISecurityEventSink>(),
                 sp.GetService<ILogger<ExecApprovalManager>>()));
 
-        // Built-in isolation strategies
+        // Built-in isolation strategies. The in-process strategy depends on the provider host
+        // (auth manager, provider contributors and the provider service resolver), so it is
+        // composed here with it; AddPlatformConfiguration adds it again idempotently.
+        services.AddProviderHost();
         services.AddSingleton<IIsolationStrategy, InProcessIsolationStrategy>();
         services.AddSingleton<IIsolationStrategy, SandboxIsolationStrategy>();
         services.AddSingleton<IIsolationStrategy, ContainerIsolationStrategy>();
