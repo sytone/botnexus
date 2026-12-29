@@ -246,7 +246,7 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
     /// contract removed (#5286).
     /// </summary>
     [Theory]
-    [InlineData("src/gateway/BotNexus.Gateway.Api/Program.cs", "ProviderModelCatalogComposition")]
+    [InlineData("src/gateway/BotNexus.Gateway/Models/ProviderCatalogStartupService.cs", "ProviderModelCatalogComposition")]
     [InlineData("src/gateway/BotNexus.Cli/Commands/Provider/ProviderSetupWizard.cs", "ModelCatalogComposer")]
     [InlineData("src/gateway/BotNexus.Gateway/Models/ProviderModelCatalogComposition.cs", "ModelCatalogComposer")]
     [InlineData("src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCatalogComposer.cs", "IEnumerable<IModelCatalogContributor>")]
