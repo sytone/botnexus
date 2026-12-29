@@ -95,7 +95,7 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
 
     private sealed class Current : IProviderConfigurationRevisionLiveness
     {
-        public bool IsCurrent => true;
+        public bool IsCurrent(string providerInstance) => true;
     }
 
     private sealed class FixedInstances(IReadOnlyList<AuthenticatedProviderInstance> instances) : IProviderInstanceAuthenticationSource

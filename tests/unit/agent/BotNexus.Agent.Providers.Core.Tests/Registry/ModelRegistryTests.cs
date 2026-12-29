@@ -45,6 +45,28 @@ public class ModelRegistryTests : IDisposable
     }
 
     [Fact]
+    public void RemoveBaseRegistrations_ForgetsOnlyThatProvidersCatalogue_AndKeepsItsPrecedence()
+    {
+        var stale = MakeModel("shared", provider: "first");
+        var other = MakeModel("shared", provider: "second");
+        var owned = MakeModel("owned", provider: "first");
+        _registry.Register("first", stale);
+        _registry.Register("second", other);
+        _registry.ReplaceOwnedRegistrations("operator", [new ModelRegistration("first", owned)]);
+
+        _registry.RemoveBaseRegistrations("FIRST");
+
+        _registry.GetModel("first", "shared").ShouldBeNull();
+        _registry.GetModel("first", "owned").ShouldBe(owned);
+        _registry.FindModel("shared").ShouldBe(other);
+
+        var replacement = MakeModel("shared", provider: "first");
+        _registry.Register("first", replacement);
+        _registry.GetProviders().ShouldBe(["first", "second"]);
+        _registry.FindModel("shared").ShouldBe(replacement);
+    }
+
+    [Fact]
     public void ProviderAlias_IsNotBuiltIn_AndIsRemovedByClear()
     {
         var model = MakeModel(provider: "canonical");

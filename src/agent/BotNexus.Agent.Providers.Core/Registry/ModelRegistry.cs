@@ -104,6 +104,25 @@ public sealed class ModelRegistry
     }
 
     /// <summary>
+    /// Forgets the base catalogue registered for <paramref name="provider"/> so it can be registered
+    /// afresh. Catalogue composition uses it when an instance's configuration changed while it was
+    /// composed: the instance's models from the earlier revision (for example a github.com catalogue
+    /// for an instance moved to an enterprise tenant) must not outlive that revision. Owned
+    /// registrations and the provider's precedence are kept.
+    /// </summary>
+    /// <param name="provider">The provider key whose base registrations to remove.</param>
+    public void RemoveBaseRegistrations(string provider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+
+        lock (_sync)
+        {
+            if (_baseRegistrations.Remove(provider))
+                _registry = BuildSnapshot();
+        }
+    }
+
+    /// <summary>
     /// Fixes the precedence of a provider key that has no models yet but will receive them later,
     /// so it ranks where it is reserved rather than where its first model happens to arrive.
     /// Catalogue composition reserves each discovery-only provider at its contributor's precedence

@@ -10,6 +10,8 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
 using BotNexus.Gateway.Models;
 using Microsoft.Extensions.DependencyInjection;
+using BotNexus.Agent.Providers.Core.ProviderServices;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -106,10 +108,11 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
     }
 
     // The endpoint and credential authorities read live configuration. An instance moved from
-    // github.com to a GHE.com tenant after the startup revision was captured must not get the
-    // tenant's endpoint or token on the revision's public catalogue, so revisions never mix.
+    // github.com to a GHE.com tenant after the startup revision was captured must never get the
+    // tenant's endpoint or token on the revision's public catalogue, so revisions never mix; it is
+    // recomposed from the latest revision instead, so the move takes effect without a restart.
     [Fact]
-    public async Task InstanceMovedToATenantAfterTheRevision_RegistersNoTenantEndpointOrToken()
+    public async Task InstanceMovedToATenantAfterTheRevision_IsRecomposedOnTheTenantWithoutThePublicCatalogue()
     {
         var revision = new PlatformConfig
         {
@@ -133,8 +136,86 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
 
         server.ShouldNotCrossTenants();
         var registered = models.GetModels("copilot-work");
-        registered.ShouldNotBeEmpty("the revision's github.com instance keeps its public catalogue");
-        registered.ShouldAllBe(m => !m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+        registered.ShouldNotBeEmpty("discovery runs on the latest revision's tenant");
+        registered.ShouldAllBe(m => m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Liveness is per instance: rotating another provider's credential while the catalogue is
+    // composed must not withhold an enterprise tenant's endpoint and token, which would leave the
+    // tenant with no models until restart.
+    [Fact]
+    public async Task AnotherInstanceEditedAfterTheRevision_LeavesTheTenantsDiscoveryIntact()
+    {
+        var revision = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-acme"] = new() { Type = "github-copilot", Host = Acme.Host },
+                ["openai"] = new() { Type = "openai" },
+            }
+        };
+        var live = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-acme"] = new() { Type = "github-copilot", Host = Acme.Host },
+                ["openai"] = new() { Type = "openai", Enabled = false },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, revision, CreateManager(live, [("copilot-acme", Entry(Acme, Acme.Host))]), http, live);
+
+        server.ShouldNotCrossTenants();
+        var registered = models.GetModels("copilot-acme");
+        registered.ShouldNotBeEmpty();
+        registered.ShouldAllBe(m => m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // A reload on every composition pass leaves the changed instance refused twice; it is skipped
+    // and named in a warning rather than silently left without discovery.
+    [Fact]
+    public async Task InstanceStillChangingOnTheRecomposition_IsSkippedWithAWarningNamingIt()
+    {
+        var revision = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-work"] = new() { Type = "github-copilot" },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var logger = new RecordingLoggerFactory();
+        var manager = CreateManager(revision, authEntries: []);
+        var models = new ModelRegistry();
+        var monitor = new ReloadingOptionsMonitor(revision);
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var startup = source.Capture();
+        var edits = 0;
+        var churning = new ChurningEndpoints(manager, () => monitor.Reload(new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-work"] = new() { Type = "github-copilot", BaseUrl = $"https://edit-{++edits}.example.test" },
+            }
+        }));
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+        var composition = new ProviderModelCatalogComposition(
+            services.GetRequiredService<ModelCatalogComposer>(),
+            startup,
+            source,
+            churning,
+            manager,
+            new SingleClientFactory(http),
+            logger);
+
+        await composition.ComposeAsync(models);
+
+        edits.ShouldBeGreaterThanOrEqualTo(2);
+        logger.Warnings.ShouldHaveSingleItem().ShouldContain("copilot-work");
     }
 
     [Fact]
@@ -240,7 +321,8 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         PlatformConfig config,
         GatewayAuthManager manager,
         HttpClient http,
-        PlatformConfig? liveConfig = null)
+        PlatformConfig? liveConfig = null,
+        ILoggerFactory? loggerFactory = null)
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var monitor = new ReloadingOptionsMonitor(config);
@@ -251,12 +333,54 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         var composition = new ProviderModelCatalogComposition(
             services.GetRequiredService<ModelCatalogComposer>(),
             revision,
+            source,
             manager,
             manager,
             new SingleClientFactory(http),
-            NullLoggerFactory.Instance);
+            loggerFactory ?? NullLoggerFactory.Instance);
 
         await composition.ComposeAsync(models);
+    }
+
+    // Reloads the configuration on every endpoint lookup, as an operator editing the instance
+    // throughout startup would.
+    private sealed class ChurningEndpoints(IProviderEndpointResolver inner, Action edit) : IProviderEndpointResolver
+    {
+        public string? GetApiEndpoint(string providerInstance)
+        {
+            edit();
+            return inner.GetApiEndpoint(providerInstance);
+        }
+    }
+
+    private sealed class RecordingLoggerFactory : ILoggerFactory
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _warnings = new();
+
+        public IReadOnlyList<string> Warnings => _warnings.ToList();
+
+        public ILogger CreateLogger(string categoryName) => new Logger(_warnings);
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Logger(System.Collections.Concurrent.ConcurrentQueue<string> warnings) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel == LogLevel.Warning && formatter(state, exception).Contains("catalogue composition", StringComparison.Ordinal))
+                    warnings.Enqueue(formatter(state, exception));
+            }
+        }
     }
 
     private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory

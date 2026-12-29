@@ -95,7 +95,7 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
 
         monitor.Reload(Copilot(host: null, apiKey: null));
 
-        revision.Liveness.IsCurrent.ShouldBeTrue();
+        revision.Liveness.IsCurrent("copilot").ShouldBeTrue();
     }
 
     [Theory]
@@ -109,8 +109,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
 
         monitor.Reload(Copilot(host, apiKey));
 
-        revision.Liveness.IsCurrent.ShouldBeFalse();
-        source.Capture().Liveness.IsCurrent.ShouldBeTrue();
+        revision.Liveness.IsCurrent("copilot").ShouldBeFalse();
+        source.Capture().Liveness.IsCurrent("copilot").ShouldBeTrue();
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
         monitor.Reload(Copilot("acme.ghe.com", apiKey: null));
         monitor.Reload(Copilot(host: null, apiKey: null));
 
-        revision.Liveness.IsCurrent.ShouldBeFalse();
+        revision.Liveness.IsCurrent("copilot").ShouldBeFalse();
     }
 
     [Fact]
@@ -133,7 +133,50 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
         monitor.CurrentValue.Returns(Copilot(host: null, apiKey: null), Copilot("acme.ghe.com", apiKey: null));
         using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
 
-        source.Capture().Liveness.IsCurrent.ShouldBeFalse();
+        source.Capture().Liveness.IsCurrent("copilot").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Liveness_AnEditToAnotherInstance_LeavesThisInstanceCurrent()
+    {
+        var monitor = new ReloadingMonitor(TwoInstances(acmeHost: "acme.ghe.com", otherKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+
+        monitor.Reload(TwoInstances(acmeHost: "acme.ghe.com", otherKey: "rotated"));
+
+        revision.Liveness.IsCurrent("copilot-acme").ShouldBeTrue();
+        revision.Liveness.IsCurrent("COPILOT-ACME").ShouldBeTrue();
+        revision.Liveness.IsCurrent("openai").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Liveness_AnInstanceTheRevisionDoesNotDeclare_IsStaleAfterAnyProviderEdit()
+    {
+        var monitor = new ReloadingMonitor(TwoInstances(acmeHost: "acme.ghe.com", otherKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+
+        revision.Liveness.IsCurrent("copilot").ShouldBeTrue();
+        monitor.Reload(TwoInstances(acmeHost: "acme.ghe.com", otherKey: "rotated"));
+
+        // An undeclared key may resolve through another instance (an alias), so any edit can change it.
+        revision.Liveness.IsCurrent("copilot").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Liveness_AddingAnInstanceLeavesTheDeclaredOnesCurrent()
+    {
+        var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+
+        var grown = Copilot(host: null, apiKey: null);
+        grown.Providers!["openai"] = new() { Type = "openai" };
+        monitor.Reload(grown);
+
+        revision.Liveness.IsCurrent("copilot").ShouldBeTrue();
+        revision.Liveness.IsCurrent("openai").ShouldBeFalse();
     }
 
     [Fact]
@@ -156,6 +199,15 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     private static PlatformConfig Copilot(string? host, string? apiKey) => new()
     {
         Providers = new() { ["copilot"] = new() { Type = "github-copilot", Host = host, ApiKey = apiKey } },
+    };
+
+    private static PlatformConfig TwoInstances(string? acmeHost, string? otherKey) => new()
+    {
+        Providers = new()
+        {
+            ["copilot-acme"] = new() { Type = "github-copilot", Host = acmeHost },
+            ["openai"] = new() { Type = "openai", ApiKey = otherKey },
+        },
     };
 
     private sealed class ReloadingMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>

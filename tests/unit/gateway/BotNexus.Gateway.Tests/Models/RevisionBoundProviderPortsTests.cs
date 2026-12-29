@@ -6,8 +6,9 @@ namespace BotNexus.Gateway.Tests.Models;
 
 /// <summary>
 /// Catalogue composition reads endpoints and credentials from live authorities while its instances
-/// come from the startup revision. These pin that a value is only returned while that revision is
-/// current, checked both before and after the delegated lookup.
+/// come from the startup revision. These pin that a value is only returned while the asked instance is
+/// still current in that revision, checked after the delegated lookup, and that a refused instance is
+/// recorded so the composition can recompose it.
 /// </summary>
 public sealed class RevisionBoundProviderPortsTests
 {
@@ -22,42 +23,57 @@ public sealed class RevisionBoundProviderPortsTests
         ports.GetApiEndpoint("copilot-work").ShouldBe(Endpoint);
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBe("key");
         (await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None)).ApiKey.ShouldBe("key");
+        ports.Refused.ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task StaleRevision_ReturnsNothingWithoutAskingTheAuthorities()
+    public async Task StaleInstance_ReturnsNothingAndIsRecordedAsRefused()
     {
         var authority = new FakeAuthority();
-        var ports = new RevisionBoundProviderPorts(new FakeLiveness { IsCurrent = false }, authority, authority);
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness("copilot-work"), authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBeNull();
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBeNull();
         (await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None)).ApiKey.ShouldBeNull();
-        authority.Lookups.ShouldBe(0);
+        ports.Refused.ShouldBe(["copilot-work"]);
     }
 
     [Fact]
-    public async Task RevisionGoesStaleDuringTheLookup_ReturnsNothing()
+    public async Task AnotherInstanceGoingStale_DoesNotWithholdThisInstancesValues()
+    {
+        var authority = new FakeAuthority();
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness("openai"), authority, authority);
+
+        ports.GetApiEndpoint("copilot-work").ShouldBe(Endpoint);
+        (await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None)).ApiKey.ShouldBe("key");
+        (await ports.GetApiKeyAsync("openai", CancellationToken.None)).ShouldBeNull();
+        ports.Refused.ShouldBe(["openai"]);
+    }
+
+    [Fact]
+    public async Task InstanceGoesStaleDuringTheLookup_ReturnsNothing()
     {
         var liveness = new FakeLiveness();
-        var authority = new FakeAuthority { DuringLookup = () => liveness.IsCurrent = false };
+        var authority = new FakeAuthority { DuringLookup = () => liveness.Stale.Add("copilot-work") };
         var ports = new RevisionBoundProviderPorts(liveness, authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBeNull();
 
-        liveness.IsCurrent = true;
+        liveness.Stale.Clear();
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBeNull();
 
-        liveness.IsCurrent = true;
+        liveness.Stale.Clear();
         var credential = await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None);
         credential.ApiKey.ShouldBeNull();
         credential.Issuer.ShouldBeNull();
         authority.Lookups.ShouldBe(3);
     }
 
-    private sealed class FakeLiveness : IProviderConfigurationRevisionLiveness
+    private sealed class FakeLiveness(params string[] stale) : IProviderConfigurationRevisionLiveness
     {
-        public bool IsCurrent { get; set; } = true;
+        public HashSet<string> Stale { get; } = new(stale, StringComparer.OrdinalIgnoreCase);
+
+        public bool IsCurrent(string providerInstance) => !Stale.Contains(providerInstance);
     }
 
     private sealed class FakeAuthority : IProviderEndpointResolver, IProviderCredentialSource

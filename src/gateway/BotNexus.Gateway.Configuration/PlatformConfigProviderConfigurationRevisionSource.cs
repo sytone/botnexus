@@ -12,18 +12,22 @@ namespace BotNexus.Gateway.Configuration;
 /// authentication without referencing gateway configuration types, all from the same revision.
 /// </summary>
 /// <remarks>
-/// The source numbers provider-configuration generations: a reload advances the generation only when
-/// the providers section actually changed, so a reload that rewrites identical values (a repeated
-/// file-watcher event, a regenerated projection) never invalidates a captured revision.
+/// The source numbers provider-configuration generations, for the whole providers section and for each
+/// declaration: a reload advances a generation only when those values actually changed, so a reload
+/// that rewrites identical values (a repeated file-watcher event, a regenerated projection) never
+/// invalidates a captured revision, and an edit to one instance never invalidates another's.
 /// </remarks>
 public sealed class PlatformConfigProviderConfigurationRevisionSource : IProviderConfigurationRevisionSource, IDisposable
 {
     private readonly IOptionsMonitor<PlatformConfig> _platformConfig;
     private readonly IDisposable? _subscription;
     private readonly Lock _gate = new();
-    // The providers section of the latest observed configuration; null until the first observation.
-    private string? _providers;
-    private long _generation;
+    // Fingerprints of the latest observed configuration; null until the first observation.
+    private string? _section;
+    private long _sectionGeneration;
+    // Per declaration key: its latest fingerprint (null once removed) and the generation it changed at.
+    private readonly Dictionary<string, (string? Fingerprint, long Generation)> _declarations = new(StringComparer.OrdinalIgnoreCase);
+    private long _clock;
 
     /// <summary>
     /// Creates a source that reads the live platform configuration once per capture and observes its
@@ -45,41 +49,84 @@ public sealed class PlatformConfigProviderConfigurationRevisionSource : IProvide
     public ProviderConfigurationRevision Capture()
     {
         var config = _platformConfig.CurrentValue;
-        var generation = Observe(config);
         IReadOnlyList<ConfiguredProviderInstance> instances = config.Providers is { Count: > 0 } providers
             ? providers.Select(PlatformConfigProviderProjection.ToInstance).ToList()
             : [];
-        return new ProviderConfigurationRevision(instances, new DeclaredModels(config), new DeclaredAuthentication(config), new Liveness(this, generation));
+        return new ProviderConfigurationRevision(instances, new DeclaredModels(config), new DeclaredAuthentication(config), Snapshot(config));
     }
 
-    // Every reload is observed (the monitor's change callback), not only the configuration seen when
-    // a caller asks, so a change that a later reload reverts still advances the generation. Returns
-    // the generation of config.
-    private long Observe(PlatformConfig config)
+    // Observes config and records its generations under the same lock, so a concurrent reload can
+    // never pair this revision's instances with another revision's generations.
+    private Liveness Snapshot(PlatformConfig config)
     {
-        var providers = Fingerprint(config);
         lock (_gate)
         {
-            if (_providers is not null && !string.Equals(providers, _providers, StringComparison.Ordinal))
-                _generation++;
-            _providers = providers;
-
-            return _generation;
+            Observe(config);
+            var declarations = _declarations
+                .Where(declaration => declaration.Value.Fingerprint is not null)
+                .ToDictionary(declaration => declaration.Key, declaration => declaration.Value.Generation, StringComparer.OrdinalIgnoreCase);
+            return new Liveness(this, _sectionGeneration, declarations);
         }
     }
 
-    // The whole providers section, credentials included, so a change that only selects another
-    // credential, or that renames the key an alias resolves through, is still a new generation. Hashed
-    // so the source never keeps another copy of the credentials.
-    private static string Fingerprint(PlatformConfig config)
-        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(config.Providers)));
+    // Every reload is observed (the monitor's change callback), not only the configuration seen when
+    // a caller asks, so a change that a later reload reverts still advances the generations.
+    // The lock is re-entrant, so Snapshot and IsUnchanged observe and read atomically.
+    private void Observe(PlatformConfig config)
+    {
+        var section = Fingerprint(config.Providers);
+        var declarations = (config.Providers ?? [])
+            .GroupBy(declaration => declaration.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => Fingerprint(group.OrderBy(declaration => declaration.Key, StringComparer.Ordinal).ToList()),
+                StringComparer.OrdinalIgnoreCase);
+        lock (_gate)
+        {
+            if (string.Equals(section, _section, StringComparison.Ordinal))
+                return;
+            _section = section;
+            _sectionGeneration++;
+            foreach (var key in declarations.Keys.Union(_declarations.Keys, StringComparer.OrdinalIgnoreCase).ToList())
+            {
+                var fingerprint = declarations.GetValueOrDefault(key);
+                if (!_declarations.TryGetValue(key, out var previous) || !string.Equals(previous.Fingerprint, fingerprint, StringComparison.Ordinal))
+                    _declarations[key] = (fingerprint, ++_clock);
+            }
+        }
+    }
 
-    // Also observes the configuration it is asked about, so it stays correct for a monitor that does
-    // not raise change callbacks.
-    private sealed class Liveness(PlatformConfigProviderConfigurationRevisionSource source, long generation)
+    private bool IsUnchanged(string providerInstance, long sectionGeneration, IReadOnlyDictionary<string, long> declarations)
+    {
+        lock (_gate)
+        {
+            Observe(_platformConfig.CurrentValue);
+            return declarations.TryGetValue(providerInstance, out var generation)
+                ? _declarations.TryGetValue(providerInstance, out var current) && current.Generation == generation
+                : _sectionGeneration == sectionGeneration;
+        }
+    }
+
+    // Credentials included, so a change that only selects another credential is still a new
+    // generation. Hashed so the source never keeps another copy of the credentials.
+    private static string Fingerprint<T>(T value)
+        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+
+    // A declared instance is current while its own declaration is unchanged. Any other name may
+    // resolve through any declaration (an alias, or a key renamed to the name), so it is current only
+    // while the whole section is. Also observes the configuration it is asked about, so it stays
+    // correct for a monitor that does not raise change callbacks.
+    private sealed class Liveness(
+        PlatformConfigProviderConfigurationRevisionSource source,
+        long sectionGeneration,
+        IReadOnlyDictionary<string, long> declarations)
         : IProviderConfigurationRevisionLiveness
     {
-        public bool IsCurrent => source.Observe(source._platformConfig.CurrentValue) == generation;
+        public bool IsCurrent(string providerInstance)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(providerInstance);
+            return source.IsUnchanged(providerInstance, sectionGeneration, declarations);
+        }
     }
 
     // Bound to the captured configuration, never the monitor, so every model lookup sees the
