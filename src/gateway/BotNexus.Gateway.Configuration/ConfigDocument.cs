@@ -208,14 +208,22 @@ public sealed class ConfigDocument
     {
         RequireRecognised(sectionPath);
 
-        if (_root.GetEntry(sectionPath, key)?.DeepClone() is not { } entry)
+        if (_root.GetEntry(sectionPath, key) is not { } stored)
             return null;
 
-        // Redaction walks whole-config paths, so rebuild the entry's ancestry around a copy and
+        // Redaction matches the camelCase secret paths, but configuration binds case-insensitively
+        // and patches keep an existing spelling such as ApiKey. Re-parsing the copy with
+        // case-insensitive objects lets every spelling match, and the masked value keeps the
+        // spelling the operator wrote.
+        var caseInsensitive = new JsonNodeOptions { PropertyNameCaseInsensitive = true };
+        if (JsonNode.Parse(stored.ToJsonString(), caseInsensitive) is not { } entry)
+            return null;
+
+        // Redaction walks whole-config paths, so rebuild the entry's ancestry around the copy and
         // let it mask the copy in place.
-        var wrapper = new JsonObject { [key] = entry };
+        var wrapper = new JsonObject(caseInsensitive) { [key] = entry };
         foreach (var segment in sectionPath.Split('.').Reverse())
-            wrapper = new JsonObject { [segment] = wrapper };
+            wrapper = new JsonObject(caseInsensitive) { [segment] = wrapper };
         wrapper.Redact();
 
         return entry.ToJsonString(new JsonSerializerOptions { WriteIndented = true });

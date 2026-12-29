@@ -46,6 +46,25 @@ public sealed class ConfigDocumentTests
         config.DescribeRedactedEntry("providers", "absent").ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("ApiKey")]
+    [InlineData("APIKEY")]
+    public void DescribeRedactedEntry_MasksASecretWhateverItsSpelling(string spelling)
+    {
+        // Configuration binds case-insensitively and patches keep an existing spelling, so a
+        // hand-written ApiKey is just as much a credential as apiKey.
+        var config = ConfigDocument.Parse(
+            """{"providers":{"acme":{"SPELLING":"sk-live-secret-123","baseUrl":"https://acme.example/v1"}}}"""
+                .Replace("SPELLING", spelling, StringComparison.Ordinal));
+
+        var shown = config.DescribeRedactedEntry("providers", "acme");
+
+        shown.ShouldNotBeNull();
+        shown.ShouldNotContain("sk-live-secret-123");
+        shown.ShouldContain($"\"{spelling}\": \"{ConfigSecretMerge.Placeholder}\"");
+        shown.ShouldContain("https://acme.example/v1");
+    }
+
     // ── AC3: unrecognised paths fail explicitly ────────────────────────────────────────
 
     [Theory]
