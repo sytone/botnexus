@@ -6,6 +6,7 @@ using BotNexus.Cli.Commands;
 using BotNexus.Cli.Commands.Provider;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using AuthFileCredentialStore = BotNexus.Cli.Commands.Provider.AuthFileCredentialStore;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 
@@ -53,7 +54,7 @@ public sealed class ProviderSetupWizardTests
             var exit = await RunAsync(setup, home);
 
             exit.ShouldBe(0);
-            var document = await CliConfigMutation.ReadFromHomeAsync(home, CancellationToken.None);
+            var document = await CliTestConfiguration.Mutation.ReadFromHomeAsync(home, CancellationToken.None);
             document.TryGetString("providers.acme.apiKey", out var apiKey).ShouldBeTrue();
             apiKey.ShouldBe("sk-acme");
             document.TryGetString("providers.acme.defaultModel", out var model).ShouldBeTrue();
@@ -167,7 +168,7 @@ public sealed class ProviderSetupWizardTests
             await Should.ThrowAsync<IOException>(() => RunAsync(failing, home));
 
             failing.CommitAttempted.ShouldBeTrue();
-            var snapshot = await new CliProviderConfigurationReader().ReadAsync(home, CancellationToken.None);
+            var snapshot = await new CliProviderConfigurationReader(CliTestConfiguration.Mutation).ReadAsync(home, CancellationToken.None);
             snapshot.FindProviderKey("acme").ShouldBeNull();
         }
         finally
@@ -184,7 +185,7 @@ public sealed class ProviderSetupWizardTests
         {
             var failing = new FailingCommitSetup(
                 new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
-                beforeFailing: () => CliConfigMutation.ApplyToHomeAsync(
+                beforeFailing: () => CliTestConfiguration.Mutation.ApplyToHomeAsync(
                     home,
                     document => document.TryPatchEntry("providers", "acme", new ConfigValueMap().Set("apiKey", "sk-concurrent"), out var error) ? null : error,
                     "concurrent-edit",
@@ -307,7 +308,7 @@ public sealed class ProviderSetupWizardTests
         // A provider that stages a sign-in bound to a tenant must find that binding saved by the
         // time it commits, and its credential must land in the host's real credential store.
         var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
-        var setup = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(), "acme.ghe.com");
+        var setup = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(CliTestConfiguration.Mutation), "acme.ghe.com");
         try
         {
             (await RunAsync(setup, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
@@ -332,11 +333,11 @@ public sealed class ProviderSetupWizardTests
         var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var tenant = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(), "acme.ghe.com");
+            var tenant = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(CliTestConfiguration.Mutation), "acme.ghe.com");
             (await RunAsync(tenant, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
             (await SavedSettingAsync(home, "copilot-acme", "host")).ShouldBe("acme.ghe.com");
 
-            var github = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(), host: null);
+            var github = new StagedSignInSetup(new AuthFileCredentialStore(), new CliProviderConfigurationReader(CliTestConfiguration.Mutation), host: null);
             (await RunAsync(github, home, instance: "copilot-acme", providerType: "github-copilot")).ShouldBe(0);
 
             github.HostAtCommit.ShouldBeNull();
@@ -356,7 +357,7 @@ public sealed class ProviderSetupWizardTests
         var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         var setup = new RecordingSetup(
             new ProviderSetupResult("auth:acme") { OfferCatalogueModels = false },
-            duringSignIn: () => CliConfigMutation.ApplyToHomeAsync(
+            duringSignIn: () => CliTestConfiguration.Mutation.ApplyToHomeAsync(
                 home,
                 document => document.TryPatchEntry(
                     "providers", "acme", new ConfigValueMap().Set("type", "anthropic").Set("apiKey", "sk-anthropic"), out var error) ? null : error,
@@ -424,7 +425,7 @@ public sealed class ProviderSetupWizardTests
 
     private static async Task<string?> SavedSettingAsync(string home, string instance, string setting)
     {
-        var snapshot = await new CliProviderConfigurationReader().ReadAsync(home, CancellationToken.None);
+        var snapshot = await new CliProviderConfigurationReader(CliTestConfiguration.Mutation).ReadAsync(home, CancellationToken.None);
         return snapshot.FindProviderKey(instance) is { } key ? snapshot.GetSetting(key, setting) : null;
     }
 

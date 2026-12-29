@@ -23,7 +23,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
     [Fact]
     public async Task DoctorConfig_ReturnsMissingFileError_WhenConfigAbsent()
     {
-        var cmd = new DoctorConfigCommand();
+        var cmd = new DoctorConfigCommand(CliTestConfiguration.Mutation);
         var result = await cmd.ExecuteAsync(
             "/nonexistent/path/config.json",
             autoApply: true, dryRun: false, verbose: false,
@@ -52,7 +52,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         var configPath = await WriteTempConfigAsync(fullConfig);
         try
         {
-            var cmd = new DoctorConfigCommand();
+            var cmd = new DoctorConfigCommand(CliTestConfiguration.Mutation);
             var result = await cmd.ExecuteAsync(
                 configPath,
                 autoApply: false, dryRun: false, verbose: false,
@@ -83,7 +83,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         var configPath = await WriteTempConfigAsync(minimal);
         try
         {
-            var cmd = new DoctorConfigCommand();
+            var cmd = new DoctorConfigCommand(CliTestConfiguration.Mutation);
             var result = await cmd.ExecuteAsync(
                 configPath,
                 autoApply: true, dryRun: false, verbose: false,
@@ -125,7 +125,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         {
             var originalContent = await File.ReadAllTextAsync(configPath);
 
-            var cmd = new DoctorConfigCommand();
+            var cmd = new DoctorConfigCommand(CliTestConfiguration.Mutation);
             // 20s guard: if the interactivity guard regresses this will block
             // forever, so fail fast instead of hanging the whole test host.
             var exec = cmd.ExecuteAsync(
@@ -157,7 +157,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         {
             var originalContent = await File.ReadAllTextAsync(configPath);
 
-            var cmd = new DoctorConfigCommand();
+            var cmd = new DoctorConfigCommand(CliTestConfiguration.Mutation);
             await cmd.ExecuteAsync(
                 configPath,
                 autoApply: true, dryRun: true, verbose: false,
@@ -179,7 +179,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         {
             var before = await File.ReadAllTextAsync(configPath);
 
-            var result = await new DoctorConfigCommand().ExecuteAsync(
+            var result = await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
                 configPath, autoApply: true, dryRun: true, verbose: false, CancellationToken.None);
 
             result.ShouldBe(0);
@@ -199,7 +199,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         var configPath = await WriteTempConfigAsync(LegacyExtensionsJson);
         try
         {
-            await new DoctorConfigCommand().ExecuteAsync(
+            await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
                 configPath, autoApply: true, dryRun: false, verbose: false, CancellationToken.None);
 
             var written = await File.ReadAllTextAsync(configPath);
@@ -238,7 +238,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         {
             var before = await File.ReadAllTextAsync(configPath);
 
-            var result = await new DoctorConfigCommand().ExecuteAsync(
+            var result = await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
                 configPath, autoApply: true, dryRun, verbose: false, CancellationToken.None);
 
             result.ShouldBe(1);

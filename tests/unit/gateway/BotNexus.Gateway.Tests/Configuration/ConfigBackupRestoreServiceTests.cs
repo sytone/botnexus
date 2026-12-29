@@ -210,7 +210,7 @@ public sealed class ConfigBackupRestoreServiceTests
     public async Task Restore_BackupWithAHostItsProviderRefuses_IsRefusedOnlyByAProviderValidatingWriter(bool providerValidated)
     {
         var h = CreateHarness(providerAuth: providerValidated
-            ? new ProviderAuthConfigurationValidator([new BotNexus.Agent.Providers.Copilot.CopilotProviderAuthContributor()])
+            ? new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new BotNexus.Agent.Providers.Copilot.CopilotProviderAuthContributor()]))
             : null);
         var id = SeedBackup(h, "20260101-101500", "lookalike-host", """
             {

@@ -1,6 +1,4 @@
 using BotNexus.Agent.Providers.Core.Authentication;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Configuration;
@@ -13,17 +11,19 @@ namespace BotNexus.Gateway.Configuration;
 /// </summary>
 public sealed class ProviderAuthConfigurationValidator : IValidateOptions<PlatformConfig>
 {
-    private readonly ProviderAuthPolicyResolver _policies;
-
-    /// <summary>Creates the validator over every registered provider authentication contributor.</summary>
-    /// <param name="contributors">The provider authentication contributors.</param>
-    /// <param name="logger">Receives provider-ownership conflicts.</param>
-    public ProviderAuthConfigurationValidator(
-        IEnumerable<IProviderAuthContributor> contributors,
-        ILogger<ProviderAuthConfigurationValidator>? logger = null)
+    /// <summary>Creates the validator over the process's provider policy resolver.</summary>
+    /// <param name="policies">Finds the provider package that owns each instance.</param>
+    public ProviderAuthConfigurationValidator(ProviderAuthPolicyResolver policies)
     {
-        _policies = new ProviderAuthPolicyResolver(contributors, (ILogger?)logger ?? NullLogger.Instance);
+        ArgumentNullException.ThrowIfNull(policies);
+        Policies = policies;
     }
+
+    /// <summary>
+    /// The resolver the rules come from. A host registers this same instance for its credential
+    /// manager, so the process judges configuration and credentials by one set of contributors.
+    /// </summary>
+    public ProviderAuthPolicyResolver Policies { get; }
 
     /// <inheritdoc />
     public ValidateOptionsResult Validate(string? name, PlatformConfig options)
@@ -51,7 +51,7 @@ public sealed class ProviderAuthConfigurationValidator : IValidateOptions<Platfo
             // A disabled provider sends no credential; it is validated again when it is enabled.
             if (provider is null || !provider.Enabled)
                 continue;
-            var policy = _policies.Resolve(key, new PlatformConfig { Providers = new() { [key] = provider } }).Policy;
+            var policy = Policies.Resolve(key, new PlatformConfig { Providers = new() { [key] = provider } }).Policy;
             errors.AddRange(policy.ValidateConfiguration($"providers.{key}"));
         }
 

@@ -182,7 +182,12 @@ public sealed class SqliteProviderAddLiveAssignmentTests
                 Array.Empty<IAgentChangeNotifier>(),
                 new BotNexusHome(fileSystem, homePath),
                 modelRegistry: modelRegistry);
-            var authManager = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
+            var authManager = new GatewayAuthManager(
+                options,
+                NullLogger<GatewayAuthManager>.Instance,
+                new AuthFileCredentialStore(fileSystem, NullLogger<AuthFileCredentialStore>.Instance),
+                new ProviderAuthPolicyResolver([new CopilotProviderAuthContributor()]),
+                NullProviderHealthObserver.Instance);
             var healthCheck = new DefaultProviderHealthCheck(
                 modelRegistry,
                 authManager,

@@ -355,7 +355,7 @@ public sealed class AgentExecCommandTests
     [Fact]
     public void AgentCommandGroup_ExposesExecAlongsideTheConfigurationSubcommands()
     {
-        var group = new AgentCommands().Build(
+        var group = new AgentCommands(CliTestConfiguration.Mutation).Build(
             new System.CommandLine.Option<bool>("--verbose"),
             new System.CommandLine.Option<string?>("--target"));
 

@@ -165,7 +165,7 @@ public sealed class InitCommandTests
 
         // doctor config --yes applies its migrations and rewrites the file; listenUrl is not its
         // business and must survive untouched.
-        var doctorResult = await new DoctorConfigCommand().ExecuteAsync(
+        var doctorResult = await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
             home.ConfigPath, autoApply: true, dryRun: false, verbose: false, CancellationToken.None);
         doctorResult.ShouldBe(0);
 

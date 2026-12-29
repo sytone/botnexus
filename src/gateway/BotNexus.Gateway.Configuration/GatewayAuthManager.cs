@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Abstractions;
 using System.Security.Cryptography;
 using System.Text;
@@ -31,54 +32,64 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     // process without being a reusable fingerprint of the refresh credential outside it.
     private readonly byte[] _accountGenerationKey = RandomNumberGenerator.GetBytes(32);
 
-    /// <summary>Creates an auth manager that reports credential outcomes nowhere.</summary>
-    /// <param name="platformConfig">The live platform configuration.</param>
-    /// <param name="logger">Receives credential diagnostics; never credentials or auth paths.</param>
-    /// <param name="fileSystem">Reads and writes <c>auth.json</c>.</param>
-    /// <param name="contributors">Every provider package's authentication rules.</param>
-    public GatewayAuthManager(
-        IOptionsMonitor<PlatformConfig> platformConfig,
-        ILogger<GatewayAuthManager> logger,
-        IFileSystem fileSystem,
-        IEnumerable<IProviderAuthContributor> contributors)
-        : this(platformConfig, logger, fileSystem, contributors, NullProviderHealthObserver.Instance)
-    {
-    }
+    // Each conflicting instance is reported once, not on every credential resolution.
+    private readonly ConcurrentDictionary<string, byte> _reportedConflicts = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Creates an auth manager that reports credential outcomes to a health observer (#3281).
-    /// The observer receives every refresh attempt so that repeated upstream failures can become a
-    /// <c>health.degraded</c> event instead of a log line nobody sees.
+    /// Creates the auth manager the host composes. The credential store and the policy resolver are
+    /// process singletons: the resolver is the one the configuration validator uses, so a binding a
+    /// write refuses is refused here too, and the store is the single cache of <c>auth.json</c>.
     /// </summary>
     /// <param name="platformConfig">The live platform configuration.</param>
     /// <param name="logger">Receives credential diagnostics; never credentials or auth paths.</param>
-    /// <param name="fileSystem">Reads and writes <c>auth.json</c>.</param>
-    /// <param name="contributors">Every provider package's authentication rules.</param>
-    /// <param name="healthObserver">Receives every refresh outcome.</param>
+    /// <param name="store">The process's cache of stored sign-ins.</param>
+    /// <param name="policies">Finds the provider package that owns each instance.</param>
+    /// <param name="healthObserver">Receives every refresh outcome (#3281), so repeated upstream failures can become a <c>health.degraded</c> event.</param>
     public GatewayAuthManager(
         IOptionsMonitor<PlatformConfig> platformConfig,
         ILogger<GatewayAuthManager> logger,
-        IFileSystem fileSystem,
-        IEnumerable<IProviderAuthContributor> contributors,
+        AuthFileCredentialStore store,
+        ProviderAuthPolicyResolver policies,
         IProviderHealthObserver healthObserver)
-        : this(platformConfig, logger, fileSystem, contributors, healthObserver, AuthFilePaths.Default(fileSystem))
     {
+        ArgumentNullException.ThrowIfNull(platformConfig);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(policies);
+        ArgumentNullException.ThrowIfNull(healthObserver);
+        _platformConfig = platformConfig;
+        _logger = logger;
+        _store = store;
+        _policies = policies;
+        _healthObserver = healthObserver;
     }
 
-    /// <summary>Creates an auth manager over explicit auth-file locations, so tests never touch the real home.</summary>
+    // Test compositions: each builds a private store over the given files and a resolver over the
+    // given contributors, which a host never does because it shares both process-wide.
     internal GatewayAuthManager(
         IOptionsMonitor<PlatformConfig> platformConfig,
         ILogger<GatewayAuthManager> logger,
         IFileSystem fileSystem,
         IEnumerable<IProviderAuthContributor> contributors,
-        IProviderHealthObserver healthObserver,
-        AuthFilePaths authFiles)
+        IProviderHealthObserver? healthObserver = null)
+        : this(platformConfig, logger, fileSystem, contributors, healthObserver, AuthFilePaths.Default(fileSystem))
     {
-        _platformConfig = platformConfig;
-        _logger = logger;
-        _healthObserver = healthObserver ?? NullProviderHealthObserver.Instance;
-        _store = new AuthFileCredentialStore(fileSystem, logger, authFiles);
-        _policies = new ProviderAuthPolicyResolver(contributors, logger);
+    }
+
+    internal GatewayAuthManager(
+        IOptionsMonitor<PlatformConfig> platformConfig,
+        ILogger<GatewayAuthManager> logger,
+        IFileSystem fileSystem,
+        IEnumerable<IProviderAuthContributor> contributors,
+        IProviderHealthObserver? healthObserver,
+        AuthFilePaths authFiles)
+        : this(
+            platformConfig,
+            logger,
+            new AuthFileCredentialStore(fileSystem, logger, authFiles),
+            new ProviderAuthPolicyResolver(contributors),
+            healthObserver ?? NullProviderHealthObserver.Instance)
+    {
     }
 
     /// <summary>
@@ -417,7 +428,19 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// </summary>
     public void InvalidateCache() => _store.Invalidate();
 
-    private ProviderAuthContext Context(string provider) => _policies.Resolve(provider, _platformConfig.CurrentValue);
+    private ProviderAuthContext Context(string provider)
+    {
+        var context = _policies.Resolve(provider, _platformConfig.CurrentValue);
+        if (context.IsConflicted && _reportedConflicts.TryAdd(provider, 0))
+        {
+            // The key can come from a request, so line breaks are removed to keep it on one log line.
+            _logger.LogError(
+                "Provider instance '{Provider}' is claimed by more than one provider package; every credential for it is refused.",
+                provider.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal));
+        }
+
+        return context;
+    }
 
     // The auth file is synchronized and locked before the context is resolved, so a selection never
     // pairs a policy captured before a blocking reload with the credential that reload produced.

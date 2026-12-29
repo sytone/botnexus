@@ -565,9 +565,20 @@ public static class GatewayServiceCollectionExtensions
     /// into Gateway service registration.
     /// </summary>
     /// <param name="services">Service collection.</param>
+    /// <param name="providerAuth">
+    /// The process's provider-owned configuration rules, built once by the composition root. The same
+    /// instance guards the configuration source, every writer and options validation, and its resolver
+    /// serves the credential manager, so the process applies one set of provider rules everywhere.
+    /// </param>
     /// <param name="configPath">Optional explicit path to platform config.</param>
-    public static IServiceCollection AddPlatformConfiguration(this IServiceCollection services, string? configPath = null, IConfiguration? configuration = null)
+    /// <param name="configuration">The host's configuration pipeline; when null the same pipeline is built here.</param>
+    public static IServiceCollection AddPlatformConfiguration(
+        this IServiceCollection services,
+        ProviderAuthConfigurationValidator providerAuth,
+        string? configPath = null,
+        IConfiguration? configuration = null)
     {
+        ArgumentNullException.ThrowIfNull(providerAuth);
         var fileSystem = new FileSystem();
         var resolvedConfigPath = string.IsNullOrWhiteSpace(configPath)
             ? PlatformConfigLoader.GetDefaultConfigPath(fileSystem)
@@ -575,7 +586,7 @@ public static class GatewayServiceCollectionExtensions
         var configDirectory = Path.GetDirectoryName(resolvedConfigPath) ?? PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem);
 
         PlatformConfigLoader.EnsureConfigDirectory(configDirectory, fileSystem);
-        var config = LoadConfigForRegistration(configuration, resolvedConfigPath, fileSystem);
+        var config = LoadConfigForRegistration(configuration, resolvedConfigPath, fileSystem, providerAuth);
 
         // #3504: ONE registration path. Previously an `IConfiguration`-present branch bound from the
         // pipeline while an else-branch hand-loaded the file on every options access - two ways to
@@ -583,9 +594,7 @@ public static class GatewayServiceCollectionExtensions
         // last-known-good. When no configuration was threaded in we now build the same pipeline
         // instead of reading the file, so every host binds identically.
         configuration ??= new ConfigurationBuilder()
-            .AddPlatformConfiguration(
-                resolvedConfigPath,
-                providerAuth: ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator())
+            .AddPlatformConfiguration(resolvedConfigPath, providerAuth: providerAuth)
             .Build();
 
         // Bind PlatformConfig from the IConfiguration root. IOptionsMonitor hot-reload comes free
@@ -602,8 +611,9 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetService<ILogger<PlatformConfigOptionsValidator>>()));
         // #5287: provider-owned configuration rules (for example a provider's host binding) are
         // validated by the provider package that owns the instance, never by the gateway.
-        services.AddSingleton<ProviderAuthConfigurationValidator>();
-        services.AddSingleton<IValidateOptions<PlatformConfig>>(sp => sp.GetRequiredService<ProviderAuthConfigurationValidator>());
+        services.AddSingleton(providerAuth);
+        services.AddSingleton<IValidateOptions<PlatformConfig>>(providerAuth);
+        services.Replace(ServiceDescriptor.Singleton(providerAuth.Policies));
 
         // #3281: the world event bus and the provider-health observer are registered together
         // because neither is useful alone. The bus had no publisher and no registration at all -
@@ -770,7 +780,19 @@ public static class GatewayServiceCollectionExtensions
     /// </remarks>
     public static IServiceCollection AddProviderHost(this IServiceCollection services)
     {
-        services.TryAddSingleton<GatewayAuthManager>();
+        // The credential store and policy resolver are process singletons. AddPlatformConfiguration
+        // replaces the resolver with the configuration validator's, so writes and credentials are
+        // judged by one set of contributors.
+        services.TryAddSingleton<AuthFileCredentialStore>();
+        services.TryAddSingleton<ProviderAuthPolicyResolver>();
+        // The observer is optional: AddPlatformConfiguration registers the world-event observer, and
+        // a host without it reports refresh outcomes nowhere.
+        services.TryAddSingleton(sp => new GatewayAuthManager(
+            sp.GetRequiredService<IOptionsMonitor<PlatformConfig>>(),
+            sp.GetRequiredService<ILogger<GatewayAuthManager>>(),
+            sp.GetRequiredService<AuthFileCredentialStore>(),
+            sp.GetRequiredService<ProviderAuthPolicyResolver>(),
+            sp.GetService<IProviderHealthObserver>() ?? NullProviderHealthObserver.Instance));
         services.AddProviderContributors().AddProviderModules();
         services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
         services.TryAddSingleton<IProviderConfigurationRevisionSource, PlatformConfigProviderConfigurationRevisionSource>();
@@ -865,13 +887,14 @@ public static class GatewayServiceCollectionExtensions
         target.Cron = source.Cron;
     }
 
-    private static PlatformConfig LoadConfigForRegistration(IConfiguration? configuration, string resolvedConfigPath, IFileSystem fileSystem)
+    private static PlatformConfig LoadConfigForRegistration(
+        IConfiguration? configuration, string resolvedConfigPath, IFileSystem fileSystem, ProviderAuthConfigurationValidator providerAuth)
     {
         // #3504: no hand-rolled load. When no IConfiguration was threaded in (tests, CLI-only
         // usage) build the same provider pipeline the gateway uses rather than reading the file
         // directly - so the store is visible and last-known-good applies in every host.
         configuration ??= new ConfigurationBuilder()
-            .AddPlatformConfiguration(resolvedConfigPath)
+            .AddPlatformConfiguration(resolvedConfigPath, providerAuth: providerAuth)
             .Build();
 
         var config = new PlatformConfig();

@@ -103,7 +103,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway(stale);
-        services.AddPlatformConfiguration(fixture.ConfigPath, canonical);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath, canonical);
         using var provider = services.BuildServiceProvider();
         var monitor = provider.GetRequiredService<IOptionsMonitor<CompactionOptions>>();
         monitor.CurrentValue.PreservedTailTokens.ShouldBe(2400);
@@ -558,7 +558,7 @@ public sealed class PlatformConfigurationTests
         services.AddLogging();
         services.AddBotNexusGateway();
         services.AddSingleton<ILocationResolver>(new StubLocationResolver());
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var gatewayOptions = provider.GetRequiredService<IOptions<GatewayOptions>>().Value;
@@ -698,11 +698,30 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var sessionStore = provider.GetRequiredService<ISessionStore>();
         sessionStore.ShouldBeOfType<InMemorySessionStore>();
+    }
+
+    [Fact]
+    public void AddPlatformConfiguration_SharesTheComposedProviderRules_WithAuthentication()
+    {
+        using var fixture = new PlatformConfigFixture(new PlatformConfig());
+        var validator = DeployedProviderAuth.Validator();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBotNexusGateway();
+        services.AddPlatformConfiguration(validator, fixture.ConfigPath);
+
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<ProviderAuthConfigurationValidator>().ShouldBeSameAs(validator);
+        provider.GetServices<IValidateOptions<PlatformConfig>>().ShouldContain(validator);
+        provider.GetRequiredService<ProviderAuthPolicyResolver>().ShouldBeSameAs(validator.Policies);
+        provider.GetRequiredService<GatewayAuthManager>().ShouldBeSameAs(provider.GetRequiredService<GatewayAuthManager>());
+        provider.GetRequiredService<AuthFileCredentialStore>().ShouldBeSameAs(provider.GetRequiredService<AuthFileCredentialStore>());
     }
 
     [Fact]
@@ -723,7 +742,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var sessionStore = provider.GetRequiredService<ISessionStore>();
@@ -748,7 +767,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var sessionStore = provider.GetRequiredService<ISessionStore>();
@@ -772,7 +791,7 @@ public sealed class PlatformConfigurationTests
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddBotNexusGateway();
-            services.AddPlatformConfiguration(configPath);
+            services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), configPath);
 
             using var provider = services.BuildServiceProvider();
             var sessionStore = provider.GetRequiredService<ISessionStore>();
@@ -807,7 +826,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var compaction = provider.GetRequiredService<IOptions<CompactionOptions>>().Value;
@@ -1215,7 +1234,7 @@ public sealed class PlatformConfigurationTests
         services.AddLogging();
         services.AddBotNexusGateway();
         services.AddSingleton<ILocationResolver>(new StubLocationResolver());
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
 

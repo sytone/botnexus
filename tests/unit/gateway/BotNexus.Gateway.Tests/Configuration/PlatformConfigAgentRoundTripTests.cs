@@ -57,7 +57,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IConfiguration>(host);
-        services.AddPlatformConfiguration(_configPath, platform);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), _configPath, platform);
         using var provider = services.BuildServiceProvider();
 
         var config = provider.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;

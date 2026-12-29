@@ -178,7 +178,9 @@ public sealed class VirtualWorld : IAsyncDisposable
                 tempHomePath,
                 options.SeedConfigAgentId,
                 cancellationToken);
-            services.AddPlatformConfiguration(configPath);
+            services.AddPlatformConfiguration(
+                new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver(ProviderContributorServiceCollectionExtensions.CreateDeployedContracts<BotNexus.Agent.Providers.Core.Authentication.IProviderAuthContributor>())),
+                configPath);
         }
 
         // The single virtual channel — register the concrete type AND the IChannelAdapter

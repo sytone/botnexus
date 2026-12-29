@@ -49,7 +49,7 @@ public sealed class GatewayAuthManagerProviderContractTests
     [Fact]
     public void InstanceClaimedByTwoProviders_FailsConfigurationValidation()
     {
-        var validator = new ProviderAuthConfigurationValidator([new FakeAuthContributor("fake"), new FakeAuthContributor("fake")]);
+        var validator = new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new FakeAuthContributor("fake"), new FakeAuthContributor("fake")]));
 
         validator.Validate(null, Config(("shared", "fake", null))).Failures
             .ShouldNotBeNull()
@@ -81,7 +81,7 @@ public sealed class GatewayAuthManagerProviderContractTests
     [Fact]
     public void UnclaimedInstanceWithAHost_FailsConfigurationValidation()
     {
-        var validator = new ProviderAuthConfigurationValidator([new FakeAuthContributor("fake")]);
+        var validator = new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new FakeAuthContributor("fake")]));
 
         validator.Validate(null, Config(("plain", "unclaimed", "acme.example"))).Failures
             .ShouldNotBeNull()
@@ -599,7 +599,7 @@ public sealed class GatewayAuthManagerProviderContractTests
     [Fact]
     public void DisabledInstanceWithAHost_IsValidatedOnlyOnceEnabled()
     {
-        var validator = new ProviderAuthConfigurationValidator([new FakeAuthContributor("fake")]);
+        var validator = new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new FakeAuthContributor("fake")]));
         var config = new PlatformConfig
         {
             Providers = new() { ["plain"] = new ProviderConfig { Type = "unclaimed", Host = "acme.example", Enabled = false } },

@@ -160,7 +160,7 @@ public sealed class ResilientJsonConfigurationReloadTests : IDisposable
                 optional: true,
                 reloadOnChange: false,
                 onLoadFailure: (message, _) => failures.Add(message),
-                providerAuth: new ProviderAuthConfigurationValidator([]))
+                providerAuth: new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([])))
             .Build();
 
         File.WriteAllText(ConfigPath, """

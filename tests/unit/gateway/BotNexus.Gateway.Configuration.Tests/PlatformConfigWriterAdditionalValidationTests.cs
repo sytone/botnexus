@@ -45,7 +45,7 @@ public sealed class PlatformConfigWriterAdditionalValidationTests : IDisposable
         await File.WriteAllTextAsync(path, original);
         var writer = new PlatformConfigWriter(
             path, new FileSystem(), backup: null, writer: null, pristineStore: null,
-            new ProviderAuthConfigurationValidator([]));
+            new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([])));
         const string expected = "providers.plain.host is not supported by this provider type.";
 
         var errors = await writer.MutateValidatedAsync(

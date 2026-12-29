@@ -477,7 +477,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         => CopilotOAuth.RefreshAsync(_http, credentials, cancellationToken);
 
     private static IEnumerable<string> ValidationFailures(PlatformConfig config)
-        => new ProviderAuthConfigurationValidator([new CopilotProviderAuthContributor()]).Validate(null, config).Failures ?? [];
+        => new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new CopilotProviderAuthContributor()])).Validate(null, config).Failures ?? [];
 
     private sealed class StaticOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
     {

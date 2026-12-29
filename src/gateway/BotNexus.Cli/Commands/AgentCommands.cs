@@ -9,7 +9,7 @@ using BotNexus.Cli.Services;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class AgentCommands
+internal sealed class AgentCommands(CliConfigMutation configMutation)
 {
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
     {
@@ -374,7 +374,7 @@ internal sealed class AgentCommands
             AnsiConsole.MarkupLine($"[yellow]Warning:[/] Removing default agent [green]{CliText.SafeDisplay(matchedId)}[/]. Update gateway.defaultAgentId if needed.");
         }
 
-        var saveCode = await CliConfigMutation.ApplyAsync(
+        var saveCode = await configMutation.ApplyAsync(
             configPath,
             document => document.TryRemoveEntry(AgentsPath, matchedId, out var error) ? null : error,
             "before-agent-remove",
@@ -683,7 +683,7 @@ internal sealed class AgentCommands
                 cancellationToken);
         }
 
-        var saveCode = await CliConfigMutation.ApplyAsync(
+        var saveCode = await configMutation.ApplyAsync(
             configPath,
             document =>
             {
@@ -843,13 +843,13 @@ internal sealed class AgentCommands
     /// <summary>Canonical path of the agents section.</summary>
     private const string AgentsPath = "agents";
 
-    private static async Task<CliConfigMutationResult> SetAgentEntryAsync(
+    private async Task<CliConfigMutationResult> SetAgentEntryAsync(
         string configPath,
         string agentId,
         AgentDefinitionConfig agent,
         bool verbose,
         CancellationToken cancellationToken)
-        => await CliConfigMutation.ApplyAsync(
+        => await configMutation.ApplyAsync(
             configPath,
             document => document.TrySetEntryFrom(AgentsPath, agentId, agent, out var error) ? null : error,
             "before-agent-update",

@@ -9,7 +9,7 @@ using BotNexus.Cli.Services;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
+internal sealed class ConfigCommands(IConfigPathResolver configPathResolver, CliConfigMutation configMutation)
 {
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
     {
@@ -103,7 +103,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// provider registration is gated on it existing. The store was unreachable by any supported
     /// action. This command is that action.
     /// </remarks>
-    private static Command BuildStoreCommand(Option<string?> targetOption)
+    private Command BuildStoreCommand(Option<string?> targetOption)
     {
         var storeCommand = new Command("store", "Manage the SQLite configuration store.");
         static string ResolveConfigPath(string? target) => Path.Combine(CliPaths.ResolveTarget(target), "config.json");
@@ -169,11 +169,11 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// Diagnostics omit configuration data and exception payloads, including in verbose mode.
     /// Preview permits SQLite WAL/SHM coordination, not configuration/schema/revision/permission/migration writes.
     /// </summary>
-    public static async Task<int> ExecuteStoreReconcileAsync(string configPath, bool apply, CancellationToken cancellationToken)
+    public async Task<int> ExecuteStoreReconcileAsync(string configPath, bool apply, CancellationToken cancellationToken)
     {
         // The union is checked against the provider-owned rules in preview and again under the
         // writer lock, so neither backend can receive a binding the gateway would refuse to load.
-        var providerAuth = ProviderContributorServiceCollectionExtensions.CreateProviderAuthConfigurationValidator();
+        var providerAuth = configMutation.ProviderAuth;
         var preview = await PlatformConfigWriter.PreviewReconciliationAsync(configPath, cancellationToken, providerAuth);
         if (!preview.CanApply)
         {
@@ -404,7 +404,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
     /// </summary>
     public int ExecuteBackupsList(string configPath)
     {
-        var service = CliConfigMutation.CreateRestoreService(configPath);
+        var service = configMutation.CreateRestoreService(configPath);
         var inspections = service.ListWithVerdicts();
 
         if (inspections.Count == 0)
@@ -446,7 +446,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
         bool verbose,
         CancellationToken cancellationToken)
     {
-        var service = CliConfigMutation.CreateRestoreService(configPath);
+        var service = configMutation.CreateRestoreService(configPath);
 
         ConfigRestoreResult result;
         try
@@ -530,7 +530,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             : [];
         if (agentIds.Count > 0)
         {
-            var document = await CliConfigMutation.ReadAsync(configPath, cancellationToken);
+            var document = await configMutation.ReadAsync(configPath, cancellationToken);
             if (CheckAgentExistence(document, keyPath, agentIds) is { } existenceError)
             {
                 AnsiConsole.MarkupLine($"[red]Error:[/] {CliText.SafeDisplay(existenceError)}");
@@ -553,7 +553,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver)
             return 1;
         }
 
-        var saveCode = await CliConfigMutation.ApplyAsync(
+        var saveCode = await configMutation.ApplyAsync(
             configPath,
             document => CheckAgentExistence(document, keyPath, agentIds)
                 ?? (document.TrySetFrom(keyPath, coerced, out var setError) ? null : setError),

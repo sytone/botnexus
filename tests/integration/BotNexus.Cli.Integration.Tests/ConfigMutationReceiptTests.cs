@@ -91,7 +91,7 @@ public sealed partial class ConfigMutationReceiptTests : IDisposable
     {
         await ConfigStoreBootstrap.PopulateAsync(_storePath, new JsonObject());
         File.Delete(_configPath);
-        var result = await CliConfigMutation.ApplyAsync(_configPath, _ => "deliberate rejection",
+        var result = await CliTestConfiguration.Mutation.ApplyAsync(_configPath, _ => "deliberate rejection",
             "receipt-failure", false, CancellationToken.None);
         result.ExitCode.ShouldBe(1);
         result.PrintReceipt();

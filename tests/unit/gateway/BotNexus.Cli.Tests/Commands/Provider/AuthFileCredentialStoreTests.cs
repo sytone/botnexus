@@ -2,6 +2,7 @@ using System.IO.Abstractions;
 using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands.Provider;
 using BotNexus.Gateway.Configuration;
+using AuthFileCredentialStore = BotNexus.Cli.Commands.Provider.AuthFileCredentialStore;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 

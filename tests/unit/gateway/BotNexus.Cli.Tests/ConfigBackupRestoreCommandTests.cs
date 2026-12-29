@@ -82,7 +82,7 @@ public sealed class ConfigBackupRestoreCommandTests : IDisposable
         return Path.GetFileNameWithoutExtension(name);
     }
 
-    private static ConfigCommands Commands() => new(new ConfigPathResolver());
+    private static ConfigCommands Commands() => new(new ConfigPathResolver(), CliTestConfiguration.Mutation);
 
     // ── AC1 ──────────────────────────────────────────────────────────────────
 

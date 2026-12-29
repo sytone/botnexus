@@ -79,7 +79,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
 
         (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeTrue();
         var preview = await PlatformConfigWriter.PreviewReconciliationAsync(
-            ConfigPath, providerAuth: new ProviderAuthConfigurationValidator([]));
+            ConfigPath, providerAuth: new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([])));
 
         preview.CanApply.ShouldBeFalse();
         foreach (var (path, bytes) in before)

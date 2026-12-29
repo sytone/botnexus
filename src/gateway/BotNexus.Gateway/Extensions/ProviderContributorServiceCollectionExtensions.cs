@@ -58,16 +58,29 @@ public static class ProviderContributorServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Builds the provider-owned configuration validator from the provider packages deployed with the
-    /// host. Configuration is validated before the host's service provider exists (the reload guard
-    /// of the configuration source) and in processes that never build one (CLI writes); both must
-    /// refuse exactly what the running gateway refuses, which holds because the gateway's runtime
-    /// auth contributors come from this same deployed set.
+    /// Activates every implementation of <typeparamref name="TContract"/> shipped by the provider
+    /// packages deployed with the host. A deployed contract is consulted before the host's container
+    /// exists (for example the configuration source's reload guard), so a composition root activates
+    /// it here, once, and hands the same instances to everything that needs them.
     /// </summary>
-    public static ProviderAuthConfigurationValidator CreateProviderAuthConfigurationValidator()
+    /// <typeparam name="TContract">A contract deriving from <see cref="IDeployedProviderContract"/>.</typeparam>
+    /// <exception cref="InvalidOperationException">An implementation has no public parameterless constructor.</exception>
+    public static IReadOnlyList<TContract> CreateDeployedContracts<TContract>()
+        where TContract : class, IDeployedProviderContract
     {
-        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
-        return new ProviderAuthConfigurationValidator(services.GetServices<IProviderAuthContributor>().ToArray());
+        var contracts = new List<TContract>();
+        foreach (var assembly in ProviderAssemblies())
+        {
+            foreach (var type in ExportedTypes(assembly))
+            {
+                if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || !typeof(TContract).IsAssignableFrom(type))
+                    continue;
+
+                contracts.Add((TContract)Activator.CreateInstance(RequireParameterlessConstructor(type))!);
+            }
+        }
+
+        return contracts;
     }
 
     /// <summary>
@@ -167,8 +180,18 @@ public static class ProviderContributorServiceCollectionExtensions
                 + "Hosts such as the CLI activate these contracts without the gateway's ports.");
         }
 
+        if (typeof(IDeployedProviderContract).IsAssignableFrom(implementation))
+            RequireParameterlessConstructor(implementation);
+
         return contracts;
     }
+
+    private static Type RequireParameterlessConstructor(Type implementation)
+        => implementation.GetConstructor(Type.EmptyTypes) is not null
+            ? implementation
+            : throw new InvalidOperationException(
+                $"'{implementation.FullName}' implements a deployed provider contract but has no public parameterless constructor. "
+                + "Hosts activate these contracts before their container exists.");
 
     private static void Register(IServiceCollection services, Type type, IEnumerable<Type> contracts)
     {

@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using BotNexus.Agent.Providers.Core.Authentication;
-using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Gateway.Configuration;
 
@@ -56,6 +54,12 @@ internal sealed record ProviderAuthContext(
             && SameKeys(EquivalentKeys, other.EquivalentKeys)
             && SameKeys(AuthReferenceKeys, other.AuthReferenceKeys);
 
+    /// <summary>
+    /// True when more than one provider package claims the instance, so every credential for it is
+    /// refused. Holders report the conflict; the resolver itself stays free of side effects.
+    /// </summary>
+    public bool IsConflicted => Policy is ConflictingProviderAuthPolicy;
+
     private static bool SameKeys(IReadOnlyList<string> keys, IReadOnlyList<string> others)
         => keys.Count == others.Count && keys.All(key => others.Contains(key, StringComparer.OrdinalIgnoreCase));
 }
@@ -65,19 +69,23 @@ internal sealed record ProviderAuthContext(
 /// <see cref="IProviderAuthContributor"/>. The gateway never names a provider: aliases, authority
 /// binding and refresh all come from the owning contributor.
 /// </summary>
-internal sealed class ProviderAuthPolicyResolver
+/// <remarks>
+/// One instance serves the whole process: the configuration validator and the credential manager
+/// share it, so what a write refuses and what the runtime refuses come from the same contributors.
+/// Resolution is pure; it holds no per-call state and reports nothing.
+/// </remarks>
+public sealed class ProviderAuthPolicyResolver
 {
     private const string AuthReferencePrefix = "auth:";
 
     private readonly IReadOnlyList<IProviderAuthContributor> _contributors;
-    private readonly ILogger _logger;
-    private readonly ConcurrentDictionary<string, byte> _reportedConflicts = new(StringComparer.OrdinalIgnoreCase);
 
-    public ProviderAuthPolicyResolver(IEnumerable<IProviderAuthContributor> contributors, ILogger logger)
+    /// <summary>Creates the resolver over every registered provider authentication contributor.</summary>
+    /// <param name="contributors">The provider authentication contributors.</param>
+    public ProviderAuthPolicyResolver(IEnumerable<IProviderAuthContributor> contributors)
     {
         ArgumentNullException.ThrowIfNull(contributors);
         _contributors = contributors.ToArray();
-        _logger = logger;
     }
 
     /// <summary>
@@ -140,7 +148,7 @@ internal sealed class ProviderAuthPolicyResolver
     /// only keys a provider declares equivalent may fall back to each other's configuration, so
     /// credentials, endpoints and attribution all apply the same selection.
     /// </summary>
-    public ProviderAuthContext Resolve(string key, PlatformConfig config)
+    internal ProviderAuthContext Resolve(string key, PlatformConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
         var providers = config.Providers;
@@ -243,18 +251,7 @@ internal sealed class ProviderAuthPolicyResolver
             if (contributor.GetPolicy(instance) is not { } policy)
                 continue;
             if (owner is not null)
-            {
-                if (_reportedConflicts.TryAdd(instance.Key, 0))
-                {
-                    // The key can come from a request, so line breaks are removed to keep it on one log line.
-                    _logger.LogError(
-                        "Provider instance '{Provider}' is claimed by more than one provider package; every credential for it is refused.",
-                        instance.Key.Replace("\r", string.Empty, StringComparison.Ordinal)
-                            .Replace("\n", string.Empty, StringComparison.Ordinal));
-                }
-
                 return (new ConflictingProviderAuthPolicy(instance.Key), null);
-            }
 
             owner = policy;
             ownerContributor = contributor;

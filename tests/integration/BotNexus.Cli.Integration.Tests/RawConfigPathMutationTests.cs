@@ -28,7 +28,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
             await ConfigStoreBootstrap.PopulateAsync(storePath, ReadRoot());
         }
 
-        var commands = new ConfigCommands(new ConfigPathResolver());
+        var commands = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteSetAsync("providers.copilot.chat.modelCapacities", map,
             ConfigPath, verbose: false, CancellationToken.None);
         exitCode.ShouldBe(0);

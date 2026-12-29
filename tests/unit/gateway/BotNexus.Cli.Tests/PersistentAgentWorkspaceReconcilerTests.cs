@@ -53,7 +53,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         var root = new RootCommand();
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new DoctorCommand().Build(verbose, target));
+        root.AddCommand(new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).Build(verbose, target));
 
         root.Parse(commandLine).Errors.ShouldBeEmpty();
     }
@@ -211,7 +211,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         var orphan = Directory.CreateDirectory(Path.Combine(agents, "orphan")).FullName;
         await File.WriteAllTextAsync(Path.Combine(_root, "config.json"), "{}");
 
-        var result = await new DoctorCommand().ExecuteAgentsAsync(_root, false, false, CancellationToken.None);
+        var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(_root, false, false, CancellationToken.None);
 
         result.ShouldBe(1);
         Directory.Exists(orphan).ShouldBeTrue();
@@ -223,7 +223,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         var orphan = Directory.CreateDirectory(Path.Combine(_root, "agents", "orphan")).FullName;
         await File.WriteAllTextAsync(Path.Combine(_root, "config.json"), "{}");
 
-        var result = await new DoctorCommand().ExecuteAgentsAsync(_root, false, true, CancellationToken.None, _ => false);
+        var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(_root, false, true, CancellationToken.None, _ => false);
 
         result.ShouldBe(1);
         Directory.Exists(orphan).ShouldBeTrue();
@@ -236,7 +236,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         var orphan = Directory.CreateDirectory(Path.Combine(custom, "orphan")).FullName;
         await File.WriteAllTextAsync(Path.Combine(_root, "config.json"), "{\"gateway\":{\"agentsDirectory\":\"custom-agents\"}}");
 
-        var result = await new DoctorCommand().ExecuteAgentsAsync(_root, true, false, CancellationToken.None);
+        var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(_root, true, false, CancellationToken.None);
 
         result.ShouldBe(0);
         Directory.Exists(orphan).ShouldBeFalse();
@@ -248,7 +248,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         var orphan = Directory.CreateDirectory(Path.Combine(_root, "agents", "orphan")).FullName;
         await File.WriteAllTextAsync(Path.Combine(_root, "config.json"), "{}");
 
-        var result = await new DoctorCommand().ExecuteAgentsAsync(_root, false, true, CancellationToken.None, _ => true);
+        var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(_root, false, true, CancellationToken.None, _ => true);
 
         result.ShouldBe(0);
         Directory.Exists(orphan).ShouldBeFalse();
@@ -260,7 +260,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         var registered = Directory.CreateDirectory(Path.Combine(_root, "agents", "keeper")).FullName;
         await File.WriteAllTextAsync(Path.Combine(_root, "config.json"), "{\"agents\":{\"keeper\":{}}}");
 
-        var result = await new DoctorCommand().ExecuteAgentsAsync(_root, true, false, CancellationToken.None);
+        var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(_root, true, false, CancellationToken.None);
 
         result.ShouldBe(0);
         Directory.Exists(registered).ShouldBeTrue();
@@ -280,7 +280,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
             Path.Combine(_root, "config.json"),
             "{\"agents\":{\"dormant\":{\"enabled\":false}}}");
 
-        var result = await new DoctorCommand().ExecuteAgentsAsync(_root, true, false, CancellationToken.None);
+        var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(_root, true, false, CancellationToken.None);
 
         result.ShouldBe(0);
         Directory.Exists(disabled).ShouldBeTrue();

@@ -32,7 +32,7 @@ public sealed class GlobalTargetOptionTests
         var root = new RootCommand("test");
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new AgentCommands().Build(verbose, target));
+        root.AddCommand(new AgentCommands(CliTestConfiguration.Mutation).Build(verbose, target));
 
         // Verify --target works on nested subcommands (agent list).
         var result = root.Parse("agent list --target /tmp/dev");

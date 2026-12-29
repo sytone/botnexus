@@ -31,10 +31,10 @@ internal sealed class CliProviderHome : IProviderCliHome
 /// Reads provider settings through the CLI's home-rooted configuration authority, so provider
 /// packages never open a configuration file themselves and a SQLite-only home still answers.
 /// </summary>
-internal sealed class CliProviderConfigurationReader : IProviderConfigurationReader
+internal sealed class CliProviderConfigurationReader(CliConfigMutation configMutation) : IProviderConfigurationReader
 {
     public async Task<IProviderConfigurationSnapshot> ReadAsync(string home, CancellationToken cancellationToken)
-        => new Snapshot(await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken).ConfigureAwait(false));
+        => new Snapshot(await configMutation.ReadFromHomeAsync(home, cancellationToken).ConfigureAwait(false));
 
     private sealed class Snapshot(ConfigDocument document) : IProviderConfigurationSnapshot
     {

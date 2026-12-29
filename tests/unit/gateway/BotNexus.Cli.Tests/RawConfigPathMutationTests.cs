@@ -34,7 +34,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     {
         var before = File.ReadAllText(ConfigPath);
 
-        var exitCode = await new ConfigCommands(new ConfigPathResolver())
+        var exitCode = await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation)
             .ExecuteSetAsync("gateway.listenUrl", "http://localhost:6001", ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -49,7 +49,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Config_set_preserves_provider_secret_and_all_known_fields()
     {
-        var exitCode = await new ConfigCommands(new ConfigPathResolver())
+        var exitCode = await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation)
             .ExecuteSetAsync("gateway.listenUrl", "http://localhost:6002", ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -69,7 +69,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         // gateway.listenUrl must use http/https; an ftp URL is a well-formed string that the typed
         // coercion accepts but the validator rejects, so it exercises exactly the "candidate built,
         // then rejected" path that must never reach disk.
-        var exitCode = await new ConfigCommands(new ConfigPathResolver())
+        var exitCode = await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation)
             .ExecuteSetAsync("gateway.listenUrl", "ftp://localhost:6001", ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(1);
@@ -79,7 +79,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Agent_add_inserts_only_the_new_entry()
     {
-        var exitCode = await new AgentCommands()
+        var exitCode = await new AgentCommands(CliTestConfiguration.Mutation)
             .ExecuteAddAsync("librarian", "copilot", "gpt-4.1", enabled: true, ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -93,7 +93,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Agent_remove_deletes_only_the_named_entry_and_keeps_defaults()
     {
-        var exitCode = await new AgentCommands()
+        var exitCode = await new AgentCommands(CliTestConfiguration.Mutation)
             .ExecuteRemoveAsync("assistant", ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -164,7 +164,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         var target = Path.Combine(RootPath, "notes");
         Directory.CreateDirectory(target);
 
-        var exitCode = await new LocationsCommand().ExecuteAddAsync(
+        var exitCode = await new LocationsCommand(CliTestConfiguration.Mutation).ExecuteAddAsync(
             "notes",
             "filesystem",
             target,
@@ -189,7 +189,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         var target = Path.Combine(RootPath, "moved");
         Directory.CreateDirectory(target);
 
-        var exitCode = await new LocationsCommand().ExecuteUpdateAsync(
+        var exitCode = await new LocationsCommand(CliTestConfiguration.Mutation).ExecuteUpdateAsync(
             "vault",
             target,
             endpoint: null,
@@ -210,7 +210,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Locations_delete_removes_only_the_named_location()
     {
-        var exitCode = await new LocationsCommand()
+        var exitCode = await new LocationsCommand(CliTestConfiguration.Mutation)
             .ExecuteDeleteAsync("vault", ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -234,7 +234,7 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
         var templatePath = Path.Combine(RootPath, "librarian.agent.json");
         await File.WriteAllTextAsync(templatePath, template.ToJson(), CancellationToken.None);
 
-        var exitCode = await new AgentCommands().ExecuteImportAsync(
+        var exitCode = await new AgentCommands(CliTestConfiguration.Mutation).ExecuteImportAsync(
             templatePath,
             ConfigPath,
             idOverride: "librarian",
@@ -315,14 +315,14 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
     [Fact]
     public async Task Agent_defaults_survives_a_full_mutation_sequence()
     {
-        var agents = new AgentCommands();
+        var agents = new AgentCommands(CliTestConfiguration.Mutation);
         var providers = ProviderCliTestServices.Command();
 
         (await agents.ExecuteAddAsync("librarian", "copilot", "gpt-4.1", true, ConfigPath, false, CancellationToken.None))
             .ShouldBe(0);
         (await providers.ExecuteAddAsync(RootPath, "local", "openai-completions", "k", "http://localhost:11434", "llama3", [], true, false, CancellationToken.None))
             .ShouldBe(0);
-        (await new ConfigCommands(new ConfigPathResolver())
+        (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation)
             .ExecuteSetAsync("gateway.listenUrl", "http://localhost:6003", ConfigPath, false, CancellationToken.None))
             .ShouldBe(0);
         (await agents.ExecuteRemoveAsync("librarian", ConfigPath, false, CancellationToken.None)).ShouldBe(0);

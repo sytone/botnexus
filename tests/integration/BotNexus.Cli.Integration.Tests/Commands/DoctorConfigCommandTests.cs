@@ -25,7 +25,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         var before = ConfigDocumentRehydrator.Rehydrate(await store.ReadEntriesAsync()).ToJsonString();
         try
         {
-            var result = await new DoctorConfigCommand().ExecuteAsync(
+            var result = await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
                 configPath, autoApply: true, dryRun: true, verbose: false, CancellationToken.None);
 
             result.ShouldBe(0);
@@ -49,7 +49,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
         var store = new BotNexus.Gateway.Configuration.Store.SqliteConfigStore($"Data Source={storePath}");
         await store.WriteDocumentAsync(JsonNode.Parse(LegacyExtensionsJson).ShouldBeOfType<JsonObject>());
         File.Exists(configPath).ShouldBeFalse();
-        var writer = CliConfigMutation.CreateWriter(configPath);
+        var writer = CliTestConfiguration.Mutation.CreateWriter(configPath);
         var authority = writer.Backends.Where(backend => backend.WinsOnRead).ShouldHaveSingleItem();
         authority.Name.ShouldBe("sqlite");
         authority.Location.ShouldBe(storePath);
@@ -57,7 +57,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
             JsonNode.Parse(LegacyExtensionsJson)).ShouldBeTrue();
         try
         {
-            var result = await new DoctorConfigCommand().ExecuteAsync(
+            var result = await new DoctorConfigCommand(CliTestConfiguration.Mutation).ExecuteAsync(
                 configPath, autoApply: true, dryRun: false, verbose: false, CancellationToken.None);
 
             result.ShouldBe(0);
@@ -71,7 +71,7 @@ public sealed class DoctorConfigCommandTests : DoctorConfigCommandTestBase
             stored.ToJsonString().ShouldContain("canonicalUnknown");
             stored.ToJsonString().ShouldContain("\"token\": null");
             ConfigStoreBootstrap.ReleaseConnections(storePath);
-            var reloaded = await CliConfigMutation.ReadAsync(configPath, CancellationToken.None);
+            var reloaded = await CliTestConfiguration.Mutation.ReadAsync(configPath, CancellationToken.None);
             JsonNode.DeepEquals(JsonNode.Parse(reloaded.ToJsonString()),
                 JsonNode.Parse(stored.ToJsonString())).ShouldBeTrue();
             PlatformConfigLoader.ValidateRawJson(reloaded.ToJsonString()).ShouldBeEmpty();

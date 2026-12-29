@@ -27,6 +27,7 @@ internal static class ProviderCliServiceCollectionExtensions
     public static IServiceCollection AddProviderCli(this IServiceCollection services)
     {
         services.AddProviderContributors(CliContracts);
+        services.AddCliConfiguration();
 
         services.TryAddSingleton<IProviderCliDisplay, SpectreProviderCliDisplay>();
         services.TryAddSingleton<IProviderCliHome, CliProviderHome>();

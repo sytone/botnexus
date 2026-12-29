@@ -26,7 +26,10 @@ internal sealed record AuthFilePaths(string Primary, string Legacy)
 /// example <c>botnexus provider login</c>) without reading the file on every resolution, and replaces
 /// a refreshed entry only when no other writer replaced it first.
 /// </summary>
-internal sealed class AuthFileCredentialStore
+/// <remarks>
+/// One instance serves the process, so every credential decision shares one cache and one lock.
+/// </remarks>
+public sealed class AuthFileCredentialStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -65,12 +68,20 @@ internal sealed class AuthFileCredentialStore
     /// </summary>
     private string? _loadedSignature;
 
-    public AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths)
+    /// <summary>Creates the store over the home <c>auth.json</c> and the legacy working-directory file.</summary>
+    /// <param name="fileSystem">Reads and writes the auth files.</param>
+    /// <param name="logger">Receives diagnostics; never credentials or auth paths.</param>
+    public AuthFileCredentialStore(IFileSystem fileSystem, ILogger<AuthFileCredentialStore> logger)
+        : this(fileSystem, logger, AuthFilePaths.Default(fileSystem))
+    {
+    }
+
+    internal AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths)
         : this(fileSystem, logger, paths, new AuthFileLock(fileSystem, AuthFileLockTimeout))
     {
     }
 
-    public AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths, AuthFileLock authFileLock)
+    internal AuthFileCredentialStore(IFileSystem fileSystem, ILogger logger, AuthFilePaths paths, AuthFileLock authFileLock)
     {
         _fileSystem = fileSystem;
         _logger = logger;
@@ -83,13 +94,13 @@ internal sealed class AuthFileCredentialStore
     /// The lock that guards the entries. Callers that combine several reads into one decision (for
     /// example selecting a supplier and then attributing it) hold it across the whole decision.
     /// </summary>
-    public object SyncRoot { get; } = new();
+    internal object SyncRoot { get; } = new();
 
     /// <summary>
     /// Re-reads the auth files when they changed on disk since the last read; otherwise does nothing
     /// beyond a stat. Call once at the start of each credential decision.
     /// </summary>
-    public void Synchronize()
+    internal void Synchronize()
     {
         lock (SyncRoot)
             Load();
@@ -103,7 +114,7 @@ internal sealed class AuthFileCredentialStore
     /// <param name="equivalentKeys">Keys that name the same instance, tried when the exact key is absent.</param>
     /// <param name="authKey">The key the entry was found under.</param>
     /// <param name="entry">The entry snapshot.</param>
-    public bool TryGet(string key, IReadOnlyList<string> equivalentKeys, out string authKey, out AuthFileEntry entry)
+    internal bool TryGet(string key, IReadOnlyList<string> equivalentKeys, out string authKey, out AuthFileEntry entry)
     {
         lock (SyncRoot)
         {
@@ -146,7 +157,7 @@ internal sealed class AuthFileCredentialStore
     /// <see cref="AuthFileLock"/>, so a concurrent CLI sign-in is neither overwritten from a stale
     /// read nor mistaken for this process's own write.
     /// </remarks>
-    public bool Replace(string key, AuthFileEntry expected, AuthFileEntry replacement, Func<bool> canCommit)
+    internal bool Replace(string key, AuthFileEntry expected, AuthFileEntry replacement, Func<bool> canCommit)
     {
         ArgumentNullException.ThrowIfNull(canCommit);
         lock (SyncRoot)
@@ -175,7 +186,7 @@ internal sealed class AuthFileCredentialStore
     /// Drops the cached entries so the next lookup re-reads from disk (#3673), for callers with
     /// independent evidence the cache is wrong, such as a provider that just answered 401/403.
     /// </summary>
-    public void Invalidate()
+    internal void Invalidate()
     {
         lock (SyncRoot)
         {

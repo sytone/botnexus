@@ -24,14 +24,17 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     private readonly ProviderActivationReceipt _activationReceipt;
     private readonly IProviderCliDisplay _display;
     private readonly ProviderSetupLock _saveLock;
+    private readonly CliConfigMutation _configMutation;
 
     public ProviderSetupWizard(
         IEnumerable<IProviderSetupContributor> setups,
         ModelCatalogComposer composer,
         ProviderActivationReceipt activationReceipt,
         IProviderCliDisplay display,
-        ProviderSetupLock saveLock)
+        ProviderSetupLock saveLock,
+        CliConfigMutation configMutation)
     {
+        _configMutation = configMutation;
         _setups = setups.OrderBy(s => s.Order).ThenBy(s => s.ProviderKey, StringComparer.Ordinal).ToArray();
         _composer = composer;
         _activationReceipt = activationReceipt;
@@ -70,7 +73,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
                 .AddChoices(_setups)
                 .UseConverter(s => s.DisplayName));
         AnnounceConfiguring(chosen.ProviderKey);
-        var owner = await EntryOwner.CaptureAsync(home, chosen.ProviderKey, cancellationToken);
+        var owner = await EntryOwner.CaptureAsync(_configMutation, home, chosen.ProviderKey, cancellationToken);
         var session = await chosen.BeginAsync(new ProviderSetupRequest(chosen.ProviderKey, home), cancellationToken);
         return session is null
             ? 1
@@ -116,7 +119,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         bool verbose,
         CancellationToken cancellationToken)
     {
-        var owner = await EntryOwner.CaptureAsync(home, providerName, cancellationToken);
+        var owner = await EntryOwner.CaptureAsync(_configMutation, home, providerName, cancellationToken);
         var session = await setup.BeginAsync(new ProviderSetupRequest(providerName, home), cancellationToken);
         if (session is null)
             return 1;
@@ -137,7 +140,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         int exit;
         try
         {
-            exit = await CliConfigMutation.ApplyToHomeAsync(
+            exit = await _configMutation.ApplyToHomeAsync(
                 home,
                 document =>
                 {
@@ -231,7 +234,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
 
         if (verbose)
         {
-            var entry = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+            var entry = (await _configMutation.ReadFromHomeAsync(home, cancellationToken))
                 .DescribeRedactedEntry(ProviderConfigSection.Name, providerName);
             Console.MarkupLine($"\n[dim]{_display.Safe(entry ?? "{}")}[/]");
         }
@@ -250,7 +253,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     {
         string? previousEntry = null;
         string? writtenEntry = null;
-        var exit = await CliConfigMutation.ApplyToHomeAsync(
+        var exit = await _configMutation.ApplyToHomeAsync(
             home,
             document =>
             {
@@ -312,8 +315,9 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     // Whether the entry existed and the provider type it declared when the provider's setup began.
     private sealed record EntryOwner(bool Exists, string? Type)
     {
-        public static async Task<EntryOwner> CaptureAsync(string home, string providerName, CancellationToken cancellationToken)
-            => Of((await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+        public static async Task<EntryOwner> CaptureAsync(
+            CliConfigMutation configMutation, string home, string providerName, CancellationToken cancellationToken)
+            => Of((await configMutation.ReadFromHomeAsync(home, cancellationToken))
                 .DescribeEntry(ProviderConfigSection.Name, providerName));
 
         public static EntryOwner Of(string? entry)
