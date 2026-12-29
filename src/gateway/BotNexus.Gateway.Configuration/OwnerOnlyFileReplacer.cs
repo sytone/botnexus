@@ -10,9 +10,10 @@ namespace BotNexus.Gateway.Configuration;
 /// </summary>
 /// <remarks>
 /// The content is staged in a sibling that is created empty, narrowed to its owner and only then
-/// written, so the secret never exists under the inherited ACL or umask. The staged file is swapped
-/// in whole; a failed or interrupted write leaves the previous file intact and removes the staged
-/// copy (#2392).
+/// written, so the secret never exists under the inherited ACL or umask. On Unix the sibling is
+/// created owner-only, so no other account can open it before it is narrowed. The staged file is
+/// swapped in whole; a failed or interrupted write leaves the previous file intact and removes the
+/// staged copy (#2392).
 /// </remarks>
 public sealed class OwnerOnlyFileReplacer
 {
@@ -31,8 +32,8 @@ public sealed class OwnerOnlyFileReplacer
     /// needed.
     /// </summary>
     /// <exception cref="IOException">
-    /// The staged file could not be restricted to its owner, so nothing was written; or the write or
-    /// swap failed, leaving the previous file in place.
+    /// The staged file, or on Windows the file it replaces, could not be restricted to its owner, so
+    /// nothing was published; or the write or swap failed, leaving the previous file in place.
     /// </exception>
     public void Replace(string path, string content)
     {
@@ -43,7 +44,7 @@ public sealed class OwnerOnlyFileReplacer
         var stagedPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            using (_fileSystem.FileStream.New(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (_fileSystem.FileStream.New(stagedPath, StagedFileOptions()))
             {
             }
 
@@ -62,7 +63,14 @@ public sealed class OwnerOnlyFileReplacer
             // File.Replace keeps working while a reader holds the target open with delete sharing,
             // where an overwriting move fails on Windows; it needs an existing target.
             if (_fileSystem.File.Exists(path))
+            {
+                // On Windows File.Replace keeps the replaced file's ACL, so a broadly readable
+                // previous file would publish the new secret under its grants.
+                if (OperatingSystem.IsWindows() && SecureFilePermissions.RestrictToOwner(_fileSystem, path) == FilePermissionOutcome.Failed)
+                    throw new IOException("The existing secret file could not be restricted to its owner; nothing was replaced.");
+
                 _fileSystem.File.Replace(stagedPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            }
             else
                 _fileSystem.File.Move(stagedPath, path);
         }
@@ -72,7 +80,17 @@ public sealed class OwnerOnlyFileReplacer
                 _fileSystem.File.Delete(stagedPath);
         }
 
-        // File.Replace keeps the replaced file's ACL on Windows, so narrow the final file too.
+        // A moved file keeps the staged file's permissions; narrowing again covers a filesystem
+        // that applied its own defaults during the swap.
         SecureFilePermissions.RestrictToOwner(_fileSystem, path);
+    }
+
+    private static FileStreamOptions StagedFileOptions()
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = SecureFilePermissions.OwnerOnlyMode;
+
+        return options;
     }
 }
