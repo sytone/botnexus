@@ -31,13 +31,11 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync(opener));
 
-        var invocation = Assert.Single(
-            _ctx.JSInterop.Invocations,
-            call => call.Identifier == "BotNexus.modalFocus.activate");
-        Assert.Equal(2, invocation.Arguments.Count);
-        Assert.IsType<ElementReference>(invocation.Arguments[0]);
-        Assert.Equal(opener, Assert.IsType<ElementReference>(invocation.Arguments[1]));
-        Assert.Equal("dialog", cut.Find("[data-testid='provider-usage-panel']").GetAttribute("role"));
+        var invocation = _ctx.JSInterop.Invocations.Where(call => call.Identifier == "BotNexus.modalFocus.activate").ShouldHaveSingleItem();
+        invocation.Arguments.Count.ShouldBe(2);
+        invocation.Arguments[0].ShouldBeOfType<ElementReference>();
+        invocation.Arguments[1].ShouldBeOfType<ElementReference>().ShouldBe(opener);
+        cut.Find("[data-testid='provider-usage-panel']").GetAttribute("role").ShouldBe("dialog");
     }
 
     [Fact]
@@ -50,11 +48,9 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         cut.Find("[data-testid='provider-usage-panel']").KeyDown(Key.Escape);
 
-        Assert.Empty(cut.FindAll("[data-testid='provider-usage-panel']"));
-        var invocation = Assert.Single(
-            _ctx.JSInterop.Invocations,
-            call => call.Identifier == "BotNexus.modalFocus.deactivate");
-        Assert.True(Assert.IsType<bool>(invocation.Arguments[1]));
+        cut.FindAll("[data-testid='provider-usage-panel']").ShouldBeEmpty();
+        var invocation = _ctx.JSInterop.Invocations.Where(call => call.Identifier == "BotNexus.modalFocus.deactivate").ShouldHaveSingleItem();
+        invocation.Arguments[1].ShouldBeOfType<bool>().ShouldBeTrue();
     }
 
     [Fact]
@@ -66,12 +62,10 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         cut.Find("[data-testid='usage-close']").Click();
 
-        Assert.Empty(cut.FindAll("[data-testid='provider-usage-panel']"));
-        Assert.Contains(
-            _ctx.JSInterop.Invocations,
-            call => call.Identifier == "BotNexus.modalFocus.deactivate"
+        cut.FindAll("[data-testid='provider-usage-panel']").ShouldBeEmpty();
+        _ctx.JSInterop.Invocations.ShouldContain(call => call.Identifier == "BotNexus.modalFocus.deactivate"
                 && call.Arguments.Count == 2
-                && call.Arguments[1] is true);
+                && true.Equals(call.Arguments[1]));
     }
 
     [Fact]
@@ -83,11 +77,9 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.Instance.DisposeAsync();
 
-        Assert.Contains(
-            _ctx.JSInterop.Invocations,
-            call => call.Identifier == "BotNexus.modalFocus.deactivate"
+        _ctx.JSInterop.Invocations.ShouldContain(call => call.Identifier == "BotNexus.modalFocus.deactivate"
                 && call.Arguments.Count == 2
-                && call.Arguments[1] is false);
+                && false.Equals(call.Arguments[1]));
     }
 
     [Fact]
@@ -103,9 +95,9 @@ public sealed class ProviderUsagePanelTests : IDisposable
         response.Release();
         await opening.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.Null(PollTimer(cut.Instance));
-        Assert.Empty(cut.FindAll("[data-testid='provider-usage-panel']"));
-        Assert.Single(_handler.Requests);
+        PollTimer(cut.Instance).ShouldBeNull();
+        cut.FindAll("[data-testid='provider-usage-panel']").ShouldBeEmpty();
+        _handler.Requests.ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -122,8 +114,8 @@ public sealed class ProviderUsagePanelTests : IDisposable
         response.Release();
         await opening.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.Null(PollTimer(component));
-        Assert.Single(_handler.Requests);
+        PollTimer(component).ShouldBeNull();
+        _handler.Requests.ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -141,10 +133,10 @@ public sealed class ProviderUsagePanelTests : IDisposable
         stale.Release();
         await firstOpen.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.NotNull(currentTimer);
-        Assert.Same(currentTimer, PollTimer(cut.Instance));
-        cut.WaitForAssertion(() => Assert.Contains("2", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal));
-        Assert.Equal(2, _handler.Requests.Count);
+        currentTimer.ShouldNotBeNull();
+        PollTimer(cut.Instance).ShouldBeSameAs(currentTimer);
+        cut.WaitForAssertion(() => cut.Find(".usage-totals").TextContent.ShouldContain("2", Case.Sensitive));
+        _handler.Requests.Count.ShouldBe(2);
     }
 
     [Fact]
@@ -168,8 +160,8 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("360", cut.Find("[data-testid='usage-window-select']").GetAttribute("value"));
-            Assert.Contains("360", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal);
+            cut.Find("[data-testid='usage-window-select']").GetAttribute("value").ShouldBe("360");
+            cut.Find(".usage-totals").TextContent.ShouldContain("360", Case.Sensitive);
         });
     }
 
@@ -194,8 +186,8 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         cut.WaitForAssertion(() =>
         {
-            Assert.DoesNotContain("Could not load usage", cut.Markup, StringComparison.Ordinal);
-            Assert.Contains("360", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal);
+            cut.Markup.ShouldNotContain("Could not load usage", Case.Sensitive);
+            cut.Find(".usage-totals").TextContent.ShouldContain("360", Case.Sensitive);
         });
     }
 
@@ -219,12 +211,12 @@ public sealed class ProviderUsagePanelTests : IDisposable
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
         var totals = cut.Find(".usage-totals").TextContent;
-        Assert.Contains("15 total tokens", totals, StringComparison.Ordinal);
-        Assert.DoesNotContain(" in", totals, StringComparison.Ordinal);
-        Assert.DoesNotContain(" out", totals, StringComparison.Ordinal);
+        totals.ShouldContain("15 total tokens", Case.Sensitive);
+        totals.ShouldNotContain(" in", Case.Sensitive);
+        totals.ShouldNotContain(" out", Case.Sensitive);
         var names = cut.FindAll(".usage-model-name").Select(element => element.TextContent).ToList();
-        Assert.Equal(["Unknown model", "unknown"], names);
-        Assert.Contains("unavailable in / unavailable out", cut.Markup, StringComparison.Ordinal);
+        names.ShouldBe(["Unknown model", "unknown"]);
+        cut.Markup.ShouldContain("unavailable in / unavailable out", Case.Sensitive);
     }
 
     [Fact]
@@ -237,18 +229,18 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("No HTTP responses observed yet", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("WebSocket traffic is excluded", cut.Find("[data-testid='http-activity-scope']").TextContent, StringComparison.Ordinal);
-        Assert.Contains("Provider account quota", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("250 of 500 provider quota units remaining", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("Sources and units are not interchangeable", cut.Markup, StringComparison.Ordinal);
-        Assert.Equal(1, _handler.AccountQuotaRequests);
+        cut.Markup.ShouldContain("No HTTP responses observed yet", Case.Sensitive);
+        cut.Find("[data-testid='http-activity-scope']").TextContent.ShouldContain("WebSocket traffic is excluded", Case.Sensitive);
+        cut.Markup.ShouldContain("Provider account quota", Case.Sensitive);
+        cut.Markup.ShouldContain("250 of 500 provider quota units remaining", Case.Sensitive);
+        cut.Markup.ShouldContain("Sources and units are not interchangeable", Case.Sensitive);
+        _handler.AccountQuotaRequests.ShouldBe(1);
 
         var selectWindow = typeof(ProviderUsagePanel).GetMethod("SelectWindow", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(selectWindow);
+        selectWindow.ShouldNotBeNull();
         await cut.InvokeAsync(() => (Task)selectWindow.Invoke(cut.Instance, [new ChangeEventArgs { Value = "15" }])!);
 
-        Assert.Equal(1, _handler.AccountQuotaRequests);
+        _handler.AccountQuotaRequests.ShouldBe(1);
     }
 
     [Fact]
@@ -259,10 +251,10 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Provider account quota", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("250 of 500 provider quota units remaining", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("4 wire attempts", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal);
-        Assert.DoesNotContain("No HTTP responses observed yet", cut.Markup, StringComparison.Ordinal);
+        cut.Markup.ShouldContain("Provider account quota", Case.Sensitive);
+        cut.Markup.ShouldContain("250 of 500 provider quota units remaining", Case.Sensitive);
+        cut.Find(".usage-totals").TextContent.ShouldContain("4 wire attempts", Case.Sensitive);
+        cut.Markup.ShouldNotContain("No HTTP responses observed yet", Case.Sensitive);
     }
 
     [Fact]
@@ -274,12 +266,12 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Monthly credits:", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("30 of 40 credits remaining", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("10 credits used", cut.Markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("Unknown quota dimension", cut.Markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("40 provider quota units", cut.Markup, StringComparison.Ordinal);
-        Assert.All(cut.FindAll(".usage-note"), note => Assert.DoesNotContain("provider quota units", note.TextContent, StringComparison.Ordinal));
+        cut.Markup.ShouldContain("Monthly credits:", Case.Sensitive);
+        cut.Markup.ShouldContain("30 of 40 credits remaining", Case.Sensitive);
+        cut.Markup.ShouldContain("10 credits used", Case.Sensitive);
+        cut.Markup.ShouldNotContain("Unknown quota dimension", Case.Sensitive);
+        cut.Markup.ShouldNotContain("40 provider quota units", Case.Sensitive);
+        cut.FindAll(".usage-note").ShouldAllBe(note => !note.TextContent.Contains("provider quota units", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -291,8 +283,8 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("No account quota data is available", cut.Markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("0 of 0", cut.Markup, StringComparison.Ordinal);
+        cut.Markup.ShouldContain("No account quota data is available", Case.Sensitive);
+        cut.Markup.ShouldNotContain("0 of 0", Case.Sensitive);
     }
 
     [Fact]
@@ -304,8 +296,8 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Premium interactions: unlimited", cut.Markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("250 of 500", cut.Markup, StringComparison.Ordinal);
+        cut.Markup.ShouldContain("Premium interactions: unlimited", Case.Sensitive);
+        cut.Markup.ShouldNotContain("250 of 500", Case.Sensitive);
     }
 
     [Fact]
@@ -317,8 +309,8 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Account quota data is stale", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("250 of 500 provider quota units remaining", cut.Markup, StringComparison.Ordinal);
+        cut.Markup.ShouldContain("Account quota data is stale", Case.Sensitive);
+        cut.Markup.ShouldContain("250 of 500 provider quota units remaining", Case.Sensitive);
     }
 
     [Fact]
@@ -330,9 +322,9 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Provider account quota is currently unavailable", cut.Markup, StringComparison.Ordinal);
-        Assert.Contains("4 wire attempts", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal);
-        Assert.DoesNotContain("Could not load usage", cut.Markup, StringComparison.Ordinal);
+        cut.Markup.ShouldContain("Provider account quota is currently unavailable", Case.Sensitive);
+        cut.Find(".usage-totals").TextContent.ShouldContain("4 wire attempts", Case.Sensitive);
+        cut.Markup.ShouldNotContain("Could not load usage", Case.Sensitive);
     }
 
     [Fact]
@@ -344,21 +336,21 @@ public sealed class ProviderUsagePanelTests : IDisposable
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
         var warning = cut.Find("[data-testid='usage-truncated']").TextContent;
-        Assert.Contains("incomplete", warning, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("global retention", warning, StringComparison.OrdinalIgnoreCase);
+        warning.ShouldContain("incomplete", Case.Insensitive);
+        warning.ShouldContain("global retention", Case.Insensitive);
     }
 
     private static Task ChangeWindowAsync(IRenderedComponent<ProviderUsagePanel> cut, int minutes)
     {
         var method = typeof(ProviderUsagePanel).GetMethod("SelectWindow", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
+        method.ShouldNotBeNull();
         return cut.InvokeAsync(() => (Task)method.Invoke(cut.Instance, [new ChangeEventArgs { Value = minutes.ToString() }])!);
     }
 
     private static Timer? PollTimer(ProviderUsagePanel component)
     {
         var field = typeof(ProviderUsagePanel).GetField("_poll", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
+        field.ShouldNotBeNull();
         return (Timer?)field.GetValue(component);
     }
 
