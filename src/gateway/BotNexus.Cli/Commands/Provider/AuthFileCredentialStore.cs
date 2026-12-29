@@ -15,7 +15,7 @@ namespace BotNexus.Cli.Commands.Provider;
 internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
 {
     private const string AuthFileName = "auth.json";
-    private static readonly TimeSpan AuthFileLockTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SidecarFileLockTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly JsonSerializerOptions WriteJsonOptions = new()
     {
@@ -29,18 +29,20 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
         PropertyNameCaseInsensitive = true
     };
 
-    private readonly AuthFileLock _authFileLock;
+    private readonly IFileSystem _fileSystem;
+    private readonly SidecarFileLock _authFileLock;
     private readonly OwnerOnlyFileReplacer _replacer;
 
     /// <summary>Creates a store over the real file system.</summary>
     public AuthFileCredentialStore()
-        : this(new FileSystem(), AuthFileLockTimeout)
+        : this(new FileSystem(), SidecarFileLockTimeout)
     {
     }
 
     internal AuthFileCredentialStore(IFileSystem fileSystem, TimeSpan lockTimeout)
     {
-        _authFileLock = new AuthFileLock(fileSystem, lockTimeout);
+        _fileSystem = fileSystem;
+        _authFileLock = new SidecarFileLock(fileSystem, lockTimeout);
         _replacer = new OwnerOnlyFileReplacer(fileSystem);
     }
 
@@ -59,12 +61,34 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
     /// corrupt existing file is replaced rather than blocking a fresh sign-in.
     /// </summary>
     /// <remarks>
-    /// The read and the rewrite run under the <see cref="AuthFileLock"/> the gateway's token refresh
+    /// The read and the rewrite run under the <see cref="SidecarFileLock"/> the gateway's token refresh
     /// also holds, so neither loses the other's entry. The file is swapped in whole and owner-only
     /// by <see cref="OwnerOnlyFileReplacer"/> (#2392).
     /// </remarks>
     /// <exception cref="IOException">Another writer kept the file locked, or the write failed.</exception>
-    public async Task SaveAsync(string home, string entry, OAuthCredentialRecord record, CancellationToken cancellationToken)
+    public Task SaveAsync(string home, string entry, OAuthCredentialRecord record, CancellationToken cancellationToken)
+        => WriteAsync(home, entry, record, static _ => true, cancellationToken);
+
+    /// <summary>
+    /// Writes <paramref name="replacement"/> as <paramref name="entry"/> only while the file still
+    /// holds <paramref name="expected"/> there. The comparison and the rewrite run under the same
+    /// <see cref="SidecarFileLock"/> as <see cref="SaveAsync"/>.
+    /// </summary>
+    /// <exception cref="IOException">Another writer kept the file locked, or the write failed.</exception>
+    public Task<bool> ReplaceAsync(
+        string home,
+        string entry,
+        OAuthCredentialRecord expected,
+        OAuthCredentialRecord replacement,
+        CancellationToken cancellationToken)
+        => WriteAsync(home, entry, replacement, current => current == expected, cancellationToken);
+
+    private async Task<bool> WriteAsync(
+        string home,
+        string entry,
+        OAuthCredentialRecord record,
+        Func<OAuthCredentialRecord?, bool> accepts,
+        CancellationToken cancellationToken)
     {
         var authPath = Path.Combine(home, AuthFileName);
         using var authFileLock = await _authFileLock.TryAcquireAsync(authPath, cancellationToken).ConfigureAwait(false)
@@ -72,19 +96,23 @@ internal sealed class AuthFileCredentialStore : IOAuthCredentialStore
 
         var entries = await ReadEntriesAsync(authPath, cancellationToken).ConfigureAwait(false)
             ?? new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase);
-        entries[entry] = AuthFileEntry.From(record);
+        if (!accepts(entries.TryGetValue(entry, out var current) ? current.ToRecord() : null))
+            return false;
 
+        entries[entry] = AuthFileEntry.From(record);
         cancellationToken.ThrowIfCancellationRequested();
         _replacer.Replace(authPath, JsonSerializer.Serialize(entries, WriteJsonOptions));
+        return true;
     }
-    private static async Task<Dictionary<string, AuthFileEntry>?> ReadEntriesAsync(string authPath, CancellationToken cancellationToken)
+
+    private async Task<Dictionary<string, AuthFileEntry>?> ReadEntriesAsync(string authPath, CancellationToken cancellationToken)
     {
-        if (!File.Exists(authPath))
+        if (!_fileSystem.File.Exists(authPath))
             return null;
 
         try
         {
-            var json = await File.ReadAllTextAsync(authPath, cancellationToken).ConfigureAwait(false);
+            var json = await _fileSystem.File.ReadAllTextAsync(authPath, cancellationToken).ConfigureAwait(false);
             var parsed = JsonSerializer.Deserialize<Dictionary<string, AuthFileEntry>>(json, ReadJsonOptions);
             if (parsed is null)
                 return null;

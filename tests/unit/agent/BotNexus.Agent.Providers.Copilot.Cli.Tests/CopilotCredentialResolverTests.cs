@@ -68,6 +68,37 @@ public sealed class CopilotCredentialResolverTests
         auth.CopilotSessionToken.ShouldBe("work-access");
     }
 
+    [Fact]
+    public async Task LoadAsync_CopilotShorthandOwnedByAnotherProvider_RefusesItInsteadOfTheCanonicalSignIn()
+    {
+        _store.Seed("github-copilot", Entry("default-refresh", "default-access", "https://api.individual.githubcopilot.com"));
+        ConfigureProvider("copilot", "openai");
+
+        var exception = await Should.ThrowAsync<InvalidOperationException>(
+            () => Resolver().LoadAsync(Home, "copilot", CancellationToken.None));
+
+        exception.Message.ShouldContain("'copilot'");
+        exception.Message.ShouldNotContain("default-refresh");
+    }
+
+    [Fact]
+    public async Task LoadAsync_RefreshOvertakenByAConcurrentSignIn_KeepsTheNewerSignIn()
+    {
+        var stale = Entry("stale-refresh", "stale-access", "https://api.individual.githubcopilot.com") with { ExpiresUnixMs = 1 };
+        var concurrent = Entry("login-refresh", "login-access", "https://api.individual.githubcopilot.com");
+        _store.Seed("github-copilot", stale);
+        var resolver = new CopilotCredentialResolver(_store, _configuration, (credentials, _) =>
+        {
+            _store.Seed("github-copilot", concurrent);
+            return Task.FromResult(credentials with { AccessToken = "refreshed-access", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() });
+        });
+
+        var auth = await resolver.LoadAsync(Home, "github-copilot", CancellationToken.None);
+
+        auth.ShouldNotBeNull().CopilotSessionToken.ShouldBe("refreshed-access");
+        _store.Entries["github-copilot"].ShouldBe(concurrent);
+    }
+
     // Every entry here is fresh, so a refresh would mean the resolver ignored the stored session.
     private CopilotCredentialResolver Resolver() => new(
         _store,

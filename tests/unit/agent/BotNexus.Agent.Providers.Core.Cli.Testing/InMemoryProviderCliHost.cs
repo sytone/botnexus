@@ -81,6 +81,21 @@ public sealed class InMemoryOAuthCredentialStore : IOAuthCredentialStore
         Interlocked.Increment(ref _saves);
         return Task.CompletedTask;
     }
+
+    /// <inheritdoc />
+    public Task<bool> ReplaceAsync(
+        string home,
+        string entry,
+        OAuthCredentialRecord expected,
+        OAuthCredentialRecord replacement,
+        CancellationToken cancellationToken)
+    {
+        if (!_entries.TryUpdate(entry, replacement, expected))
+            return Task.FromResult(false);
+
+        Interlocked.Increment(ref _saves);
+        return Task.FromResult(true);
+    }
 }
 
 /// <summary>Resolves <c>--target</c> when given and a fixed home otherwise.</summary>

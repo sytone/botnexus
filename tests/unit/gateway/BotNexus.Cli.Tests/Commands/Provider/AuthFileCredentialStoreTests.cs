@@ -2,7 +2,6 @@ using System.IO.Abstractions;
 using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands.Provider;
 using BotNexus.Gateway.Configuration;
-using AuthFileCredentialStore = BotNexus.Cli.Commands.Provider.AuthFileCredentialStore;
 
 namespace BotNexus.Cli.Tests.Commands.Provider;
 
@@ -62,13 +61,38 @@ public sealed class AuthFileCredentialStoreTests
         {
             var fileSystem = new FileSystem();
             var authPath = Path.Combine(home, "auth.json");
-            using (new AuthFileLock(fileSystem, TimeSpan.Zero).TryAcquire(authPath).ShouldNotBeNull())
+            using (new SidecarFileLock(fileSystem, TimeSpan.Zero).TryAcquire(authPath).ShouldNotBeNull())
             {
                 await Should.ThrowAsync<IOException>(
                     () => new AuthFileCredentialStore(fileSystem, TimeSpan.Zero).SaveAsync(home, "first", Record("first-access"), CancellationToken.None));
             }
 
             File.Exists(authPath).ShouldBeFalse();
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ReplaceAsync_StoresTheReplacementOnlyWhileTheExpectedSignInIsStored()
+    {
+        var home = NewHome();
+        try
+        {
+            var store = new AuthFileCredentialStore();
+            await store.SaveAsync(home, "first", Record("stale-access"), CancellationToken.None);
+
+            (await store.ReplaceAsync(home, "first", Record("stale-access"), Record("refreshed-access"), CancellationToken.None))
+                .ShouldBeTrue();
+            (await store.ReplaceAsync(home, "first", Record("stale-access"), Record("overtaken-access"), CancellationToken.None))
+                .ShouldBeFalse();
+            (await store.ReplaceAsync(home, "absent", Record("stale-access"), Record("orphan-access"), CancellationToken.None))
+                .ShouldBeFalse();
+
+            (await store.ReadAsync(home, "first", CancellationToken.None)).ShouldNotBeNull().Access.ShouldBe("refreshed-access");
+            (await store.ReadAsync(home, "absent", CancellationToken.None)).ShouldBeNull();
         }
         finally
         {

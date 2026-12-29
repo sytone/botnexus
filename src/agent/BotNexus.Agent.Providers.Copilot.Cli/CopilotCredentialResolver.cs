@@ -72,6 +72,7 @@ internal sealed class CopilotCredentialResolver
 
             var refreshed = await _refresh(credentials, cancellationToken).ConfigureAwait(false);
 
+            var stored = entry;
             entry = entry with
             {
                 Refresh = refreshed.RefreshToken,
@@ -82,7 +83,8 @@ internal sealed class CopilotCredentialResolver
 
             try
             {
-                await _store.SaveAsync(home, providerInstance, entry, cancellationToken).ConfigureAwait(false);
+                // A sign-in that completed during the refresh is newer than this exchange, so it is kept.
+                await _store.ReplaceAsync(home, providerInstance, stored, entry, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -184,9 +186,9 @@ internal static class CopilotProviderInstance
 
     /// <summary>
     /// Names the instance an operator typed. The <c>copilot</c> shorthand means the canonical
-    /// instance only while the canonical key is unconfigured or configured as Copilot; while
-    /// another provider owns <c>github-copilot</c>, <c>copilot</c> is its own instance, so its
-    /// sign-in and configuration never land on the other provider's entry.
+    /// instance only while neither key is owned by another provider; otherwise <c>copilot</c> is
+    /// its own instance, so its sign-in and configuration never land on another provider's entry
+    /// and a foreign <c>copilot</c> entry is refused rather than redirected.
     /// </summary>
     internal static string Normalize(IProviderConfigurationSnapshot configuration, string providerInstance)
     {
@@ -195,9 +197,7 @@ internal static class CopilotProviderInstance
         if (!string.Equals(normalized, ShortKey, StringComparison.OrdinalIgnoreCase))
             return normalized;
 
-        return configuration.FindProviderKey(DefaultKey) is { } canonicalKey && !IsCopilotTyped(configuration, canonicalKey)
-            ? normalized
-            : DefaultKey;
+        return IsForeign(configuration, ShortKey) || IsForeign(configuration, DefaultKey) ? normalized : DefaultKey;
     }
 
     /// <summary>
@@ -213,6 +213,9 @@ internal static class CopilotProviderInstance
         var configuration = await reader.ReadAsync(home, cancellationToken).ConfigureAwait(false);
         return Normalize(configuration, providerInstance);
     }
+
+    private static bool IsForeign(IProviderConfigurationSnapshot configuration, string instance)
+        => configuration.FindProviderKey(instance) is { } key && !IsCopilotTyped(configuration, key);
 
     /// <summary>
     /// <c>true</c> when the instance stored under <paramref name="providerKey"/> is a Copilot
