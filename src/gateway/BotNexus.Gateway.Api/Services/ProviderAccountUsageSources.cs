@@ -63,6 +63,7 @@ public sealed class ProviderAccountUsageSources
 public sealed class ProviderUsageSnapshot
 {
     private readonly IReadOnlyList<IProviderAccountUsageSource> _sources;
+    private readonly IReadOnlyList<(string Instance, IProviderAccountUsageSource Source)> _advertised;
     private readonly (IProviderAccountUsageSource Source, string Instance)? _default;
 
     internal ProviderUsageSnapshot(
@@ -71,6 +72,7 @@ public sealed class ProviderUsageSnapshot
         (IProviderAccountUsageSource Source, string Instance)? defaultRoute)
     {
         _sources = sources;
+        _advertised = advertised;
         _default = defaultRoute;
         Instances = advertised.Select(a => new ProviderUsageInstance(a.Instance, a.Source.ProviderType)).ToList();
     }
@@ -90,13 +92,22 @@ public sealed class ProviderUsageSnapshot
     /// <summary>
     /// Finds the provider that reports on <paramref name="instance"/>, or on the default instance
     /// when none is named. An instance no provider serves resolves to a source that reports it as
-    /// unavailable, so the request is never reflected and callers need no special case.
+    /// unavailable, so the request is never reflected and callers need no special case. An advertised
+    /// instance resolves to the provider that advertised it, so a configuration change after the
+    /// snapshot cannot label one provider's response with another provider's type; only aliases and
+    /// unadvertised instances are resolved against the providers' live state.
     /// </summary>
     /// <param name="instance">The requested instance, or <c>null</c> for the default.</param>
     public (IProviderAccountUsageSource Source, string Instance) Resolve(string? instance)
     {
         if (string.IsNullOrWhiteSpace(instance))
             return _default ?? (Unserved.Instance, string.Empty);
+
+        foreach (var (advertisedInstance, source) in _advertised)
+        {
+            if (string.Equals(advertisedInstance, instance, StringComparison.Ordinal))
+                return (source, instance);
+        }
 
         return _sources.FirstOrDefault(s => s.Serves(instance)) is { } serving ? (serving, instance) : (Unserved.Instance, instance);
     }
@@ -116,6 +127,7 @@ public sealed class ProviderUsageSnapshot
         public ProviderAccountUsage? ReadUsage(string instance, CancellationToken cancellationToken) => null;
     }
 }
+
 /// <summary>Configured instance name and provider type only, without auth references or endpoints.</summary>
 /// <param name="Instance">Normalized configured instance or canonical default.</param>
 /// <param name="Type">The provider type that reports on the instance.</param>

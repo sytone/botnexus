@@ -78,8 +78,36 @@ public sealed class ProviderAccountUsageSourcesTests
         beta.ListCalls.ShouldBe(1);
     }
 
+    /// <summary>
+    /// A configuration change after the snapshot must not move an advertised instance to another
+    /// provider: the response is labelled with the advertising provider's type, so it must be read
+    /// from that provider too.
+    /// </summary>
     [Fact]
-    public async Task Resolve_UnknownInstance_NeverReachesTheDefaultSource()    {
+    public void Resolve_AdvertisedInstanceMovedAfterTheSnapshot_StaysWithTheProviderThatAdvertisedIt()
+    {
+        var alpha = new FakeSource("alpha", "alpha-default", "shared");
+        var beta = new FakeSource("beta", "beta-default", "beta-default");
+        var snapshot = new ProviderAccountUsageSources([alpha, beta]).Snapshot();
+
+        alpha.LiveServed = [];
+        beta.LiveServed = ["shared"];
+
+        snapshot.Instances.ShouldContain(new ProviderUsageInstance("shared", "alpha"));
+        snapshot.Resolve("shared").ShouldBe(Route(alpha, "shared"));
+    }
+
+    [Fact]
+    public void Resolve_UnadvertisedAlias_ResolvesAgainstTheProvidersLiveState()
+    {
+        var alpha = new FakeSource("alpha", "alpha-default", "alpha-default") { LiveServed = ["alpha-default", "alias"] };
+
+        new ProviderAccountUsageSources([alpha]).Snapshot().Resolve("alias").ShouldBe(Route(alpha, "alias"));
+    }
+
+    [Fact]
+    public async Task Resolve_UnknownInstance_NeverReachesTheDefaultSource()
+    {
         var alpha = new FakeSource("alpha", "alpha-default", "alpha-default");
         var sources = new ProviderAccountUsageSources([alpha]);
 
@@ -187,7 +215,8 @@ public sealed class ProviderAccountUsageSourcesTests
             ListCalls++;
             return instances;
         }
-        public bool Serves(string instance) => instances.Contains(instance, StringComparer.Ordinal);
+        public IReadOnlyList<string>? LiveServed { get; set; }
+        public bool Serves(string instance) => (LiveServed ?? instances).Contains(instance, StringComparer.Ordinal);
 
         public ProviderAccountQuotaState ReadQuota(string instance)
         {
