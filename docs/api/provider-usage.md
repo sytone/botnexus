@@ -1,4 +1,4 @@
-# Provider usage and Copilot quota
+# Provider usage and account quota
 
 Developer reference for local Usage reads. Account quota and gateway-wide scheduled activity require an authenticated **admin** identity. Agent-scoped and satellite identities receive `403`; hiding a panel is not the authorization boundary. The ordinary gateway authentication middleware still applies.
 
@@ -7,11 +7,11 @@ Developer reference for local Usage reads. Account quota and gateway-wide schedu
 | Method and route | Purpose |
 | --- | --- |
 | `GET /api/providers/usage?windowMinutes=60` | Existing process-local response-bearing request/failure counts and rate-limit-counter-derived burn. Window clamps to 1–1440 minutes; bounded retention may truncate it. These are not authoritative per-response model-token measurements. |
-| `GET /api/copilot/quota?instance=github-copilot` | Admin local account-cache state. Does not fetch from GitHub. |
-| `POST /api/copilot/quota/refresh?instance=github-copilot&force=false` | Admin explicit, bounded account refresh. |
-| `GET /api/providers/usage/details?instance=github-copilot&startUtc=...&endUtc=...` | Admin companion read: separate cached account state, current-generation header observations, configured instance names/types, and bounded scheduled-run activity. Does not fetch from GitHub. |
+| `GET /api/providers/quota?instance=github-copilot` | Admin local account-cache state. Does not fetch from the provider. |
+| `POST /api/providers/quota/refresh?instance=github-copilot&force=false` | Admin explicit, bounded account refresh. |
+| `GET /api/providers/usage/details?instance=github-copilot&startUtc=...&endUtc=...` | Admin companion read: separate cached account state, current-generation header observations, configured instance names/types, and bounded scheduled-run activity. Does not fetch from the provider. |
 
-The companion route leaves existing Usage callers unchanged. `instance` selects a configured Copilot instance, not an API contract. `copilot` and `github-copilot` share the canonical default scope. Unknown, disabled, incompatible, unsupported-authority or unstable credentials yield unavailable account/header state; they never select the default credential as a fallback. Available-instance entries expose names and types only, not credentials or endpoints.
+The companion route leaves existing Usage callers unchanged. `instance` is optional on every quota route and selects a configured provider instance, not an API contract; omitted, the gateway uses its default account-quota instance and reports it as `defaultInstance`. Account quota is served by whichever provider packages implement the provider-neutral account-usage contract, so the routes and the Portal panel need no change for a new provider. For Copilot, `copilot` and `github-copilot` share the canonical default scope. Unknown, disabled, incompatible, unsupported-authority or unstable credentials yield unavailable account/header state; they never select the default credential as a fallback. Available-instance entries expose names and types only, not credentials or endpoints.
 
 ## Account API cache
 
@@ -35,6 +35,6 @@ Retention purges by completion time and protects running rows; the start-time cl
 
 ## Response boundaries
 
-The companion response contains `instance`, `availableInstances`, `account`, `headers`, `legacyUnattributedHeaderResponses`, `scheduled` and an explicit unknown quota-mapping description. No raw headers/upstream bodies, account profile fields, credentials, endpoints or credential-generation identifiers are returned. Store errors become generic unavailable scheduled state; request cancellation propagates.
+The companion response contains `instance`, `defaultInstance`, `availableInstances`, `account`, `headers`, `legacyUnattributedHeaderResponses`, `scheduled` and an explicit unknown quota-mapping description. No raw headers/upstream bodies, account profile fields, credentials, endpoints or credential-generation identifiers are returned. Store errors become generic unavailable scheduled state; request cancellation propagates.
 
 Opening the panel can request one refresh. Ordinary polling reads local state only, manual refresh uses the throttled POST, and closing/disposal cancels panel-owned work. No quota-polling cron or second usage ledger is introduced.

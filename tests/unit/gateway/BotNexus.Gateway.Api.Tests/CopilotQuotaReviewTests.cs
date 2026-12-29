@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot.Discovery;
@@ -34,7 +37,7 @@ public sealed partial class CopilotQuotaControllerTests
             entered.TrySetResult();
             return release.Task;
         });
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, clock);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, clock);
         var seeded = await service.RefreshAsync();
         Assert.Equal(13m, Assert.Single(seeded.Snapshots).Remaining);
         Assert.NotNull(seeded.LastSuccessAtUtc);
@@ -65,7 +68,7 @@ public sealed partial class CopilotQuotaControllerTests
     {
         var (fs, path, auth) = MutableAuth();
         var handler = new RecordingHandler(_ => QuotaResponse());
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var seeded = await service.RefreshAsync();
         fs.File.WriteAllText(path, """{"github-copilot":{"refresh":"account-B-longer"}}""");
         var current = await service.RefreshAsync();
@@ -85,7 +88,7 @@ public sealed partial class CopilotQuotaControllerTests
     public async Task BothRoutes_ExecuteDeniedResponseWithoutAuthenticationScheme_Return403(string caller, bool post)
     {
         var handler = new RecordingHandler(_ => throw new InvalidOperationException("No upstream permitted"));
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddAuthentication(); // No default authentication/forbid scheme.
@@ -98,7 +101,7 @@ public sealed partial class CopilotQuotaControllerTests
         {
             CallerId = "satellite:test", IsAdmin = false, Permissions = ["satellite"]
         };
-        var result = post ? await controller.RefreshQuota(CancellationToken.None) : await controller.GetQuota(CancellationToken.None);
+        var result = post ? await controller.RefreshQuota(CancellationToken.None) : controller.GetQuota(CancellationToken.None);
         await result.ExecuteResultAsync(new ActionContext(controller.HttpContext, new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()));
         Assert.Equal(StatusCodes.Status403Forbidden, controller.Response.StatusCode);
         Assert.Empty(handler.Requests);
@@ -116,7 +119,7 @@ public sealed partial class CopilotQuotaControllerTests
         Assert.Null(auth.ResolveCopilotAccountCredential(configured));
         Assert.Null(auth.ResolveCopilotAccountCredential(requested));
         var handler = new RecordingHandler(_ => throw new InvalidOperationException("Disabled"));
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         Assert.Empty((await service.RefreshAsync(requested)).Snapshots);
         Assert.Empty(handler.Requests);
     }
@@ -171,7 +174,7 @@ public sealed partial class CopilotQuotaControllerTests
         var clock = new TimerClock();
         var fail = false;
         var handler = new RecordingHandler(_ => fail ? throw new HttpRequestException("failure") : QuotaResponse());
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, clock);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, clock);
         var success = await service.RefreshAsync();
         clock.Advance(TimeSpan.FromMinutes(6));
         fail = true;

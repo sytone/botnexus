@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core;
@@ -348,7 +351,7 @@ public sealed class CopilotCredentialProvenanceTests
         var original = auth.ResolveCopilotAccountCredential("work") ?? throw new InvalidOperationException();
         using var cachedHandler = new QuotaRequestCounter();
         using var cachedClient = new HttpClient(cachedHandler);
-        var cachedQuota = new CopilotQuotaService(auth, new CopilotDiscoveryClient(cachedClient), NullLogger<CopilotQuotaService>.Instance);
+        var cachedQuota = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(cachedClient), NullLogger<CopilotAccountUsageSource>.Instance);
         var cachedA = await cachedQuota.RefreshAsync("work");
         cachedA.AttemptState.ShouldBe("success");
         cachedA.Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(7m);
@@ -441,7 +444,7 @@ public sealed class CopilotCredentialProvenanceTests
     {
         using var handler = new QuotaRequestCounter();
         using var client = new HttpClient(handler);
-        var quota = new CopilotQuotaService(auth, new CopilotDiscoveryClient(client), NullLogger<CopilotQuotaService>.Instance);
+        var quota = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(client), NullLogger<CopilotAccountUsageSource>.Instance);
         foreach (var state in new[] { await quota.ReadAsync(instance), await quota.RefreshAsync(instance, force: true) })
         {
             state.AttemptState.ShouldBe("unavailable");

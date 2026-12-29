@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Agent.Providers.Core.Utilities;
 using BotNexus.Agent.Providers.Copilot.Headers;
 
@@ -81,7 +82,7 @@ public sealed class CopilotDiscoveryClient
     }
 
     /// <summary>Fetches only a safe quota projection with a 256 KiB payload cap. CLI behavior is unchanged.</summary>
-    public Task<IReadOnlyList<CopilotQuotaDto>> GetAccountQuotaAsync(
+    public Task<IReadOnlyList<ProviderQuotaSnapshot>> GetAccountQuotaAsync(
         string githubToken, DateTimeOffset observedAtUtc, CancellationToken cancellationToken = default)
         => GetAccountQuotaAsync(githubToken, CopilotAuthority.GitHub, observedAtUtc, cancellationToken);
 
@@ -93,7 +94,7 @@ public sealed class CopilotDiscoveryClient
     /// <param name="authority">The authority that issued the token.</param>
     /// <param name="observedAtUtc">The observation timestamp stamped onto each quota.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    public async Task<IReadOnlyList<CopilotQuotaDto>> GetAccountQuotaAsync(
+    public async Task<IReadOnlyList<ProviderQuotaSnapshot>> GetAccountQuotaAsync(
         string githubToken, CopilotAuthority authority, DateTimeOffset observedAtUtc, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, CopilotAuthorityEndpoints.UserInfoUrl(authority));

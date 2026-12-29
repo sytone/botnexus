@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -103,7 +106,7 @@ public sealed partial class CopilotQuotaControllerTests
         fixture.Handler.Requests.ShouldBeEmpty();
         var refreshed = await fixture.Account.RefreshAsync();
         refreshed.Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(11m);
-        var localQuota = (await AuthorizedController(fixture.Account).GetQuota(CancellationToken.None)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<CopilotQuotaState>();
+        var localQuota = AuthorizedController(fixture.Account).GetQuota(CancellationToken.None).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProviderAccountQuotaState>();
         localQuota.Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(11m);
         var details = (await DetailsController(fixture.Details).GetDetails(CancellationToken.None)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProviderUsageDetails>();
         details.Account.State.ShouldBe("fresh");
@@ -181,7 +184,7 @@ public sealed partial class CopilotQuotaControllerTests
     {
         var result = route switch
         {
-            "quota-get" => await AuthorizedController(fixture.Account).GetQuota(token, instance),
+            "quota-get" => AuthorizedController(fixture.Account).GetQuota(token, instance),
             "quota-refresh" => await AuthorizedController(fixture.Account).RefreshQuota(token, instance),
             "details-get" => await DetailsController(fixture.Details).GetDetails(token, instance),
             _ => throw new InvalidOperationException("Unexpected route.")
@@ -191,7 +194,7 @@ public sealed partial class CopilotQuotaControllerTests
 
     private static void AssertMalformedAuthUnavailable(object result)
     {
-        if (result is CopilotQuotaState quota)
+        if (result is ProviderAccountQuotaState quota)
         {
             quota.Instance.ShouldBeNull();
             quota.AttemptState.ShouldBe("unavailable");
@@ -236,15 +239,15 @@ public sealed partial class CopilotQuotaControllerTests
             Content = new StringContent(request.Headers.Authorization?.Parameter == "corrected-second-credential-4811" ?
                 "{\"quota_snapshots\":{\"chat\":{\"quota_remaining\":22}}}" : "{\"quota_snapshots\":{\"chat\":{\"quota_remaining\":11}}}")
         });
-        var account = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var headers = new CopilotHeaderQuotaStore();
+        var account = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, headers: headers, config: options);
         var cron = Substitute.For<ICronStore>();
         cron.GetRunActivityAsync(Arg.Any<CronRunActivityQuery>(), Arg.Any<CancellationToken>()).Returns(call => EmptyActivity(call.Arg<CronRunActivityQuery>()));
-        var headers = new CopilotHeaderQuotaStore();
-        return new(fs, path, auth, logger, handler, account, new(auth, account, headers, cron, options), headers, cron);
+        return new(fs, path, auth, logger, handler, account, CopilotAccountUsageTesting.Details(account, cron), headers, cron);
     }
 
     private sealed record AuthPrivacyFixture(MockFileSystem Fs, string Path, GatewayAuthManager Auth, AuthDiagnosticLogger Logger,
-        RecordingHandler Handler, CopilotQuotaService Account, ProviderUsageDetailsService Details, CopilotHeaderQuotaStore Headers, ICronStore Cron);
+        RecordingHandler Handler, CopilotAccountUsageSource Account, ProviderUsageDetailsService Details, CopilotHeaderQuotaStore Headers, ICronStore Cron);
 
     private sealed class AuthDiagnosticProbe
     {

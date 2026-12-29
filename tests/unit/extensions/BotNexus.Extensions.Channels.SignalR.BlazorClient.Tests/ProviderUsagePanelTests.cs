@@ -239,7 +239,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         Assert.Contains("No HTTP responses observed yet", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("WebSocket traffic is excluded", cut.Find("[data-testid='http-activity-scope']").TextContent, StringComparison.Ordinal);
-        Assert.Contains("Copilot account quota", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Provider account quota", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("250 of 500 provider quota units remaining", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("Sources and units are not interchangeable", cut.Markup, StringComparison.Ordinal);
         Assert.Equal(1, _handler.AccountQuotaRequests);
@@ -259,7 +259,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Copilot account quota", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Provider account quota", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("250 of 500 provider quota units remaining", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("4 wire attempts", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("No HTTP responses observed yet", cut.Markup, StringComparison.Ordinal);
@@ -274,7 +274,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("No premium-interaction quota data is available", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("No account quota data is available", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("0 of 0", cut.Markup, StringComparison.Ordinal);
     }
 
@@ -292,7 +292,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
     }
 
     [Fact]
-    public async Task Stale_copilot_quota_is_not_presented_as_current()
+    public async Task Stale_account_quota_is_not_presented_as_current()
     {
         _handler.QuotaObservedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-11).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         _handler.Enqueue(60, UsageJson(60, requests: 4));
@@ -300,12 +300,12 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Premium-interaction quota data is stale", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Account quota data is stale", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("250 of 500 provider quota units remaining", cut.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Copilot_quota_failure_is_explicit_and_does_not_hide_provider_usage()
+    public async Task Account_quota_failure_is_explicit_and_does_not_hide_provider_usage()
     {
         _handler.QuotaFailure = true;
         _handler.Enqueue(60, UsageJson(60, requests: 4));
@@ -313,7 +313,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         await cut.InvokeAsync(() => cut.Instance.OpenAsync());
 
-        Assert.Contains("Copilot account quota is currently unavailable", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("Provider account quota is currently unavailable", cut.Markup, StringComparison.Ordinal);
         Assert.Contains("4 wire attempts", cut.Find(".usage-totals").TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("Could not load usage", cut.Markup, StringComparison.Ordinal);
     }
@@ -424,7 +424,7 @@ public sealed class ProviderUsagePanelTests : IDisposable
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri?.AbsolutePath == "/api/copilot/quota/refresh")
+            if (request.RequestUri?.AbsolutePath == "/api/providers/quota/refresh")
             {
                 AccountQuotaRequests++;
                 return new HttpResponseMessage(HttpStatusCode.OK)

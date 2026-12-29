@@ -141,7 +141,7 @@ public sealed class ProviderUsageRefreshPanelTests : IDisposable
         _handler.FailFirstPost = true;
         var cut = await OpenAsync();
         await RefreshTask(cut);
-        Assert.Contains("Copilot account quota is currently unavailable", Account(cut));
+        Assert.Contains("Provider account quota is currently unavailable", Account(cut));
         Assert.DoesNotContain("PRIVATE_DIAGNOSTIC", cut.Markup);
         Assert.False(cut.Find("[data-testid='account-refresh']").HasAttribute("disabled"));
         await cut.Find("[data-testid='account-refresh']").ClickAsync(new());
@@ -158,7 +158,7 @@ public sealed class ProviderUsageRefreshPanelTests : IDisposable
         var scope = cut.Find("[data-testid='http-activity-scope']").TextContent;
         Assert.Contains("HTTP", scope);
         Assert.Contains("WebSocket", scope);
-        Assert.Contains("not total Copilot activity", scope);
+        Assert.Contains("not total provider activity", scope);
         Assert.DoesNotContain("No provider calls observed yet", cut.Markup);
         Assert.Contains("No HTTP responses observed", cut.Markup);
     }
@@ -169,8 +169,8 @@ public sealed class ProviderUsageRefreshPanelTests : IDisposable
         Assert.NotNull(field);
         return field.GetValue(cut.Instance);
     }
-    private static string Account(IRenderedComponent<ProviderUsagePanel> cut) => cut.Find("[data-testid='copilot-account-quota']").TextContent;
-    private static Task SelectAsync(IRenderedComponent<ProviderUsagePanel> cut, string instance) => cut.Find("[data-testid='copilot-instance-select']").ChangeAsync(new ChangeEventArgs { Value = instance });
+    private static string Account(IRenderedComponent<ProviderUsagePanel> cut) => cut.Find("[data-testid='provider-account-quota']").TextContent;
+    private static Task SelectAsync(IRenderedComponent<ProviderUsagePanel> cut, string instance) => cut.Find("[data-testid='provider-instance-select']").ChangeAsync(new ChangeEventArgs { Value = instance });
     private async Task<IRenderedComponent<ProviderUsagePanel>> OpenAsync()
     {
         var cut = _ctx.Render<ProviderUsagePanel>();
@@ -231,7 +231,7 @@ public sealed class ProviderUsageRefreshPanelTests : IDisposable
                 var account = _cache.TryGetValue(instance, out var remaining)
                     ? $$"""{"state":"fresh","attemptState":"success","snapshots":[{"quotaId":"premium_interactions","entitlement":100,"remaining":{{remaining}},"isUnlimited":false}]}"""
                     : "{\"state\":\"unavailable\",\"snapshots\":[]}";
-                return Json($$"""{"instance":"{{instance}}","availableInstances":[{"instance":"github-copilot","type":"github-copilot"},{"instance":"work-copilot","type":"github-copilot"},{"instance":"personal-copilot","type":"copilot"}],"account":{{account}}}""");
+                return Json($$"""{"instance":"{{instance}}","defaultInstance":"github-copilot","availableInstances":[{"instance":"github-copilot","type":"github-copilot"},{"instance":"work-copilot","type":"github-copilot"},{"instance":"personal-copilot","type":"copilot"}],"account":{{account}}}""");
             }
             return Json("{\"windowMinutes\":60,\"providers\":[]}");
         }

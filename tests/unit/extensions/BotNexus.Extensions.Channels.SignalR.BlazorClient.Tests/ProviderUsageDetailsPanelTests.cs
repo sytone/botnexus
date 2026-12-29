@@ -40,10 +40,10 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     public async Task Fractional_account_and_disagreeing_header_fields_remain_independent()
     {
         var cut = await OpenAsync();
-        var account = cut.Find("[data-testid='copilot-account-quota']").TextContent;
+        var account = cut.Find("[data-testid='provider-account-quota']").TextContent;
         Assert.Contains("0.125 of 1.5 provider quota units remaining", account);
         Assert.Contains("1.375 provider quota units used", account);
-        var headers = cut.Find("[data-testid='copilot-header-quota']").TextContent;
+        var headers = cut.Find("[data-testid='provider-header-quota']").TextContent;
         Assert.Contains("12.5% remaining", headers);
         Assert.Contains("0.75 provider quota units remaining", headers);
         Assert.Contains("independent observations", cut.Markup);
@@ -60,7 +60,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.Account = Account(entitlement, remaining, unlimited);
         var cut = await OpenAsync();
-        var text = cut.Find("[data-testid='copilot-account-quota']").TextContent;
+        var text = cut.Find("[data-testid='provider-account-quota']").TextContent;
         Assert.Contains(expected, text);
         Assert.DoesNotContain("provider quota units used", text);
     }
@@ -81,7 +81,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         var cut = await OpenAsync();
         var scheduled = cut.Find("[data-testid='scheduled-usage']");
-        Assert.Null(scheduled.ParentElement?.Closest("[data-testid='copilot-account-quota']"));
+        Assert.Null(scheduled.ParentElement?.Closest("[data-testid='provider-account-quota']"));
         var text = scheduled.TextContent;
         Assert.Contains("100 runs", text);
         Assert.Contains("900 total tokens", text);
@@ -126,6 +126,27 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     }
 
     [Fact]
+    /// <summary>
+    /// Verifies the panel lets the gateway choose the default instance and lists every instance the
+    /// gateway serves, whatever its provider type, so a new provider needs no Portal change.
+    /// </summary>
+    public async Task Any_provider_instance_renders_from_the_neutral_contract()
+    {
+        _handler.DefaultInstance = "acme-work";
+        _handler.AvailableInstances = """[{"instance":"acme-work","type":"acme"},{"instance":"acme-home","type":"acme"}]""";
+        var cut = await OpenAsync();
+        var select = cut.Find("[data-testid='provider-instance-select']");
+        Assert.Equal("acme-work", select.GetAttribute("value"));
+        Assert.Contains("acme-home (acme)", select.TextContent);
+        Assert.Contains(_handler.Requests, x => x.StartsWith("POST http://localhost/api/providers/quota/refresh?force=false", StringComparison.Ordinal));
+        Assert.DoesNotContain(_handler.Requests, x => x.Contains("instance=", StringComparison.Ordinal));
+
+        await select.ChangeAsync(new ChangeEventArgs { Value = "acme-home" });
+
+        cut.WaitForAssertion(() => Assert.Contains(_handler.Requests, x => x.StartsWith("POST", StringComparison.Ordinal) && x.Contains("instance=acme-home", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     /// <summary>Verifies unknown default account does not infer credentials from configured alias.</summary>
     public async Task Unknown_default_account_does_not_infer_credentials_from_configured_alias()
     {
@@ -133,7 +154,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         var cut = await OpenAsync();
         Assert.Contains("verified account instance unknown / unavailable", cut.Markup);
         Assert.Contains("Account identity and quota are unknown or unavailable", cut.Markup);
-        Assert.Contains("github-copilot", cut.Find("[data-testid='copilot-instance-select']").TextContent);
+        Assert.Contains("github-copilot", cut.Find("[data-testid='provider-instance-select']").TextContent);
         Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
     }
 
@@ -193,7 +214,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         await _handler.DetailsEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         _handler.HoldDetails = false;
         _handler.Account = Account("500", "99", "false");
-        await cut.Find("[data-testid='copilot-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "work-copilot" });
+        await cut.Find("[data-testid='provider-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "work-copilot" });
         Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
         Assert.DoesNotContain("12.5% remaining", cut.Markup);
         Assert.Equal(1, _handler.ActiveDetails);
@@ -204,7 +225,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         Assert.Contains("0.125", _handler.HeldBodyReturned);
         Assert.Contains("\"instance\":\"github-copilot\"", _handler.HeldBodyReturned);
         Assert.Equal(1, _handler.MaxActiveDetails);
-        cut.WaitForAssertion(() => Assert.Contains("99 of 500", cut.Find("[data-testid='copilot-account-quota']").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("99 of 500", cut.Find("[data-testid='provider-account-quota']").TextContent));
         Assert.DoesNotContain("0.125 of 1.5", cut.Markup);
         Assert.Contains(_handler.Requests, x => x.Contains("instance=work-copilot", StringComparison.Ordinal));
     }
@@ -233,7 +254,7 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         _handler.FailDetails = true;
         var cut = await OpenAsync();
-        Assert.Contains("Copilot account quota is currently unavailable", cut.Markup);
+        Assert.Contains("Provider account quota is currently unavailable", cut.Markup);
         Assert.DoesNotContain("PRIVATE_DIAGNOSTIC", cut.Markup);
         Assert.Contains("Scheduled activity is currently unavailable", cut.Markup);
     }
@@ -358,10 +379,10 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
     {
         var cut = await OpenAsync();
         var before = _handler.Requests.Count;
-        await cut.Find("[data-testid='copilot-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "PRIVATE_UNKNOWN_SCOPE" });
+        await cut.Find("[data-testid='provider-instance-select']").ChangeAsync(new ChangeEventArgs { Value = "PRIVATE_UNKNOWN_SCOPE" });
         Assert.Equal(before, _handler.Requests.Count);
         Assert.DoesNotContain("PRIVATE_UNKNOWN_SCOPE", cut.Markup);
-        Assert.Equal("github-copilot", cut.Find("[data-testid='copilot-instance-select']").GetAttribute("value"));
+        Assert.Equal("github-copilot", cut.Find("[data-testid='provider-instance-select']").GetAttribute("value"));
     }
 
     [Theory]
@@ -499,6 +520,8 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
         public bool HoldDetails { get; set; }
         public bool FailDetails { get; set; }
         public bool UnknownAccount { get; set; }
+        public string DefaultInstance { get; set; } = "github-copilot";
+        public string AvailableInstances { get; set; } = """[{"instance":"github-copilot","type":"github-copilot"},{"instance":"work-copilot","type":"github-copilot"}]""";
         public int ActiveDetails { get; private set; }
         public int MaxActiveDetails { get; private set; }
         public string HeldBodyReturned { get; private set; } = "";
@@ -525,9 +548,9 @@ public sealed class ProviderUsageDetailsPanelTests : IDisposable
             if (request.RequestUri?.AbsolutePath == "/api/providers/usage/details")
             {
                 if (FailDetails) return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("PRIVATE_DIAGNOSTIC") };
-                var instance = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["instance"] ?? "github-copilot";
+                var instance = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["instance"] ?? DefaultInstance;
                 var body = $$"""
-                    {"instance":"{{instance}}","availableInstances":[{"instance":"github-copilot","type":"github-copilot"},{"instance":"work-copilot","type":"github-copilot"}],"account":{{Account}},"headers":[{"quotaId":"premium_interactions","state":"fresh","observedAtUtc":"2026-10-01T12:01:00Z","remainingPercent":12.5,"totalRemainingCount":0.75,"isPartial":true}],"scheduled":{{Scheduled}}}
+                    {"instance":"{{instance}}","defaultInstance":"{{DefaultInstance}}","availableInstances":{{AvailableInstances}},"account":{{Account}},"headers":[{"quotaId":"premium_interactions","state":"fresh","observedAtUtc":"2026-10-01T12:01:00Z","remainingPercent":12.5,"totalRemainingCount":0.75,"isPartial":true}],"scheduled":{{Scheduled}}}
                     """;
                 if (UnknownAccount)
                     body = body.Replace(Account, "{\"state\":\"unavailable\",\"snapshots\":[]}", StringComparison.Ordinal)

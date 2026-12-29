@@ -1,24 +1,30 @@
 using System.Collections.Immutable;
-using BotNexus.Agent.Providers.Copilot.Discovery;
-using BotNexus.Agent.Providers.Copilot.Headers;
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Cron;
 using BotNexus.Gateway.Abstractions.Security;
-using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Api.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Api.Controllers;
 
 /// <summary>Admin-only companion projection; the existing observed-request usage route is unchanged.</summary>
 [ApiController]
 [Route("api/providers/usage/details")]
+[Produces("application/json")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ProviderUsageDetailsController(ProviderUsageDetailsService service) : ControllerBase
 {
     /// <summary>Reads local quota observations and bounded gateway-wide scheduled activity; never refreshes upstream.</summary>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="instance">The configured instance; the default instance when omitted.</param>
+    /// <param name="startUtc">Inclusive activity window start; one day before the end when omitted.</param>
+    /// <param name="endUtc">Exclusive activity window end; now when omitted.</param>
     [HttpGet]
+    [ProducesResponseType<ProviderUsageDetails>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProviderUsageDetailsError>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetDetails(CancellationToken cancellationToken,
-        [FromQuery] string instance = "github-copilot", [FromQuery] DateTimeOffset? startUtc = null, [FromQuery] DateTimeOffset? endUtc = null)
+        [FromQuery] string? instance = null, [FromQuery] DateTimeOffset? startUtc = null, [FromQuery] DateTimeOffset? endUtc = null)
     {
         if (HttpContext?.Items.TryGetValue(GatewayAuthMiddleware.CallerIdentityItemKey, out var caller) != true ||
             caller is not GatewayCallerIdentity { IsAdmin: true }) return StatusCode(StatusCodes.Status403Forbidden);
@@ -37,122 +43,14 @@ public sealed class ProviderUsageDetailsController(ProviderUsageDetailsService s
 /// <param name="Error">Fixed public validation text.</param>
 public sealed record ProviderUsageDetailsError(string Error);
 
-/// <summary>Local observations with separate SQL activity, never an estimated provider headroom calculation.</summary>
-public sealed class ProviderUsageDetailsService(GatewayAuthManager authManager, CopilotQuotaService accountService,
-    CopilotHeaderQuotaStore headerStore, ICronStore cronStore, IOptionsMonitor<PlatformConfig> config, TimeProvider? timeProvider = null)
-{
-    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
-    private static readonly (CopilotQuotaDimension Dimension, string Id)[] Dimensions =
-    [ (CopilotQuotaDimension.Chat, "chat"), (CopilotQuotaDimension.Completions, "completions"), (CopilotQuotaDimension.PremiumInteractions, "premium_interactions") ];
-
-    /// <summary>Returns a bounded allowlisted projection; one retry prevents old-account facts crossing a credential rotation.</summary>
-    public async Task<ProviderUsageDetails> ReadAsync(string instance = "github-copilot", DateTimeOffset? startUtc = null,
-        DateTimeOffset? endUtc = null, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var now = _clock.GetUtcNow().ToUniversalTime();
-        var end = (endUtc ?? now).ToUniversalTime();
-        var start = startUtc?.ToUniversalTime() ?? (end.Ticks < TimeSpan.TicksPerDay ? DateTimeOffset.MinValue : end.AddDays(-1));
-        if (start > end || (start == end && (startUtc.HasValue || endUtc.HasValue)))
-            throw new ArgumentException("Invalid activity interval.");
-        ScheduledUsageDetails scheduled;
-        try
-        {
-            var activity = await cronStore.GetRunActivityAsync(new() { StartInclusive = start, EndExclusive = end, TopJobLimit = 10 }, cancellationToken).ConfigureAwait(false);
-            scheduled = new()
-            {
-                State = "available", ObservedAtUtc = now,
-                IsPartial = activity.WindowTruncatedByNow || activity.WindowTruncatedByRetention ||
-                    activity.Totals.MeasuredRunCount < activity.Totals.RunCount || activity.Totals.RunningRunCount > 0 || activity.Totals.UnfinalizedRunCount > 0 ||
-                    activity.Totals.PromptTokenRunCount < activity.Totals.RunCount || activity.Totals.CompletionTokenRunCount < activity.Totals.RunCount ||
-                    activity.Totals.TurnRunCount < activity.Totals.RunCount || activity.Totals.ToolCallRunCount < activity.Totals.RunCount ||
-                    activity.Totals.DurationRunCount < activity.Totals.RunCount,
-                Data = new(activity.RequestedStartInclusiveUtc, activity.RequestedEndExclusiveUtc, activity.EffectiveStartInclusiveUtc,
-                    activity.EffectiveEndExclusiveUtc, activity.WindowTruncatedByRetention, activity.WindowTruncatedByNow,
-                    activity.Totals, activity.TopJobs.Take(10).Select(x => new ScheduledUsageJob(x.JobId.Value, x.Totals)).ToImmutableArray())
-            };
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception)
-        {
-            // Store capabilities, overflow, SQLite diagnostics and paths never escape this boundary.
-            scheduled = new() { ObservedAtUtc = now };
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        // Resolve account/header attribution after the only await, including sanitized store failures.
-        // Sample local freshness now rather than before a potentially slow SQL read.
-        return ReadLocal(instance, _clock.GetUtcNow().ToUniversalTime(), cancellationToken) with { Scheduled = scheduled };
-    }
-
-    private ProviderUsageDetails ReadLocal(string instance, DateTimeOffset now, CancellationToken ct)
-    {
-        var instances = AvailableInstances();
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var before = authManager.ResolveCopilotAccountCredential(instance);
-            if (before is null) break;
-            var scope = new CopilotHeaderScope(before.Instance, before.Generation);
-            var account = accountService.ReadForScope(scope, ct);
-            var headers = Dimensions.Select(d => (d.Id, Observation: headerStore.GetLatest(scope, d.Dimension)))
-                .Where(x => x.Observation is not null)
-                .Select(x => ProjectHeader(x.Id, x.Observation ?? throw new InvalidOperationException(), now)).ToImmutableArray();
-            var after = authManager.ResolveCopilotAccountCredential(instance);
-            if (after?.Instance == before.Instance && after.Generation == before.Generation)
-                return new()
-                {
-                    Instance = before.Instance, AvailableInstances = instances,
-                    Account = new()
-                    {
-                        State = account.LastSuccessAtUtc is null ? "unavailable" : account.IsStale ? "stale" : "fresh",
-                        Snapshots = account.Snapshots.Take(3).ToImmutableArray(), LastSuccessAtUtc = account.LastSuccessAtUtc,
-                        LastAttemptAtUtc = account.LastAttemptAtUtc, NextRefreshAtUtc = account.NextRefreshAtUtc, AttemptState = account.AttemptState,
-                        RefreshState = account.RefreshState, Reason = account.Reason
-                    }, Headers = headers, LegacyUnattributedHeaderResponses = headerStore.LegacyUnattributedResponses
-                };
-        }
-        return new() { AvailableInstances = instances, LegacyUnattributedHeaderResponses = headerStore.LegacyUnattributedResponses };
-    }
-
-    private ImmutableArray<ProviderUsageInstance> AvailableInstances()
-    {
-        var providers = config.CurrentValue.Providers;
-        static bool Copilot(string type) => type.Equals("github-copilot", StringComparison.OrdinalIgnoreCase) || type.Equals("copilot", StringComparison.OrdinalIgnoreCase);
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        var canonicalConfigured = false;
-        if (providers is not null)
-            foreach (var pair in providers)
-            {
-                var canonical = Copilot(pair.Key);
-                canonicalConfigured |= canonical;
-                if (!pair.Value.Enabled || !Copilot(pair.Value.Type ?? pair.Key) || pair.Key.Length > 128 || pair.Key.Any(char.IsControl)) continue;
-                names.Add(canonical ? "github-copilot" : pair.Key.Trim().ToLowerInvariant());
-            }
-        if (!canonicalConfigured) names.Add("github-copilot");
-        return names.Order(StringComparer.Ordinal).Take(64).Select(x => new ProviderUsageInstance(x, "github-copilot")).ToImmutableArray();
-    }
-
-    private static HeaderUsageDetails ProjectHeader(string id, CopilotHeaderObservation observation, DateTimeOffset now) => new()
-    {
-        QuotaId = id, State = now - observation.ObservedAt >= TimeSpan.FromMinutes(5) ? "stale" : "fresh",
-        ObservedAtUtc = observation.ObservedAt.ToUniversalTime(), Entitlement = observation.Quota.Entitlement,
-        RemainingPercent = observation.Quota.RemainingPercent, TotalRemainingCount = observation.Quota.TotalRemainingCount,
-        OverageCount = observation.Quota.OverageCount, OveragePermitted = observation.Quota.OveragePermitted,
-        ResetAtUtc = observation.Quota.ResetAt?.ToUniversalTime(), IsUnlimited = observation.Quota.IsUnlimited
-    };
-}
-
-/// <summary>Configured instance name and type only, without auth references or endpoints.</summary>
-/// <param name="Instance">Normalized configured instance or canonical default alias.</param>
-/// <param name="Type">Built-in provider type.</param>
-public sealed record ProviderUsageInstance(string Instance, string Type);
-
 /// <summary>Immutable, bounded companion response; quota and activity are deliberately separate sources.</summary>
 public sealed record ProviderUsageDetails
 {
     /// <summary>Verified account instance; null for unknown, unsupported or unstable credentials.</summary>
     public string? Instance { get; init; }
-    /// <summary>At most 64 enabled Copilot instance names and types, independent of credential availability.</summary>
+    /// <summary>The instance a request that names none reads; null when no provider reports account usage.</summary>
+    public string? DefaultInstance { get; init; }
+    /// <summary>At most 64 instance names and provider types that report account usage, independent of credential availability.</summary>
     public ImmutableArray<ProviderUsageInstance> AvailableInstances { get; init; } = [];
     /// <summary>Local account API cache state, never an implicit upstream request.</summary>
     public AccountUsageDetails Account { get; init; } = new();
@@ -176,7 +74,7 @@ public sealed record AccountUsageDetails
     /// <summary>Fresh, stale or unavailable local success state.</summary>
     public string State { get; init; } = "unavailable";
     /// <summary>At most three allowlisted quota dimensions, preserving provider fractions.</summary>
-    public ImmutableArray<CopilotQuotaDto> Snapshots { get; init; } = [];
+    public ImmutableArray<ProviderQuotaSnapshot> Snapshots { get; init; } = [];
     /// <summary>True when absent or any source fields are unknown.</summary>
     public bool IsPartial => Snapshots.IsEmpty || Snapshots.Any(x => x.IsPartial);
     /// <summary>Last successful account observation.</summary>
@@ -189,7 +87,7 @@ public sealed record AccountUsageDetails
     public string AttemptState { get; init; } = "unavailable";
     /// <summary>Current local refresh disposition, independent of retained success freshness and last attempt outcome.</summary>
     public string RefreshState { get; init; } = "unavailable";
-    /// <summary>Fixed account diagnostic from CopilotQuotaState; identity-unavailable intentionally does not guess unsupported versus ambiguous identity.</summary>
+    /// <summary>Fixed account diagnostic from ProviderAccountQuotaState; identity-unavailable intentionally does not guess unsupported versus ambiguous identity.</summary>
     public string Reason { get; init; } = "identity-unavailable";
 }
 

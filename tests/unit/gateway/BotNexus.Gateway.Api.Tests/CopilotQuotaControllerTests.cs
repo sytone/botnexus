@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using System.Net;
 using System.Text;
 using BotNexus.Agent.Providers.Copilot.Discovery;
@@ -28,14 +31,14 @@ public sealed partial class CopilotQuotaControllerTests
                 } }
                 """, Encoding.UTF8, "application/json")
         });
-        var source = new CopilotQuotaService(
+        var source = CopilotAccountUsageTesting.Create(
             CreateAuth("ghu_oauth_not_returned"), new CopilotDiscoveryClient(new HttpClient(handler)),
-            NullLogger<CopilotQuotaService>.Instance);
+            NullLogger<CopilotAccountUsageSource>.Instance);
         var controller = AuthorizedController(source);
 
         var result = await controller.RefreshQuota(CancellationToken.None);
 
-        var quota = Assert.Single(Assert.IsType<CopilotQuotaState>(Assert.IsType<OkObjectResult>(result).Value).Snapshots, x => x.QuotaId == "premium_interactions");
+        var quota = Assert.Single(Assert.IsType<ProviderAccountQuotaState>(Assert.IsType<OkObjectResult>(result).Value).Snapshots, x => x.QuotaId == "premium_interactions");
         Assert.Equal(1000m, quota.Entitlement);
         Assert.Equal(755m, quota.Remaining);
         Assert.Equal(75.5m, quota.PercentRemaining);
@@ -56,11 +59,11 @@ public sealed partial class CopilotQuotaControllerTests
         {
             Content = new StringContent("{ \"quota_snapshots\": {} }", Encoding.UTF8, "application/json")
         });
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
 
         var result = await AuthorizedController(service).RefreshQuota(CancellationToken.None);
 
-        Assert.Empty(Assert.IsType<CopilotQuotaState>(Assert.IsType<OkObjectResult>(result).Value).Snapshots);
+        Assert.Empty(Assert.IsType<ProviderAccountQuotaState>(Assert.IsType<OkObjectResult>(result).Value).Snapshots);
     }
 
     [Fact]
@@ -75,11 +78,11 @@ public sealed partial class CopilotQuotaControllerTests
                 } } }
                 """, Encoding.UTF8, "application/json")
         });
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
 
         var result = Assert.IsType<OkObjectResult>(await AuthorizedController(service).RefreshQuota(CancellationToken.None));
 
-        Assert.Null(Assert.Single(Assert.IsType<CopilotQuotaState>(result.Value).Snapshots).PercentRemaining);
+        Assert.Null(Assert.Single(Assert.IsType<ProviderAccountQuotaState>(result.Value).Snapshots).PercentRemaining);
         Assert.DoesNotContain("invalid", System.Text.Json.JsonSerializer.Serialize(result.Value), StringComparison.Ordinal);
     }
 
@@ -95,11 +98,11 @@ public sealed partial class CopilotQuotaControllerTests
                 } } }
                 """, Encoding.UTF8, "application/json")
         });
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
 
         var result = await AuthorizedController(service).RefreshQuota(CancellationToken.None);
 
-        Assert.Equal(true, Assert.Single(Assert.IsType<CopilotQuotaState>(Assert.IsType<OkObjectResult>(result).Value).Snapshots, x => x.QuotaId == "premium_interactions").IsUnlimited);
+        Assert.Equal(true, Assert.Single(Assert.IsType<ProviderAccountQuotaState>(Assert.IsType<OkObjectResult>(result).Value).Snapshots, x => x.QuotaId == "premium_interactions").IsUnlimited);
     }
 
     [Fact]
@@ -117,7 +120,7 @@ public sealed partial class CopilotQuotaControllerTests
                 } } }
                 """, Encoding.UTF8, "application/json")
         });
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, timeProvider);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, timeProvider);
 
         await service.RefreshAsync();
         await service.RefreshAsync();
@@ -134,14 +137,14 @@ public sealed partial class CopilotQuotaControllerTests
     public async Task GetQuota_UpstreamFailureIsThrottledAndDoesNotExposeExceptionOrToken()
     {
         var handler = new RecordingHandler(_ => throw new HttpRequestException("private diagnostic ghu_secret"));
-        var service = new CopilotQuotaService(CreateAuth("ghu_secret"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("ghu_secret"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var controller = AuthorizedController(service);
 
         var first = Assert.IsType<OkObjectResult>(await controller.RefreshQuota(CancellationToken.None));
         var second = Assert.IsType<OkObjectResult>(await controller.RefreshQuota(CancellationToken.None));
 
-        Assert.Equal("error", Assert.IsType<CopilotQuotaState>(first.Value).AttemptState);
-        Assert.Equal("error", Assert.IsType<CopilotQuotaState>(second.Value).AttemptState);
+        Assert.Equal("error", Assert.IsType<ProviderAccountQuotaState>(first.Value).AttemptState);
+        Assert.Equal("error", Assert.IsType<ProviderAccountQuotaState>(second.Value).AttemptState);
         Assert.DoesNotContain("ghu_secret", System.Text.Json.JsonSerializer.Serialize(first.Value), StringComparison.Ordinal);
         Assert.DoesNotContain("private diagnostic", System.Text.Json.JsonSerializer.Serialize(first.Value), StringComparison.Ordinal);
         Assert.Single(handler.Requests);
@@ -155,7 +158,7 @@ public sealed partial class CopilotQuotaControllerTests
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK);
         });
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         using var cancellation = new CancellationTokenSource();
         var pending = service.RefreshAsync(cancellationToken: cancellation.Token);
         await handler.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
@@ -169,7 +172,7 @@ public sealed partial class CopilotQuotaControllerTests
     public async Task GetQuota_AgentScopedIdentityIsDeniedBeforeAnyUpstreamRequest()
     {
         var handler = new RecordingHandler(_ => throw new InvalidOperationException("Must not fetch quota"));
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var controller = AuthorizedController(service, isAdmin: false);
 
         Assert.Equal(403, Assert.IsType<StatusCodeResult>(await controller.RefreshQuota(CancellationToken.None)).StatusCode);
@@ -194,7 +197,7 @@ public sealed partial class CopilotQuotaControllerTests
         {
             Content = new StringContent("{\"quota_snapshots\":{\"premium_interactions\":{\"quota_id\":\"premium_interactions\",\"entitlement\":10,\"quota_remaining\":5,\"percent_remaining\":50}}}", Encoding.UTF8, "application/json")
         });
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
 
         await service.RefreshAsync();
         SetCredential("oauth-second-longer");
@@ -220,7 +223,7 @@ public sealed partial class CopilotQuotaControllerTests
                  "completions":{"quota_id":"completions"},"raw-unique-4626":{"entitlement":123}}}
                 """, Encoding.UTF8, "application/json")
         });
-        var service = new CopilotQuotaService(CreateAuth(credential), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth(credential), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var empty = await service.ReadAsync();
         Assert.Empty(empty.Snapshots);
         Assert.Empty(handler.Requests);
@@ -252,7 +255,7 @@ public sealed partial class CopilotQuotaControllerTests
         {
             Content = new StringContent("{\"quota_snapshots\":{\"chat\":{\"quota_remaining\":5.25}}}")
         });
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, clock);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, clock);
         var first = await service.RefreshAsync();
         await service.RefreshAsync(force: true);
         Assert.Single(handler.Requests);
@@ -282,7 +285,7 @@ public sealed partial class CopilotQuotaControllerTests
     {
         var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new RecordingHandler((_, ct) => release.Task.WaitAsync(ct));
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var pending = service.RefreshAsync();
         await handler.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         var concurrent = await Task.WhenAll(Enumerable.Range(0, 100).Select(_ => service.RefreshAsync(force: true)));
@@ -300,7 +303,7 @@ public sealed partial class CopilotQuotaControllerTests
         var clock = new TimerClock();
         var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new RecordingHandler((_, _) => release.Task);
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, clock);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, clock);
         var pending = service.RefreshAsync();
         await handler.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         clock.Advance(TimeSpan.FromSeconds(11));
@@ -317,10 +320,10 @@ public sealed partial class CopilotQuotaControllerTests
     public async Task BothRoutes_DenyMissingOrNonAdminIdentity(bool absent)
     {
         var handler = new RecordingHandler(_ => throw new InvalidOperationException("Must not fetch"));
-        var service = new CopilotQuotaService(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(CreateAuth("oauth"), new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var controller = AuthorizedController(service, false);
         if (absent) controller.HttpContext.Items.Clear();
-        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await controller.GetQuota(CancellationToken.None)).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(controller.GetQuota(CancellationToken.None)).StatusCode);
         Assert.Equal(403, Assert.IsType<StatusCodeResult>(await controller.RefreshQuota(CancellationToken.None)).StatusCode);
         Assert.Empty(handler.Requests);
     }
@@ -346,7 +349,7 @@ public sealed partial class CopilotQuotaControllerTests
                 "{\"quota_snapshots\":{\"chat\":{\"quota_remaining\":1.25}}}" :
                 "{\"quota_snapshots\":{\"chat\":{\"quota_remaining\":2.75}}}")
         });
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         await service.RefreshAsync();
         await service.RefreshAsync("second");
         Assert.Equal("first-secret", await auth.GetCopilotOAuthTokenAsync("copilot"));
@@ -374,7 +377,7 @@ public sealed partial class CopilotQuotaControllerTests
         var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs);
         var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new RecordingHandler((_, ct) => release.Task.WaitAsync(ct));
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance);
         var pending = service.RefreshAsync();
         await handler.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         fs.File.WriteAllText(path, """{"github-copilot":{"refresh":"new-secret-longer"}}""");
@@ -403,7 +406,7 @@ public sealed partial class CopilotQuotaControllerTests
         {
             Content = new StringContent("raw-profile-unique-limit-4626" + new string('x', 256 * 1024))
         });
-        var service = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(handler)), logger);
+        var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), logger);
         for (var i = 0; i < 70; i++)
         {
             var state = await service.RefreshAsync("account" + i);
@@ -422,7 +425,7 @@ public sealed partial class CopilotQuotaControllerTests
         }
     }
 
-    private sealed class CaptureLogger : Microsoft.Extensions.Logging.ILogger<CopilotQuotaService>
+    private sealed class CaptureLogger : Microsoft.Extensions.Logging.ILogger<CopilotAccountUsageSource>
     {
         public List<string> Messages { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -435,15 +438,8 @@ public sealed partial class CopilotQuotaControllerTests
         }
     }
 
-    private static CopilotQuotaController AuthorizedController(CopilotQuotaService service, bool isAdmin = true)
-    {
-        var context = new DefaultHttpContext();
-        context.Items["BotNexus.Gateway.CallerIdentity"] = new GatewayCallerIdentity
-        {
-            CallerId = "test", IsAdmin = isAdmin, AllowedAgents = isAdmin ? [] : ["scoped-agent"]
-        };
-        return new CopilotQuotaController(service) { ControllerContext = new ControllerContext { HttpContext = context } };
-    }
+    private static ProviderQuotaController AuthorizedController(IProviderAccountUsageSource service, bool isAdmin = true)
+        => CopilotAccountUsageTesting.QuotaController(service, isAdmin);
 
     private static GatewayAuthManager CreateAuth(string oauthToken)
     {

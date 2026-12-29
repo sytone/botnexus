@@ -29,7 +29,7 @@
             </div>
 
             <p class="usage-note t-caption" data-testid="http-activity-scope">
-                Local observed process · HTTP response activity only, not total Copilot activity.
+                Local observed process · HTTP response activity only, not total provider activity.
                 WebSocket traffic is excluded from these HTTP rate-limit and burn observations.
             </p>
 
@@ -156,11 +156,11 @@
                 }
             }
 
-            <section class="usage-section" data-testid="copilot-account-quota">
+            <section class="usage-section" data-testid="provider-account-quota">
                 <div class="usage-section-head">
-                    <span class="t-label">Copilot account quota</span>
-                    <select class="usage-select t-caption" data-testid="copilot-instance-select" value="@_instance"
-                            @onchange="SelectInstance" aria-label="Configured Copilot instance">
+                    <span class="t-label">Provider account quota</span>
+                    <select class="usage-select t-caption" data-testid="provider-instance-select" value="@SelectedInstance"
+                            @onchange="SelectInstance" aria-label="Configured provider instance">
                         @foreach (var instance in _instances)
                         {
                             <option value="@instance.Instance">@instance.Instance (@instance.Type)</option>
@@ -169,7 +169,7 @@
                     <button class="usage-select t-caption" data-testid="account-refresh" @onclick="ManualRefreshAsync"
                             disabled="@_refreshLoading">Refresh account</button>
                 </div>
-                <p class="usage-note t-caption">Account API · provider quota units · configured instance @_instance · verified account instance @(_details?.Instance ?? "unknown / unavailable")</p>
+                <p class="usage-note t-caption">Account API · provider quota units · configured instance @(SelectedInstance ?? "default") · verified account instance @(_details?.Instance ?? "unknown / unavailable")</p>
                 <p class="usage-empty t-caption" data-testid="account-refresh-state">
                     @(_refreshLoading ? "loading" : RefreshStatus(_details?.Account)) · @Status(_details?.Account.State)
                     @if (_details?.Account.IsPartial == true) { <span> · partial</span> }
@@ -185,13 +185,13 @@
                 {
                     <p class="usage-empty t-caption">@(AccountDiagnostic(_details?.Account) is not null
                         ? "No recognized account quota dimensions are available."
-                        : "No premium-interaction quota data is available. Account identity and quota are unknown or unavailable.")</p>
+                        : "No account quota data is available. Account identity and quota are unknown or unavailable.")</p>
                 }
                 else
                 {
                     @if (_details.Account.State == "stale")
                     {
-                        <p class="usage-empty t-caption">Premium-interaction quota data is stale; retained last-success observations are not current.</p>
+                        <p class="usage-empty t-caption">Account quota data is stale; retained last-success observations are not current.</p>
                     }
                     @foreach (var q in _details.Account.Snapshots)
                     {
@@ -218,8 +218,8 @@
                 <p class="usage-note t-caption">Sources and units are not interchangeable. No supported mapping to tokens or billing credits; independent observations may disagree and never overwrite each other.</p>
             </section>
 
-            <section class="usage-section" data-testid="copilot-header-quota">
-                <div class="usage-section-head"><span class="t-label">Copilot response-header observations</span></div>
+            <section class="usage-section" data-testid="provider-header-quota">
+                <div class="usage-section-head"><span class="t-label">Provider response-header observations</span></div>
                 @if (_details?.Headers.Count is not > 0)
                 {
                     <p class="usage-empty t-caption">Response-header quota observations are unavailable for this configured instance.</p>
@@ -295,8 +295,10 @@
     private bool _isTruncated;
     private UsageDetails? _details;
     private string? _detailsError;
-    private string _instance = "github-copilot";
-    private List<UsageInstance> _instances = [new("github-copilot", "github-copilot")];
+    // Empty until the operator picks an instance: the gateway then serves its default instance.
+    private string _instance = "";
+    private List<UsageInstance> _instances = [];
+    private string? SelectedInstance => _instance.Length > 0 ? _instance : _details?.DefaultInstance;
     private bool _refreshLoading;
     private string _scheduledWindow = "24h";
     private DateTimeOffset _scheduledStart;
@@ -419,15 +421,15 @@
                 var end = _scheduledEnd;
                 try
                 {
-                    var url = $"api/providers/usage/details?instance={Uri.EscapeDataString(instance)}&startUtc={Uri.EscapeDataString(start.ToString("O", CultureInfo.InvariantCulture))}&endUtc={Uri.EscapeDataString(end.ToString("O", CultureInfo.InvariantCulture))}";
+                    var url = $"api/providers/usage/details?{InstanceQuery(instance)}startUtc={Uri.EscapeDataString(start.ToString("O", CultureInfo.InvariantCulture))}&endUtc={Uri.EscapeDataString(end.ToString("O", CultureInfo.InvariantCulture))}";
                     var details = await Http.GetFromJsonAsync<UsageDetails>(url, cancellationToken);
                     // Guards use this flight's selection, not a clock value changed by another read.
                     if (Owns(generation, cancellationToken) && instance == _instance && window == _scheduledWindow)
                     {
                         _details = details;
                         _detailsError = null;
-                        _instances = details?.AvailableInstances.Where(x => x.Type == "github-copilot" || x.Type == "copilot").ToList() ?? [];
-                        if (_instances.All(x => x.Instance != _instance)) _instances.Insert(0, new(_instance, "github-copilot"));
+                        _instances = details?.AvailableInstances.ToList() ?? [];
+                        if (SelectedInstance is { } selected && _instances.All(x => x.Instance != selected)) _instances.Insert(0, new(selected, "unavailable"));
                         StateHasChanged();
                     }
                 }
@@ -436,7 +438,7 @@
                 {
                     if (Owns(generation, cancellationToken))
                     {
-                        _detailsError = "Copilot account quota is currently unavailable.";
+                        _detailsError = "Provider account quota is currently unavailable.";
                         StateHasChanged();
                     }
                 }
@@ -480,7 +482,7 @@
                 if (!OwnsRefresh(intent)) continue;
                 try
                 {
-                    using var response = await Http.PostAsync($"api/copilot/quota/refresh?instance={Uri.EscapeDataString(intent.Instance)}&force={intent.Force.ToString().ToLowerInvariant()}", null, intent.CancellationToken);
+                    using var response = await Http.PostAsync($"api/providers/quota/refresh?{InstanceQuery(intent.Instance)}force={intent.Force.ToString().ToLowerInvariant()}", null, intent.CancellationToken);
                     response.EnsureSuccessStatusCode();
                     // Window reads have independent ownership: they neither cancel this POST nor
                     // create another. Refresh the newest window only for the current instance.
@@ -490,7 +492,7 @@
                 catch (OperationCanceledException) when (intent.CancellationToken.IsCancellationRequested) { }
                 catch
                 {
-                    if (OwnsRefresh(intent)) _detailsError = "Copilot account quota is currently unavailable.";
+                    if (OwnsRefresh(intent)) _detailsError = "Provider account quota is currently unavailable.";
                 }
             }
         }
@@ -522,7 +524,7 @@
     private async Task SelectInstance(ChangeEventArgs e)
     {
         var instance = e.Value?.ToString();
-        if (instance is null || instance == _instance || _instances.All(x => x.Instance != instance)) return;
+        if (instance is null || instance == SelectedInstance || _instances.All(x => x.Instance != instance)) return;
         _instance = instance;
         _details = null; // Never display the previous account while a different instance loads.
         _detailsError = null;
@@ -763,10 +765,13 @@
     private static string Dimension(string id) => id switch { "premium_interactions" => "Premium interactions", "chat" => "Chat", "completions" => "Completions", _ => "Unknown quota dimension" };
     private static decimal? Used(AccountQuota q) => q.IsUnlimited == false && q.Entitlement is >= 0 && q.Remaining is >= 0 && q.Entitlement >= q.Remaining ? q.Entitlement - q.Remaining : null;
 
+    private static string InstanceQuery(string instance) => instance.Length == 0 ? "" : $"instance={Uri.EscapeDataString(instance)}&";
+
     private sealed record UsageInstance(string Instance, string Type);
     private sealed record UsageDetails
     {
         public string? Instance { get; init; }
+        public string? DefaultInstance { get; init; }
         public List<UsageInstance> AvailableInstances { get; init; } = [];
         public AccountDetails Account { get; init; } = new();
         public List<HeaderDetails> Headers { get; init; } = [];

@@ -175,4 +175,4 @@ The following are **not covered** by this reference:
 
 ## Provider usage
 
-The [provider Usage and Copilot quota reference](provider-usage.md) documents the additive admin-only companion read, bounded account refresh, separate header observations and gateway-wide scheduled activity. Existing observed-request Usage callers remain supported.
+The [provider Usage and account quota reference](provider-usage.md) documents the additive admin-only companion read, bounded account refresh, separate header observations and gateway-wide scheduled activity. Existing observed-request Usage callers remain supported.
