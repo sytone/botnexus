@@ -74,21 +74,26 @@ public sealed class OllamaProviderCliTests
         display.Output.ShouldNotContain("--target");
     }
 
-    [Fact]
-    public async Task Setup_UnreachableServer_HintKeepsANonDefaultHome()
+    [Theory]
+    [InlineData("other [home]")]
+    [InlineData("/srv/botnexus/$team")]
+    public async Task Setup_UnreachableServer_HintRemindsToReuseANonDefaultTarget(string home)
     {
-        // The hint must point the follow-up command at the home being set up, or it would write to
-        // the default home instead.
+        // The hint must reach the home being set up. Embedding the path would not survive a shell
+        // copy and paste ($team expands in Bash and PowerShell), so it names a placeholder and
+        // reminds the operator to pass the --target they used.
         var display = new ScriptedProviderCliDisplay();
         var setup = new OllamaProviderSetup(
             display,
             new FixedProviderCliHome("home"),
             () => new HttpClient(new UnreachableHandler()));
 
-        var session = await setup.BeginAsync(new ProviderSetupRequest("ollama", "other [home]"), CancellationToken.None);
+        var session = await setup.BeginAsync(new ProviderSetupRequest("ollama", home), CancellationToken.None);
         (await session.ShouldNotBeNull().ConfigureAsync(CancellationToken.None)).ShouldNotBeNull();
 
-        display.Output.ShouldContain("botnexus config set providers.ollama.defaultModel <model> --target \"other [home]\"");
+        display.Output.ShouldContain("botnexus config set providers.ollama.defaultModel <model> --target <home>");
+        display.Output.ShouldContain("passing the same --target as this setup");
+        display.Output.ShouldNotContain(home);
     }
 
     [Fact]

@@ -48,13 +48,13 @@ public sealed class OllamaProviderSetup : IProviderSetupContributor
     public Task<IProviderSetupSession?> BeginAsync(ProviderSetupRequest request, CancellationToken cancellationToken)
         => Task.FromResult<IProviderSetupSession?>(new Session(this, request));
 
-    // The `config set` hint must reach the home being set up; the default home needs no --target.
-    private string TargetSuffix(string home)
+    // The `config set` hint must reach the home being set up. The path itself is not embedded,
+    // because no single quoting survives every shell a hint is pasted into ($ expands in Bash and
+    // PowerShell), so a non-default home gets a placeholder and a reminder instead.
+    private bool IsDefaultHome(string home)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(Path.GetFullPath(home), Path.GetFullPath(_home.Resolve(null)), comparison)
-            ? string.Empty
-            : $" --target \"{home}\"";
+        return string.Equals(Path.GetFullPath(home), Path.GetFullPath(_home.Resolve(null)), comparison);
     }
 
     private sealed class Session(OllamaProviderSetup setup, ProviderSetupRequest request) : IProviderSetupSession
@@ -95,8 +95,17 @@ public sealed class OllamaProviderSetup : IProviderSetupContributor
             catch (HttpRequestException)
             {
                 display.Console.MarkupLine("[yellow]Could not reach Ollama to discover models.[/]");
-                var command = $"botnexus config set providers.{request.Instance}.defaultModel <model>{setup.TargetSuffix(request.Home)}";
-                display.Console.MarkupLine($"[dim]You can set the default model later with [green]{display.Safe(command)}[/].[/]");
+                var command = $"botnexus config set providers.{request.Instance}.defaultModel <model>";
+                if (setup.IsDefaultHome(request.Home))
+                {
+                    display.Console.MarkupLine($"[dim]You can set the default model later with [green]{display.Safe(command)}[/].[/]");
+                }
+                else
+                {
+                    display.Console.MarkupLine(
+                        $"[dim]You can set the default model later with [green]{display.Safe(command + " --target <home>")}[/], " +
+                        "passing the same --target as this setup.[/]");
+                }
                 return null;
             }
 
