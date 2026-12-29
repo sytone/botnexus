@@ -19,6 +19,9 @@ namespace BotNexus.Gateway.Models;
 /// across an asynchronous credential refresh). A reload before or during a lookup, even one a later
 /// reload reverts, is therefore rejected; and because an earlier endpoint was returned only while the
 /// instance was current, a later credential can never come from a different revision than that endpoint.
+/// A reload after an instance's last lookup (for example while its discovery request is in flight) is
+/// caught by <see cref="Reconfirm"/>, which the composition calls once the work that used the answers
+/// has finished.
 /// </remarks>
 internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IProviderCredentialSource
 {
@@ -27,6 +30,7 @@ internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IP
     private readonly IProviderConfigurationRevisionLiveness _revision;
     private readonly IProviderEndpointResolver _endpoints;
     private readonly IProviderCredentialSource _credentials;
+    private readonly ConcurrentDictionary<string, byte> _queried = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _refused = new(StringComparer.OrdinalIgnoreCase);
 
     public RevisionBoundProviderPorts(
@@ -41,6 +45,16 @@ internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IP
 
     /// <summary>The instances a lookup was refused for because their configuration moved on.</summary>
     public IReadOnlyCollection<string> Refused => _refused.Keys.ToList();
+
+    /// <summary>
+    /// Rechecks every instance a lookup was answered for, recording in <see cref="Refused"/> any whose
+    /// configuration has moved on since, so an answer used after its revision ended is never kept.
+    /// </summary>
+    public void Reconfirm()
+    {
+        foreach (var providerInstance in _queried.Keys)
+            IsCurrent(providerInstance);
+    }
 
     public string? GetApiEndpoint(string providerInstance)
     {
@@ -62,6 +76,7 @@ internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IP
 
     private bool IsCurrent(string providerInstance)
     {
+        _queried.TryAdd(providerInstance, 0);
         if (_revision.IsCurrent(providerInstance))
             return true;
         _refused.TryAdd(providerInstance, 0);

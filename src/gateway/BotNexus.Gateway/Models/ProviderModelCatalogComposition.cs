@@ -66,38 +66,67 @@ public sealed class ProviderModelCatalogComposition
     /// static catalogue and does not stop the others. Each model is born with its instance's correct
     /// BaseUrl (#1639), so no downstream consumer patches it. The instances and their declared models come
     /// from the startup revision the transports were built from, so a reload cannot mix revisions.
-    /// When a reload changes some instances while composition runs, their lookups are refused and the
-    /// catalogue is recomposed once with those instances taken from a newly captured revision, so the
-    /// latest configuration wins; an instance refused again is logged as skipped until restart.
     /// </summary>
+    /// <remarks>
+    /// An instance whose configuration a reload changed while composition ran (before a lookup, or
+    /// after it while its answer was still in use) loses the catalogue composed for it. When its
+    /// transports are unaffected (<see cref="ProviderTransportInputs"/>), that instance alone is
+    /// recomposed once from a newly captured revision, so the latest configuration wins; every other
+    /// instance keeps what it composed and discovered. An instance whose transports are affected, or
+    /// that changes again while it is recomposed, is left without models and named in a warning until
+    /// the next restart.
+    /// </remarks>
     /// <param name="models">The registry to populate.</param>
     /// <param name="cancellationToken">Cancels discovery.</param>
     public async Task ComposeAsync(ModelRegistry models, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(models);
-        var refused = await ComposeAsync(models, _configuration, cancellationToken).ConfigureAwait(false);
+        var refused = await ComposeAsync(models, _configuration, recompose: null, cancellationToken).ConfigureAwait(false);
         if (refused.Count == 0)
             return;
 
-        // The refused instances' catalogues came from the startup revision, so they are dropped
-        // rather than left beside the models the latest revision registers.
         foreach (var instance in refused)
             models.RemoveBaseRegistrations(instance);
-        var revision = ProviderConfigurationRevisionOverlay.Create(_configuration, _revisions.Capture(), refused);
-        var skipped = await ComposeAsync(models, revision, cancellationToken).ConfigureAwait(false);
+
+        var latest = _revisions.Capture();
+        var recompose = refused
+            .Where(instance => ProviderTransportInputs.AreUnchanged(_configuration, latest, instance))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var skipped = refused.Where(instance => !recompose.Contains(instance)).ToList();
+        if (recompose.Count > 0)
+        {
+            // Composed apart from the live registry, so a second failure or refusal can never touch the
+            // instances that already composed; only the recomposed instances' models are taken from it.
+            var staging = new ModelRegistry();
+            var refusedAgain = await ComposeAsync(staging, latest, recompose, cancellationToken).ConfigureAwait(false);
+            foreach (var instance in recompose)
+            {
+                if (refusedAgain.Contains(instance, StringComparer.OrdinalIgnoreCase))
+                {
+                    skipped.Add(instance);
+                    continue;
+                }
+
+                foreach (var model in staging.GetModels(instance))
+                    models.Register(instance, model);
+            }
+        }
+
         if (skipped.Count > 0)
         {
             _logger.LogWarning(
-                "Provider configuration kept changing during catalogue composition; endpoint and discovery for {Instances} are skipped until the next restart",
+                "Provider configuration changed during catalogue composition; {Instances} have no models until the next restart",
                 string.Join(", ", skipped.Order(StringComparer.OrdinalIgnoreCase)));
         }
     }
 
-    // Registration replaces by provider and id, so a second pass over the same registry leaves the
-    // later revision's models in place. Returns the instances whose lookups were refused.
+    // Composes every contributor's static catalogue from the revision and runs the discovery of every
+    // instance, or only of the recompose set. Returns the instances whose lookups were refused, including
+    // those whose configuration moved on after a lookup while its answer was in use.
     private async Task<IReadOnlyCollection<string>> ComposeAsync(
         ModelRegistry models,
         ProviderConfigurationRevision revision,
+        IReadOnlySet<string>? recompose,
         CancellationToken cancellationToken)
     {
         var ports = new RevisionBoundProviderPorts(revision.Liveness, _endpoints, _credentials);
@@ -110,9 +139,12 @@ public sealed class ProviderModelCatalogComposition
                 ports,
                 _httpClientFactory.CreateClient,
                 _loggerFactory));
+        if (recompose is not null)
+            discoveries = discoveries.Where(discovery => recompose.Contains(discovery.ProviderKey)).ToList();
         await new ModelDiscoveryService(models, discoveries, _loggerFactory.CreateLogger<ModelDiscoveryService>())
             .DiscoverAndRegisterAsync(cancellationToken)
             .ConfigureAwait(false);
+        ports.Reconfirm();
         return ports.Refused;
     }
 }

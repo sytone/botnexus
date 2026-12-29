@@ -174,10 +174,10 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         registered.ShouldAllBe(m => m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
     }
 
-    // A reload on every composition pass leaves the changed instance refused twice; it is skipped
-    // and named in a warning rather than silently left without discovery.
+    // A reload on every composition pass leaves the changed instance refused twice; it is skipped,
+    // left without models and named in a warning rather than silently left on a stale catalogue.
     [Fact]
-    public async Task InstanceStillChangingOnTheRecomposition_IsSkippedWithAWarningNamingIt()
+    public async Task InstanceStillChangingOnTheRecomposition_IsSkippedWithoutModelsAndAWarningNamingIt()
     {
         var revision = new PlatformConfig
         {
@@ -192,30 +192,179 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         var manager = CreateManager(revision, authEntries: []);
         var models = new ModelRegistry();
         var monitor = new ReloadingOptionsMonitor(revision);
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
-        var startup = source.Capture();
         var edits = 0;
+        // Rotating a key the transports never pin keeps the instance eligible for recomposition.
         var churning = new ChurningEndpoints(manager, () => monitor.Reload(new PlatformConfig
         {
             Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
             {
-                ["copilot-work"] = new() { Type = "github-copilot", BaseUrl = $"https://edit-{++edits}.example.test" },
+                ["copilot-work"] = new() { Type = "github-copilot", ApiKey = $"key-{++edits}" },
             }
         }));
-        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
-        var composition = new ProviderModelCatalogComposition(
-            services.GetRequiredService<ModelCatalogComposer>(),
-            startup,
-            source,
-            churning,
-            manager,
-            new SingleClientFactory(http),
-            logger);
 
-        await composition.ComposeAsync(models);
+        await ComposeLiveAsync(models, monitor, churning, manager, http, logger);
 
         edits.ShouldBeGreaterThanOrEqualTo(2);
-        logger.Warnings.ShouldHaveSingleItem().ShouldContain("copilot-work");
+        logger.Warnings.ShouldHaveSingleItem().ShouldContain("copilot-work", Case.Sensitive);
+        models.GetModels("copilot-work").ShouldBeEmpty();
+    }
+
+    // Transports are built once from the startup revision. An instance whose type changed (here
+    // from Copilot to Foundry) would get a catalogue no transport serves, so it waits for a restart.
+    [Fact]
+    public async Task InstanceWhoseTransportInputsChanged_IsLeftWithoutModelsUntilRestart()
+    {
+        var revision = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-work"] = new() { Type = "github-copilot" },
+            }
+        };
+        var live = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-work"] = new()
+                {
+                    Type = "microsoft-foundry",
+                    BaseUrl = FoundryEndpoint,
+                    Authentication = new ProviderAuthenticationConfig { Type = "entra-default" },
+                    Chat = new ProviderChatConfig { Api = FoundryApi, Models = ["gpt-4o"] },
+                },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, revision, CreateManager(live, authEntries: []), http, live, logger);
+
+        models.GetModels("copilot-work").ShouldBeEmpty();
+        logger.Warnings.ShouldHaveSingleItem().ShouldContain("copilot-work", Case.Sensitive);
+    }
+
+    // A declaration that appears only in the latest revision has no transport built for it, so the
+    // name it takes over (here the implicit canonical instance) is not given the startup revision's
+    // public catalogue at the new tenant's endpoint; it waits for a restart.
+    [Fact]
+    public async Task InstanceNewlyDeclaredAfterTheRevision_IsLeftWithoutModelsUntilRestart()
+    {
+        var live = new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["github-copilot"] = new() { Type = "github-copilot", Host = Acme.Host },
+            }
+        };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, new PlatformConfig(), CreateManager(live, [("github-copilot", Entry(Acme, Acme.Host))]), http, live, logger);
+
+        server.ShouldNotCrossTenants();
+        models.GetModels("github-copilot").ShouldBeEmpty();
+        logger.Warnings.ShouldHaveSingleItem().ShouldContain("github-copilot", Case.Sensitive);
+    }
+
+    // The canonical instance resolves through the legacy alias declaration. Moving that declaration
+    // to a tenant recomposes the canonical instance from the latest revision, on the tenant.
+    [Fact]
+    public async Task AliasDeclarationMovedToATenant_RecomposesTheInstanceItBacksOnTheTenant()
+    {
+        static PlatformConfig Copilot(string? host) => new()
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot"] = new() { Type = "github-copilot", Host = host },
+            }
+        };
+        var live = Copilot(Acme.Host);
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeIntoAsync(models, Copilot(host: null), CreateManager(live, [("copilot", Entry(Acme, Acme.Host))]), http, live, logger);
+
+        server.ShouldNotCrossTenants();
+        var registered = models.GetModels("github-copilot");
+        registered.ShouldNotBeEmpty("discovery runs on the latest revision's tenant");
+        registered.ShouldAllBe(m => m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+        logger.Warnings.ShouldBeEmpty();
+    }
+
+    // A reload after the instance's last lookup, while its discovery request is in flight, still
+    // invalidates what discovery returned: tenant metadata from the old declaration is discarded.
+    [Fact]
+    public async Task ReloadDuringTheDiscoveryRequest_DiscardsWhatThatDiscoveryRegistered()
+    {
+        static PlatformConfig AcmeConfig(string? baseUrl) => new()
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-acme"] = new() { Type = "github-copilot", Host = Acme.Host, BaseUrl = baseUrl },
+            }
+        };
+        var startup = AcmeConfig(baseUrl: null);
+        var monitor = new ReloadingOptionsMonitor(startup);
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(new ReloadOnFirstRequest(
+            server,
+            request => request.RequestUri is { AbsolutePath: "/meta" } uri && string.Equals(uri.Host, Acme.ModelHost, StringComparison.OrdinalIgnoreCase),
+            () => monitor.Reload(AcmeConfig("https://moved.example.test"))));
+        var manager = CreateManager(startup, [("copilot-acme", Entry(Acme, Acme.Host))]);
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeLiveAsync(models, monitor, manager, manager, http, logger);
+
+        server.RequestsFor(Acme).ShouldContain(r => r.Uri.AbsolutePath == "/meta", "the discovery request must have been sent");
+        models.GetModels("copilot-acme").ShouldBeEmpty();
+        logger.Warnings.ShouldHaveSingleItem().ShouldContain("copilot-acme", Case.Sensitive);
+    }
+
+    // Only the changed instance is recomposed: another instance's discovery is neither repeated
+    // (so a failure the second time could not cost it its models) nor replaced by static entries.
+    [Fact]
+    public async Task RecomposingAChangedInstance_LeavesAnUnchangedInstancesDiscoveryUntouched()
+    {
+        static PlatformConfig Config(string? workKey) => new()
+        {
+            Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["copilot-acme"] = new() { Type = "github-copilot", Host = Acme.Host },
+                ["copilot-work"] = new() { Type = "github-copilot", ApiKey = workKey },
+            }
+        };
+        var startup = Config(workKey: null);
+        var monitor = new ReloadingOptionsMonitor(startup);
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var manager = CreateManager(startup, [("copilot-acme", Entry(Acme, Acme.Host))]);
+        var reloaded = false;
+        var endpoints = new ChurningEndpoints(manager, () =>
+        {
+            if (reloaded)
+                return;
+            reloaded = true;
+            monitor.Reload(Config("rotated"));
+        });
+        var logger = new RecordingLoggerFactory();
+        var models = new ModelRegistry();
+
+        await ComposeLiveAsync(models, monitor, endpoints, manager, http, logger);
+
+        reloaded.ShouldBeTrue();
+        server.RequestsFor(Acme).Count(r => r.Uri.AbsolutePath == "/meta").ShouldBe(1);
+        var acme = models.GetModels("copilot-acme");
+        acme.ShouldNotBeEmpty();
+        acme.ShouldAllBe(m => m.BaseUrl.Contains(Acme.Host, StringComparison.OrdinalIgnoreCase));
+        models.GetModels("copilot-work").ShouldNotBeEmpty("the changed instance is recomposed from the latest revision");
+        logger.Warnings.ShouldBeEmpty();
     }
 
     [Fact]
@@ -340,6 +489,44 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
             loggerFactory ?? NullLoggerFactory.Instance);
 
         await composition.ComposeAsync(models);
+    }
+
+    // Composes against a monitor the test reloads while composition runs, with the given endpoint
+    // and credential ports, as the gateway's startup composition would.
+    private static async Task ComposeLiveAsync(
+        ModelRegistry models,
+        ReloadingOptionsMonitor monitor,
+        IProviderEndpointResolver endpoints,
+        GatewayAuthManager credentials,
+        HttpClient http,
+        ILoggerFactory loggerFactory)
+    {
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var composition = new ProviderModelCatalogComposition(
+            services.GetRequiredService<ModelCatalogComposer>(),
+            source.Capture(),
+            source,
+            endpoints,
+            credentials,
+            new SingleClientFactory(http),
+            loggerFactory);
+
+        await composition.ComposeAsync(models);
+    }
+
+    // Applies a reload while the first matching request is in flight, after every lookup it used.
+    private sealed class ReloadOnFirstRequest(HttpMessageHandler inner, Func<HttpRequestMessage, bool> matches, Action reload)
+        : DelegatingHandler(inner)
+    {
+        private int _fired;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (matches(request) && Interlocked.Exchange(ref _fired, 1) == 0)
+                reload();
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 
     // Reloads the configuration on every endpoint lookup, as an operator editing the instance
@@ -512,8 +699,15 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
             copy.ApiKey ??= string.Empty;
             providers[name] = copy;
         }
+        // The canonical Copilot instance and its legacy alias share one declaration; a blank added
+        // under the other name would shadow the declared one.
+        var copilotDeclared = providers.ContainsKey("copilot") || providers.ContainsKey("github-copilot");
         foreach (var key in CanonicalProviderKeys)
+        {
+            if (copilotDeclared && key is "copilot" or "github-copilot")
+                continue;
             providers.TryAdd(key, new ProviderConfig { ApiKey = string.Empty });
+        }
         return new PlatformConfig { Providers = providers };
     }
 
