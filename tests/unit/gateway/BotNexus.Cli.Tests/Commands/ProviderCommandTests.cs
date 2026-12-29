@@ -160,6 +160,85 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteSetupAsync_UnknownPreselectedProvider_ListsKnownProvidersAndFails()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var exit = await new ProviderCommand().ExecuteSetupAsync(
+                Path.Combine(tempDir, "config.json"), tempDir, false, "nope", CancellationToken.None);
+
+            exit.ShouldBe(1);
+            _output.ToString().ReplaceLineEndings("\n").ShouldBe(
+                "Unknown provider 'nope'. Known providers: github-copilot, openai, anthropic, ollama.\n" +
+                "For other providers (e.g. local OpenAI-compatible servers or 'integration-mock'), use botnexus provider add.\n");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteSetupAsync_PreselectedOAuthProviderWithInvalidSavedHost_FailsBeforeAnyPrompt()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var configPath = Path.Combine(tempDir, "config.json");
+            await File.WriteAllTextAsync(configPath, """
+                { "providers": { "github-copilot": { "enabled": true, "apiKey": "auth:github-copilot", "host": "acme.ghe.com.evil" } } }
+                """);
+
+            var exit = await new ProviderCommand().ExecuteSetupAsync(
+                configPath, tempDir, false, "github-copilot", CancellationToken.None);
+
+            exit.ShouldBe(1);
+            _output.ToString().ReplaceLineEndings("\n").ShouldBe(
+                "Provider 'github-copilot' has an invalid saved host. Pass --host github.com or --host SUBDOMAIN.ghe.com.\n");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteListAsync_DescribesEachCredentialShape()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var configPath = Path.Combine(tempDir, "config.json");
+            await File.WriteAllTextAsync(configPath, """
+                {
+                  "providers": {
+                    "signed-in": { "enabled": true, "apiKey": "auth:signed-in" },
+                    "long-key": { "enabled": true, "apiKey": "sk-abcdefghijkl" },
+                    "short-key": { "enabled": false, "apiKey": "short" },
+                    "keyless": { "enabled": true }
+                  }
+                }
+                """);
+
+            (await new ProviderCommand().ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+
+            var rows = _output.ToString().ReplaceLineEndings("\n").Split('\n');
+            rows.Single(row => row.Contains("signed-in")).ShouldContain("OAuth");
+            rows.Single(row => row.Contains("long-key")).ShouldContain("sk-a...ijkl");
+            rows.Single(row => row.Contains("short-key")).ShouldContain("configured");
+            rows.Single(row => row.Contains("keyless")).ShouldContain("none");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task SaveAuthEntry_NamedInstance_PreservesOtherCredentialEntries()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
