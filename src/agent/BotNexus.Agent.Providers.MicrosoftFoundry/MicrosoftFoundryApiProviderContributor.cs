@@ -13,8 +13,8 @@ namespace BotNexus.Agent.Providers.MicrosoftFoundry;
 /// reported at startup rather than on the first conversation.
 /// </summary>
 /// <remarks>
-/// The instance models are projected by the host's configuration reconciler like every other
-/// config-defined provider; this contributor owns only the transport.
+/// This contributor owns the transport; <see cref="MicrosoftFoundryModelCatalogContributor"/> registers
+/// the instance deployments.
 /// </remarks>
 public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContributor
 {
@@ -48,11 +48,10 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
     /// <exception cref="InvalidOperationException">An enabled Foundry instance is misconfigured.</exception>
     public IReadOnlyList<IApiProvider> CreateApiProviders()
     {
-        var instances = _instances.GetConfiguredProviderInstances()
-            .Where(instance => instance.Enabled && string.Equals(instance.Type, ProviderType, StringComparison.OrdinalIgnoreCase))
+        var instances = MicrosoftFoundryInstances.Enabled(_instances.GetConfiguredProviderInstances())
             .Select(instance => new MicrosoftFoundryResponsesInstance(
                 instance.Name,
-                ValidateInferenceEndpoint(instance),
+                MicrosoftFoundryInstances.ValidateInferenceEndpoint(instance),
                 CreateAuthentication(instance)))
             .ToList();
 
@@ -62,25 +61,6 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
                 instances,
                 _loggerFactory.CreateLogger<MicrosoftFoundryResponsesProvider>(),
                 _secretRedactor)];
-    }
-
-    private static Uri ValidateInferenceEndpoint(ConfiguredProviderInstance instance)
-    {
-        if (!string.Equals(instance.ChatApi, ProviderApi, StringComparison.Ordinal))
-            throw new InvalidOperationException($"Microsoft Foundry provider '{instance.Name}' must use chat API '{ProviderApi}'.");
-        if (!Uri.TryCreate(instance.BaseUrl, UriKind.Absolute, out var endpoint) ||
-            endpoint.Scheme != Uri.UriSchemeHttps ||
-            !endpoint.IsDefaultPort ||
-            endpoint.UserInfo.Length > 0 ||
-            endpoint.Query.Length > 0 ||
-            endpoint.Fragment.Length > 0 ||
-            !string.Equals(endpoint.AbsolutePath.TrimEnd('/'), "/openai/v1", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                $"Microsoft Foundry provider '{instance.Name}' requires an HTTPS inference endpoint ending in /openai/v1.");
-        }
-
-        return endpoint;
     }
 
     private static MicrosoftFoundryAuthentication CreateAuthentication(ConfiguredProviderInstance instance)

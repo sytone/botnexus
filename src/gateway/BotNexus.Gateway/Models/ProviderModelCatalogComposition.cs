@@ -14,6 +14,7 @@ public sealed class ProviderModelCatalogComposition
 {
     private readonly ModelCatalogComposer _composer;
     private readonly IProviderInstanceSource _instances;
+    private readonly IConfiguredModelSource _configuredModels;
     private readonly IProviderEndpointResolver _endpoints;
     private readonly IProviderCredentialSource _credentials;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -22,6 +23,7 @@ public sealed class ProviderModelCatalogComposition
     /// <summary>Creates the composition over the provider-neutral ports registered in DI.</summary>
     /// <param name="composer">Orders and runs the catalogue contributors.</param>
     /// <param name="instances">The configured provider instances.</param>
+    /// <param name="configuredModels">The chat models the operator declared per instance.</param>
     /// <param name="endpoints">Resolves each instance's endpoint override.</param>
     /// <param name="credentials">Resolves each instance's credential for discovery.</param>
     /// <param name="httpClientFactory">Supplies the host-configured named HTTP clients.</param>
@@ -29,6 +31,7 @@ public sealed class ProviderModelCatalogComposition
     public ProviderModelCatalogComposition(
         ModelCatalogComposer composer,
         IProviderInstanceSource instances,
+        IConfiguredModelSource configuredModels,
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials,
         IHttpClientFactory httpClientFactory,
@@ -36,12 +39,14 @@ public sealed class ProviderModelCatalogComposition
     {
         ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(instances);
+        ArgumentNullException.ThrowIfNull(configuredModels);
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _composer = composer;
         _instances = instances;
+        _configuredModels = configuredModels;
         _endpoints = endpoints;
         _credentials = credentials;
         _httpClientFactory = httpClientFactory;
@@ -61,7 +66,7 @@ public sealed class ProviderModelCatalogComposition
         ArgumentNullException.ThrowIfNull(models);
         var configured = _instances.GetConfiguredProviderInstances();
         var discoveries = _composer.ComposeCatalogs(
-            new ModelCatalogContext(models, configured, _endpoints),
+            new ModelCatalogContext(models, configured, _endpoints) { ConfiguredModels = _configuredModels },
             new ModelDiscoveryContext(
                 configured,
                 _endpoints,

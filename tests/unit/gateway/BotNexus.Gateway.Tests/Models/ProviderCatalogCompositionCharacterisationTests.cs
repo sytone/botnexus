@@ -105,6 +105,77 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         models.GetProviders().TakeWhile(p => p != "anthropic").ShouldContain("copilot-acme");
     }
 
+    [Fact]
+    public async Task FoundryDeploymentSharingABuiltInId_RegistersAheadOfTheBuiltIns_AndResolvesToFoundry()
+    {
+        var config = FoundryConfig(new ProviderChatConfig { Api = FoundryApi, Models = ["gpt-4o"] });
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+
+        var models = await ComposeAsync(config, CreateManager(config, authEntries: []), http);
+
+        models.GetProviders()[0].ShouldBe(FoundryInstance);
+        var resolved = models.FindModel("gpt-4o").ShouldNotBeNull();
+        resolved.Provider.ShouldBe(FoundryInstance);
+        resolved.Api.ShouldBe(FoundryApi);
+        resolved.BaseUrl.ShouldBe(FoundryEndpoint);
+    }
+
+    [Fact]
+    public async Task FoundryDeploymentWithInvalidCapacity_FailsCompositionBeforeAnyFoundryModelRegisters()
+    {
+        var chat = new ProviderChatConfig { Api = FoundryApi, Models = ["valid-deployment", "broken-deployment"] };
+        chat.ModelCapacities["broken-deployment"] = new ProviderModelCapacityConfig { ContextWindow = 1 };
+        var config = FoundryConfig(chat);
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var models = new ModelRegistry();
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(
+            () => ComposeIntoAsync(models, config, CreateManager(config, authEntries: []), http));
+
+        error.Message.ShouldContain("broken-deployment");
+        models.GetModels(FoundryInstance).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task FoundryDeployments_SurviveAConfigOverlayRejectedForAnUnrelatedProvider()
+    {
+        var config = FoundryConfig(new ProviderChatConfig { Api = FoundryApi, Models = ["gpt-4o"] });
+        config.Providers!.Remove("openai");
+        // openai-completions without a base URL rejects the whole config-defined overlay.
+        config.Providers!["broken-compat"] = new ProviderConfig { Chat = new ProviderChatConfig { Models = ["local-model"] } };
+        var server = new FakeCopilotAuthorityServer(GitHub, Acme);
+        using var http = new HttpClient(server);
+        var models = await ComposeAsync(config, CreateManager(config, authEntries: []), http);
+        using var reconciler = new ConfigDefinedModelRegistryReconciler(
+            new StaticOptionsMonitor(config), models, NullLogger<ConfigDefinedModelRegistryReconciler>.Instance);
+
+        await reconciler.StartAsync(CancellationToken.None);
+
+        reconciler.GetActivationFailure("broken-compat").ShouldNotBeNull();
+        models.FindModel("gpt-4o").ShouldNotBeNull().Provider.ShouldBe(FoundryInstance);
+    }
+
+    private const string FoundryInstance = "azure-foundry";
+    private const string FoundryApi = "microsoft-foundry-responses";
+    private const string FoundryEndpoint = "https://example.services.ai.azure.com/openai/v1";
+
+    private static PlatformConfig FoundryConfig(ProviderChatConfig chat) => new()
+    {
+        Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
+        {
+            [FoundryInstance] = new()
+            {
+                Type = "microsoft-foundry",
+                BaseUrl = FoundryEndpoint,
+                Authentication = new ProviderAuthenticationConfig { Type = "entra-default" },
+                Chat = chat,
+            },
+            ["openai"] = new() { Type = "openai" },
+        }
+    };
+
     private static async Task<string> SnapshotAsync(
         PlatformConfig config,
         (string Key, Dictionary<string, object?> Entry)[] authEntries,
@@ -120,24 +191,29 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         return Render(models);
     }
 
-    // The gateway's startup sequence for model catalogues, minus the config-driven Microsoft
-    // Foundry composition (which registers before it and is not moved by #5286). The contributors
-    // come from the same DI scan the gateway uses, so this names no provider catalogue. Instances
-    // come from the real configuration; endpoints and credentials from the isolated auth manager.
+    // The gateway's startup sequence for model catalogues. The contributors come from the same DI
+    // scan the gateway uses, so this names no provider catalogue. Instances and operator-declared
+    // models come from the real configuration; endpoints and credentials from the isolated auth manager.
     private static async Task<ModelRegistry> ComposeAsync(PlatformConfig config, GatewayAuthManager manager, HttpClient http)
     {
         var models = new ModelRegistry();
+        await ComposeIntoAsync(models, config, manager, http);
+        return models;
+    }
+
+    private static async Task ComposeIntoAsync(ModelRegistry models, PlatformConfig config, GatewayAuthManager manager, HttpClient http)
+    {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var composition = new ProviderModelCatalogComposition(
             services.GetRequiredService<ModelCatalogComposer>(),
             new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor(config)),
+            new PlatformConfigConfiguredModelSource(new StaticOptionsMonitor(config)),
             manager,
             manager,
             new SingleClientFactory(http),
             NullLoggerFactory.Instance);
 
         await composition.ComposeAsync(models);
-        return models;
     }
 
     private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory

@@ -47,6 +47,7 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
                 typeof(CopilotModelCatalogContributor),
                 typeof(GitHubModelsModelCatalogContributor),
                 typeof(IntegrationMockModelCatalogContributor),
+                typeof(MicrosoftFoundryModelCatalogContributor),
                 typeof(OpenAIModelCatalogContributor),
             ],
             ignoreOrder: true);
@@ -100,7 +101,7 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     {
         var services = new ServiceCollection().AddProviderContributors().AddProviderContributors();
 
-        services.Count(d => d.ServiceType == typeof(IModelCatalogContributor)).ShouldBe(5);
+        services.Count(d => d.ServiceType == typeof(IModelCatalogContributor)).ShouldBe(6);
         services.Count(d => d.ServiceType == typeof(IProviderServiceContributor)).ShouldBe(1);
     }
 
@@ -293,7 +294,7 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
 
         using var provider = services.BuildServiceProvider();
         var catalogues = provider.GetServices<IModelCatalogContributor>().ToList();
-        catalogues.Count.ShouldBe(6);
+        catalogues.Count.ShouldBe(7);
         catalogues.ShouldContain(c => c is AcmeCatalogContributor);
         catalogues.ShouldContain(c => c is CopilotModelCatalogContributor);
         provider.GetServices<IProviderServiceContributor>().Select(c => c.GetType())

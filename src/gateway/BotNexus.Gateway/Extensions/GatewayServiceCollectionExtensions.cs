@@ -766,6 +766,7 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddSingleton<GatewayAuthManager>();
         services.AddProviderContributors();
         services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
+        services.TryAddSingleton<IConfiguredModelSource, PlatformConfigConfiguredModelSource>();
         services.TryAddSingleton<IProviderEndpointResolver>(sp => sp.GetRequiredService<GatewayAuthManager>());
         services.TryAddSingleton<IProviderCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
         services.TryAddSingleton<IProviderAccountCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());

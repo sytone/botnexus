@@ -1,4 +1,3 @@
-using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -140,43 +139,8 @@ public sealed class ConfigDefinedModelRegistryReconciler : IHostedService, IDisp
                     providerName,
                     $"Provider '{providerName}' uses unregistered chat API '{apiName}'.");
 
-            var modelIds = providerConfig.ResolveChatModels()?.ToList() ?? [];
-            if (config.Agents is not null)
-            {
-                modelIds.AddRange(config.Agents.Values
-                    .Where(agent => string.Equals(agent.Provider, providerName, StringComparison.OrdinalIgnoreCase))
-                    .Select(agent => agent.Model)
-                    .Where(model => !string.IsNullOrWhiteSpace(model))
-                    .Select(model => model!));
-            }
-
-            foreach (var modelId in modelIds.Distinct(StringComparer.Ordinal))
-            {
-                var caps = DynamicModelCapabilities.Infer(
-                    modelId,
-                    providerConfig.ResolveChatReasoning(),
-                    providerConfig.ResolveChatSupportsExtraHighThinking(),
-                    providerConfig.ResolveChatSupportsExtendedContextWindow(),
-                    providerConfig.ResolveChatInput());
-                var capacity = ConfiguredModelCapacityResolver.Resolve(providerName, providerConfig, modelId);
-                registrations.Add(new ModelRegistration(
-                    providerName,
-                    new LlmModel(
-                        modelId,
-                        modelId,
-                        apiName,
-                        providerName,
-                        providerConfig.BaseUrl ?? string.Empty,
-                        caps.Reasoning,
-                        caps.Input,
-                        new ModelCost(0, 0, 0, 0),
-                        capacity.ContextWindow,
-                        capacity.MaxTokens,
-                        caps.SupportsExtraHighThinking,
-                        caps.SupportsExtendedContextWindow,
-                        ContextWindowSource: capacity.ContextWindowSource,
-                        MaxTokensSource: capacity.MaxTokensSource)));
-            }
+            registrations.AddRange(ConfiguredChatModelProjection.Project(config, providerName, providerConfig, apiName)
+                .Select(model => new ModelRegistration(providerName, model)));
         }
 
         return registrations;
