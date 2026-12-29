@@ -18,7 +18,8 @@ namespace BotNexus.Agent.Providers.Copilot;
 /// <para>
 /// Precedence 0 registers Copilot ahead of every other built-in catalogue, so an unqualified model
 /// id shared with another provider (for example <c>gpt-4o</c>, also an OpenAI id) resolves to
-/// Copilot.
+/// Copilot. That includes a GHE.com instance: its discovery key is reserved at this precedence, so
+/// the models it discovers rank after the github.com built-ins but ahead of other packages.
 /// </para>
 /// </remarks>
 public sealed class CopilotModelCatalogContributor : IModelCatalogContributor
@@ -30,6 +31,7 @@ public sealed class CopilotModelCatalogContributor : IModelCatalogContributor
     public void RegisterCatalog(ModelCatalogContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        CopilotModelCatalog.RegisterLegacyAlias(context.Registry);
         foreach (var instance in CopilotProviderInstances.Enumerate(context.ConfiguredInstances))
         {
             if (CopilotProviderInstances.ConfiguredAuthority(context.ConfiguredInstances, instance) is { IsGitHubDotCom: true })

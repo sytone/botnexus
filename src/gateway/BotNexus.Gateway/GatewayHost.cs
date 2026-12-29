@@ -121,7 +121,8 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         Sessions.IContextExhaustionNotifier? contextExhaustionNotifier = null,
         IConversationEventPublisher? conversationEventPublisher = null,
         PostRunEvaluationDispatcher? postRunEvaluationDispatcher = null,
-        ISessionCompactionCeilingResolver? compactionCeilingResolver = null)
+        ISessionCompactionCeilingResolver? compactionCeilingResolver = null,
+        AuxiliaryModelBoundary? auxiliaryModelBoundary = null)
     {
         _toolAudit = toolAudit ?? Audit.DefaultToolAuditSink.Instance;
         _conversationEventPublisher = conversationEventPublisher;
@@ -183,7 +184,8 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                 _logger,
                 conversationChangeNotifier,
                 _authManager,
-                conversationEventPublisher);
+                conversationEventPublisher,
+                auxiliaryModelBoundary);
         }
         // The coordinator is the single source of truth for compaction (PR #602
         // followup). Tests that construct GatewayHost directly may not provide

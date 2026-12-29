@@ -9,14 +9,15 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// Implementations must be stateless and have a public parameterless constructor so hosts and
 /// extension load contexts can activate them without provider-specific wiring.
 /// </remarks>
-public interface IModelCatalogContributor
+public interface IModelCatalogContributor : IProviderContract
 {
     /// <summary>
-    /// The contributor's position in registration order; lower registers first. Registration order
-    /// is what decides which provider an unqualified model id resolves to when several providers
-    /// register the same id (see <see cref="ModelRegistry.FindModel"/>), so this value is part of the
-    /// contract, not a tie-breaker. Contributors with equal precedence register in ordinal order of
-    /// their type's full name.
+    /// The contributor's position in registration order; lower registers first. Every provider key the
+    /// contributor registers statically or discovers ranks at this position, so this decides which
+    /// provider an unqualified model id resolves to when several providers register the same id (see
+    /// <see cref="ModelRegistry.FindModel"/>); it is part of the contract, not a tie-breaker. Within
+    /// one contributor, keys with a static catalogue rank ahead of keys known only through discovery.
+    /// Contributors with equal precedence register in ordinal order of their type's full name.
     /// </summary>
     int Precedence { get; }
 

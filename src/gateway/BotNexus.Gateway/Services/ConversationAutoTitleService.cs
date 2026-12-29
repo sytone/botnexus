@@ -50,20 +50,30 @@ public sealed class ConversationAutoTitleService
     private readonly LlmClient _llmClient;
     private readonly ILogger _logger;
     private readonly GatewayAuthManager? _authManager;
+    private readonly AuxiliaryModelBoundary? _modelBoundary;
 
     /// <summary>
     /// Creates the auto-title service. Since #1639 the resolved titling model already carries the
     /// correct per-provider endpoint (resolved at registration time), so <paramref name="authManager"/>
     /// is accepted only for API-compatibility and no endpoint override is applied here.
+    /// <paramref name="modelBoundary"/> keeps titling inside the conversation's authority boundary
+    /// (#4789). It is required whenever <paramref name="authManager"/> is supplied, because a caller
+    /// that can authenticate tenant instances must also keep their content inside the tenant;
+    /// without either, no provider is tenant-bound and every provider stays eligible.
     /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="authManager"/> is supplied without <paramref name="modelBoundary"/>.</exception>
     public ConversationAutoTitleService(
         IConversationStore store,
         LlmClient llmClient,
         ILogger logger,
         IConversationChangeNotifier? notifier = null,
         GatewayAuthManager? authManager = null,
-        IConversationEventPublisher? conversationEventPublisher = null)
+        IConversationEventPublisher? conversationEventPublisher = null,
+        AuxiliaryModelBoundary? modelBoundary = null)
     {
+        if (authManager is not null && modelBoundary is null)
+            throw new ArgumentNullException(nameof(modelBoundary), "An auth manager requires the auxiliary model boundary so titling cannot leave a tenant.");
+
         _store = store;
         _llmClient = llmClient;
         _logger = logger;
@@ -77,6 +87,7 @@ public sealed class ConversationAutoTitleService
         // rather than calling the provider with no options and relying on environment keys that do
         // not exist for OAuth providers (the "No API key for github-copilot" failure).
         _authManager = authManager;
+        _modelBoundary = modelBoundary;
     }
 
     /// <summary>
@@ -679,10 +690,11 @@ public sealed class ConversationAutoTitleService
     {
         // #4789: a GHE.com conversation is titled only by its own instance, and other conversations
         // never land on a tenant instance. The origin's own model wins over a same-id model elsewhere.
-        var isAllowed = AuxiliaryModelBoundary.AllowedProviders(_authManager, originProvider);
+        Func<string, bool> isAllowed = _modelBoundary is null ? static _ => true : _modelBoundary.AllowedProviders(originProvider);
         if (!string.IsNullOrWhiteSpace(preferredModelId))
         {
-            var preferred = (string.IsNullOrWhiteSpace(originProvider) ? null : _llmClient.Models.GetModel(originProvider, preferredModelId))
+            // The same-origin lookup honours the boundary too, so an ambiguous origin fails closed.
+            var preferred = (string.IsNullOrWhiteSpace(originProvider) || !isAllowed(originProvider) ? null : _llmClient.Models.GetModel(originProvider, preferredModelId))
                 ?? _llmClient.Models.FindModel(preferredModelId, isAllowed);
             if (preferred is not null)
                 return preferred;

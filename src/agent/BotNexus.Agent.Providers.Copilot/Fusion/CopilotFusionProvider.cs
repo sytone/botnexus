@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Copilot.Headers;
+using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.ProviderExecution;
@@ -172,6 +173,14 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
 
         _logger.LogInformation("Copilot Fusion routed {Provider} to {Model}.", selected.Provider, concrete.Id);
         return new ProviderModelResolution(concrete, new CopilotFusionLease(token, expiresAt, _time));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Fusion routes only to the instance's own Copilot wire APIs, never back to itself.</remarks>
+    public bool AdmitsConcrete(LlmModel concrete)
+    {
+        ArgumentNullException.ThrowIfNull(concrete);
+        return concrete.Api is "github-copilot-responses" or CopilotMessagesProvider.ApiId or "github-copilot-completions";
     }
 
     /// <summary>Fusion is a selection, not a model; inference always runs on the resolved concrete model.</summary>

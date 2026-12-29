@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using System.IO.Abstractions.TestingHelpers;
+using BotNexus.Gateway.Tests.TestInfrastructure;
 
 namespace BotNexus.Gateway.Tests;
 
@@ -611,7 +612,7 @@ public sealed class ConversationAutoTitleServiceTests
 
         // A real GatewayAuthManager backed by an auth.json OAuth entry for github-copilot.
         var authManager = CreateAuthManagerWithCopilotToken("copilot-oauth-access-token");
-        var svc = new ConversationAutoTitleService(store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: authManager);
+        var svc = new ConversationAutoTitleService(store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: authManager, modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
 
         var result = await svc.GenerateAndSaveAsync(
             ConvId, AgentId, "What do cats eat?", "Cats eat...", null, 30, CancellationToken.None);

@@ -1,10 +1,12 @@
 namespace BotNexus.Agent.Providers.Core.Compatibility;
 
 /// <summary>
-/// Compatibility settings for OpenAI-compatible completions APIs.
-/// Port of pi-mono's OpenAICompletionsCompat interface.
+/// Per-model quirks of a Chat Completions wire endpoint (roles, token-limit field, reasoning and
+/// tool-call shapes). Every provider that speaks the Chat Completions wire format shares it, so it is
+/// named for the wire format rather than for any one vendor. Port of pi-mono's
+/// <c>OpenAICompletionsCompat</c> interface.
 /// </summary>
-public record OpenAICompletionsCompat
+public record ChatCompletionsCompat
 {
     /// <summary>
     /// Gets or sets a value indicating whether this provider/model supports tool definitions.
@@ -61,7 +63,9 @@ public record OpenAICompletionsCompat
     /// </summary>
     public bool? RequiresThinkingAsText { get; init; } = false;
     /// <summary>
-    /// Gets or sets the thinking format.
+    /// The request shape used to ask for reasoning. The default <c>openai</c> is the Chat Completions
+    /// wire format's own <c>reasoning_effort</c> field, not a vendor; it is also the value persisted in
+    /// configured compat settings, so it cannot be renamed.
     /// </summary>
     public string ThinkingFormat { get; init; } = "openai";
     /// <summary>

@@ -30,7 +30,7 @@ public class ToolConverterTests
     [Fact]
     public void StrictMode_WhenSupported_IsTrue()
     {
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = true };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = true };
 
         compat.SupportsStrictMode.ShouldBeTrue();
     }
@@ -38,7 +38,7 @@ public class ToolConverterTests
     [Fact]
     public void StrictMode_WhenNotSupported_IsFalse()
     {
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = false };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = false };
 
         compat.SupportsStrictMode.ShouldBeFalse();
     }

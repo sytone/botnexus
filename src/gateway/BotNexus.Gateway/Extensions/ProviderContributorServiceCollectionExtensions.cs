@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.Loader;
+using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,22 +9,17 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace BotNexus.Gateway.Extensions;
 
 /// <summary>
-/// Discovers the provider contracts (<see cref="IModelCatalogContributor"/> and
-/// <see cref="IProviderServiceContributor"/>) shipped by every provider package deployed with the
-/// host, so the host never names a provider. Adding a provider package to the build is enough for
-/// its catalogue and services to participate; extension-loaded providers contribute the same
-/// contracts through the extension loader.
+/// Discovers the provider contracts (every interface deriving from <see cref="IProviderContract"/>,
+/// such as <see cref="IModelCatalogContributor"/> and <see cref="IProviderServiceContributor"/>)
+/// shipped by every provider package deployed with the host, so the host never names a provider.
+/// Adding a provider package to the build is enough for it to participate, and adding a contract
+/// needs no edit here; extension-loaded providers contribute the same contracts through the
+/// extension loader.
 /// </summary>
 public static class ProviderContributorServiceCollectionExtensions
 {
     /// <summary>The file-name prefix every built-in provider package assembly carries.</summary>
     public const string ProviderAssemblyPrefix = "BotNexus.Agent.Providers.";
-
-    private static readonly Type[] ContributorContracts =
-    [
-        typeof(IModelCatalogContributor),
-        typeof(IProviderServiceContributor),
-    ];
 
     /// <summary>
     /// Registers, as singletons, every public parameterless implementation of the provider
@@ -56,11 +52,23 @@ public static class ProviderContributorServiceCollectionExtensions
             if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || type.GetConstructor(Type.EmptyTypes) is null)
                 continue;
 
-            foreach (var contract in ContributorContracts.Where(c => c.IsAssignableFrom(type)))
+            foreach (var contract in ProviderContracts(type))
                 services.TryAddEnumerable(ServiceDescriptor.Singleton(contract, type));
         }
 
         return services;
+    }
+
+    /// <summary>
+    /// The provider contracts <paramref name="implementation"/> implements: every interface that
+    /// derives from <see cref="IProviderContract"/>, excluding the marker itself.
+    /// </summary>
+    /// <param name="implementation">A candidate implementation type.</param>
+    public static IEnumerable<Type> ProviderContracts(Type implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        return implementation.GetInterfaces().Where(contract =>
+            contract != typeof(IProviderContract) && typeof(IProviderContract).IsAssignableFrom(contract));
     }
 
     // The provider packages are ordinary project references of the host, so they sit next to it in

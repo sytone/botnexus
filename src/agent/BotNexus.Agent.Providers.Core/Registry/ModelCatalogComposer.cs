@@ -39,12 +39,31 @@ public sealed class ModelCatalogComposer
     }
 
     /// <summary>
-    /// Collects every contributor's discovery providers, in contributor order.
+    /// Registers every contributor's static catalogue and collects its discovery providers, in
+    /// contributor order, reserving each discovery provider's key in the registry as it goes. The
+    /// reservation is what gives a discovery-only provider (a GHE.com Copilot tenant has no static
+    /// catalogue) its contributor's precedence for unqualified model ids (#5295); its models arrive
+    /// later, when discovery runs, but rank where the contributor does. Within one contributor, keys
+    /// with a static catalogue rank ahead of keys known only through discovery.
     /// </summary>
-    /// <param name="context">The shared discovery context.</param>
-    public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context)
+    /// <param name="catalog">The shared registration context.</param>
+    /// <param name="discovery">The shared discovery context.</param>
+    /// <returns>Every contributor's discovery providers, in contributor order.</returns>
+    public IReadOnlyList<IModelDiscoveryProvider> ComposeCatalogs(ModelCatalogContext catalog, ModelDiscoveryContext discovery)
     {
-        ArgumentNullException.ThrowIfNull(context);
-        return Contributors.SelectMany(c => c.CreateDiscoveryProviders(context)).ToList();
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(discovery);
+        var providers = new List<IModelDiscoveryProvider>();
+        foreach (var contributor in Contributors)
+        {
+            contributor.RegisterCatalog(catalog);
+            foreach (var provider in contributor.CreateDiscoveryProviders(discovery))
+            {
+                catalog.Registry.ReserveProvider(provider.ProviderKey);
+                providers.Add(provider);
+            }
+        }
+
+        return providers;
     }
 }

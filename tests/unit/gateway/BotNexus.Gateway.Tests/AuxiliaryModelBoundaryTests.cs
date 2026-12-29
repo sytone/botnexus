@@ -1,4 +1,4 @@
-using System.IO.Abstractions.TestingHelpers;
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -37,8 +37,8 @@ public sealed class AuxiliaryModelBoundaryTests
     [Fact]
     public void AutoTitle_TenantOriginWithoutModels_FailsInsteadOfLeavingTheTenant()
     {
-        var auth = CreateAuthManager(("copilot-empty", "empty.ghe.com"));
-        var service = new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, authManager: auth);
+        var boundary = CreateBoundary(("copilot-empty", "empty.ghe.com"));
+        var service = new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, modelBoundary: boundary);
 
         Should.Throw<InvalidOperationException>(() => service.ResolveModel(SharedModel, "copilot-empty"));
     }
@@ -52,7 +52,7 @@ public sealed class AuxiliaryModelBoundaryTests
         => TenantInstances.ShouldNotContain(CreateTitleService().ResolveModel(preferred, origin).Provider);
 
     [Fact]
-    public void AutoTitle_WithoutAuthManager_KeepsUnqualifiedLookup()
+    public void AutoTitle_WithoutModelBoundary_KeepsUnqualifiedLookup()
         => new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance)
             .ResolveModel(SharedModel, null).Provider.ShouldBe(Acme);
 
@@ -117,7 +117,7 @@ public sealed class AuxiliaryModelBoundaryTests
     public void AutoTitle_TenantBoundCanonicalAlias_UsesTheCanonicalRegistryKey(string origin)
     {
         var service = new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance,
-            authManager: CreateAuthManager(("github-copilot", "canon.ghe.com"), (Acme, "acme.ghe.com")));
+            modelBoundary: CreateBoundary(("github-copilot", "canon.ghe.com"), (Acme, "acme.ghe.com")));
 
         service.ResolveModel(SharedModel, origin).Provider.ShouldBe("github-copilot");
         service.ResolveModel("unregistered-model", origin).Provider.ShouldBe("github-copilot");
@@ -127,7 +127,7 @@ public sealed class AuxiliaryModelBoundaryTests
     public void Compaction_TenantBoundCanonicalAlias_KeepsCandidatesOnTheCanonicalRegistryKey()
     {
         var compactor = new LlmSessionCompactor(CreateClient(), NullLogger<LlmSessionCompactor>.Instance,
-            authManager: CreateAuthManager(("github-copilot", "canon.ghe.com"), (Acme, "acme.ghe.com")));
+            modelBoundary: CreateBoundary(("github-copilot", "canon.ghe.com"), (Acme, "acme.ghe.com")));
 
         var candidates = compactor.BuildCandidateModels(null, null, "copilot");
 
@@ -146,6 +146,92 @@ public sealed class AuxiliaryModelBoundaryTests
         var session = CreateSession(modelOverride);
 
         SessionModelOverride.EffectiveProvider(session, Public).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Boundaries_Disagreeing_OnTheOrigin_AdmitNothing_FailingClosed()
+    {
+        var allowed = CreateDisagreeingBoundary().AllowedProviders(Disputed);
+
+        allowed(Disputed).ShouldBeFalse();
+        allowed(Public).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Boundaries_Disagreeing_OnACandidate_ExcludeItFromEveryOrigin()
+    {
+        var boundary = CreateDisagreeingBoundary();
+
+        boundary.AllowedProviders(Public)(Disputed).ShouldBeFalse();
+        boundary.AllowedProviders(null)(Disputed).ShouldBeFalse();
+        boundary.AllowedProviders("tenant-a")(Disputed).ShouldBeFalse();
+        boundary.IsTenantBound(Disputed).ShouldBeTrue();
+    }
+
+    // The origin's own registered model must not bypass an ambiguous tenant decision.
+    [Fact]
+    public void AutoTitle_DisagreeingBoundariesOnTheOrigin_FailClosedEvenForTheOriginsOwnModel()
+    {
+        var service = new ConversationAutoTitleService(Mock.Of<IConversationStore>(), CreateDisputedClient(), NullLogger.Instance,
+            modelBoundary: CreateDisagreeingBoundary());
+
+        Should.Throw<InvalidOperationException>(() => service.ResolveModel(SharedModel, Disputed));
+    }
+
+    [Fact]
+    public void Compaction_DisagreeingBoundariesOnTheOrigin_FailClosedEvenForTheOriginsOwnModel()
+    {
+        var compactor = new LlmSessionCompactor(CreateDisputedClient(), NullLogger<LlmSessionCompactor>.Instance,
+            modelBoundary: CreateDisagreeingBoundary());
+
+        Should.Throw<InvalidOperationException>(() => compactor.BuildCandidateModels(SharedModel, null, Disputed));
+    }
+
+    [Fact]
+    public void Boundaries_Agreeing_CaseInsensitively_BindTheInstanceToThatTenant()
+    {
+        var boundary = new AuxiliaryModelBoundary(new FixedInstanceSource([]),
+            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "TENANT-A")], NullLogger<AuxiliaryModelBoundary>.Instance);
+
+        boundary.AllowedProviders(Disputed)(Disputed).ShouldBeTrue();
+        boundary.AllowedProviders(Disputed)(Public).ShouldBeFalse();
+    }
+
+    // Credentials for tenant instances imply tenant content, so a caller that can authenticate
+    // auxiliary calls must also supply the boundary that keeps them inside their tenant.
+    [Fact]
+    public void AutoTitle_AuthManagerWithoutBoundary_IsRejected()
+        => Should.Throw<ArgumentNullException>(() => new ConversationAutoTitleService(
+            Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, authManager: CreateAuthManager()))
+            .ParamName.ShouldBe("modelBoundary");
+
+    [Fact]
+    public void Compaction_AuthManagerWithoutBoundary_IsRejected()
+        => Should.Throw<ArgumentNullException>(() => new LlmSessionCompactor(
+            CreateClient(), NullLogger<LlmSessionCompactor>.Instance, authManager: CreateAuthManager()))
+            .ParamName.ShouldBe("modelBoundary");
+
+    private static GatewayAuthManager CreateAuthManager()
+        => new(Mock.Of<IOptionsMonitor<PlatformConfig>>(monitor => monitor.CurrentValue == new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new System.IO.Abstractions.TestingHelpers.MockFileSystem());
+
+    private const string Disputed = "disputed-instance";
+
+    private static AuxiliaryModelBoundary CreateDisagreeingBoundary()
+        => new(new FixedInstanceSource([]),
+            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "tenant-b"), new FixedTenantBoundary("tenant-a", "tenant-a")], NullLogger<AuxiliaryModelBoundary>.Instance);
+
+    private static LlmClient CreateDisputedClient()
+    {
+        var models = new ModelRegistry();
+        models.Register(Disputed, Model(Disputed, SharedModel));
+        models.Register(Public, Model(Public, SharedModel));
+        return new LlmClient(new ApiProviderRegistry(), models);
+    }
+
+    private sealed class FixedTenantBoundary(string instance, string tenant) : IProviderTenantBoundary
+    {
+        public string? ResolveTenantInstance(string providerInstance, IReadOnlyList<ConfiguredProviderInstance> configured)
+            => string.Equals(providerInstance, instance, StringComparison.OrdinalIgnoreCase) ? tenant : null;
     }
 
     private static BotNexus.Gateway.Abstractions.Models.GatewaySession CreateSession(string? modelOverride)
@@ -170,36 +256,33 @@ public sealed class AuxiliaryModelBoundaryTests
             AgentId = session.AgentId, DisplayName = "Agent", ModelId = SharedModel, ApiProvider = defaultProvider
         });
         var compactor = new LlmSessionCompactor(CreateClient(), NullLogger<LlmSessionCompactor>.Instance,
-            authManager: CreateDefaultAuthManager(), agentRegistry: registry.Object);
+            modelBoundary: CreateDefaultBoundary(), agentRegistry: registry.Object);
         return (compactor, session);
     }
 
     private static ConversationAutoTitleService CreateTitleService()
-        => new(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, authManager: CreateDefaultAuthManager());
+        => new(Mock.Of<IConversationStore>(), CreateClient(), NullLogger.Instance, modelBoundary: CreateDefaultBoundary());
 
     private static LlmSessionCompactor CreateCompactor()
-        => new(CreateClient(), NullLogger<LlmSessionCompactor>.Instance, authManager: CreateDefaultAuthManager());
+        => new(CreateClient(), NullLogger<LlmSessionCompactor>.Instance, modelBoundary: CreateDefaultBoundary());
 
-    private static GatewayAuthManager CreateDefaultAuthManager()
-        => CreateAuthManager((Acme, "acme.ghe.com"), (Contoso, "contoso.ghe.com"), ("github-copilot", null));
+    private static AuxiliaryModelBoundary CreateDefaultBoundary()
+        => CreateBoundary((Acme, "acme.ghe.com"), (Contoso, "contoso.ghe.com"), ("github-copilot", null));
 
-    private static GatewayAuthManager CreateAuthManager(params (string Name, string? Host)[] copilotInstances)
+    private static AuxiliaryModelBoundary CreateBoundary(params (string Name, string? Host)[] copilotInstances)
     {
-        var providers = copilotInstances.ToDictionary(
-            i => i.Name,
-            i => new ProviderConfig { Type = "github-copilot", Host = i.Host },
-            StringComparer.OrdinalIgnoreCase);
-        providers["openai"] = new ProviderConfig { Type = "openai" };
-        return new GatewayAuthManager(
-            new StaticOptionsMonitor(new PlatformConfig { Providers = providers }),
-            NullLogger<GatewayAuthManager>.Instance,
-            new MockFileSystem());
+        var configured = copilotInstances
+            .Select(i => new ConfiguredProviderInstance(i.Name, "github-copilot", true, i.Host, null))
+            .Append(new ConfiguredProviderInstance("openai", "openai", true, null, null))
+            .ToList();
+        return new AuxiliaryModelBoundary(new FixedInstanceSource(configured), [new CopilotTenantBoundary()], NullLogger<AuxiliaryModelBoundary>.Instance);
     }
 
     // Tenants are registered first so an unfiltered, insertion-ordered lookup would pick them.
     private static LlmClient CreateClient()
     {
         var models = new ModelRegistry();
+        CopilotModelCatalog.RegisterLegacyAlias(models);
         foreach (var provider in new[] { Acme, Contoso, "github-copilot", "openai" })
         {
             models.Register(provider, Model(provider, SharedModel));
@@ -220,10 +303,8 @@ public sealed class AuxiliaryModelBoundaryTests
         ContextWindow: 4096,
         MaxTokens: 512);
 
-    private sealed class StaticOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
+    private sealed class FixedInstanceSource(IReadOnlyList<ConfiguredProviderInstance> configured) : IProviderInstanceSource
     {
-        public PlatformConfig CurrentValue => value;
-        public PlatformConfig Get(string? name) => value;
-        public IDisposable? OnChange(Action<PlatformConfig, string?> listener) => null;
+        public IReadOnlyList<ConfiguredProviderInstance> GetConfiguredProviderInstances() => configured;
     }
 }

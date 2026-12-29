@@ -191,6 +191,8 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, ConversationSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, SessionSearchContributor>());
          services.AddSingleton(BotNexus.Gateway.Context.ContextSectionRegistry.Shared);
+         // Provider packages declare single-family instances; prompt building consults them for vanity model ids.
+         services.TryAddSingleton<BotNexus.Gateway.Context.ProviderModelFamilyHints>();
          services.AddSingleton<IContextBuilder, WorkspaceContextBuilder>();
          services.AddSingleton<IAgentRegistry, DefaultAgentRegistry>();
          // #3569: the backstop workspace sweep must consult a lifecycle authority before deleting.
@@ -765,6 +767,11 @@ public static class GatewayServiceCollectionExtensions
         // Discovery uses the host's HTTP client factory so the host owns handler lifetimes.
         services.AddHttpClient();
         services.TryAddSingleton<ProviderModelCatalogComposition>();
+        // Rate-limit capture attributes hosts and reads headers through provider contracts.
+        services.TryAddSingleton<ProviderHostResolver>();
+        services.TryAddSingleton<RateLimitHeaderReader>();
+        // Auxiliary model selection applies provider-declared tenant boundaries (#4789).
+        services.TryAddSingleton<AuxiliaryModelBoundary>();
         return services;
     }
 

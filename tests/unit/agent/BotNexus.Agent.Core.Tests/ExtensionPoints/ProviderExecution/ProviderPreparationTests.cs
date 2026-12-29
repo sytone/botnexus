@@ -353,6 +353,7 @@ public sealed class ProviderPreparationTests
             Resolutions++;
             return Task.FromResult(new ProviderModelResolution(request.SelectedModel with { Id = "resolved" }, new Lease()));
         }
+        public bool AdmitsConcrete(LlmModel concrete) => true;
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
         { Inferences++; return TestStreamFactory.CreateTextResponse("must not run"); }
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)

@@ -15,24 +15,43 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// here (#1540, follow-up to #1377/#1408) removes the per-provider duplicate copies; the byte-identical
 /// OpenAI/Copilot request bodies are guarded by <c>CopilotCompletionsProviderParityTests</c>.
 /// </summary>
-public static class CompletionsMessageConverter
+/// <remarks>
+/// Build one per transport: the tool-call id limits are captured once so converting a request costs
+/// no DI lookup.
+/// </remarks>
+public sealed class CompletionsMessageConverter
 {
+    private readonly IToolCallIdLengthLimit[] _toolCallIdLimits;
+    private readonly Func<string, LlmModel, string, string> _normalizeForeignToolCallId;
+
+    /// <summary>
+    /// Creates a converter that shortens carried-over tool-call ids to the limits the provider
+    /// packages declare; an empty set leaves foreign ids at their original length.
+    /// </summary>
+    /// <param name="toolCallIdLimits">Every registered <see cref="IToolCallIdLengthLimit"/>.</param>
+    public CompletionsMessageConverter(IEnumerable<IToolCallIdLengthLimit> toolCallIdLimits)
+    {
+        ArgumentNullException.ThrowIfNull(toolCallIdLimits);
+        _toolCallIdLimits = toolCallIdLimits.ToArray();
+        _normalizeForeignToolCallId = NormalizeToolCallId;
+    }
+
     /// <summary>
     /// Builds the OpenAI Chat Completions <c>messages</c> array for the given prompt, model, and
     /// transcript. Supplied to the per-provider Completions request builder as the
     /// message-conversion delegate (the OpenAI and Copilot builders both pass this method).
     /// </summary>
-    public static JsonArray Convert(
+    public JsonArray Convert(
         string? systemContext,
         LlmModel model,
         IReadOnlyList<Message> messages,
-        OpenAICompletionsCompat compat)
+        ChatCompletionsCompat compat)
     {
         var result = new JsonArray();
         var transformedMessages = MessageTransformer.TransformMessages(
             messages,
             model,
-            (id, sourceModel, targetProviderId) => NormalizeToolCallId(id, sourceModel, targetProviderId));
+            _normalizeForeignToolCallId);
         string? lastRole = null;
 
         if (systemContext is not null)
@@ -137,7 +156,7 @@ public static class CompletionsMessageConverter
         return result;
     }
 
-    private static string NormalizeToolCallId(string id, LlmModel sourceModel, string targetProviderId)
+    private string NormalizeToolCallId(string id, LlmModel sourceModel, string targetProviderId)
     {
         if (sourceModel.IsMistralFamily())
             return id.NormalizeMistralToolCallId();
@@ -148,10 +167,21 @@ public static class CompletionsMessageConverter
             return callId.NormalizeToolCallId(40);
         }
 
-        if (string.Equals(targetProviderId, "openai", StringComparison.OrdinalIgnoreCase) && id.Length > 40)
-            return id[..40];
+        var maxLength = MaxToolCallIdLength(targetProviderId);
+        return maxLength is { } limit && id.Length > limit ? id[..limit] : id;
+    }
 
-        return id;
+    // The shortest declared limit wins, so the outcome never depends on registration order.
+    private int? MaxToolCallIdLength(string targetProviderId)
+    {
+        int? shortest = null;
+        foreach (var limit in _toolCallIdLimits)
+        {
+            if (limit.MaxLengthFor(targetProviderId) is { } length && (shortest is null || length < shortest))
+                shortest = length;
+        }
+
+        return shortest;
     }
 
     private static JsonObject? ConvertUserMessage(UserMessage user, LlmModel model)
@@ -213,7 +243,7 @@ public static class CompletionsMessageConverter
         return new JsonObject { ["role"] = "user", ["content"] = contentArray };
     }
 
-    private static JsonObject? ConvertAssistantMessage(AssistantMessage assistant, OpenAICompletionsCompat compat, LlmModel model)
+    private JsonObject? ConvertAssistantMessage(AssistantMessage assistant, ChatCompletionsCompat compat, LlmModel model)
     {
         var msg = new JsonObject { ["role"] = "assistant" };
         var textParts = new List<string>();
@@ -291,8 +321,8 @@ public static class CompletionsMessageConverter
         return msg;
     }
 
-    private static JsonObject ConvertToolResultMessage(
-        ToolResultMessage toolResult, OpenAICompletionsCompat compat, LlmModel model)
+    private JsonObject ConvertToolResultMessage(
+        ToolResultMessage toolResult, ChatCompletionsCompat compat, LlmModel model)
     {
         var content = string.Join("\n", toolResult.Content
             .OfType<TextContent>()

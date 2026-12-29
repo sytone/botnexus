@@ -123,13 +123,13 @@ public sealed class ModelAwarenessSection() : ContextSection(
             Id,
             ModelFamilyDetector.GetModelFamily(
                 context.Get<string>(ModelGuidanceSection.ModelIdExtensionKey),
-                context.Get<string>(ModelGuidanceSection.ProviderIdExtensionKey)),
+                context.Get<string>(ModelGuidanceSection.ProviderFamilyExtensionKey)),
             context.Get<string>(ModelGuidanceSection.ModelIdExtensionKey));
 
     /// <inheritdoc/>
     protected override IReadOnlyList<string?> Source(ContextResolutionContext context) =>
     [
         context.Get<string>(ModelGuidanceSection.ModelIdExtensionKey),
-        context.Get<string>(ModelGuidanceSection.ProviderIdExtensionKey)
+        context.Get<string>(ModelGuidanceSection.ProviderFamilyExtensionKey)
     ];
 }

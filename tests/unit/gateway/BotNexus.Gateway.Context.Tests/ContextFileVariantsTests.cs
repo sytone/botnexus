@@ -128,10 +128,10 @@ public sealed class ContextFileVariantsTests
     [Fact]
     public void Resolve_MatchesFamilyDetectedFromProvider_WhenModelIdIsAVanityName()
     {
-        // #3104's vanity-id case: the id carries no family substring, the provider serves one family.
+        // #3104's vanity-id case: the id carries no family substring, the provider declares the one family it serves.
         Assert.Equal(
             "AGENTS.copilot.md",
-            ContextFileVariants.Resolve(["AGENTS.md", "AGENTS.copilot.md"], "AGENTS.md", "house-blend-v2", "github-copilot"));
+            ContextFileVariants.Resolve(["AGENTS.md", "AGENTS.copilot.md"], "AGENTS.md", "house-blend-v2", ModelFamilyDetector.Copilot));
     }
 
     [Fact]

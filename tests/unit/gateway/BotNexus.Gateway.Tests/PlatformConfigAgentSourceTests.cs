@@ -1097,6 +1097,7 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
             Cost: new ModelCost(0m, 0m, 0m, 0m),
             ContextWindow: 128_000,
             MaxTokens: 16_000));
+        BotNexus.Agent.Providers.Copilot.CopilotModelCatalog.RegisterLegacyAlias(registry);
         return registry;
     }
 

@@ -1,4 +1,5 @@
 using System.IO.Abstractions.TestingHelpers;
+using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -158,6 +159,60 @@ public sealed class PromptContributorWiringTests
             "An IContextContributor resolved from the container must reach the prompt assembled by " +
             "WorkspaceContextBuilder. This is the production path #3667 wired; without the " +
             "AddContributors call it is silently dropped.");
+    }
+
+    /// <summary>
+    /// The provider-family fallback (#3104) reaches instruction-file variant selection through the
+    /// DI-selected constructor: a vanity model id served by a provider instance whose package
+    /// declares a family loads that family's variant, and without the declaration the base file
+    /// stays in force.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "COPILOT-AGENTS", "BASE-AGENTS")]
+    [InlineData(false, "BASE-AGENTS", "COPILOT-AGENTS")]
+    public async Task ProviderFamilyHint_SelectsTheFamilyVariant_ForAVanityModelId(
+        bool withHint,
+        string expected,
+        string unexpected)
+    {
+        var workspacePath = Path.Combine(Path.GetTempPath(), "bn-5290-" + Guid.NewGuid().ToString("N"), "workspace");
+        var homePath = Path.Combine(Path.GetTempPath(), "bn-5290-home-" + Guid.NewGuid().ToString("N"));
+        var fileSystem = new MockFileSystem();
+        fileSystem.Directory.CreateDirectory(homePath);
+        fileSystem.Directory.CreateDirectory(workspacePath);
+        fileSystem.File.WriteAllText(Path.Combine(workspacePath, "AGENTS.md"), "BASE-AGENTS");
+        fileSystem.File.WriteAllText(Path.Combine(workspacePath, "AGENTS.copilot.md"), "COPILOT-AGENTS");
+
+        var builder = new WorkspaceContextBuilder(
+            new MemoryInjectionToolPolicyTests.StubWorkspaceManager(workspacePath),
+            fileSystem,
+            new BotNexusHome(fileSystem, homePath),
+            Substitute.For<IConversationStore>(),
+            Substitute.For<ISessionStore>(),
+            new NotSupportedMemoryFactory(),
+            new DefaultToolPolicyProvider(
+                new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
+                NullLogger<DefaultToolPolicyProvider>.Instance),
+            [],
+            providerFamilyHints: withHint ? new ProviderModelFamilyHints([new VendorFamilyHint()], NullLogger<ProviderModelFamilyHints>.Instance) : null);
+
+        var prompt = await builder.BuildSystemContextAsync(
+            new AgentDescriptor
+            {
+                AgentId = AgentId.From("family-agent"),
+                DisplayName = "Family Agent",
+                ModelId = "house-blend-v2",
+                ApiProvider = "vendor-x"
+            },
+            executionContext: null);
+
+        prompt.ShouldContain(expected);
+        prompt.ShouldNotContain(unexpected);
+    }
+
+    private sealed class VendorFamilyHint : IProviderModelFamilyHint
+    {
+        public string? FamilyFor(string providerId) => providerId == "vendor-x" ? ModelFamilyDetector.Copilot : null;
     }
 
     /// <summary>

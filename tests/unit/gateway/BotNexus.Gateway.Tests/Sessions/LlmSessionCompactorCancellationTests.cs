@@ -12,6 +12,7 @@ using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using BotNexus.Gateway.Tests.TestInfrastructure;
 
 namespace BotNexus.Gateway.Tests.Sessions;
 
@@ -147,7 +148,8 @@ public sealed class LlmSessionCompactorCancellationTests
         return new LlmSessionCompactor(
             new LlmClient(providers, models),
             NullLogger<LlmSessionCompactor>.Instance,
-            authManager: authManager);
+            authManager: authManager,
+            modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
     }
 
     private static LlmStream CancellationAwarePendingStream(

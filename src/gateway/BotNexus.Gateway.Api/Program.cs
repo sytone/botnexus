@@ -22,6 +22,9 @@ using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
+using BotNexus.Agent.Providers.Core.Compatibility;
+using BotNexus.Agent.Providers.Core.Streaming;
 using Microsoft.Extensions.Options;
 using BotNexus.Agent.Providers.OpenAI;
 using BotNexus.Agent.Providers.OpenAICompat;
@@ -367,9 +370,7 @@ builder.Services.AddSingleton<ModelRegistry>();
 // burn derived from it. Singleton because the whole point is a live rolling view held across
 // requests; nothing here is persisted (see ProviderUsageStore for why).
 builder.Services.AddSingleton<IProviderUsageStore, ProviderUsageStore>();
-builder.Services.AddTransient<ProviderRateLimitHandler>(sp => new ProviderRateLimitHandler(
-    sp.GetRequiredService<IProviderUsageStore>(),
-    sp.GetRequiredService<ILogger<ProviderRateLimitHandler>>()));
+builder.Services.AddTransient<ProviderRateLimitHandler>();
 
 builder.Services.AddHttpClient();
 builder.Services.AddTransient<ProviderExceptionalDiagnosticsHandler>();
@@ -450,13 +451,18 @@ builder.Services.AddSingleton<LlmClient>(serviceProvider =>
     // this seam and a null one degrades to a no-op rather than dropping diagnostics.
     var providerSecretRedactor = serviceProvider.GetService<ISecretRedactor>();
 
-    apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor));
+    // Resolved once: the shared wire transports apply provider-declared headers on every request.
+    var requestHeaderContributors = serviceProvider.GetServices<IProviderRequestHeaderContributor>().ToArray();
+    var chatCompletionsCompatDefaults = serviceProvider.GetServices<IChatCompletionsCompatDefaults>().ToArray();
+    var toolCallIdLimits = serviceProvider.GetServices<IToolCallIdLengthLimit>().ToArray();
+
+    apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor, requestHeaderContributors));
     var copilotHeaderSink = serviceProvider.GetRequiredService<CopilotHeaderQuotaStore>();
     apiProviders.Register(new CopilotMessagesProvider(copilotHttpClient, providerSecretRedactor, copilotHeaderSink));
-    apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor));
-    apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor));
+    apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor, requestHeaderContributors, chatCompletionsCompatDefaults, toolCallIdLimits));
+    apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor, requestHeaderContributors));
 
-    apiProviders.Register(new CopilotCompletionsProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
+    apiProviders.Register(new CopilotCompletionsProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink, chatCompletionsCompatDefaults, toolCallIdLimits));
     apiProviders.Register(new CopilotResponsesProvider(copilotHttpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
     // #5179: Fusion Standard resolves per run to a concrete model already registered by discovery.
     // #4789: its routing endpoint is checked against the instance's configured authority, so a

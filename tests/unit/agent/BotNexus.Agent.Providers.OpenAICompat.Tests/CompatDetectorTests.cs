@@ -6,7 +6,7 @@ namespace BotNexus.Agent.Providers.OpenAICompat.Tests;
 
 public class CompatDetectorTests
 {
-    private static LlmModel MakeModel(string provider, string baseUrl, OpenAICompletionsCompat? compat = null) => new(
+    private static LlmModel MakeModel(string provider, string baseUrl, ChatCompletionsCompat? compat = null) => new(
         Id: "test-model",
         Name: "Test Model",
         Api: "openai-compat",
@@ -104,7 +104,7 @@ public class CompatDetectorTests
     [Fact]
     public void ExplicitCompat_OverridesDetection()
     {
-        var explicit_compat = new OpenAICompletionsCompat
+        var explicit_compat = new ChatCompletionsCompat
         {
             SupportsStore = true,
             SupportsDeveloperRole = true,

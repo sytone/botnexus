@@ -8,12 +8,13 @@ using Microsoft.Extensions.Logging;
 namespace BotNexus.Agent.Providers.Core.Streaming;
 
 /// <summary>
-/// Represents open aistream processor.
+/// Parses a Chat Completions server-sent-event stream into assistant message events. Shared by every
+/// provider that speaks the Chat Completions wire format.
 /// </summary>
-public sealed class OpenAIStreamProcessor
+public sealed class CompletionsStreamProcessor
 {
     /// <summary>
-    /// Executes parse open ai completions async.
+    /// Parses a Chat Completions stream until <c>[DONE]</c>, end of stream or cancellation.
     /// </summary>
     /// <param name="stream">The stream.</param>
     /// <param name="reader">The reader.</param>
@@ -30,8 +31,8 @@ public sealed class OpenAIStreamProcessor
     /// surface fields beyond the OpenAI shape (e.g. Copilot's
     /// <c>copilot_usage</c>) without coupling Core to those providers.
     /// </param>
-    /// <returns>The parse open ai completions async result.</returns>
-    public async Task ParseOpenAiCompletionsAsync(
+    /// <returns>A task that completes when the stream has been fully parsed.</returns>
+    public async Task ParseCompletionsAsync(
         LlmStream stream,
         StreamReader reader,
         LlmModel model,
@@ -651,7 +652,7 @@ public sealed class OpenAIStreamProcessor
     /// </summary>
     private static void LogDroppedToolCall(LlmModel model, int toolCallIndex, string toolCallId)
     {
-        ProviderDiagnostics.CreateLogger(nameof(OpenAIStreamProcessor)).LogWarning(
+        ProviderDiagnostics.CreateLogger(nameof(CompletionsStreamProcessor)).LogWarning(
             "Dropping malformed streamed tool call with no function name from {Provider}/{Model}: " +
             "tool-call index {ToolCallIndex}, id '{ToolCallId}'.",
             model.Provider, model.Id, toolCallIndex, string.IsNullOrEmpty(toolCallId) ? "(none)" : toolCallId);

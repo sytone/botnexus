@@ -34,7 +34,7 @@ public class CompletionsStreamEngineTests
             "read_file",
             "Read file",
             Json("""{"type":"object","properties":{"path":{"type":"string"}}}"""));
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = true };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = true };
 
         var converted = CompletionsStreamEngine.ConvertTools([tool], compat);
 
@@ -48,7 +48,7 @@ public class CompletionsStreamEngineTests
     public void ConvertTools_WithStrictModeUnsupported_OmitsStrict()
     {
         var tool = new Tool("t", "d", Json("""{"type":"object"}"""));
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = false };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = false };
 
         var converted = CompletionsStreamEngine.ConvertTools([tool], compat);
 
@@ -215,7 +215,7 @@ public class CompletionsStreamEngineTests
     [Fact]
     public void MapThinkingLevel_WithCompatOverride_UsesMappedValue()
     {
-        var compat = new OpenAICompletionsCompat
+        var compat = new ChatCompletionsCompat
         {
             ReasoningEffortMap = new Dictionary<ThinkingLevel, string> { [ThinkingLevel.High] = "ultra" }
         };

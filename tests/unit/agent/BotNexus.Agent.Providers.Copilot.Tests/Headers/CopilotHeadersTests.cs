@@ -1,7 +1,7 @@
 using BotNexus.Agent.Providers.Core.Models;
-using BotNexus.Agent.Providers.Core.Utilities;
+using BotNexus.Agent.Providers.Copilot.Headers;
 
-namespace BotNexus.Agent.Providers.Core.Tests.Utilities;
+namespace BotNexus.Agent.Providers.Copilot.Tests.Headers;
 
 public class CopilotHeadersTests
 {
@@ -47,6 +47,26 @@ public class CopilotHeadersTests
         };
 
         CopilotHeaders.InferInitiator(messages).ShouldBe("agent");
+    }
+
+    [Fact]
+    public void InferInitiator_IgnoresRequestOnlyHostContext()
+    {
+        var host = new UserMessage(new UserMessageContent("host capacity section"), Ts) { IsRequestOnlyContext = true };
+        var continuation = new Message[]
+        {
+            new AssistantMessage(
+                Content: [new ToolCallContent("tc1", "tool", new Dictionary<string, object?>())],
+                Api: "test", Provider: "test", ModelId: "test",
+                Usage: Usage.Empty(), StopReason: StopReason.ToolUse,
+                ErrorMessage: null, ResponseId: null, Timestamp: Ts),
+            new ToolResultMessage("tc1", "tool", [new TextContent("result")], false, Ts),
+            host
+        };
+
+        CopilotHeaders.InferInitiator([host]).ShouldBe("agent");
+        CopilotHeaders.InferInitiator(continuation).ShouldBe("agent");
+        CopilotHeaders.InferInitiator([host, new UserMessage(new UserMessageContent("new real input"), Ts)]).ShouldBe("user");
     }
 
     [Fact]

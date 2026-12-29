@@ -30,6 +30,18 @@ public sealed class CopilotModelCatalogContributorTests
         registry.GetModels(CopilotProviderInstances.Canonical).ShouldNotBeEmpty();
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("acme.ghe.com")]
+    public void RegisterCatalog_ClaimsTheLegacyCopilotAlias_EvenForADiscoveryOnlyCanonicalInstance(string? host)
+    {
+        var registry = new ModelRegistry();
+        ConfiguredProviderInstance[] configured = [new("github-copilot", "github-copilot", true, host, null)];
+
+        _contributor.RegisterCatalog(new ModelCatalogContext(registry, configured, FakeProviderHost.Empty));
+
+        registry.ResolveProviderKey("COPILOT").ShouldBe(CopilotProviderInstances.Canonical);
+    }
     [Fact]
     public void RegisterCatalog_NamedInstances_RegistersEnabledCopilotTypedInstancesInConfigOrder()
     {

@@ -33,6 +33,27 @@ public class OpenAIProviderAlignmentTests
     }
 
     [Fact]
+    public async Task Stream_AppliesRequestHeaderContributors()
+    {
+        var handler = new RecordingHandler(_ => SseResponse("""
+            data: {"choices":[{"finish_reason":"stop","delta":{}}]}
+            data: [DONE]
+            """));
+        var contributor = new FakeRequestHeaderContributor("X-Contributed", "yes");
+        var provider = new OpenAICompletionsProvider(
+            new HttpClient(handler),
+            NullLogger<OpenAICompletionsProvider>.Instance,
+            headerContributors: [contributor]);
+        var context = TestHelpers.MakeContext();
+
+        var stream = provider.Stream(TestHelpers.MakeModel(), context, new StreamOptions { ApiKey = "test-key" });
+        _ = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.LastRequestHeaders.ShouldNotBeNull().Contains("X-Contributed").ShouldBeTrue();
+        contributor.SeenMessages.ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task Stream_ParsesReasoningDeltas_FromAllSupportedFields()
     {
         var handler = new RecordingHandler(_ => SseResponse("""
@@ -140,11 +161,13 @@ public class OpenAIProviderAlignmentTests
     {
         public int RequestCount { get; private set; }
         public Uri? LastRequestUri { get; private set; }
+        public System.Net.Http.Headers.HttpRequestHeaders? LastRequestHeaders { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             RequestCount++;
             LastRequestUri = request.RequestUri;
+            LastRequestHeaders = request.Headers;
             return Task.FromResult(responseFactory(request));
         }
     }

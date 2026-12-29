@@ -23,9 +23,9 @@ internal static class CopilotCompletionsRequestBuilder
         IReadOnlyList<Message> messages,
         IReadOnlyList<Tool>? tools,
         StreamOptions? options,
-        OpenAICompletionsCompat compat,
-        Func<string?, LlmModel, IReadOnlyList<Message>, OpenAICompletionsCompat, JsonArray> convertMessages,
-        Func<IReadOnlyList<Tool>, OpenAICompletionsCompat, JsonArray> convertTools)
+        ChatCompletionsCompat compat,
+        Func<string?, LlmModel, IReadOnlyList<Message>, ChatCompletionsCompat, JsonArray> convertMessages,
+        Func<IReadOnlyList<Tool>, ChatCompletionsCompat, JsonArray> convertTools)
     {
         var payload = new JsonObject
         {

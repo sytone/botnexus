@@ -11,7 +11,7 @@ internal static class TestHelpers
         string api = "openai-completions",
         string provider = "openai",
         bool reasoning = false,
-        Core.Compatibility.OpenAICompletionsCompat? compat = null) => new(
+        Core.Compatibility.ChatCompletionsCompat? compat = null) => new(
         Id: id,
         Name: id,
         Api: api,
