@@ -7,7 +7,10 @@ public sealed class ProviderAccountQuotaState
     public string Source { get; init; } = "account-api";
     /// <summary>Canonical configured instance, or null when unavailable.</summary>
     public string? Instance { get; init; }
-    /// <summary>Last successful allow-listed dimensions, empty when unknown.</summary>
+    /// <summary>
+    /// Last successful allow-listed dimensions, empty when unknown. The provider bounds this set;
+    /// every API projection serves it whole, so a partial account view is never shown as complete.
+    /// </summary>
     public IReadOnlyList<ProviderQuotaSnapshot> Snapshots { get; init; } = [];
     /// <summary>Last successful observation, null before success or after rotation.</summary>
     public DateTimeOffset? LastSuccessAtUtc { get; init; }

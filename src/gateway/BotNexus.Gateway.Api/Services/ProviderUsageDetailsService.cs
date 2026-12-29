@@ -90,7 +90,7 @@ public sealed class ProviderUsageDetailsService
             Account = new()
             {
                 State = account.LastSuccessAtUtc is null ? "unavailable" : account.IsStale ? "stale" : "fresh",
-                Snapshots = account.Snapshots.Take(3).ToImmutableArray(), LastSuccessAtUtc = account.LastSuccessAtUtc,
+                Snapshots = account.Snapshots.ToImmutableArray(), LastSuccessAtUtc = account.LastSuccessAtUtc,
                 LastAttemptAtUtc = account.LastAttemptAtUtc, NextRefreshAtUtc = account.NextRefreshAtUtc, AttemptState = account.AttemptState,
                 RefreshState = account.RefreshState, Reason = account.Reason
             },

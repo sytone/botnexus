@@ -73,7 +73,7 @@ public sealed record AccountUsageDetails
     public string Unit => "provider quota units";
     /// <summary>Fresh, stale or unavailable local success state.</summary>
     public string State { get; init; } = "unavailable";
-    /// <summary>At most three allowlisted quota dimensions, preserving provider fractions.</summary>
+    /// <summary>Every allowlisted quota dimension the provider reports, preserving provider fractions.</summary>
     public ImmutableArray<ProviderQuotaSnapshot> Snapshots { get; init; } = [];
     /// <summary>True when absent or any source fields are unknown.</summary>
     public bool IsPartial => Snapshots.IsEmpty || Snapshots.Any(x => x.IsPartial);
