@@ -767,7 +767,9 @@ public static class GatewayServiceCollectionExtensions
         services.AddProviderContributors();
         services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
         services.TryAddSingleton<IProviderConfigurationRevisionSource, PlatformConfigProviderConfigurationRevisionSource>();
-        services.TryAddSingleton<IProviderInstanceAuthenticationSource, PlatformConfigProviderAuthenticationSource>();
+        // Transports and catalogues are composed once at startup; both read this one revision so a
+        // reload between them cannot pair a transport with another revision's catalogue.
+        services.TryAddSingleton(sp => sp.GetRequiredService<IProviderConfigurationRevisionSource>().Capture());
         services.TryAddSingleton<IProviderEndpointResolver>(sp => sp.GetRequiredService<GatewayAuthManager>());
         services.TryAddSingleton<IProviderCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
         services.TryAddSingleton<IProviderAccountCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());

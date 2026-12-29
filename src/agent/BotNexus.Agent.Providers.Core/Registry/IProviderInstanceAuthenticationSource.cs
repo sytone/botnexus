@@ -5,7 +5,8 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// projected by the host from its own configuration. Credentials are kept off
 /// <see cref="ConfiguredProviderInstance"/> on purpose: that projection is shared with every catalogue,
 /// discovery and service contributor, while an instance's credentials are read only by the provider that
-/// owns its type, when it builds its transport.
+/// owns its type, when it builds its transport. Hosts serve it from <see cref="ProviderConfigurationRevision"/>,
+/// so the transport and the catalogue read the same revision.
 /// </summary>
 public interface IProviderInstanceAuthenticationSource
 {

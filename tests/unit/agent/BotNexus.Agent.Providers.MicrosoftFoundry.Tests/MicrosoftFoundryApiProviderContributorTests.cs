@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -63,12 +64,12 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
     [Fact]
     public void CreateApiProviders_InstanceWithoutAnAuthenticationBlock_FailsClosed()
         => Should.Throw<InvalidOperationException>(() => new MicrosoftFoundryApiProviderContributor(
-                new FixedInstances([new AuthenticatedProviderInstance(Instance("entra-default").Instance, null)]), NullLoggerFactory.Instance).CreateApiProviders())
+                Revision([new AuthenticatedProviderInstance(Instance("entra-default").Instance, null)]), NullLoggerFactory.Instance).CreateApiProviders())
             .Message.ShouldContain("unsupported authentication type");
 
     private static MicrosoftFoundryApiProviderContributor Contributor(params (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication)[] instances)
         => new(
-            new FixedInstances(instances.Select(i => new AuthenticatedProviderInstance(i.Instance, i.Authentication)).ToList()),
+            Revision(instances.Select(i => new AuthenticatedProviderInstance(i.Instance, i.Authentication)).ToList()),
             NullLoggerFactory.Instance);
 
     private static (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication) Instance(
@@ -83,6 +84,14 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
         (ConfiguredProviderInstance Instance, ConfiguredProviderAuthentication Authentication) configured,
         Func<ConfiguredProviderInstance, ConfiguredProviderInstance> change)
         => (change(configured.Instance), configured.Authentication);
+
+    private static ProviderConfigurationRevision Revision(IReadOnlyList<AuthenticatedProviderInstance> instances)
+        => new(instances.Select(i => i.Instance).ToList(), new NoDeclaredModels(), new FixedInstances(instances));
+
+    private sealed class NoDeclaredModels : IConfiguredModelSource
+    {
+        public IReadOnlyList<LlmModel> GetConfiguredModels(string instanceName) => [];
+    }
 
     private sealed class FixedInstances(IReadOnlyList<AuthenticatedProviderInstance> instances) : IProviderInstanceAuthenticationSource
     {

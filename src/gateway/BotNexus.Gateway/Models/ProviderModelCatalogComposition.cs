@@ -13,7 +13,7 @@ namespace BotNexus.Gateway.Models;
 public sealed class ProviderModelCatalogComposition
 {
     private readonly ModelCatalogComposer _composer;
-    private readonly IProviderConfigurationRevisionSource _configuration;
+    private readonly ProviderConfigurationRevision _configuration;
     private readonly IProviderEndpointResolver _endpoints;
     private readonly IProviderCredentialSource _credentials;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -21,14 +21,17 @@ public sealed class ProviderModelCatalogComposition
 
     /// <summary>Creates the composition over the provider-neutral ports registered in DI.</summary>
     /// <param name="composer">Orders and runs the catalogue contributors.</param>
-    /// <param name="configuration">Captures the configured instances and their declared models from one revision.</param>
+    /// <param name="configuration">
+    /// The startup configuration revision; provider transports are built from the same revision, so each
+    /// model's BaseUrl is an endpoint its transport serves.
+    /// </param>
     /// <param name="endpoints">Resolves each instance's endpoint override.</param>
     /// <param name="credentials">Resolves each instance's credential for discovery.</param>
     /// <param name="httpClientFactory">Supplies the host-configured named HTTP clients.</param>
     /// <param name="loggerFactory">Creates per-provider loggers.</param>
     public ProviderModelCatalogComposition(
         ModelCatalogComposer composer,
-        IProviderConfigurationRevisionSource configuration,
+        ProviderConfigurationRevision configuration,
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials,
         IHttpClientFactory httpClientFactory,
@@ -52,18 +55,17 @@ public sealed class ProviderModelCatalogComposition
     /// Registers every contributor's static catalogue into <paramref name="models"/> and then runs
     /// their discovery, in contributor order. Discovery is best-effort: a failing provider keeps its
     /// static catalogue and does not stop the others. Each model is born with its instance's correct
-    /// BaseUrl (#1639), so no downstream consumer patches it. The instances and their declared models are
-    /// captured once, from one configuration revision, so a reload during composition cannot mix them.
+    /// BaseUrl (#1639), so no downstream consumer patches it. The instances and their declared models come
+    /// from the startup revision the transports were built from, so a reload cannot mix revisions.
     /// </summary>
     /// <param name="models">The registry to populate.</param>
     /// <param name="cancellationToken">Cancels discovery.</param>
     public Task ComposeAsync(ModelRegistry models, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(models);
-        var revision = _configuration.Capture();
-        var configured = revision.Instances;
+        var configured = _configuration.Instances;
         var discoveries = _composer.ComposeCatalogs(
-            new ModelCatalogContext(models, configured, _endpoints) { ConfiguredModels = revision.ConfiguredModels },
+            new ModelCatalogContext(models, configured, _endpoints) { ConfiguredModels = _configuration.ConfiguredModels },
             new ModelDiscoveryContext(
                 configured,
                 _endpoints,

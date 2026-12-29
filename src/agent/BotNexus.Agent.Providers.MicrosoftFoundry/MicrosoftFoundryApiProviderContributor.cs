@@ -24,22 +24,25 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
     /// <summary>The single chat API kind a Foundry instance serves.</summary>
     public const string ProviderApi = "microsoft-foundry-responses";
 
-    private readonly IProviderInstanceAuthenticationSource _instances;
+    private readonly ProviderConfigurationRevision _configuration;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ISecretRedactor? _secretRedactor;
 
     /// <summary>Creates the contributor over the host's provider-neutral ports.</summary>
-    /// <param name="instances">The Foundry instances, each with the authentication its operator configured.</param>
+    /// <param name="configuration">
+    /// The startup configuration revision; the catalogue registers the Foundry deployments from the same
+    /// revision, so every deployment's BaseUrl is an endpoint this transport serves.
+    /// </param>
     /// <param name="loggerFactory">Creates the provider's logger.</param>
     /// <param name="secretRedactor">Scrubs credentials from provider error text, when the host has one.</param>
     public MicrosoftFoundryApiProviderContributor(
-        IProviderInstanceAuthenticationSource instances,
+        ProviderConfigurationRevision configuration,
         ILoggerFactory loggerFactory,
         ISecretRedactor? secretRedactor = null)
     {
-        ArgumentNullException.ThrowIfNull(instances);
+        ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(loggerFactory);
-        _instances = instances;
+        _configuration = configuration;
         _loggerFactory = loggerFactory;
         _secretRedactor = secretRedactor;
     }
@@ -48,8 +51,9 @@ public sealed class MicrosoftFoundryApiProviderContributor : IApiProviderContrib
     /// <exception cref="InvalidOperationException">An enabled Foundry instance is misconfigured.</exception>
     public IReadOnlyList<IApiProvider> CreateApiProviders()
     {
-        // Endpoint and credential come from one configuration revision, so a reload during composition can\n        // never send one revision's key to another revision's endpoint.
-        var instances = _instances.GetAuthenticatedInstances(ProviderType)
+        // Endpoint and credential come from one configuration revision, so a reload during composition can
+        // never send one revision's key to another revision's endpoint.
+        var instances = _configuration.Authentication.GetAuthenticatedInstances(ProviderType)
             .Where(c => MicrosoftFoundryInstances.IsEnabled(c.Instance))
             .Select(c => new MicrosoftFoundryResponsesInstance(
                 c.Instance.Name,
