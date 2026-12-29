@@ -141,6 +141,7 @@ public sealed class SystemContextCaptureTests
             Array.Empty<IAgentToolContributor>(),
             new NoOpMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }

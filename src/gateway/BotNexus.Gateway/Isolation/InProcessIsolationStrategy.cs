@@ -78,6 +78,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
     private readonly IEnumerable<IAgentToolContributor> _toolContributors;
     private readonly IMemoryStoreFactory _memoryStoreFactory;
     private readonly IAgentMemoryFactory _agentMemoryFactory;
+    private readonly IProviderServiceResolver _providerServices;
     private readonly ISharedMemoryStoreRegistry? _sharedMemoryRegistry;
     private readonly IAgentRegistry? _agentRegistry;
     private readonly IServiceProvider _serviceProvider;
@@ -93,6 +94,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         IEnumerable<IAgentToolContributor> toolContributors,
         IMemoryStoreFactory memoryStoreFactory,
         IAgentMemoryFactory agentMemoryFactory,
+        IProviderServiceResolver providerServices,
         IServiceProvider serviceProvider,
         ILogger<InProcessIsolationStrategy> logger,
         ISharedMemoryStoreRegistry? sharedMemoryRegistry = null,
@@ -107,6 +109,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         _toolContributors = toolContributors;
         _memoryStoreFactory = memoryStoreFactory;
         _agentMemoryFactory = agentMemoryFactory;
+        _providerServices = providerServices;
         _sharedMemoryRegistry = sharedMemoryRegistry;
         _agentRegistry = agentRegistry;
         _serviceProvider = serviceProvider;
@@ -341,9 +344,6 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         List<object> extensionResourcesToDispose = [];
-        // The resolver is the gateway's DI singleton; a host composed without provider contributors
-        // offers no provider services, so contributors fall back to their no-binding behaviour.
-        var providerServices = _serviceProvider.GetService<IProviderServiceResolver>();
         var toolContributionContext = new AgentToolContributionContext(
             descriptor,
             context,
@@ -352,7 +352,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             (provider, ct) => _authManager.GetApiKeyAsync(provider, ct))
         {
             ResolveProviderServiceAsync = (serviceKind, _) =>
-                Task.FromResult(providerServices?.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
+                Task.FromResult(_providerServices.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
                     ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync)
                     : null)
         };
