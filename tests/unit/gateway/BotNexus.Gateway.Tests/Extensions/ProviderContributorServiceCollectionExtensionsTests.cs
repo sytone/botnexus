@@ -219,6 +219,56 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
         public RateLimitHeaderNames Names => RateLimitHeaderNames.Conventional;
         public void Dispose() { }
     }
+
+    /// <summary>
+    /// A host's own contracts are discovered in the same pass as the provider contracts: host
+    /// implementations may take dependencies, while provider contributors stay parameterless.
+    /// </summary>
+    [Fact]
+    public void AddProviderContributors_WithHostContracts_RegistersBothInOnePass()
+    {
+        var services = new ServiceCollection().AddProviderContributors(
+            typeof(ProviderContributorServiceCollectionExtensionsTests).Assembly, [typeof(IHostProbeContract)]);
+
+        services.ShouldContain(d => d.ServiceType == typeof(IHostProbeContract) && d.ImplementationType == typeof(HostProbeWithDependency));
+        services.ShouldContain(d => d.ServiceType == typeof(IModelCatalogContributor) && d.ImplementationType == typeof(ParameterlessProbeCatalog));
+        services.ShouldNotContain(d => d.ImplementationType == typeof(DependentProbeCatalog));
+    }
+
+    /// <summary>A stand-in for a host-owned provider-facing contract.</summary>
+    public interface IHostProbeContract;
+
+    /// <summary>A host-contract implementation the container constructs.</summary>
+    public sealed class HostProbeWithDependency(IFileSystem fileSystem) : IHostProbeContract
+    {
+        /// <summary>Keeps the constructor dependency observable.</summary>
+        public IFileSystem FileSystem { get; } = fileSystem;
+    }
+
+    /// <summary>A discoverable catalogue contributor.</summary>
+    public sealed class ParameterlessProbeCatalog : IModelCatalogContributor
+    {
+        /// <inheritdoc />
+        public int Precedence => 2000;
+        /// <inheritdoc />
+        public void RegisterCatalog(ModelCatalogContext context) { }
+        /// <inheritdoc />
+        public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
+    }
+
+    /// <summary>A catalogue contributor the gateway could not build before its container exists.</summary>
+    public sealed class DependentProbeCatalog(IFileSystem fileSystem) : IModelCatalogContributor
+    {
+        /// <summary>Keeps the constructor dependency observable.</summary>
+        public IFileSystem FileSystem { get; } = fileSystem;
+        /// <inheritdoc />
+        public int Precedence => 2001;
+        /// <inheritdoc />
+        public void RegisterCatalog(ModelCatalogContext context) { }
+        /// <inheritdoc />
+        public IReadOnlyList<IModelDiscoveryProvider> CreateDiscoveryProviders(ModelDiscoveryContext context) => [];
+    }
+
     private sealed class HiddenContributor;
 
     private sealed class FixedEndpoint(string? endpoint) : IProviderEndpointResolver
