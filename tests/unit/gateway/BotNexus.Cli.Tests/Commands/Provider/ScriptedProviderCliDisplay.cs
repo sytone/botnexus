@@ -72,7 +72,13 @@ internal sealed class ScriptedProviderCliDisplay : IProviderCliDisplay
 
         public bool IsKeyAvailable() => _keys.Count > 0;
 
-        public ConsoleKeyInfo? ReadKey(bool intercept) => _keys.Count > 0 ? _keys.Dequeue() : null;
+        // Spectre polls again on a null key, so an unexpected extra prompt would hang the test
+        // instead of failing it.
+        public ConsoleKeyInfo? ReadKey(bool intercept)
+            => _keys.Count > 0
+                ? _keys.Dequeue()
+                : throw new InvalidOperationException(
+                    "Scripted console input is exhausted: the code under test prompted more often than the test scripted.");
 
         public Task<ConsoleKeyInfo?> ReadKeyAsync(bool intercept, CancellationToken cancellationToken)
             => Task.FromResult(ReadKey(intercept));

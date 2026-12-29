@@ -46,6 +46,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     /// </summary>
     public async Task<int> RunAsync(string home, bool verbose, string? preselectedProvider, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (preselectedProvider is not null)
         {
             var setup = _setups.FirstOrDefault(s => string.Equals(s.ProviderKey, preselectedProvider, StringComparison.OrdinalIgnoreCase));
@@ -75,6 +76,7 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
     public Task<int> RunAsync(ProviderSetupLaunch launch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(launch);
+        cancellationToken.ThrowIfCancellationRequested();
         return RunPreselectedAsync(launch.Setup, launch.Instance, launch.ProviderType, launch.Home, launch.Verbose, cancellationToken);
     }
 
@@ -128,10 +130,14 @@ internal sealed class ProviderSetupWizard : IProviderSetupLauncher
         bool verbose,
         CancellationToken cancellationToken)
     {
+        // Spectre prompts are synchronous and ignore the token, so a cancelled setup must stop
+        // before each interactive step rather than wait for an operator who has already left.
+        cancellationToken.ThrowIfCancellationRequested();
         var result = await session.ConfigureAsync(cancellationToken);
         if (result is null)
             return 1;
 
+        cancellationToken.ThrowIfCancellationRequested();
         var defaultModel = result.OfferCatalogueModels
             ? PickCatalogueModel(providerName, providerType) ?? result.DefaultModel
             : result.DefaultModel;
