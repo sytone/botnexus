@@ -17,18 +17,37 @@ public sealed class ProviderHostResolver
     private readonly (string Domain, string ProviderId)[] _claims;
 
     /// <summary>Creates the resolver over every registered host claim.</summary>
-    /// <param name="claims">The provider host claims; evaluated in ordinal order of their type's full name.</param>
+    /// <param name="claims">The provider host claims; registration order is irrelevant.</param>
+    /// <exception cref="InvalidOperationException">Two providers claim the same domain.</exception>
     public ProviderHostResolver(IEnumerable<IProviderHostClaim> claims)
     {
         ArgumentNullException.ThrowIfNull(claims);
+
+        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var claim in claims)
+        {
+            foreach (var domain in claim.Domains)
+            {
+                if (owners.TryGetValue(domain, out var owner) && !string.Equals(owner, claim.ProviderId, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Host domain '{domain}' is claimed by both provider '{owner}' and provider '{claim.ProviderId}'.");
+                }
+
+                owners[domain] = claim.ProviderId;
+            }
+        }
+
+        // Longest domain first, so a subdomain one provider claims (inference.ai.azure.com) beats
+        // the broader parent another provider claims (ai.azure.com); the first match then wins.
         _claims =
         [
-            .. claims
-                .OrderBy(claim => claim.GetType().FullName, StringComparer.Ordinal)
-                .SelectMany(claim => claim.Domains.Select(domain => (domain, claim.ProviderId))),
+            .. owners
+                .OrderByDescending(pair => pair.Key.Length)
+                .ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => (pair.Key, pair.Value)),
         ];
     }
-
     /// <summary>
     /// Maps a request host onto a canonical provider id.
     /// </summary>

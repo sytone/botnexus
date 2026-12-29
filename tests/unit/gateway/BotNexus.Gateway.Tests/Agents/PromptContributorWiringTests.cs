@@ -194,7 +194,7 @@ public sealed class PromptContributorWiringTests
                 new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<DefaultToolPolicyProvider>.Instance),
             [],
-            providerFamilyHints: withHint ? new ProviderModelFamilyHints([new VendorFamilyHint()]) : null);
+            providerFamilyHints: withHint ? new ProviderModelFamilyHints([new VendorFamilyHint()], NullLogger<ProviderModelFamilyHints>.Instance) : null);
 
         var prompt = await builder.BuildSystemContextAsync(
             new AgentDescriptor

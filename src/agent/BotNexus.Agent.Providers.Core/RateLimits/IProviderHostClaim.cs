@@ -5,8 +5,10 @@ namespace BotNexus.Agent.Providers.Core.RateLimits;
 /// usage capture) can attribute a request to a provider without the host naming any provider.
 /// </summary>
 /// <remarks>
-/// A domain matches itself and every subdomain, case-insensitively. Claims must not overlap: a host
-/// claimed by two providers is attributed to whichever the observer evaluates first.
+/// A domain matches itself and every subdomain, case-insensitively. When a host matches domains
+/// claimed by different providers, the most specific (longest) claimed domain wins, so a provider
+/// may claim a subdomain of another provider's domain. Two providers must never claim the same
+/// domain; hosts reject that at startup rather than let registration order decide.
 /// </remarks>
 public interface IProviderHostClaim : IProviderContract
 {

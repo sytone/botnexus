@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Gateway.Context;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Context.Tests;
 
@@ -18,7 +19,7 @@ public sealed class ProviderModelFamilyHintsTests
     [
         new FixedHint("vendor-a", ModelFamilyDetector.Claude),
         new FixedHint("vendor-b", ModelFamilyDetector.Gpt)
-    ]);
+    ], NullLogger<ProviderModelFamilyHints>.Instance);
 
     [Theory]
     [InlineData("vendor-a", ModelFamilyDetector.Claude)]
@@ -43,7 +44,7 @@ public sealed class ProviderModelFamilyHintsTests
     [Fact]
     public void For_WithNoRegisteredHints_ReturnsNull()
     {
-        new ProviderModelFamilyHints([]).For("vendor-a").ShouldBeNull();
+        new ProviderModelFamilyHints([], NullLogger<ProviderModelFamilyHints>.Instance).For("vendor-a").ShouldBeNull();
     }
 
     [Theory]
@@ -55,7 +56,7 @@ public sealed class ProviderModelFamilyHintsTests
             ? [new FixedHint("shared", ModelFamilyDetector.Claude), new FixedHint("shared", ModelFamilyDetector.Gpt)]
             : [new FixedHint("shared", ModelFamilyDetector.Gpt), new FixedHint("shared", ModelFamilyDetector.Claude)];
 
-        new ProviderModelFamilyHints(hints).For("shared").ShouldBeNull();
+        new ProviderModelFamilyHints(hints, NullLogger<ProviderModelFamilyHints>.Instance).For("shared").ShouldBeNull();
     }
 
     [Fact]
@@ -65,7 +66,7 @@ public sealed class ProviderModelFamilyHintsTests
         [
             new FixedHint("shared", ModelFamilyDetector.Claude),
             new FixedHint("shared", ModelFamilyDetector.Claude.ToUpperInvariant()),
-        ]);
+        ], NullLogger<ProviderModelFamilyHints>.Instance);
 
         hints.For("shared").ShouldBe(ModelFamilyDetector.Claude, StringCompareShould.IgnoreCase);
     }

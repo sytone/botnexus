@@ -170,7 +170,7 @@ public sealed class AuxiliaryModelBoundaryTests
     public void Boundaries_Agreeing_CaseInsensitively_BindTheInstanceToThatTenant()
     {
         var boundary = new AuxiliaryModelBoundary(new FixedInstanceSource([]),
-            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "TENANT-A")]);
+            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "TENANT-A")], NullLogger<AuxiliaryModelBoundary>.Instance);
 
         boundary.AllowedProviders(Disputed)(Disputed).ShouldBeTrue();
         boundary.AllowedProviders(Disputed)(Public).ShouldBeFalse();
@@ -180,7 +180,7 @@ public sealed class AuxiliaryModelBoundaryTests
 
     private static AuxiliaryModelBoundary CreateDisagreeingBoundary()
         => new(new FixedInstanceSource([]),
-            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "tenant-b"), new FixedTenantBoundary("tenant-a", "tenant-a")]);
+            [new FixedTenantBoundary(Disputed, "tenant-a"), new FixedTenantBoundary(Disputed, "tenant-b"), new FixedTenantBoundary("tenant-a", "tenant-a")], NullLogger<AuxiliaryModelBoundary>.Instance);
 
     private sealed class FixedTenantBoundary(string instance, string tenant) : IProviderTenantBoundary
     {
@@ -229,7 +229,7 @@ public sealed class AuxiliaryModelBoundaryTests
             .Select(i => new ConfiguredProviderInstance(i.Name, "github-copilot", true, i.Host, null))
             .Append(new ConfiguredProviderInstance("openai", "openai", true, null, null))
             .ToList();
-        return new AuxiliaryModelBoundary(new FixedInstanceSource(configured), [new CopilotTenantBoundary()]);
+        return new AuxiliaryModelBoundary(new FixedInstanceSource(configured), [new CopilotTenantBoundary()], NullLogger<AuxiliaryModelBoundary>.Instance);
     }
 
     // Tenants are registered first so an unfiltered, insertion-ordered lookup would pick them.

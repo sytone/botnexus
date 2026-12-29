@@ -2,6 +2,7 @@ using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Context;
 using BotNexus.Gateway.Tools;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Tests.Tools;
 
@@ -103,7 +104,7 @@ public class ModelProfileToolTests
             "vendor-x",
             workspaceDir: "/ws",
             listDirectory: _ => ["AGENTS.md", "AGENTS.copilot.md"],
-            providerFamilyHints: withHint ? new ProviderModelFamilyHints([new VendorFamilyHint()]) : null);
+            providerFamilyHints: withHint ? new ProviderModelFamilyHints([new VendorFamilyHint()], NullLogger<ProviderModelFamilyHints>.Instance) : null);
 
         var report = tool.BuildReport(null);
 
