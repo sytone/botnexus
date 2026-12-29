@@ -297,9 +297,11 @@ internal sealed class ProviderCommand
         if (exitCode != 0)
             return exitCode;
 
+        var label = CliText.SafeDisplay(binding.Label);
+        var name = CliText.SafeDisplay(request.Name);
         AnsiConsole.MarkupLine(existed
-            ? $"[green]✓[/] {binding.Label} [green]{request.Name}[/] updated."
-            : $"[green]✓[/] {binding.Label} [green]{request.Name}[/] added.");
+            ? $"[green]✓[/] {label} [green]{name}[/] updated."
+            : $"[green]✓[/] {label} [green]{name}[/] added.");
         exitCode.PrintReceipt();
         _activationReceipt.Print(providerType);
         return 0;

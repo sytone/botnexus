@@ -69,6 +69,26 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task AddForm_MarkupInTheInstanceName_IsConfirmedLiterally()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var services = ProviderCliTestServices.CreateWithAcmeOnly();
+            var command = services.GetRequiredService<ProviderCommand>();
+
+            (await InvokeAddAsync(command, tempDir, ["--name", "work[/]team", "--type", "acme"])).ShouldBe(0);
+
+            AnsiEscapeSequence().Replace(_output.ToString(), string.Empty).ShouldContain("✓ acme work[/]team added.");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AuthFileEntry_serializes_in_GatewayAuthManager_compatible_format()
     {
         var entry = new AuthFileCredentialStore.AuthFileEntry
