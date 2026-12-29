@@ -229,16 +229,21 @@ public sealed class ProviderLeakRatchetArchitectureTests : ArchitectureTest
 
     private readonly record struct Site(int Line, string Token);
 
-    private Dictionary<string, List<Site>> Scan()
+    // Both ratchet directions need the same whole-tree scan; computing it once halves the cost.
+    private static readonly Lazy<IReadOnlyDictionary<string, List<Site>>> ScanResult = new(() => ScanSource(new RepositoryLayout(AppContext.BaseDirectory)));
+
+    private static IReadOnlyDictionary<string, List<Site>> Scan() => ScanResult.Value;
+
+    private static Dictionary<string, List<Site>> ScanSource(RepositoryLayout repository)
     {
         var results = new Dictionary<string, List<Site>>(StringComparer.Ordinal);
-        foreach (var absolute in Directory.EnumerateFiles(Repository.SourceRoot, "*.*", SearchOption.AllDirectories))
+        foreach (var absolute in Directory.EnumerateFiles(repository.SourceRoot, "*.*", SearchOption.AllDirectories))
         {
             var razor = absolute.EndsWith(".razor", StringComparison.OrdinalIgnoreCase);
             if (!razor && !absolute.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var relative = Path.GetRelativePath(Repository.Root, absolute).Replace(Path.DirectorySeparatorChar, '/');
+            var relative = Path.GetRelativePath(repository.Root, absolute).Replace(Path.DirectorySeparatorChar, '/');
             if (relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal)
                 || IsProviderPackage(relative))
             {
