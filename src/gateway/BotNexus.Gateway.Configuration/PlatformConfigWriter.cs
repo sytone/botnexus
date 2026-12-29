@@ -843,9 +843,12 @@ public sealed partial class PlatformConfigWriter
             ConfigReconciliationPreview? current = null;
             if (reconciliation is not null)
             {
+                // A writer built without provider rules cannot judge the union, so it refuses.
+                if (_providerAuth is null)
+                    return ["Reconciliation refused: provider authentication rules are required."];
                 // Do not call ReadRootAsync here: it initializes SQL and falls back on empty SQL.
                 // Both independent before-images must be re-read under the canonical lock.
-                current = await PreviewReconciliationAsync(_configPath, ct, _providerAuth);
+                current = await PreviewReconciliationAsync(_configPath, _providerAuth, ct);
                 if (!current.CanApply)
                     return [current.Outcome];
                 if (current.SqlRevision != reconciliation.SqlRevision

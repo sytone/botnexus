@@ -174,7 +174,7 @@ internal sealed class ConfigCommands(IConfigPathResolver configPathResolver, Cli
         // The union is checked against the provider-owned rules in preview and again under the
         // writer lock, so neither backend can receive a binding the gateway would refuse to load.
         var providerAuth = configMutation.ProviderAuth;
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(configPath, cancellationToken, providerAuth);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(configPath, providerAuth, cancellationToken);
         if (!preview.CanApply)
         {
             AnsiConsole.WriteLine("Reconciliation: refused");

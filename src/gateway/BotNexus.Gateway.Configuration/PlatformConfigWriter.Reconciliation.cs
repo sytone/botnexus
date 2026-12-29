@@ -46,15 +46,16 @@ public sealed partial class PlatformConfigWriter
     /// conflicts; compatibility-only fields and explicit nulls survive. Unsafe shapes fail closed.
     /// </summary>
     /// <param name="configPath">Absolute compatibility-file path that locates both backends in the BotNexus home.</param>
-    /// <param name="ct">Cancellation for the backend reads.</param>
     /// <param name="providerAuth">
     /// The provider-owned rules the union must also satisfy; pass the same validator the applying
     /// writer uses so a union the gateway would refuse is never persisted to either backend.
     /// </param>
+    /// <param name="ct">Cancellation for the backend reads.</param>
     public static async Task<ConfigReconciliationPreview> PreviewReconciliationAsync(
-        string configPath, CancellationToken ct = default, ProviderAuthConfigurationValidator? providerAuth = null)
+        string configPath, ProviderAuthConfigurationValidator providerAuth, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
+        ArgumentNullException.ThrowIfNull(providerAuth);
         var path = Path.GetFullPath(configPath);
         var (sqlState, sql) = await ConfigStoreParityDiagnostic.ReadSqlAsync(path, ct, requireCurrentCanonicalStore: true);
         var (compatibilityState, compatibility) = await ConfigStoreParityDiagnostic.ReadCompatibilityAsync(path, ct);
