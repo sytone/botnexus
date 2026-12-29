@@ -10,5 +10,6 @@ namespace BotNexus.Agent.Providers.Core;
 /// Derive a contract from this marker; never implement the marker directly. The container activates
 /// each implementation, so it may take provider-neutral host ports (configuration sources, loggers,
 /// HTTP client factories) through its constructor; it must never need provider-specific host wiring.
+/// A contract that hosts activate without those ports derives from <see cref="IStatelessProviderContract"/>.
 /// </remarks>
 public interface IProviderContract;

@@ -96,14 +96,27 @@ public static class ProviderContributorServiceCollectionExtensions
 
     /// <summary>
     /// The provider contracts <paramref name="implementation"/> implements: every interface that
-    /// derives from <see cref="IProviderContract"/>, excluding the marker itself.
+    /// derives from <see cref="IProviderContract"/>, excluding the markers themselves.
     /// </summary>
     /// <param name="implementation">A candidate implementation type.</param>
-    public static IEnumerable<Type> ProviderContracts(Type implementation)
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="implementation"/> implements an <see cref="IStatelessProviderContract"/> but has no
+    /// public parameterless constructor, so a host without the gateway's ports could not activate it.
+    /// </exception>
+    public static IReadOnlyList<Type> ProviderContracts(Type implementation)
     {
         ArgumentNullException.ThrowIfNull(implementation);
-        return implementation.GetInterfaces().Where(contract =>
-            contract != typeof(IProviderContract) && typeof(IProviderContract).IsAssignableFrom(contract));
+        var contracts = implementation.GetInterfaces().Where(contract =>
+            contract != typeof(IProviderContract) && contract != typeof(IStatelessProviderContract)
+            && typeof(IProviderContract).IsAssignableFrom(contract)).ToList();
+        if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation) && implementation.GetConstructor(Type.EmptyTypes) is null)
+        {
+            throw new InvalidOperationException(
+                $"'{implementation.FullName}' implements a stateless provider contract but has no public parameterless constructor. "
+                + "Hosts such as the CLI activate these contracts without the gateway's ports.");
+        }
+
+        return contracts;
     }
 
     private static void Register(IServiceCollection services, Type type, IEnumerable<Type> contracts)

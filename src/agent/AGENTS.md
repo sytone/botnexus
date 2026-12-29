@@ -102,7 +102,10 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    derives from the `IProviderContract` marker; the gateway and CLI discover each public
    implementation from DI by scanning provider assemblies, so **never edit core, gateway, API or
    Portal code to add one**, and a new contract needs no scanner edit. The container activates each
-   implementation, so it may take provider-neutral host ports through its constructor.
+   implementation, so it may take provider-neutral host ports through its constructor, except for a
+   contract deriving from IStatelessProviderContract (the catalogue and service contributors): the CLI
+   activates those without the gateway's ports, so discovery rejects one without a public
+   parameterless constructor.
    - `IApiProviderContributor` (`Composition`) returns the provider's `IApiProvider` transports.
    - `IModelCatalogContributor` (`Registry`) contributes the model catalogue. Set `Precedence` to
      decide which provider an unqualified model id resolves to: contributors register in ascending

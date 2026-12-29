@@ -6,10 +6,10 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// composition: the provider ships its contributor and is picked up with the rest.
 /// </summary>
 /// <remarks>
-/// Implementations must be stateless and have a public parameterless constructor so hosts and
-/// extension load contexts can activate them without provider-specific wiring.
+/// Implementations must be stateless and have a public parameterless constructor: the CLI composes
+/// catalogues without the gateway's ports, and discovery rejects an implementation that needs them.
 /// </remarks>
-public interface IModelCatalogContributor : IProviderContract
+public interface IModelCatalogContributor : IStatelessProviderContract
 {
     /// <summary>
     /// The contributor's position in registration order; lower registers first. Every provider key the
