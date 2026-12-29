@@ -3,7 +3,7 @@ using BotNexus.Agent.Providers.Core.Models;
 namespace BotNexus.Agent.Providers.Core.Compatibility;
 
 /// <summary>
-/// Resolves <see cref="OpenAICompletionsCompat"/> settings for an OpenAI-compatible
+/// Resolves <see cref="ChatCompletionsCompat"/> settings for an OpenAI-compatible
 /// Chat Completions model.
 /// </summary>
 /// <remarks>
@@ -78,8 +78,8 @@ public static class CompatResolver
     /// profile (overrides win where set; otherwise the detected value is used).
     /// </summary>
     /// <param name="model">The model whose compatibility profile should be resolved.</param>
-    /// <returns>The merged <see cref="OpenAICompletionsCompat"/> to apply when building requests.</returns>
-    public static OpenAICompletionsCompat Resolve(LlmModel model)
+    /// <returns>The merged <see cref="ChatCompletionsCompat"/> to apply when building requests.</returns>
+    public static ChatCompletionsCompat Resolve(LlmModel model)
     {
         var detected = Detect(model);
         var configured = model.Compat;
@@ -109,7 +109,7 @@ public static class CompatResolver
         };
     }
 
-    private static OpenAICompletionsCompat Detect(LlmModel model)
+    private static ChatCompletionsCompat Detect(LlmModel model)
     {
         var provider = model.Provider.ToLowerInvariant();
         var baseUrl = model.BaseUrl.ToLowerInvariant();
@@ -150,7 +150,7 @@ public static class CompatResolver
         else if (model.Id.StartsWith("qwen/", StringComparison.OrdinalIgnoreCase))
             flags.ThinkingFormat = "qwen";
 
-        return new OpenAICompletionsCompat
+        return new ChatCompletionsCompat
         {
             SupportsStoreParam = flags.SupportsStoreParam,
             SupportsStore = flags.SupportsStore,
@@ -175,7 +175,7 @@ public static class CompatResolver
     /// <summary>
     /// Mutable accumulator used while applying vendor profiles. Defaults match the OpenAI
     /// baseline; profiles toggle individual flags before the immutable
-    /// <see cref="OpenAICompletionsCompat"/> result is produced.
+    /// <see cref="ChatCompletionsCompat"/> result is produced.
     /// </summary>
     private sealed class CompatFlags
     {

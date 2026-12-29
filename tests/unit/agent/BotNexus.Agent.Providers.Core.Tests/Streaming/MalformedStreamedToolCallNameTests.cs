@@ -10,7 +10,7 @@ namespace BotNexus.Agent.Providers.Core.Tests.Streaming;
 /// <summary>
 /// Coverage for #3467: a streamed <c>tool_calls</c> delta may carry an index and argument
 /// fragments before (or entirely without) a <c>function.name</c>. Both emission sites in
-/// <see cref="OpenAIStreamProcessor"/> used to materialise such an accumulator as
+/// <see cref="CompletionsStreamProcessor"/> used to materialise such an accumulator as
 /// <c>builder.Name ?? ""</c>, laundering an incomplete provider frame into a well-formed-looking
 /// tool call that only failed at dispatch with the misdirecting text <c>Tool '' is not registered.</c>
 /// These tests pin the drop at the stream boundary: no end event, no persisted content block, one
@@ -101,7 +101,7 @@ public class MalformedStreamedToolCallNameTests : IDisposable
     {
         var stream = new LlmStream();
         var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
-        await new OpenAIStreamProcessor().ParseOpenAiCompletionsAsync(
+        await new CompletionsStreamProcessor().ParseCompletionsAsync(
             stream,
             reader,
             Model,
@@ -135,7 +135,7 @@ public class MalformedStreamedToolCallNameTests : IDisposable
     {
         var stream = new LlmStream();
         var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
-        await new OpenAIStreamProcessor().ParseCompatAsync(
+        await new CompletionsStreamProcessor().ParseCompatAsync(
             stream,
             reader,
             Model,

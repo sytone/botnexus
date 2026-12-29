@@ -20,7 +20,7 @@ namespace BotNexus.Agent.Providers.OpenAICompat;
 public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
 {
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
-    private static readonly OpenAIStreamProcessor StreamProcessor = new();
+    private static readonly CompletionsStreamProcessor StreamProcessor = new();
     // Total / per-frame caps for the untrusted SSE success body. Mirrors the merged Copilot guard
     // (#1668) so all transports agree on a legitimate body size; bounds an unbounded body or a
     // single never-terminating data: line before it can exhaust memory (#1685). 16 MiB / 8 MiB.
@@ -220,7 +220,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
     }
 
     private static JsonObject BuildRequestBody(
-        LlmModel model, Context context, StreamOptions? options, OpenAICompletionsCompat compat)
+        LlmModel model, Context context, StreamOptions? options, ChatCompletionsCompat compat)
     {
         var messages = BuildMessages(context, compat, model);
         var body = new JsonObject
@@ -346,7 +346,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
     }
 
     private static List<Dictionary<string, object?>> BuildMessages(
-        Context context, OpenAICompletionsCompat compat, LlmModel model)
+        Context context, ChatCompletionsCompat compat, LlmModel model)
     {
         var messages = new List<Dictionary<string, object?>>();
         var supportsImages = ImageModalityGuard.SupportsImages(model);
@@ -467,7 +467,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
     }
 
     private static Dictionary<string, object?> BuildAssistantMessage(
-        AssistantMessage assistant, OpenAICompletionsCompat compat, LlmModel model)
+        AssistantMessage assistant, ChatCompletionsCompat compat, LlmModel model)
     {
         var msg = new Dictionary<string, object?> { ["role"] = "assistant" };
 
@@ -518,7 +518,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
     }
 
     private static Dictionary<string, object?> BuildToolResultMessage(
-        ToolResultMessage toolResult, OpenAICompletionsCompat compat, LlmModel model)
+        ToolResultMessage toolResult, ChatCompletionsCompat compat, LlmModel model)
     {
         var contentText = string.Join("\n", toolResult.Content
             .OfType<TextContent>()

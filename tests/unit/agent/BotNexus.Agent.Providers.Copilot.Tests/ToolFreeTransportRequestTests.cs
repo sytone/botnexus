@@ -176,7 +176,7 @@ public sealed class ToolFreeTransportRequestTests
         var model = new LlmModel("test-model", "test-model", transport,
             transport.StartsWith("github-copilot", StringComparison.Ordinal) ? "github-copilot" : "openai",
             "https://provider.example/v1", false, ["text"], new ModelCost(0, 0, 0, 0), 32000, 4096,
-            Compat: new OpenAICompletionsCompat { SupportsTools = supportsTools, ZaiToolStream = true });
+            Compat: new ChatCompletionsCompat { SupportsTools = supportsTools, ZaiToolStream = true });
         using var schema = JsonDocument.Parse("{\"type\":\"object\",\"properties\":{}}");
         var context = new Context("Answer without more calls",
         [

@@ -26,7 +26,7 @@ public static class CompletionsMessageConverter
         string? systemContext,
         LlmModel model,
         IReadOnlyList<Message> messages,
-        OpenAICompletionsCompat compat)
+        ChatCompletionsCompat compat)
     {
         var result = new JsonArray();
         var transformedMessages = MessageTransformer.TransformMessages(
@@ -213,7 +213,7 @@ public static class CompletionsMessageConverter
         return new JsonObject { ["role"] = "user", ["content"] = contentArray };
     }
 
-    private static JsonObject? ConvertAssistantMessage(AssistantMessage assistant, OpenAICompletionsCompat compat, LlmModel model)
+    private static JsonObject? ConvertAssistantMessage(AssistantMessage assistant, ChatCompletionsCompat compat, LlmModel model)
     {
         var msg = new JsonObject { ["role"] = "assistant" };
         var textParts = new List<string>();
@@ -292,7 +292,7 @@ public static class CompletionsMessageConverter
     }
 
     private static JsonObject ConvertToolResultMessage(
-        ToolResultMessage toolResult, OpenAICompletionsCompat compat, LlmModel model)
+        ToolResultMessage toolResult, ChatCompletionsCompat compat, LlmModel model)
     {
         var content = string.Join("\n", toolResult.Content
             .OfType<TextContent>()

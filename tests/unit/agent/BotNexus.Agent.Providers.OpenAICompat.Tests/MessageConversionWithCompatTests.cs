@@ -6,7 +6,7 @@ namespace BotNexus.Agent.Providers.OpenAICompat.Tests;
 
 public class MessageConversionWithCompatTests
 {
-    private static LlmModel MakeModel(OpenAICompletionsCompat compat, bool reasoning = false) => new(
+    private static LlmModel MakeModel(ChatCompletionsCompat compat, bool reasoning = false) => new(
         Id: "test-model",
         Name: "Test Model",
         Api: "openai-compat",
@@ -23,7 +23,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void SupportsDeveloperRole_False_SystemMessageUsesSystemRole()
     {
-        var compat = new OpenAICompletionsCompat { SupportsDeveloperRole = false };
+        var compat = new ChatCompletionsCompat { SupportsDeveloperRole = false };
         var model = MakeModel(compat);
 
         // When SupportsDeveloperRole is false, the role should be "system"
@@ -34,7 +34,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void SupportsDeveloperRole_True_SystemMessageUsesDeveloperRole()
     {
-        var compat = new OpenAICompletionsCompat { SupportsDeveloperRole = true };
+        var compat = new ChatCompletionsCompat { SupportsDeveloperRole = true };
         var model = MakeModel(compat, reasoning: true);
 
         var role = compat.SupportsDeveloperRole != false ? "developer" : "system";
@@ -44,7 +44,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void MaxTokensField_UsesMaxTokens_WhenConfigured()
     {
-        var compat = new OpenAICompletionsCompat { MaxTokensField = "max_tokens" };
+        var compat = new ChatCompletionsCompat { MaxTokensField = "max_tokens" };
 
         compat.MaxTokensField.ShouldBe("max_tokens");
     }
@@ -52,7 +52,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void MaxTokensField_DefaultsToMaxCompletionTokens()
     {
-        var compat = new OpenAICompletionsCompat();
+        var compat = new ChatCompletionsCompat();
 
         compat.MaxTokensField.ShouldBe("max_completion_tokens");
     }
@@ -60,7 +60,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void RequiresAssistantAfterToolResult_True_InsertsSyntheticAssistantMessage()
     {
-        var compat = new OpenAICompletionsCompat { RequiresAssistantAfterToolResult = true };
+        var compat = new ChatCompletionsCompat { RequiresAssistantAfterToolResult = true };
 
         compat.RequiresAssistantAfterToolResult.ShouldBeTrue();
 
@@ -101,7 +101,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void SupportsStrictMode_False_StrictNotIncludedInToolDefinitions()
     {
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = false };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = false };
 
         compat.SupportsStrictMode.ShouldBeFalse();
 
@@ -112,7 +112,7 @@ public class MessageConversionWithCompatTests
     [Fact]
     public void SupportsStrictMode_True_StrictIncludedInToolDefinitions()
     {
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = true };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = true };
 
         compat.SupportsStrictMode.ShouldBeTrue();
     }

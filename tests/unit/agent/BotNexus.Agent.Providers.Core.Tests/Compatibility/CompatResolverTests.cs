@@ -15,7 +15,7 @@ public class CompatResolverTests
         string provider,
         string baseUrl,
         string id = "some-model",
-        OpenAICompletionsCompat? compat = null)
+        ChatCompletionsCompat? compat = null)
         => new(
             Id: id,
             Name: id,
@@ -141,7 +141,7 @@ public class CompatResolverTests
     public void Resolve_ModelSupportsToolsOverride_PreservesExplicitValueOrDetectedDefault(bool? configured, bool expected)
     {
         var compat = CompatResolver.Resolve(Model("openai", "https://api.openai.com",
-            compat: new OpenAICompletionsCompat { SupportsTools = configured }));
+            compat: new ChatCompletionsCompat { SupportsTools = configured }));
 
         compat.SupportsTools.ShouldBe(expected);
     }
@@ -150,7 +150,7 @@ public class CompatResolverTests
     public void Resolve_ModelCompatOverride_TakesPrecedenceOverDetected()
     {
         // cerebras detection would set SupportsStore=false; an explicit override flips it back to true.
-        var configured = new OpenAICompletionsCompat
+        var configured = new ChatCompletionsCompat
         {
             SupportsStore = true,
             SupportsDeveloperRole = true,
@@ -170,7 +170,7 @@ public class CompatResolverTests
     public void Resolve_ModelCompatOverride_NullFieldsFallBackToDetected()
     {
         // An override that only sets ThinkingFormat must leave the cerebras-detected store flags intact.
-        var configured = new OpenAICompletionsCompat
+        var configured = new ChatCompletionsCompat
         {
             SupportsStore = null,
             SupportsDeveloperRole = null,

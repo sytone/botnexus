@@ -6,12 +6,12 @@ using BotNexus.Agent.Providers.Core.Streaming;
 namespace BotNexus.Agent.Providers.Core.Tests.Streaming;
 
 /// <summary>
-/// Characterisation tests for <see cref="OpenAIStreamProcessor.ParseOpenAiCompletionsAsync"/>.
+/// Characterisation tests for <see cref="CompletionsStreamProcessor.ParseCompletionsAsync"/>.
 /// These pin the observable streaming behaviour that the #1378 allocation/parse optimisations
 /// must preserve: per-delta parsed tool arguments on the partial message, identical final
 /// content, and the snapshot-reuse contract of the internal partial-content tracker.
 /// </summary>
-public class OpenAIStreamProcessorTests
+public class CompletionsStreamProcessorTests
 {
     private static readonly LlmModel Model = new(
         Id: "gpt-4o",
@@ -26,16 +26,16 @@ public class OpenAIStreamProcessorTests
         MaxTokens: 16384);
 
     /// <summary>
-    /// Drives <see cref="OpenAIStreamProcessor.ParseOpenAiCompletionsAsync"/> over a literal SSE
+    /// Drives <see cref="CompletionsStreamProcessor.ParseCompletionsAsync"/> over a literal SSE
     /// body and returns every event the processor pushed onto the stream.
     /// </summary>
     private static async Task<List<AssistantMessageEvent>> RunAsync(string sse)
     {
         var stream = new LlmStream();
         var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
-        var processor = new OpenAIStreamProcessor();
+        var processor = new CompletionsStreamProcessor();
 
-        await processor.ParseOpenAiCompletionsAsync(
+        await processor.ParseCompletionsAsync(
             stream,
             reader,
             Model,

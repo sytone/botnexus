@@ -18,7 +18,7 @@ public static class CopilotModelCatalog
         ["Copilot-Integration-Id"] = "vscode-chat"
     };
 
-    private static readonly OpenAICompletionsCompat CopilotCompletionsCompat = new()
+    private static readonly ChatCompletionsCompat CopilotCompletionsCompat = new()
     {
         SupportsStore = false,
         SupportsDeveloperRole = false,
@@ -145,7 +145,7 @@ public static class CopilotModelCatalog
         bool supportsExtraHighThinking = false,
         bool supportsExtendedContextWindow = false,
         IReadOnlyDictionary<string, string>? headers = null,
-        OpenAICompletionsCompat? compat = null)
+        ChatCompletionsCompat? compat = null)
     {
         modelRegistry.Register(provider, new LlmModel(
             Id: id,

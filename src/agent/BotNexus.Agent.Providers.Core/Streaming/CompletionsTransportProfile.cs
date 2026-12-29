@@ -21,9 +21,9 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// </param>
 /// <param name="DecorateHeaders">
 /// Applies the provider's dynamic headers to the outbound request, given the request, model, the
-/// transformed message list, and the stream options. OpenAI applies Copilot headers only when the
-/// model routes through github-copilot; the Copilot transport always applies them (plus its resolved
-/// interaction id).
+/// transformed message list, and the stream options. A shared transport applies the registered
+/// <see cref="RequestHeaders.IProviderRequestHeaderContributor"/>s; a provider-owned transport applies
+/// its own headers.
 /// </param>
 /// <param name="ThrowForError">
 /// Projects a non-success HTTP response into the provider's exception shape - a plain
@@ -49,7 +49,7 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 public sealed record CompletionsTransportProfile(
     string Api,
     string ActivityName,
-    Func<LlmModel, string?, IReadOnlyList<Message>, IReadOnlyList<Tool>?, StreamOptions?, OpenAICompletionsCompat, JsonObject> BuildPayload,
+    Func<LlmModel, string?, IReadOnlyList<Message>, IReadOnlyList<Tool>?, StreamOptions?, ChatCompletionsCompat, JsonObject> BuildPayload,
     Action<HttpRequestMessage, LlmModel, IReadOnlyList<Message>, StreamOptions?> DecorateHeaders,
     Action<HttpResponseMessage, string, ISecretRedactor?> ThrowForError,
     Action<HttpResponseMessage>? OnResponseHeaders = null,

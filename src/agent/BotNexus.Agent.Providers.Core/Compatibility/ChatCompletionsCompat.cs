@@ -1,10 +1,12 @@
 namespace BotNexus.Agent.Providers.Core.Compatibility;
 
 /// <summary>
-/// Compatibility settings for OpenAI-compatible completions APIs.
-/// Port of pi-mono's OpenAICompletionsCompat interface.
+/// Per-model quirks of a Chat Completions wire endpoint (roles, token-limit field, reasoning and
+/// tool-call shapes). Every provider that speaks the Chat Completions wire format shares it, so it is
+/// named for the wire format rather than for any one vendor. Port of pi-mono's
+/// <c>OpenAICompletionsCompat</c> interface.
 /// </summary>
-public record OpenAICompletionsCompat
+public record ChatCompletionsCompat
 {
     /// <summary>
     /// Gets or sets a value indicating whether this provider/model supports tool definitions.

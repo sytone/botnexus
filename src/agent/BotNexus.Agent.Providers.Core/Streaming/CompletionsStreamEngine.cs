@@ -33,7 +33,7 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// </summary>
 public static class CompletionsStreamEngine
 {
-    private static readonly OpenAIStreamProcessor StreamProcessor = new();
+    private static readonly CompletionsStreamProcessor StreamProcessor = new();
     // Total / per-frame caps for the untrusted SSE success body. Mirrors the merged Copilot guard
     // (#1668) so all engines agree on a legitimate body size; bounds an unbounded body or a single
     // never-terminating data: line before it can exhaust memory (#1685). 16 MiB total / 8 MiB frame.
@@ -206,7 +206,7 @@ public static class CompletionsStreamEngine
             idleTimeout: StreamIdleTimeout.Resolve(options));
         using var reader = new StreamReader(boundedStream, Encoding.UTF8);
 
-        await StreamProcessor.ParseOpenAiCompletionsAsync(
+        await StreamProcessor.ParseCompletionsAsync(
             stream,
             reader,
             model,
@@ -224,7 +224,7 @@ public static class CompletionsStreamEngine
     /// Converts the agent tool catalogue into the Chat Completions <c>tools</c> array. Honours the
     /// resolved compat profile's strict-mode capability.
     /// </summary>
-    public static JsonArray ConvertTools(IReadOnlyList<Tool> tools, OpenAICompletionsCompat compat)
+    public static JsonArray ConvertTools(IReadOnlyList<Tool> tools, ChatCompletionsCompat compat)
     {
         var result = new JsonArray();
 
@@ -366,7 +366,7 @@ public static class CompletionsStreamEngine
     /// Maps a <see cref="ThinkingLevel"/> to the provider's reasoning-effort string, honouring a
     /// compat override map when one is present.
     /// </summary>
-    public static string MapThinkingLevel(ThinkingLevel level, OpenAICompletionsCompat? compat)
+    public static string MapThinkingLevel(ThinkingLevel level, ChatCompletionsCompat? compat)
     {
         if (compat?.ReasoningEffortMap is not null &&
             compat.ReasoningEffortMap.TryGetValue(level, out var mapped))

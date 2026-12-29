@@ -116,7 +116,7 @@ public class ImageModalityGuardTests : IDisposable
         var model = Model("openai-completions", "text");
 
         var result = CompletionsMessageConverter.Convert(
-            null, model, [ImageUser(2)], new OpenAICompletionsCompat());
+            null, model, [ImageUser(2)], new ChatCompletionsCompat());
 
         var content = result[0]!["content"]!.AsArray();
         // #2485 AC4: the original text part PLUS the substituted user-visible drop notice. The
@@ -140,7 +140,7 @@ public class ImageModalityGuardTests : IDisposable
         var model = Model("openai-completions", "text", "image");
 
         var result = CompletionsMessageConverter.Convert(
-            null, model, [ImageUser(2)], new OpenAICompletionsCompat());
+            null, model, [ImageUser(2)], new ChatCompletionsCompat());
 
         var content = result[0]!["content"]!.AsArray();
         content.Count.ShouldBe(3);
@@ -176,7 +176,7 @@ public class ImageModalityGuardTests : IDisposable
             Timestamp: Ts);
 
         var result = CompletionsMessageConverter.Convert(
-            null, model, [toolCall, toolResult], new OpenAICompletionsCompat());
+            null, model, [toolCall, toolResult], new ChatCompletionsCompat());
 
         result.Count(n => n!["role"]!.GetValue<string>() == "tool").ShouldBe(1);
         result.Last()!["role"]!.GetValue<string>().ShouldBe("tool");
@@ -240,7 +240,7 @@ public class ImageModalityGuardTests : IDisposable
         var model = Model("openai-completions", "text", "image");
 
         var result = CompletionsMessageConverter.Convert(
-            null, model, [ImageUser(2)], new OpenAICompletionsCompat());
+            null, model, [ImageUser(2)], new ChatCompletionsCompat());
 
         var texts = result[0]!["content"]!.AsArray()
             .Where(n => n!["type"]!.GetValue<string>() == "text")

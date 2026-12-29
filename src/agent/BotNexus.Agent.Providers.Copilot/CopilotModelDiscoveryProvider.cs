@@ -20,7 +20,7 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
     private static readonly IReadOnlyDictionary<string, string> CopilotHeaders =
         CopilotClientPolicy.CreateHeaders(CopilotClientPolicy.InferenceVersion);
 
-    private static readonly OpenAICompletionsCompat CopilotCompletionsCompat = new()
+    private static readonly ChatCompletionsCompat CopilotCompletionsCompat = new()
     {
         SupportsStore = false,
         SupportsDeveloperRole = false,

@@ -45,7 +45,7 @@ public class OpenAICompletionsProviderTests
             "read_file",
             "Read file",
             JsonDocument.Parse("""{"type":"object","properties":{"path":{"type":"string"}}}""").RootElement.Clone());
-        var compat = new OpenAICompletionsCompat { SupportsStrictMode = true };
+        var compat = new ChatCompletionsCompat { SupportsStrictMode = true };
 
         var converted = CompletionsStreamEngine.ConvertTools([tool], compat);
 
@@ -88,7 +88,7 @@ public class OpenAICompletionsProviderTests
         };
 
         var converted = CompletionsMessageConverter.Convert(
-            null, model, messages, new OpenAICompletionsCompat());
+            null, model, messages, new ChatCompletionsCompat());
 
         converted.ShouldNotBeNull();
         converted!
@@ -134,7 +134,7 @@ public class OpenAICompletionsProviderTests
         ]), timestamp);
 
         var converted = CompletionsMessageConverter.Convert(
-            null, model, new Message[] { userWithOnlyImage }, new OpenAICompletionsCompat());
+            null, model, new Message[] { userWithOnlyImage }, new ChatCompletionsCompat());
 
         converted.ShouldNotBeNull();
         // #2485 AC4: the image is still filtered (the model cannot receive it), but the message no
@@ -189,7 +189,7 @@ public class OpenAICompletionsProviderTests
         };
 
         var converted = CompletionsMessageConverter.Convert(
-            "sys \uD800 prompt", model, messages, new OpenAICompletionsCompat());
+            "sys \uD800 prompt", model, messages, new ChatCompletionsCompat());
 
         converted.ShouldNotBeNull();
         converted![0]!["content"]!.GetValue<string>().ShouldBe("sys  prompt");
@@ -222,7 +222,7 @@ public class OpenAICompletionsProviderTests
         ];
 
         var converted = CompletionsMessageConverter.Convert(
-            null, model, messages, new OpenAICompletionsCompat());
+            null, model, messages, new ChatCompletionsCompat());
 
         converted[0]!["tool_calls"]![0]!["id"]!.GetValue<string>().ShouldBe("toolu01CB");
         converted[1]!["tool_call_id"]!.GetValue<string>().ShouldBe("toolu01CB");
@@ -247,7 +247,7 @@ public class OpenAICompletionsProviderTests
         ];
 
         var converted = CompletionsMessageConverter.Convert(
-            null, model, messages, new OpenAICompletionsCompat());
+            null, model, messages, new ChatCompletionsCompat());
 
         converted[0]!["tool_calls"]![0]!["id"]!.GetValue<string>().ShouldBe(originalId);
         converted[1]!["tool_call_id"]!.GetValue<string>().ShouldBe(originalId);

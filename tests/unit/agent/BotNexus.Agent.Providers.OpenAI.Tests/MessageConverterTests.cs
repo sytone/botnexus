@@ -106,17 +106,17 @@ public class MessageConverterTests
     }
 
     [Fact]
-    public void OpenAICompletionsCompat_DeveloperRole_DefaultTrue()
+    public void ChatCompletionsCompat_DeveloperRole_DefaultTrue()
     {
-        var compat = new OpenAICompletionsCompat();
+        var compat = new ChatCompletionsCompat();
 
         compat.SupportsDeveloperRole.ShouldBeTrue();
     }
 
     [Fact]
-    public void OpenAICompletionsCompat_SystemRoleFallback_WhenDeveloperRoleFalse()
+    public void ChatCompletionsCompat_SystemRoleFallback_WhenDeveloperRoleFalse()
     {
-        var compat = new OpenAICompletionsCompat { SupportsDeveloperRole = false };
+        var compat = new ChatCompletionsCompat { SupportsDeveloperRole = false };
 
         compat.SupportsDeveloperRole.ShouldBeFalse();
     }
@@ -124,7 +124,7 @@ public class MessageConverterTests
     [Fact]
     public void ThinkingContent_WhenRequiresThinkingAsText_CompatFlagSet()
     {
-        var compat = new OpenAICompletionsCompat { RequiresThinkingAsText = true };
+        var compat = new ChatCompletionsCompat { RequiresThinkingAsText = true };
 
         compat.RequiresThinkingAsText.ShouldBeTrue();
     }

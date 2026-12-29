@@ -1040,7 +1040,7 @@ public sealed class InProcessIsolationStrategyTests
         responses.Where(item => item?["type"]?.GetValue<string>() == "function_call_output")
             .Select(item => item?["call_id"]?.GetValue<string>()).Order().ShouldBe(["a", "b"]);
         var completions = BotNexus.Agent.Providers.Core.Streaming.CompletionsMessageConverter.Convert(
-            null, model, providerMessages, new BotNexus.Agent.Providers.Core.Compatibility.OpenAICompletionsCompat());
+            null, model, providerMessages, new BotNexus.Agent.Providers.Core.Compatibility.ChatCompletionsCompat());
         completions.Where(item => item?["role"]?.GetValue<string>() == "tool")
             .Select(item => item?["tool_call_id"]?.GetValue<string>()).Order().ShouldBe(["a", "b"]);
         var anthropic = BotNexus.Agent.Providers.Anthropic.AnthropicMessageConverter.ConvertMessages(
