@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Cli.Commands.Provider;
 using BotNexus.Cli.Diagnostics;
@@ -884,20 +885,43 @@ internal sealed class ProviderCommand
     }
 
     /// <summary>
+    /// Lists the default-model choices for a provider instance the wizard has not saved yet. The
+    /// choices come from the instance's own provider even when its name matches another provider's
+    /// canonical key (for example a Copilot instance named <c>openai</c>), and fall back to the
+    /// canonical catalogue for providers that publish no per-instance catalogue.
+    /// </summary>
+    internal static IReadOnlyList<LlmModel> ModelChoicesForNewInstance(
+        ModelCatalogComposer composer, string providerName, string? providerType)
+    {
+        // Composing the instance under a key no catalogue owns keeps another provider's canonical
+        // built-ins out of its choices; the wizard only reads model ids and names from it.
+        var registry = new ModelRegistry();
+        composer.RegisterCatalogs(new ModelCatalogContext(
+            registry,
+            [new ConfiguredProviderInstance(PendingInstanceKey, providerType, Enabled: true, Host: null, BaseUrl: null)],
+            NoEndpointOverrides.Instance));
+
+        var instanceModels = registry.GetModels(PendingInstanceKey);
+        return instanceModels.Count > 0 ? instanceModels : registry.GetModels(GetModelRegistryKey(providerName));
+    }
+
+    private const string PendingInstanceKey = "botnexus-wizard-pending-instance";
+
+    // The wizard offers the public built-ins for an instance that is not saved yet, so there is no
+    // configured endpoint override to apply.
+    private sealed class NoEndpointOverrides : IProviderEndpointResolver
+    {
+        public static readonly NoEndpointOverrides Instance = new();
+
+        public string? GetApiEndpoint(string providerInstance) => null;
+    }
+
+    /// <summary>
     /// Wizard step that populates the model registry and prompts the user to pick
     /// a default model for the selected provider.
     /// </summary>
     private sealed class PickModelStep : IWizardStep
     {
-        // The wizard offers the public built-ins for an instance that is not saved yet, so there is
-        // no configured endpoint override to apply.
-        private sealed class NoEndpointOverrides : IProviderEndpointResolver
-        {
-            public static readonly NoEndpointOverrides Instance = new();
-
-            public string? GetApiEndpoint(string providerInstance) => null;
-        }
-
         public string Name => "pick-model";
 
         public Task<StepResult> ExecuteAsync(WizardContext context, CancellationToken cancellationToken)
@@ -912,19 +936,11 @@ internal sealed class ProviderCommand
                 return Task.FromResult(StepResult.Continue());
             }
 
-            // #5286: every provider package's catalogue contributor registers its built-ins for the
-            // instance being configured; the wizard names no provider catalogue.
+            // #5286: provider packages contribute the catalogues; the wizard names no provider catalogue.
             using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
-            var modelRegistry = new ModelRegistry();
             context.TryGet<string>("providerType", out var providerType);
-            services.GetRequiredService<ModelCatalogComposer>().RegisterCatalogs(
-                new ModelCatalogContext(
-                    modelRegistry,
-                    [new ConfiguredProviderInstance(providerName, providerType, Enabled: true, Host: null, BaseUrl: null)],
-                    NoEndpointOverrides.Instance));
-
-            var registryKey = GetModelRegistryKey(providerName);
-            var availableModels = modelRegistry.GetModels(registryKey);
+            var availableModels = ModelChoicesForNewInstance(
+                services.GetRequiredService<ModelCatalogComposer>(), providerName, providerType);
 
             if (availableModels.Count > 0)
             {
