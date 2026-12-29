@@ -4,8 +4,10 @@ using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Copilot.Responses;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Gateway.Abstractions.Security;
 using Microsoft.Extensions.Logging;
 
@@ -23,6 +25,8 @@ public sealed class CopilotApiProviderContributor : IApiProviderContributor
     private readonly ModelRegistry _models;
     private readonly IProviderInstanceSource _instances;
     private readonly ILoggerFactory _loggerFactory;
+    private readonly IChatCompletionsCompatDefaults[] _compatDefaults;
+    private readonly IToolCallIdLengthLimit[] _toolCallIdLimits;
     private readonly ISecretRedactor? _secretRedactor;
 
     /// <summary>Creates the contributor over the host's provider-neutral ports.</summary>
@@ -31,6 +35,8 @@ public sealed class CopilotApiProviderContributor : IApiProviderContributor
     /// <param name="models">Resolves the concrete model a Fusion request routes to (#5179).</param>
     /// <param name="instances">The configured provider instances, read for each instance's authority.</param>
     /// <param name="loggerFactory">Creates the transports' loggers.</param>
+    /// <param name="compatDefaults">Provider-declared Chat Completions wire quirks per endpoint.</param>
+    /// <param name="toolCallIdLimits">Provider-declared maximum tool-call id lengths.</param>
     /// <param name="secretRedactor">Scrubs credentials from provider error text, when the host has one.</param>
     public CopilotApiProviderContributor(
         IProviderHttpClientFactory httpClients,
@@ -38,6 +44,8 @@ public sealed class CopilotApiProviderContributor : IApiProviderContributor
         ModelRegistry models,
         IProviderInstanceSource instances,
         ILoggerFactory loggerFactory,
+        IEnumerable<IChatCompletionsCompatDefaults> compatDefaults,
+        IEnumerable<IToolCallIdLengthLimit> toolCallIdLimits,
         ISecretRedactor? secretRedactor = null)
     {
         ArgumentNullException.ThrowIfNull(httpClients);
@@ -45,11 +53,15 @@ public sealed class CopilotApiProviderContributor : IApiProviderContributor
         ArgumentNullException.ThrowIfNull(models);
         ArgumentNullException.ThrowIfNull(instances);
         ArgumentNullException.ThrowIfNull(loggerFactory);
+        ArgumentNullException.ThrowIfNull(compatDefaults);
+        ArgumentNullException.ThrowIfNull(toolCallIdLimits);
         _httpClients = httpClients;
         _headerSink = headerSink;
         _models = models;
         _instances = instances;
         _loggerFactory = loggerFactory;
+        _compatDefaults = compatDefaults.ToArray();
+        _toolCallIdLimits = toolCallIdLimits.ToArray();
         _secretRedactor = secretRedactor;
     }
 
@@ -60,7 +72,7 @@ public sealed class CopilotApiProviderContributor : IApiProviderContributor
         return
         [
             new CopilotMessagesProvider(httpClient, _secretRedactor, _headerSink),
-            new CopilotCompletionsProvider(httpClient, _loggerFactory.CreateLogger<CopilotCompletionsProvider>(), _secretRedactor, _headerSink),
+            new CopilotCompletionsProvider(httpClient, _loggerFactory.CreateLogger<CopilotCompletionsProvider>(), _secretRedactor, _headerSink, _compatDefaults, _toolCallIdLimits),
             new CopilotResponsesProvider(httpClient, _loggerFactory.CreateLogger<CopilotResponsesProvider>(), _secretRedactor, _headerSink),
             // #4789: Fusion's routing endpoint is checked against the instance's configured
             // authority, so a GHE.com instance only ever routes on its own tenant.

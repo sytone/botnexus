@@ -37,9 +37,10 @@ public static class ProviderHttpPipelineServiceCollectionExtensions
         // burn derived from it. Singleton because the whole point is a live rolling view held across
         // requests; nothing here is persisted (see ProviderUsageStore for why).
         services.TryAddSingleton<IProviderUsageStore, ProviderUsageStore>();
-        services.TryAddTransient<ProviderRateLimitHandler>(sp => new ProviderRateLimitHandler(
-            sp.GetRequiredService<IProviderUsageStore>(),
-            sp.GetRequiredService<ILogger<ProviderRateLimitHandler>>()));
+        // Rate-limit capture attributes hosts and reads headers through provider contracts.
+        services.TryAddSingleton<ProviderHostResolver>();
+        services.TryAddSingleton<RateLimitHeaderReader>();
+        services.TryAddTransient<ProviderRateLimitHandler>();
 
         services.AddHttpClient();
         services.TryAddTransient<ProviderExceptionalDiagnosticsHandler>();
