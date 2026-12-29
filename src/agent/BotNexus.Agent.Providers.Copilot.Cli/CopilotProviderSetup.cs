@@ -139,14 +139,7 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
                     onAuth: (verificationUri, userCode) =>
                     {
                         ctx.Status("Waiting for authorization...");
-                        console.WriteLine();
-                        console.Write(new Rule("[yellow]GitHub Authorization Required[/]"));
-                        console.WriteLine();
-                        console.MarkupLine($"  1. Open: [link={verificationUri}]{verificationUri}[/]");
-                        console.MarkupLine($"  2. Enter code: [bold green]{userCode}[/]");
-                        console.WriteLine();
-                        console.Write(new Rule());
-                        console.WriteLine();
+                        ShowDeviceCode(_display, verificationUri, userCode);
                         return Task.CompletedTask;
                     },
                     onProgress: message => ctx.Status(message),
@@ -154,6 +147,27 @@ public sealed class CopilotProviderSetup : IProviderSetupContributor
             }).ConfigureAwait(false);
 
         return credentials;
+    }
+
+    /// <summary>
+    /// Shows the device-flow verification URL and user code. Both come from the GitHub server, so
+    /// they are written as text rather than markup, and the URL is a terminal link only when it is
+    /// an absolute https URL.
+    /// </summary>
+    internal static void ShowDeviceCode(IProviderCliDisplay display, string verificationUri, string? userCode)
+    {
+        var console = display.Console;
+        console.WriteLine();
+        console.Write(new Rule("[yellow]GitHub Authorization Required[/]"));
+        console.WriteLine();
+        var linkable = Uri.TryCreate(verificationUri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps;
+        console.Write(new Text("  1. Open: "));
+        console.Write(new Text(verificationUri, linkable ? new Style(link: parsed?.AbsoluteUri) : Style.Plain));
+        console.WriteLine();
+        console.MarkupLine($"  2. Enter code: [bold green]{display.Safe(userCode ?? string.Empty)}[/]");
+        console.WriteLine();
+        console.Write(new Rule());
+        console.WriteLine();
     }
 
     private sealed class Session(
