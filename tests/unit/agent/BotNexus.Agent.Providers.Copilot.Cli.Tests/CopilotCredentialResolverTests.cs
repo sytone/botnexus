@@ -82,7 +82,7 @@ public sealed class CopilotCredentialResolverTests
     }
 
     [Fact]
-    public async Task LoadAsync_RefreshOvertakenByAConcurrentSignIn_KeepsTheNewerSignIn()
+    public async Task LoadAsync_RefreshOvertakenByAConcurrentSignIn_KeepsAndUsesTheNewerSignIn()
     {
         var stale = Entry("stale-refresh", "stale-access", "https://api.individual.githubcopilot.com") with { ExpiresUnixMs = 1 };
         var concurrent = Entry("login-refresh", "login-access", "https://api.individual.githubcopilot.com");
@@ -95,8 +95,29 @@ public sealed class CopilotCredentialResolverTests
 
         var auth = await resolver.LoadAsync(Home, "github-copilot", CancellationToken.None);
 
-        auth.ShouldNotBeNull().CopilotSessionToken.ShouldBe("refreshed-access");
+        // The refreshed session belongs to the replaced sign-in, so the newer sign-in is the one used.
+        var resolved = auth.ShouldNotBeNull();
+        resolved.CopilotSessionToken.ShouldBe("login-access");
+        resolved.GitHubToken.ShouldBe("login-refresh");
         _store.Entries["github-copilot"].ShouldBe(concurrent);
+    }
+
+    [Fact]
+    public async Task LoadAsync_InstanceRehostedDuringTheRefresh_RefusesTheRefreshedSignIn()
+    {
+        _store.Seed("github-copilot", Entry("stale-refresh", "stale-access", "https://api.individual.githubcopilot.com") with { ExpiresUnixMs = 1 });
+        ConfigureProvider("github-copilot", "github-copilot");
+        var resolver = new CopilotCredentialResolver(_store, _configuration, (credentials, _) =>
+        {
+            _configuration.Set("github-copilot", "host", "acme.ghe.com");
+            return Task.FromResult(credentials with { AccessToken = "refreshed-access", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() });
+        });
+
+        var exception = await Should.ThrowAsync<InvalidOperationException>(
+            () => resolver.LoadAsync(Home, "github-copilot", CancellationToken.None));
+
+        exception.Message.ShouldContain("different GitHub host");
+        exception.Message.ShouldNotContain("refreshed-access");
     }
 
     // Every entry here is fresh, so a refresh would mean the resolver ignored the stored session.

@@ -30,18 +30,39 @@ internal sealed class CopilotCredentialResolver
     /// <see cref="InvalidOperationException"/> before any token is sent when the instance is not a
     /// Copilot instance or its sign-in is bound to a different GitHub host (#4789).
     /// </summary>
+    /// <remarks>
+    /// A sign-in or reconfiguration that lands while a session token is exchanged supersedes the
+    /// exchange, so the current state is resolved once more instead of releasing the superseded
+    /// account's tokens or binding them to an authority the instance no longer uses.
+    /// </remarks>
     internal async Task<CopilotResolvedAuth?> LoadAsync(
         string home,
         string providerInstance,
         CancellationToken cancellationToken)
     {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var resolution = await ResolveOnceAsync(home, providerInstance, cancellationToken).ConfigureAwait(false);
+            if (!resolution.Superseded)
+                return resolution.Auth;
+        }
+
+        throw new InvalidOperationException(
+            $"The sign-in or configuration of provider instance '{providerInstance}' kept changing while it was refreshed. Run the command again.");
+    }
+
+    private async Task<(CopilotResolvedAuth? Auth, bool Superseded)> ResolveOnceAsync(
+        string home,
+        string requestedInstance,
+        CancellationToken cancellationToken)
+    {
         var configuration = await _configuration.ReadAsync(home, cancellationToken).ConfigureAwait(false);
-        providerInstance = CopilotProviderInstance.Normalize(configuration, providerInstance);
+        var providerInstance = CopilotProviderInstance.Normalize(configuration, requestedInstance);
         var configuredHost = ReadConfiguredHost(configuration, providerInstance);
         var entry = await _store.ReadAsync(home, providerInstance, cancellationToken).ConfigureAwait(false);
         if (entry is null)
         {
-            return null;
+            return (null, false);
         }
 
         var authority = ResolveBoundAuthority(providerInstance, configuredHost, entry.Host);
@@ -51,7 +72,7 @@ internal sealed class CopilotCredentialResolver
         var githubToken = !string.IsNullOrWhiteSpace(entry.Refresh) ? entry.Refresh : entry.Access;
         if (string.IsNullOrWhiteSpace(githubToken))
         {
-            return null;
+            return (null, false);
         }
 
         // Refresh the Copilot session token when it's missing, near expiry, or
@@ -81,16 +102,21 @@ internal sealed class CopilotCredentialResolver
                 Endpoint = refreshed.ApiEndpoint ?? entry.Endpoint,
             };
 
+            bool replaced;
             try
             {
                 // A sign-in that completed during the refresh is newer than this exchange, so it is kept.
-                await _store.ReplaceAsync(home, providerInstance, stored, entry, cancellationToken).ConfigureAwait(false);
+                replaced = await _store.ReplaceAsync(home, providerInstance, stored, entry, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
                 // Non-fatal: even if we cannot persist, the in-memory tokens
                 // remain usable for the current invocation.
+                replaced = true;
             }
+
+            if (!replaced || !await IsStillBoundAsync(home, requestedInstance, providerInstance, authority, entry.Host, cancellationToken).ConfigureAwait(false))
+                return (null, true);
 
             githubToken = entry.Refresh;
         }
@@ -105,12 +131,27 @@ internal sealed class CopilotCredentialResolver
             : CopilotAuthorityEndpoints.ResolveAdvertisedApiEndpoint(authority, entry.Endpoint)
                 ?? throw new CopilotEndpointValidationException(authority);
 
-        return new CopilotResolvedAuth(
+        return (new CopilotResolvedAuth(
             GitHubToken: githubToken,
             CopilotSessionToken: entry.Access,
             ApiEndpoint: apiEndpoint,
             ExpiresAtUnixMs: entry.ExpiresUnixMs,
-            Authority: authority);
+            Authority: authority), false);
+    }
+
+    // The configuration may have moved during the awaited exchange; the refreshed tokens are used only
+    // while the request still names the same instance and that instance still binds the same authority.
+    private async Task<bool> IsStillBoundAsync(
+        string home,
+        string requestedInstance,
+        string providerInstance,
+        CopilotAuthority authority,
+        string? credentialHost,
+        CancellationToken cancellationToken)
+    {
+        var current = await _configuration.ReadAsync(home, cancellationToken).ConfigureAwait(false);
+        return string.Equals(CopilotProviderInstance.Normalize(current, requestedInstance), providerInstance, StringComparison.OrdinalIgnoreCase)
+            && ResolveBoundAuthority(providerInstance, ReadConfiguredHost(current, providerInstance), credentialHost).Equals(authority);
     }
 
     /// <summary>
