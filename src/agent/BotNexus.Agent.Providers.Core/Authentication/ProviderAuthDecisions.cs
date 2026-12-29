@@ -56,10 +56,18 @@ public sealed record ProviderExecutionEvidence(
 /// <summary>A policy's execution decision for one provider call.</summary>
 /// <param name="Metadata">Metadata stamped on the call; overrides the unbound defaults.</param>
 /// <param name="WithholdCredential"><c>true</c> to send a blank key so no ambient fallback can apply.</param>
-public sealed record ProviderExecutionBinding(IReadOnlyDictionary<string, object> Metadata, bool WithholdCredential)
+/// <param name="OwnedKeys">
+/// Every metadata key the policy controls, whether or not this binding stamps it. The host drops a caller's
+/// value for each before stamping <paramref name="Metadata"/>, so a stale or forged attribution never survives
+/// while unrelated caller metadata (such as a user id the provider forwards) is kept.
+/// </param>
+public sealed record ProviderExecutionBinding(
+    IReadOnlyDictionary<string, object> Metadata,
+    bool WithholdCredential,
+    IReadOnlyCollection<string> OwnedKeys)
 {
-    /// <summary>A binding that stamps nothing and keeps the credential.</summary>
-    public static ProviderExecutionBinding Unchanged { get; } = new(new Dictionary<string, object>(), false);
+    /// <summary>A binding that stamps nothing, owns no metadata and keeps the credential.</summary>
+    public static ProviderExecutionBinding Unchanged { get; } = new(new Dictionary<string, object>(), false, []);
 }
 
 /// <summary>Where and how an account-attributed provider call is executed.</summary>

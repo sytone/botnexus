@@ -55,6 +55,16 @@ internal sealed record ProviderAuthContext(
             && SameKeys(AuthReferenceKeys, other.AuthReferenceKeys);
 
     /// <summary>
+    /// True when the selected configuration entry still declares the credential and provider-facing
+    /// settings it had at resolution. <see cref="ProviderConfig"/> is mutable, so an in-place edit of it
+    /// is detected without resolving the context again.
+    /// </summary>
+    public bool SelectedEntryUnchanged
+        => Config is null
+            || (string.Equals(Config.ApiKey, Declaration, StringComparison.Ordinal)
+                && PolicyInstance.Equals(new ProviderAuthInstance(Key, Config.ToConfiguredProviderInstance(ConfigKey ?? Key))));
+
+    /// <summary>
     /// True when more than one provider package claims the instance, so every credential for it is
     /// refused. Holders report the conflict; the resolver itself stays free of side effects.
     /// </summary>
@@ -344,7 +354,7 @@ internal sealed class ConflictingProviderAuthPolicy : IProviderAuthPolicy
     public ProviderAccountScope? BindAccount(ProviderAccountEvidence evidence) => null;
 
     public ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence)
-        => new(new Dictionary<string, object>(), WithholdCredential: true);
+        => new(new Dictionary<string, object>(), WithholdCredential: true, OwnedKeys: []);
 
     public IReadOnlyList<string> ValidateConfiguration(string configurationPath)
         => [$"{configurationPath} is claimed by more than one provider package."];

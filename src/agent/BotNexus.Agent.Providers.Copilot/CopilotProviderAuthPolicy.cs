@@ -16,6 +16,9 @@ internal sealed class CopilotProviderAuthPolicy : IProviderAuthPolicy
 
     private const string AuthorityMismatchFailureClass = "CopilotAuthorityMismatch";
 
+    // The header scope and the execution authority are the Copilot attribution a caller must never supply.
+    private static readonly string[] ExecutionMetadataKeys = [CopilotHeaderScope.MetadataKey, CopilotExecutionAuthority.MetadataKey];
+
     private readonly ProviderAuthInstance _instance;
     private readonly CopilotCredentialRefresher _refresher;
 
@@ -129,10 +132,10 @@ internal sealed class CopilotProviderAuthPolicy : IProviderAuthPolicy
         // the token is sent anywhere. A refused credential resolves no supplier, so the configured
         // authority alone would look bindable; withhold the key so no ambient token can stand in.
         if (evidence.CredentialRejected || !TryBindAuthority(evidence.Issuer, out var authority))
-            return new ProviderExecutionBinding(metadata, WithholdCredential: true);
+            return new ProviderExecutionBinding(metadata, WithholdCredential: true, ExecutionMetadataKeys);
 
         metadata[CopilotExecutionAuthority.MetadataKey] = authority;
-        return new ProviderExecutionBinding(metadata, WithholdCredential: false);
+        return new ProviderExecutionBinding(metadata, WithholdCredential: false, ExecutionMetadataKeys);
     }
 
     public IReadOnlyList<string> ValidateConfiguration(string configurationPath)

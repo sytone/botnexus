@@ -171,6 +171,59 @@ public sealed class GatewayAuthManagerProviderContractTests
         (await manager.CreateExecutionOptionsAsync("bound")).ApiKey.ShouldBe(string.Empty);
     }
 
+    [Fact]
+    public async Task PolicyDenyingAmbientCredentials_WithholdsACallerSuppliedKeyWhenNothingIsStored()
+    {
+        WriteAuth();
+        var manager = CreateManager(Config(("bound", "fake", null)), new FakeAuthContributor("fake", tenantBound: true));
+
+        var options = await manager.CreateExecutionOptionsAsync("bound", new ProviderExecutionOptions { ApiKey = "caller-key" });
+
+        options.ApiKey.ShouldBe(string.Empty);
+    }
+
+    [Fact]
+    public async Task CallerMetadata_IsKeptExceptTheKeysTheOwningPolicyControls()
+    {
+        WriteAuth(("mine", Token("stored-key")));
+        var binding = new ProviderExecutionBinding(
+            new Dictionary<string, object> { ["fake.scope"] = "bound" }, WithholdCredential: false, OwnedKeys: ["fake.scope", "fake.authority"]);
+        var manager = CreateManager(Config(("mine", "fake", null)), new FakeAuthContributor("fake", binding: binding));
+
+        var options = await manager.CreateExecutionOptionsAsync("mine", new ProviderExecutionOptions
+        {
+            Metadata = new Dictionary<string, object> { ["user_id"] = "user-1", ["fake.scope"] = "stale", ["fake.authority"] = "stale" },
+        });
+
+        var metadata = options.Metadata.ShouldNotBeNull();
+        metadata["user_id"].ShouldBe("user-1");
+        metadata["fake.scope"].ShouldBe("bound");
+        metadata.ContainsKey("fake.authority").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CallerMetadata_IsKeptWhenTheKeyIsWithheldAfterAReload()
+    {
+        WriteAuth(("mine", Token("stored-key")));
+        var monitor = new MutableOptionsMonitor(Config(("mine", "fake", null)));
+        var binding = new ProviderExecutionBinding(
+            new Dictionary<string, object> { ["fake.scope"] = "bound" }, WithholdCredential: false, OwnedKeys: ["fake.scope"]);
+        var manager = CreateManager(
+            monitor,
+            new FakeAuthContributor("fake", binding: binding, onBindExecution: () => monitor.CurrentValue = Config(("mine", "fake2", null))),
+            new FakeAuthContributor("fake2"));
+
+        var options = await manager.CreateExecutionOptionsAsync("mine", new ProviderExecutionOptions
+        {
+            Metadata = new Dictionary<string, object> { ["user_id"] = "user-1", ["fake.scope"] = "stale" },
+        });
+
+        options.ApiKey.ShouldBe(string.Empty);
+        var metadata = options.Metadata.ShouldNotBeNull();
+        metadata["user_id"].ShouldBe("user-1");
+        metadata["fake.scope"].ShouldBe("bound");
+    }
+
     [Theory]
     [InlineData(false, 0, "current-access")]
     [InlineData(true, 1, "refreshed-access")]
@@ -512,6 +565,37 @@ public sealed class GatewayAuthManagerProviderContractTests
         (await manager.GetApiKeyAsync("mine")).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("type", true)]
+    [InlineData("type", false)]
+    [InlineData("declaration", false)]
+    public async Task InPlaceChangeWhileThePolicyBindsTheSelection_ReleasesNoKey(string change, bool stored)
+    {
+        if (stored)
+            WriteAuth(("mine", Token("stored-key")));
+        var selected = new ProviderConfig { Type = "fake", ApiKey = stored ? null : "declared-key" };
+        var monitor = new MutableOptionsMonitor(new PlatformConfig { Providers = new() { ["mine"] = selected } });
+        var changed = false;
+        var manager = CreateManager(
+            monitor,
+            new FakeAuthContributor("fake", rejects: () =>
+            {
+                if (!changed)
+                {
+                    changed = true;
+                    if (change == "type")
+                        selected.Type = "fake2";
+                    else
+                        selected.ApiKey = "replacement-key";
+                }
+
+                return false;
+            }),
+            new FakeAuthContributor("fake2"));
+
+        (await manager.GetApiKeyAsync("mine")).ShouldBeNull();
+    }
+
     [Fact]
     public async Task ReloadAfterTheExecutionKeyIsSelected_WithholdsTheKeyAndTheAttribution()
     {
@@ -661,7 +745,8 @@ public sealed class GatewayAuthManagerProviderContractTests
         Func<bool>? rejects = null,
         bool attributesAccount = false,
         string[]? claimKeys = null,
-        Action? onBindExecution = null) : IProviderAuthContributor
+        Action? onBindExecution = null,
+        ProviderExecutionBinding? binding = null) : IProviderAuthContributor
     {
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey)
             => aliases is not null && aliases.Contains(instanceKey, StringComparer.OrdinalIgnoreCase) ? aliases : [];
@@ -669,7 +754,7 @@ public sealed class GatewayAuthManagerProviderContractTests
         public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)
             => string.Equals(instance.ProviderType, providerType, StringComparison.OrdinalIgnoreCase)
                 && (claimKeys is null || claimKeys.Contains(instance.Key, StringComparer.OrdinalIgnoreCase))
-                ? new FakePolicy(tenantBound, onRefresh, requiresEndpoint, failRefresh, rejects, attributesAccount ? providerType : null, onBindExecution)
+                ? new FakePolicy(tenantBound, onRefresh, requiresEndpoint, failRefresh, rejects, attributesAccount ? providerType : null, onBindExecution, binding)
                 : null;
     }
 
@@ -680,7 +765,8 @@ public sealed class GatewayAuthManagerProviderContractTests
         bool failRefresh,
         Func<bool>? rejects,
         string? accountProvider,
-        Action? onBindExecution) : IProviderAuthPolicy
+        Action? onBindExecution,
+        ProviderExecutionBinding? binding) : IProviderAuthPolicy
     {
         public bool AllowsAmbientCredentials => !tenantBound;
         public bool NeedsRefresh(StoredProviderCredential credential, DateTimeOffset now)
@@ -703,7 +789,7 @@ public sealed class GatewayAuthManagerProviderContractTests
         public ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence)
         {
             onBindExecution?.Invoke();
-            return ProviderExecutionBinding.Unchanged;
+            return binding ?? ProviderExecutionBinding.Unchanged;
         }
         public IReadOnlyList<string> ValidateConfiguration(string configurationPath) => [];
     }

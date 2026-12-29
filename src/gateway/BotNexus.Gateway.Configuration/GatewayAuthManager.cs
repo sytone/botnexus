@@ -194,8 +194,8 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
     /// Creates the provider-owned execution policy used by foreground and background LLM calls.
     /// The resolved credential and configured stream-idle timeout are applied without overwriting
     /// explicit base options. A blank credential sentinel is preserved to suppress ambient fallback.
-    /// Execution metadata is replaced by the owning policy's binding; caller metadata is never carried
-    /// forward, so attribution from an earlier call cannot be reused.
+    /// Caller metadata is kept except under the keys the owning policy controls, which carry only that
+    /// policy's binding, so attribution from an earlier call, owner or instance cannot be reused.
     /// </summary>
     /// <param name="provider">The model provider whose execution policy is required.</param>
     /// <param name="baseOptions">Optional provider policy to copy and enrich.</param>
@@ -214,23 +214,22 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         if (options.StreamIdleTimeoutMs is null)
             options = options with { StreamIdleTimeoutMs = ResolveStreamIdleTimeoutMs(context.Source, provider) };
 
-        // Execution metadata is the owning policy's binding alone. Caller metadata never survives, so a
-        // stale or forged attribution from an earlier call, owner or instance cannot ride along.
-        var unbound = new Dictionary<string, object>(context.Policy.BindExecution(ProviderExecutionEvidence.Unbound).Metadata);
-        var metadata = new Dictionary<string, object>(unbound);
+        // Under the keys the owning policy controls only its binding survives, so a stale or forged
+        // attribution from an earlier call, owner or instance cannot ride along; other caller metadata is kept.
+        var unboundBinding = context.Policy.BindExecution(ProviderExecutionEvidence.Unbound);
+        var unbound = StampBinding(options.Metadata, unboundBinding);
         var attribution = ResolveAttribution(context, resolved);
         var binding = context.Policy.BindExecution(new ProviderExecutionEvidence(
             resolved.CredentialRejected,
             resolved.Issuer?.ToStoredCredential(),
             attribution.Account));
-        foreach (var (key, value) in binding.Metadata)
-            metadata[key] = value;
+        var metadata = StampBinding(unbound, binding);
         if (resolved.ApiKey is not null)
             options = options with { ApiKey = resolved.ApiKey };
-        // A refused credential, or a missing one where the policy denies ambient credentials, keeps
-        // the blank sentinel so neither a caller key nor the transport's ambient lookup stands in.
+        // A refused credential, or none resolved where the policy denies ambient credentials, keeps the
+        // blank sentinel so neither a caller key nor the transport's ambient lookup stands in.
         if (binding.WithholdCredential || resolved.CredentialRejected
-            || (options.ApiKey is null && !context.Policy.AllowsAmbientCredentials))
+            || (resolved.ApiKey is null && !context.Policy.AllowsAmbientCredentials))
             options = options with { ApiKey = string.Empty };
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -456,13 +455,24 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
         }
     }
 
-    // A published configuration snapshot is never mutated, so the snapshot a context was resolved from
-    // is still current by reference; only a reload is resolved again and compared by ownership.
+    // The snapshot a context was resolved from is still current by reference while its selected entry
+    // reads as it did then; a reload, or an in-place edit of that mutable entry, is resolved again and
+    // compared by ownership.
     private bool IsCurrent(ProviderAuthContext context)
     {
         var current = _platformConfig.CurrentValue;
-        return ReferenceEquals(current, context.Source)
+        return (ReferenceEquals(current, context.Source) && context.SelectedEntryUnchanged)
             || context.HasSameOwnership(_policies.Resolve(context.Key, current));
+    }
+
+    private static Dictionary<string, object> StampBinding(IReadOnlyDictionary<string, object>? metadata, ProviderExecutionBinding binding)
+    {
+        var stamped = metadata is null ? new Dictionary<string, object>() : new Dictionary<string, object>(metadata);
+        foreach (var key in binding.OwnedKeys)
+            stamped.Remove(key);
+        foreach (var (key, value) in binding.Metadata)
+            stamped[key] = value;
+        return stamped;
     }
 
     private sealed record CredentialSnapshot(ProviderAuthContext Context, CredentialSelection Selection);
