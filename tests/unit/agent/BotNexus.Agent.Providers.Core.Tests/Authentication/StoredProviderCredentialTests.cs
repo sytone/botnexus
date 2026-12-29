@@ -41,4 +41,15 @@ public sealed class StoredProviderCredentialTests
         json.ShouldNotContain("access-secret");
         json.ShouldContain("acme.example");
     }
+
+    [Fact]
+    public void AccountScope_ToStringAndSerialization_OmitTheAccountToken()
+    {
+        var scope = new ProviderAccountScope("acme", "acme:work", "acme.example", "account-secret");
+
+        scope.ToString().ShouldNotContain("account-secret");
+        var json = JsonSerializer.Serialize(scope);
+        json.ShouldNotContain("account-secret");
+        json.ShouldContain("acme:work");
+    }
 }

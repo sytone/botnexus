@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 
 namespace BotNexus.Agent.Providers.Core.Authentication;
@@ -41,9 +42,9 @@ public sealed record ProviderAccountEvidence(
 /// <param name="AccountToken">
 /// The part of the stored credential the provider's account APIs accept, chosen by the owning provider
 /// because sign-ins store it differently. The host fingerprints it to detect rotation. A blank token
-/// attributes nothing. Excluded from <see cref="object.ToString"/>.
+/// attributes nothing. Excluded from <see cref="object.ToString"/> and from serialization.
 /// </param>
-public sealed record ProviderAccountScope(string Provider, string Scope, string? IssuerHost, string AccountToken)
+public sealed record ProviderAccountScope(string Provider, string Scope, string? IssuerHost, [property: JsonIgnore] string AccountToken)
 {
     private bool PrintMembers(StringBuilder builder)
     {
