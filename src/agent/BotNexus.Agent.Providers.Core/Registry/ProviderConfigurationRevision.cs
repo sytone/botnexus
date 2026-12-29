@@ -9,7 +9,9 @@ namespace BotNexus.Agent.Providers.Core.Registry;
 /// <param name="Instances">Every configured provider instance, including disabled ones.</param>
 /// <param name="ConfiguredModels">The chat models declared for those instances, from the same revision.</param>
 /// <param name="Authentication">The instances' authentication, from the same revision.</param>
+/// <param name="Liveness">Whether the live configuration is still this revision.</param>
 public sealed record ProviderConfigurationRevision(
     IReadOnlyList<ConfiguredProviderInstance> Instances,
     IConfiguredModelSource ConfiguredModels,
-    IProviderInstanceAuthenticationSource Authentication);
+    IProviderInstanceAuthenticationSource Authentication,
+    IProviderConfigurationRevisionLiveness Liveness);

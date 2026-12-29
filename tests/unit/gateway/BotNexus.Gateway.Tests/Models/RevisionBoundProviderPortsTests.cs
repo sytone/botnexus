@@ -1,88 +1,66 @@
 using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
-using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Models;
-using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Tests.Models;
 
 /// <summary>
 /// Catalogue composition reads endpoints and credentials from live authorities while its instances
-/// come from the startup revision. These pin that a value is only returned while the live
-/// configuration still matches that revision, including a reload during the delegated lookup and a
-/// lookup through a key that names no declaration of its own.
+/// come from the startup revision. These pin that a value is only returned while that revision is
+/// current, checked both before and after the delegated lookup.
 /// </summary>
 public sealed class RevisionBoundProviderPortsTests
 {
-    private const string TenantEndpoint = "https://copilot-api.acme.ghe.com";
-    private const string TenantHost = "acme.ghe.com";
+    private const string Endpoint = "https://copilot-api.acme.ghe.com";
 
     [Fact]
-    public async Task UnchangedInstance_ReturnsTheAuthoritiesValues()
+    public async Task CurrentRevision_ReturnsTheAuthoritiesValues()
     {
-        var config = new ReloadingConfig(Copilot("copilot-work", host: null));
-        var authority = new FakeAuthority(TenantEndpoint);
-        var ports = Bind(config, authority);
+        var authority = new FakeAuthority();
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness(), authority, authority);
 
-        ports.GetApiEndpoint("copilot-work").ShouldBe(TenantEndpoint);
+        ports.GetApiEndpoint("copilot-work").ShouldBe(Endpoint);
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBe("key");
         (await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None)).ApiKey.ShouldBe("key");
     }
 
     [Fact]
-    public async Task ReloadDuringTheDelegatedLookup_ReturnsNothing()
+    public async Task StaleRevision_ReturnsNothingWithoutAskingTheAuthorities()
     {
-        var config = new ReloadingConfig(Copilot("copilot-work", host: null));
-        var authority = new FakeAuthority(TenantEndpoint)
-        {
-            DuringLookup = () => config.Value = Copilot("copilot-work", TenantHost),
-        };
-        var ports = Bind(config, authority);
+        var authority = new FakeAuthority();
+        var ports = new RevisionBoundProviderPorts(new FakeLiveness { IsCurrent = false }, authority, authority);
 
         ports.GetApiEndpoint("copilot-work").ShouldBeNull();
-        authority.Lookups.ShouldBe(1);
+        (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBeNull();
+        (await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None)).ApiKey.ShouldBeNull();
+        authority.Lookups.ShouldBe(0);
+    }
 
-        config.Value = Copilot("copilot-work", host: null);
+    [Fact]
+    public async Task RevisionGoesStaleDuringTheLookup_ReturnsNothing()
+    {
+        var liveness = new FakeLiveness();
+        var authority = new FakeAuthority { DuringLookup = () => liveness.IsCurrent = false };
+        var ports = new RevisionBoundProviderPorts(liveness, authority, authority);
+
+        ports.GetApiEndpoint("copilot-work").ShouldBeNull();
+
+        liveness.IsCurrent = true;
         (await ports.GetApiKeyAsync("copilot-work", CancellationToken.None)).ShouldBeNull();
 
-        config.Value = Copilot("copilot-work", host: null);
+        liveness.IsCurrent = true;
         var credential = await ports.ResolveProviderCredentialAsync("copilot-work", CancellationToken.None);
         credential.ApiKey.ShouldBeNull();
         credential.Issuer.ShouldBeNull();
         authority.Lookups.ShouldBe(3);
     }
 
-    [Fact]
-    public async Task KeyWithoutItsOwnDeclaration_ReturnsNothingOnceAnyDeclarationChanged()
+    private sealed class FakeLiveness : IProviderConfigurationRevisionLiveness
     {
-        var config = new ReloadingConfig(Copilot("copilot", host: null));
-        var authority = new FakeAuthority(TenantEndpoint);
-        var ports = Bind(config, authority);
-
-        ports.GetApiEndpoint("github-copilot").ShouldBe(TenantEndpoint);
-
-        config.Value = Copilot("copilot", TenantHost);
-
-        ports.GetApiEndpoint("github-copilot").ShouldBeNull();
-        (await ports.GetApiKeyAsync("github-copilot", CancellationToken.None)).ShouldBeNull();
-        (await ports.ResolveProviderCredentialAsync("github-copilot", CancellationToken.None)).ApiKey.ShouldBeNull();
+        public bool IsCurrent { get; set; } = true;
     }
 
-    private static RevisionBoundProviderPorts Bind(ReloadingConfig config, FakeAuthority authority) => new(
-        new PlatformConfigProviderConfigurationRevisionSource(config).Capture(),
-        new PlatformConfigProviderInstanceSource(config),
-        authority,
-        authority);
-
-    private static PlatformConfig Copilot(string key, string? host) => new()
-    {
-        Providers = new Dictionary<string, ProviderConfig>(StringComparer.OrdinalIgnoreCase)
-        {
-            [key] = new() { Type = "github-copilot", Host = host },
-        },
-    };
-
-    private sealed class FakeAuthority(string endpoint) : IProviderEndpointResolver, IProviderCredentialSource
+    private sealed class FakeAuthority : IProviderEndpointResolver, IProviderCredentialSource
     {
         public Action DuringLookup { get; init; } = () => { };
 
@@ -91,7 +69,7 @@ public sealed class RevisionBoundProviderPortsTests
         public string? GetApiEndpoint(string providerInstance)
         {
             Lookup();
-            return endpoint;
+            return Endpoint;
         }
 
         public async Task<string?> GetApiKeyAsync(string providerInstance, CancellationToken cancellationToken)
@@ -105,7 +83,7 @@ public sealed class RevisionBoundProviderPortsTests
         {
             await Task.Yield();
             Lookup();
-            return new ProviderCredential("key", new ProviderCredentialIssuer(TenantHost));
+            return new ProviderCredential("key", new ProviderCredentialIssuer("acme.ghe.com"));
         }
 
         private void Lookup()
@@ -113,13 +91,5 @@ public sealed class RevisionBoundProviderPortsTests
             Lookups++;
             DuringLookup();
         }
-    }
-
-    private sealed class ReloadingConfig(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
-    {
-        public PlatformConfig Value { get; set; } = value;
-        public PlatformConfig CurrentValue => Value;
-        public PlatformConfig Get(string? name) => Value;
-        public IDisposable? OnChange(Action<PlatformConfig, string?> listener) => null;
     }
 }

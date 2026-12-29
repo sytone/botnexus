@@ -22,11 +22,9 @@ public sealed class ProviderModelCatalogComposition
     /// <param name="composer">Orders and runs the catalogue contributors.</param>
     /// <param name="configuration">
     /// The startup configuration revision; provider transports are built from the same revision, so each
-    /// model's BaseUrl is an endpoint its transport serves.
-    /// </param>
-    /// <param name="liveInstances">
-    /// The live instances; an instance changed since the revision gets no endpoint or credential, so a
-    /// reload never pairs the revision's authority with another revision's endpoint or token.
+    /// model's BaseUrl is an endpoint its transport serves. Once a reload changes the provider
+    /// configuration, endpoints and credentials are withheld, so the revision's authority is never
+    /// paired with another revision's endpoint or token.
     /// </param>
     /// <param name="endpoints">Resolves each instance's endpoint override.</param>
     /// <param name="credentials">Resolves each instance's credential for discovery.</param>
@@ -35,7 +33,6 @@ public sealed class ProviderModelCatalogComposition
     public ProviderModelCatalogComposition(
         ModelCatalogComposer composer,
         ProviderConfigurationRevision configuration,
-        IProviderInstanceSource liveInstances,
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials,
         IHttpClientFactory httpClientFactory,
@@ -43,14 +40,13 @@ public sealed class ProviderModelCatalogComposition
     {
         ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(configuration);
-        ArgumentNullException.ThrowIfNull(liveInstances);
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _composer = composer;
         _configuration = configuration;
-        _ports = new RevisionBoundProviderPorts(configuration, liveInstances, endpoints, credentials);
+        _ports = new RevisionBoundProviderPorts(configuration.Liveness, endpoints, credentials);
         _httpClientFactory = httpClientFactory;
         _loggerFactory = loggerFactory;
     }

@@ -87,6 +87,56 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     }
 
     [Fact]
+    public void Liveness_AReloadThatRewritesIdenticalProviders_StaysCurrent()
+    {
+        var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+
+        monitor.Reload(Copilot(host: null, apiKey: null));
+
+        revision.Liveness.IsCurrent.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("acme.ghe.com", null)]
+    [InlineData(null, "another-key")]
+    public void Liveness_AReloadThatChangesAnyProviderValue_IsNoLongerCurrent(string? host, string? apiKey)
+    {
+        var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+
+        monitor.Reload(Copilot(host, apiKey));
+
+        revision.Liveness.IsCurrent.ShouldBeFalse();
+        source.Capture().Liveness.IsCurrent.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Liveness_AReloadThatALaterReloadReverts_StaysStale()
+    {
+        var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+
+        monitor.Reload(Copilot("acme.ghe.com", apiKey: null));
+        monitor.Reload(Copilot(host: null, apiKey: null));
+
+        revision.Liveness.IsCurrent.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Liveness_AMonitorWithoutChangeCallbacks_StillSeesTheChange()
+    {
+        var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
+        monitor.CurrentValue.Returns(Copilot(host: null, apiKey: null), Copilot("acme.ghe.com", apiKey: null));
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+
+        source.Capture().Liveness.IsCurrent.ShouldBeFalse();
+    }
+
+    [Fact]
     public void ConfiguredInstances_NeverCarryCredentials()
     {
         var config = new PlatformConfig
@@ -102,6 +152,31 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
 
     private static IProviderInstanceAuthenticationSource Source(Dictionary<string, ProviderConfig> providers)
         => new PlatformConfigProviderConfigurationRevisionSource(Monitor(new PlatformConfig { Providers = providers })).Capture().Authentication;
+
+    private static PlatformConfig Copilot(string? host, string? apiKey) => new()
+    {
+        Providers = new() { ["copilot"] = new() { Type = "github-copilot", Host = host, ApiKey = apiKey } },
+    };
+
+    private sealed class ReloadingMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
+    {
+        private Action<PlatformConfig, string?>? _listener;
+
+        public PlatformConfig CurrentValue { get; private set; } = value;
+        public PlatformConfig Get(string? name) => CurrentValue;
+
+        public IDisposable? OnChange(Action<PlatformConfig, string?> listener)
+        {
+            _listener += listener;
+            return null;
+        }
+
+        public void Reload(PlatformConfig config)
+        {
+            CurrentValue = config;
+            _listener?.Invoke(config, null);
+        }
+    }
 
     private static IOptionsMonitor<PlatformConfig> Monitor(PlatformConfig config)
     {

@@ -5,71 +5,58 @@ namespace BotNexus.Gateway.Models;
 
 /// <summary>
 /// Answers endpoint and credential questions for catalogue composition only while the live provider
-/// configuration still matches the startup revision the catalogue is composed from. The host's
-/// endpoint and credential authorities read live configuration, so after a reload that changes an
-/// instance (for example from github.com to an enterprise tenant) they would pair the revision's
-/// authority with another revision's endpoint or token. A changed instance gets no endpoint override
-/// and no credential: its catalogue follows the revision and its discovery is skipped, never mixed.
+/// configuration is still the startup revision the catalogue is composed from. The host's endpoint
+/// and credential authorities read live configuration, so after a reload (for example an instance
+/// moved from github.com to an enterprise tenant, or another credential selected) they would pair
+/// the revision's authority with another revision's endpoint or token. Once the configuration has
+/// moved on, every lookup returns no endpoint override and no credential: catalogues follow the
+/// revision and discovery is skipped, never mixed.
 /// </summary>
 /// <remarks>
-/// The match is checked both before and after the delegated lookup, so a reload while the authority
-/// reads (including across an asynchronous credential refresh) is rejected rather than returned.
+/// The revision's liveness is monotonic and checked both before and after each delegated lookup
+/// (including across an asynchronous credential refresh). A reload during a lookup, even one a later
+/// reload reverts, is rejected; and because an earlier endpoint was returned only while the revision
+/// was current, a later credential can never come from a different revision than that endpoint.
 /// </remarks>
 internal sealed class RevisionBoundProviderPorts : IProviderEndpointResolver, IProviderCredentialSource
 {
     private static readonly ProviderCredential NoCredential = new(null, null);
 
-    private readonly ProviderConfigurationRevision _revision;
-    private readonly IProviderInstanceSource _live;
+    private readonly IProviderConfigurationRevisionLiveness _revision;
     private readonly IProviderEndpointResolver _endpoints;
     private readonly IProviderCredentialSource _credentials;
 
     public RevisionBoundProviderPorts(
-        ProviderConfigurationRevision revision,
-        IProviderInstanceSource live,
+        IProviderConfigurationRevisionLiveness revision,
         IProviderEndpointResolver endpoints,
         IProviderCredentialSource credentials)
     {
         _revision = revision;
-        _live = live;
         _endpoints = endpoints;
         _credentials = credentials;
     }
 
     public string? GetApiEndpoint(string providerInstance)
     {
-        if (!Unchanged(providerInstance))
+        if (!_revision.IsCurrent)
             return null;
         var endpoint = _endpoints.GetApiEndpoint(providerInstance);
-        return Unchanged(providerInstance) ? endpoint : null;
+        return _revision.IsCurrent ? endpoint : null;
     }
 
     public async Task<string?> GetApiKeyAsync(string providerInstance, CancellationToken cancellationToken)
     {
-        if (!Unchanged(providerInstance))
+        if (!_revision.IsCurrent)
             return null;
         var key = await _credentials.GetApiKeyAsync(providerInstance, cancellationToken).ConfigureAwait(false);
-        return Unchanged(providerInstance) ? key : null;
+        return _revision.IsCurrent ? key : null;
     }
 
     public async Task<ProviderCredential> ResolveProviderCredentialAsync(string providerInstance, CancellationToken cancellationToken)
     {
-        if (!Unchanged(providerInstance))
+        if (!_revision.IsCurrent)
             return NoCredential;
         var credential = await _credentials.ResolveProviderCredentialAsync(providerInstance, cancellationToken).ConfigureAwait(false);
-        return Unchanged(providerInstance) ? credential : NoCredential;
-    }
-
-    // A key declared in either revision is compared directly. A key declared in neither may still be
-    // answered from another declaration (an implicit canonical instance resolved through an alias
-    // key), which this neutral port cannot see, so it is unchanged only if no declaration changed.
-    private bool Unchanged(string providerInstance)
-    {
-        var live = _live.GetConfiguredProviderInstances();
-        var captured = ConfiguredProviderInstance.Find(_revision.Instances, providerInstance);
-        var current = ConfiguredProviderInstance.Find(live, providerInstance);
-        return captured is null && current is null
-            ? _revision.Instances.SequenceEqual(live)
-            : captured == current;
+        return _revision.IsCurrent ? credential : NoCredential;
     }
 }

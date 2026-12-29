@@ -86,11 +86,16 @@ public sealed class MicrosoftFoundryApiProviderContributorTests
         => (change(configured.Instance), configured.Authentication);
 
     private static ProviderConfigurationRevision Revision(IReadOnlyList<AuthenticatedProviderInstance> instances)
-        => new(instances.Select(i => i.Instance).ToList(), new NoDeclaredModels(), new FixedInstances(instances));
+        => new(instances.Select(i => i.Instance).ToList(), new NoDeclaredModels(), new FixedInstances(instances), new Current());
 
     private sealed class NoDeclaredModels : IConfiguredModelSource
     {
         public IReadOnlyList<LlmModel> GetConfiguredModels(string instanceName) => [];
+    }
+
+    private sealed class Current : IProviderConfigurationRevisionLiveness
+    {
+        public bool IsCurrent => true;
     }
 
     private sealed class FixedInstances(IReadOnlyList<AuthenticatedProviderInstance> instances) : IProviderInstanceAuthenticationSource

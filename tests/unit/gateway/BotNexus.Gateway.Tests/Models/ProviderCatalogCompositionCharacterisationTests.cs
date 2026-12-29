@@ -234,6 +234,7 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
     }
 
     // A live configuration other than the revision's models a reload between capture and composition.
+    // The reload is applied after the capture, as the gateway's options monitor would apply it.
     private static async Task ComposeIntoAsync(
         ModelRegistry models,
         PlatformConfig config,
@@ -242,10 +243,14 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         PlatformConfig? liveConfig = null)
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+        var monitor = new ReloadingOptionsMonitor(config);
+        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        var revision = source.Capture();
+        if (liveConfig is not null)
+            monitor.Reload(liveConfig);
         var composition = new ProviderModelCatalogComposition(
             services.GetRequiredService<ModelCatalogComposer>(),
-            new PlatformConfigProviderConfigurationRevisionSource(new StaticOptionsMonitor(config)).Capture(),
-            new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor(liveConfig ?? config)),
+            revision,
             manager,
             manager,
             new SingleClientFactory(http),
@@ -393,6 +398,26 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         var info = typeof(GatewayAuthManager).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance);
         info.ShouldNotBeNull();
         info.SetValue(manager, value);
+    }
+
+    private sealed class ReloadingOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
+    {
+        private Action<PlatformConfig, string?>? _listener;
+
+        public PlatformConfig CurrentValue { get; private set; } = value;
+        public PlatformConfig Get(string? name) => CurrentValue;
+
+        public IDisposable? OnChange(Action<PlatformConfig, string?> listener)
+        {
+            _listener += listener;
+            return null;
+        }
+
+        public void Reload(PlatformConfig config)
+        {
+            CurrentValue = config;
+            _listener?.Invoke(config, null);
+        }
     }
 
     private sealed class StaticOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
