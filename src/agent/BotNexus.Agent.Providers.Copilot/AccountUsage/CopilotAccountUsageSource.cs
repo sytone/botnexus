@@ -285,8 +285,10 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
     }
 
     // Without an attributed account the requested key still names its cache entry: a canonical key
-    // shares the canonical entry only while both canonical keys are Copilot's one instance, so an alias
-    // another provider now owns never clears the canonical account's cached quota.
+    // shares the canonical entry only while both canonical keys are Copilot's one instance and the
+    // canonical account is unavailable too. Authentication would otherwise have attributed the alias
+    // to that account, so an alias another provider owns, or one it refuses because several providers
+    // claim it, never clears the canonical account's cached quota.
     private string UnattributedScope(string requested)
     {
         var key = requested.Trim().ToLowerInvariant();
@@ -294,6 +296,7 @@ public sealed class CopilotAccountUsageSource : IProviderAccountUsageSource
         return CopilotProviderInstances.IsCopilotType(key)
             && CopilotProviderInstances.IsCopilotInstance(configured, CopilotProviderInstances.Canonical)
             && CopilotProviderInstances.IsCopilotInstance(configured, key)
+            && (key == CopilotProviderInstances.Canonical || ResolveOwnedAccount(CopilotProviderInstances.Canonical) is null)
                 ? CopilotProviderInstances.Canonical
                 : key;
     }

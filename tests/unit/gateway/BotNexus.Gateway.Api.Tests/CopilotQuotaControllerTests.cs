@@ -478,9 +478,10 @@ public sealed partial class CopilotQuotaControllerTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task UnavailableAlias_ClearsTheSharedCacheOnlyWhileItIsStillAnAlias(bool aliasOwnedElsewhere)
+    [InlineData("signed-out")]
+    [InlineData("owned-elsewhere")]
+    [InlineData("claimed-by-another-contributor")]
+    public async Task UnavailableAlias_ClearsTheSharedCacheOnlyWhileItIsStillAnAlias(string cause)
     {
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -502,16 +503,19 @@ public sealed partial class CopilotQuotaControllerTests
         var config = new PlatformConfig();
         var options = Substitute.For<Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(_ => config);
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem,
-            [new CopilotProviderAuthContributor(), new OtherAccountContributor()]);
+        IProviderAuthContributor[] contributors = cause == "claimed-by-another-contributor"
+            ? [new CopilotProviderAuthContributor(), new OtherAccountContributor(), new CopilotKeyClaimContributor()]
+            : [new CopilotProviderAuthContributor(), new OtherAccountContributor()];
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, contributors);
         var service = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, config: options);
         (await service.RefreshAsync("github-copilot")).Snapshots.ShouldNotBeEmpty();
 
-        // The alias has no attributable account either because another provider now owns it, or,
-        // while it is still an alias, because the account it shares is gone.
-        if (aliasOwnedElsewhere)
+        // The alias has no attributable account because another provider now owns it, because two
+        // providers claim it so authentication refuses it, or, while it is still an alias, because
+        // the account it shares is gone.
+        if (cause == "owned-elsewhere")
             config = new PlatformConfig { Providers = new() { ["copilot"] = new ProviderConfig { Type = "other" } } };
-        else
+        else if (cause == "signed-out")
             fileSystem.File.WriteAllText(authPath, "{}");
         auth.InvalidateCache();
         (await service.ReadAsync("copilot")).Snapshots.ShouldBeEmpty();
@@ -521,10 +525,10 @@ public sealed partial class CopilotQuotaControllerTests
         auth.InvalidateCache();
         var canonical = await service.ReadAsync("github-copilot");
 
-        if (aliasOwnedElsewhere)
-            canonical.Snapshots.ShouldNotBeEmpty();
-        else
+        if (cause == "signed-out")
             canonical.Snapshots.ShouldBeEmpty();
+        else
+            canonical.Snapshots.ShouldNotBeEmpty();
     }
 
     private static (GatewayAuthManager Auth, Microsoft.Extensions.Options.IOptionsMonitor<PlatformConfig> Options, RecordingHandler Handler) OtherProviderAccount()
@@ -551,10 +555,23 @@ public sealed partial class CopilotQuotaControllerTests
     // quota service must still refuse because the account is not Copilot's.
     private sealed class OtherAccountContributor : IProviderAuthContributor
     {
+        public IReadOnlyCollection<string> ExecutionMetadataKeys => [];
+
         public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey) => [];
 
         public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)
             => instance.ProviderType == "other" ? new OtherAccountPolicy(new DefaultProviderAuthPolicy(instance)) : null;
+    }
+
+    // A second package claiming Copilot's legacy key, which authentication treats as a wiring fault.
+    private sealed class CopilotKeyClaimContributor : IProviderAuthContributor
+    {
+        public IReadOnlyCollection<string> ExecutionMetadataKeys => [];
+
+        public IReadOnlyList<string> GetEquivalentInstanceKeys(string instanceKey) => [];
+
+        public IProviderAuthPolicy? GetPolicy(ProviderAuthInstance instance)
+            => instance.Key == "copilot" ? new DefaultProviderAuthPolicy(instance) : null;
     }
 
     private sealed class OtherAccountPolicy(IProviderAuthPolicy inner) : IProviderAuthPolicy
@@ -566,7 +583,8 @@ public sealed partial class CopilotQuotaControllerTests
         public string? ResolveApiEndpoint(StoredProviderCredential? credential) => inner.ResolveApiEndpoint(credential);
         public Task<StoredProviderCredential> RefreshAsync(StoredProviderCredential credential, CancellationToken cancellationToken)
             => inner.RefreshAsync(credential, cancellationToken);
-        public ProviderAccountScope? BindAccount(ProviderAccountEvidence evidence) => new("other", "other", IssuerHost: null);
+        public ProviderAccountScope? BindAccount(ProviderAccountEvidence evidence)
+            => new("other", "other", IssuerHost: null, AccountToken: evidence.Credential.Refresh);
         public ProviderExecutionBinding BindExecution(ProviderExecutionEvidence evidence) => inner.BindExecution(evidence);
         public IReadOnlyList<string> ValidateConfiguration(string configurationPath) => inner.ValidateConfiguration(configurationPath);
     }
