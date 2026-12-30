@@ -1,0 +1,50 @@
+{
+  "id": "botnexus-bluebubbles",
+  "name": "BlueBubbles",
+  "description": "Send and receive iMessage/SMS text through a Mac-hosted BlueBubbles server",
+  "version": "1.0.0",
+  "entryAssembly": "BotNexus.Extensions.Channels.BlueBubbles.dll",
+  "extensionTypes": ["channel", "endpoint-contributor"],
+  "enabled": true,
+  "configurationScopes": ["gateway"],
+  "configSchema": [
+    {
+      "id": "serverUrl",
+      "type": "string",
+      "required": true,
+      "description": "HTTP(S) root URL of the Mac-hosted BlueBubbles server."
+    },
+    {
+      "id": "password",
+      "type": "string",
+      "required": true,
+      "sensitive": true,
+      "description": "BlueBubbles server password."
+    },
+    {
+      "id": "webhookSecret",
+      "type": "string",
+      "required": true,
+      "sensitive": true,
+      "description": "Separate random webhook URL token of at least 32 characters."
+    },
+    {
+      "id": "agentId",
+      "type": "string",
+      "required": false,
+      "description": "Target agent; absent means normal gateway routing."
+    },
+    {
+      "id": "allowedChatGuids",
+      "type": "array",
+      "required": true,
+      "description": "Nonempty allow-list of existing iMessage/SMS chat GUIDs."
+    },
+    {
+      "id": "allowedSenders",
+      "type": "array",
+      "required": true,
+      "description": "Nonempty allow-list of sender phone numbers or email handles."
+    }
+  ]
+}

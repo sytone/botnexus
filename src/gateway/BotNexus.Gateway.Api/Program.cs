@@ -40,6 +40,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args
 });
+builder.Services.AddAuthorization();
 
 // Enable running as an OS service (no-op when running interactively)
 builder.Host.UseSystemd();
@@ -411,6 +412,7 @@ if (!string.IsNullOrWhiteSpace(listenUrl))
 
 // Extension post-build: endpoint + API contributors
 // Extensions serve their own static content (e.g., Blazor WASM at /).
+app.UseRouting();
 AssemblyLoadContextExtensionLoader.MapExtensionEndpoints(app);
 
 app.UseCors(GatewayCorsPolicy);
@@ -421,6 +423,7 @@ app.UseCors(GatewayCorsPolicy);
 // double-compressed. Accept-Encoding is honoured and Vary: Accept-Encoding is
 // emitted automatically by the middleware.
 app.UseResponseCompression();
+app.UseAuthorization();
 app.UseSerilogRequestLogging();
 
 // #2387: single central seam for cancellation. Placed inside request logging so a client abort is
@@ -699,4 +702,3 @@ static bool IsValidJsonFile(string path)
 /// Entry point marker for integration testing.
 /// </summary>
 public partial class Program;
-

@@ -86,6 +86,7 @@ export default defineConfig({
                 items: [
                   { text: "SignalR (Web Portal)", link: "/user-guide/channels/signalr" },
                   { text: "Telegram", link: "/user-guide/channels/telegram" },
+                  { text: "BlueBubbles (iMessage/SMS)", link: "/user-guide/channels/bluebubbles" },
                   { text: "Azure Service Bus", link: "/user-guide/channels/service-bus" },
                   { text: "Service Bus Envelope", link: "/user-guide/channels/service-bus-envelope" },
                 ],
@@ -224,6 +225,7 @@ export default defineConfig({
               { text: "Extension Development", link: "/extension-development" },
               { text: "Media Handlers", link: "/extensions/media-handlers" },
               { text: "Test Channel", link: "/extensions/test-channel" },
+              { text: "BlueBubbles integration", link: "/development/bluebubbles-channel" },
               { text: "Extension Telemetry", link: "/extensions/telemetry" },
               { text: "Custom tool and skill authoring reference", link: "/user-guide/extensions" },
             ],
