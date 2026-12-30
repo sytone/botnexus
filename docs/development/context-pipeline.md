@@ -183,19 +183,23 @@ values win regardless of field order, including an explicitly supplied `null`.
 `ContextFieldAliases` supplies this behavior through serialization metadata; domain
 records do not carry duplicate alias members or mutable parsing state.
 
-APIs emit canonical fields and transitional legacy aliases. The
+Read-only APIs and protocol boundaries may emit canonical fields and transitional legacy aliases. The
 `/context/system-context` route is canonical; `/context/system-prompt` remains an alias.
 Diagnostic aliases represent the same bytes and tokens, not additional context, and
 must not be added together. Agent tools accept canonical context fields and legacy
-aliases with the same precedence. Plugin manifests emit canonical names.
+aliases with the same precedence for compatibility on unrelated context operations; agent
+creation, updates, and sub-agent spawning reject the retired inline instruction fields.
+Plugin manifests emit canonical names.
 
 Configuration consumers remain behind `IAgentConfigurationSource` and
 `IAgentConfigurationWriter`; this migration does not select a backend, read a generated
 JSON projection, or finish the SQLite-default cutover. JSON remains a transport for
 API payloads and extension manifests, and a serialization format for existing SQLite
 proposal rows. The proposal reader accepts legacy context fields in those rows.
-Existing inline-context persistence restrictions are unchanged. CLI template exports
-retain their legacy field spelling so existing template readers remain compatible.
+At startup, nonempty legacy inline instruction values are exported unchanged to owner-restricted
+workspace text files that are not loaded as instructions, then cleared from configuration.
+Export failures preserve the source value and remain explicit. CLI template exports retain their
+legacy field spelling so existing template readers remain compatible.
 
 ## Architecture
 

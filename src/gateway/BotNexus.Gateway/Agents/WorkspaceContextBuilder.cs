@@ -275,6 +275,8 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         ArgumentNullException.ThrowIfNull(descriptor);
 
         var workspacePath = ResolveWorkspaceDirectory(_workspaceManager.GetWorkspacePath(descriptor.AgentId.Value));
+        await LegacyInlineInstructionsExport.SaveAsync(
+            _fileSystem, workspacePath, descriptor.SystemContext, cancellationToken).ConfigureAwait(false);
         var conversation = await ResolveConversationAsync(descriptor, executionContext, cancellationToken).ConfigureAwait(false);
         // #2984: null for every non-cron session, so interactive prompt rendering is unchanged.
         var runStartedAt = await ResolveRunStartedAtAsync(executionContext, cancellationToken).ConfigureAwait(false);
@@ -357,7 +359,6 @@ public sealed class WorkspaceContextBuilder : IVersionedContextBuilder
         var parameters = new SystemContextParams
         {
             WorkspaceDir = workspacePath,
-            ExtraSystemContext = descriptor.SystemContext,
             ToolNames = effectiveToolNames,
             SnapshotCache = snapshots,
             ContextFiles = contextFiles,

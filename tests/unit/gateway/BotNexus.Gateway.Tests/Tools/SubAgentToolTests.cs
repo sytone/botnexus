@@ -21,6 +21,17 @@ public sealed class SubAgentToolTests
     }
 
     [Fact]
+    public void SpawnTool_DoesNotAdvertiseRetiredInlineContextFields()
+    {
+        var tool = new SubAgentSpawnTool(new Mock<ISubAgentManager>().Object,
+            AgentId.From("parent-agent"), SessionId.From("parent-session"), ConversationId.From("conv-1"));
+
+        var properties = tool.Definition.Parameters.GetProperty("properties");
+        properties.TryGetProperty("systemContext", out _).ShouldBeFalse();
+        properties.TryGetProperty("systemPrompt", out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task SpawnTool_RequiresTask()
     {
         var tool = new SubAgentSpawnTool(new Mock<ISubAgentManager>().Object, AgentId.From("parent-agent"), SessionId.From("parent-session"), ConversationId.From("conv-1"));
@@ -54,7 +65,6 @@ public sealed class SubAgentToolTests
         embody.Role.ShouldBe(SubAgentArchetype.General);
         embody.Customizations.ModelOverride.ShouldBeNull();
         embody.Customizations.ToolIds.ShouldBeNull();
-        embody.Customizations.SystemContextOverride.ShouldBeNull();
     }
 
     [Fact]
@@ -72,7 +82,6 @@ public sealed class SubAgentToolTests
             ["task"] = "Investigate issue",
             ["model"] = "gpt-5-mini",
             ["tools"] = new[] { "read", "write" },
-            ["systemPrompt"] = "Focus on failures",
             ["maxTurns"] = 12,
             ["timeoutSeconds"] = 45,
             ["archetype"] = "reviewer"
@@ -85,30 +94,34 @@ public sealed class SubAgentToolTests
         embody.Role.ShouldBe(SubAgentArchetype.Reviewer);
         embody.Customizations.ModelOverride.ShouldBe("gpt-5-mini");
         embody.Customizations.ToolIds.ShouldBe(new[] { "read", "write" });
-        embody.Customizations.SystemContextOverride.ShouldBe("Focus on failures");
     }
 
     [Theory]
-    [InlineData("canonical")]
-    [InlineData(null)]
-    public async Task SpawnTool_CanonicalContextWinsOverLegacyOverride(string? context)
+    [InlineData("systemContext", "retired")]
+    [InlineData("systemPrompt", "retired")]
+    [InlineData("systemContext", null)]
+    [InlineData("systemPrompt", null)]
+    public async Task SpawnTool_RejectsRetiredInlineContextFields(string field, string? value)
     {
-        SubAgentSpawnRequest? captured = null;
         var manager = new Mock<ISubAgentManager>();
-        manager.Setup(m => m.SpawnAsync(It.IsAny<SubAgentSpawnRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<SubAgentSpawnRequest, CancellationToken>((request, _) => captured = request)
-            .ReturnsAsync(CreateSubAgentInfo());
         var tool = new SubAgentSpawnTool(manager.Object, AgentId.From("parent-agent"),
             SessionId.From("parent-session"), ConversationId.From("conv-1"));
-
-        _ = await tool.ExecuteAsync("context", new Dictionary<string, object?>
+        var arguments = new Dictionary<string, object?>
         {
-            ["background"] = true, ["task"] = "Investigate issue",
-            ["systemContext"] = context, ["systemPrompt"] = "legacy"
-        });
+            ["background"] = true,
+            ["task"] = "Investigate issue",
+            [field] = value
+        };
 
-        captured.ShouldNotBeNull().Mode.ShouldBeOfType<Embody>()
-            .Customizations.SystemContextOverride.ShouldBe(context);
+        var prepareException = await Should.ThrowAsync<ArgumentException>(
+            () => tool.PrepareArgumentsAsync(arguments));
+        prepareException.Message.ShouldContain("workspace");
+
+        var exception = await Should.ThrowAsync<ArgumentException>(
+            () => tool.ExecuteAsync("context", arguments));
+
+        exception.Message.ShouldContain("workspace");
+        manager.Verify(m => m.SpawnAsync(It.IsAny<SubAgentSpawnRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -172,7 +185,6 @@ public sealed class SubAgentToolTests
             ["model"] = "gpt-5-mini",
             ["apiProvider"] = "openai",
             ["tools"] = new[] { "read", "write" },
-            ["systemPrompt"] = "Focus on tests"
         });
 
         var embody = captured.Mode.ShouldBeOfType<Embody>();
@@ -181,7 +193,6 @@ public sealed class SubAgentToolTests
         embody.Customizations.ModelOverride.ShouldBe("gpt-5-mini");
         embody.Customizations.ApiProviderOverride.ShouldBe("openai");
         embody.Customizations.ToolIds.ShouldBe(new[] { "read", "write" });
-        embody.Customizations.SystemContextOverride.ShouldBe("Focus on tests");
     }
 
     [Fact]
@@ -242,7 +253,6 @@ public sealed class SubAgentToolTests
     [Theory]
     [InlineData("model", "gpt-5-mini")]
     [InlineData("apiProvider", "openai")]
-    [InlineData("systemPrompt", "Custom")]
     [InlineData("archetype", "coder")]
     public async Task SpawnTool_RejectsMixing_TargetAgentId_WithSingleEmbodyField(string conflictKey, object conflictValue)
     {
@@ -286,7 +296,7 @@ public sealed class SubAgentToolTests
             ["task"] = "T",
             ["targetAgentId"] = "alex",
             ["model"] = "y",
-            ["systemPrompt"] = "z"
+            ["archetype"] = "coder"
         };
         var tool = CreateSpawnTool(out _);
 
@@ -294,7 +304,7 @@ public sealed class SubAgentToolTests
             () => tool.ExecuteAsync("call-1", args));
 
         ex.Message.ShouldContain("model");
-        ex.Message.ShouldContain("systemPrompt");
+        ex.Message.ShouldContain("archetype");
     }
 
     /// <summary>
@@ -310,7 +320,8 @@ public sealed class SubAgentToolTests
             ["task"] = "T",
             ["targetAgentId"] = "alex",
             ["name"] = "pr-review-run",
-            ["model"] = "gpt-5-mini"
+            ["model"] = "gpt-5-mini",
+            ["apiProvider"] = "openai"
         };
         var tool = CreateSpawnTool(out _);
 
@@ -328,9 +339,9 @@ public sealed class SubAgentToolTests
         var reported = ex.Message[listStart..listEnd]
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        reported.ShouldBe(new[] { "model" },
+        reported.ShouldBe(new[] { "model", "apiProvider" },
             "only the descriptor fields actually supplied may be named. 'name' is a run label " +
-            "and is accepted; apiProvider/tools/systemPrompt/archetype were never supplied.");
+            "and is accepted; tools/archetype were never supplied.");
     }
 
     private static SubAgentSpawnTool CreateSpawnTool(out Mock<ISubAgentManager> manager)

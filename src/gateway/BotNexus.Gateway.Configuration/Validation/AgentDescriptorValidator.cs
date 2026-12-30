@@ -197,6 +197,9 @@ public static class AgentDescriptorValidator
     {
         var errors = new List<string>(Validate(descriptor, availableIsolationStrategies, modelRegistry));
 
+        if (descriptor.SystemContext is not null)
+            errors.Add("Inline agent instructions are no longer supported; use workspace instruction files.");
+
         if (descriptor.Kind == AgentKind.SubAgent)
         {
             errors.Add(

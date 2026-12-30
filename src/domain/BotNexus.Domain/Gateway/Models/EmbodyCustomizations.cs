@@ -27,14 +27,6 @@ public sealed record EmbodyCustomizations
     public string? Name { get; init; }
 
     /// <summary>
-    /// Optional system-prompt override. Currently captured but not applied to
-    /// the child descriptor (the parent descriptor's prompt is used). Reserved
-    /// for future role-prompt work tracked in #467.
-    /// </summary>
-    [BotNexus.Domain.Serialization.ContextFieldAlias("systemPromptOverride")]
-    public string? SystemContextOverride { get; init; }
-
-    /// <summary>
     /// Optional model override surfaced on <c>SubAgentInfo.Model</c>. Today this
     /// is metadata-only and does not change the model the child descriptor
     /// invokes; that wiring is tracked separately.

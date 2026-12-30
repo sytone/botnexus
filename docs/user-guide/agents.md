@@ -181,15 +181,7 @@ If `allowedModels` is:
 
 ### System prompts
 
-For short configuration-owned instructions, use an inline system prompt:
-
-```json
-{
-  "systemContext": "You are a helpful assistant. Be concise and accurate."
-}
-```
-
-For per-agent file-based instructions, edit the standard files under
+Put per-agent instructions in the standard files under
 `~/.botnexus/agents/<agentId>/`. BotNexus loads them in this order when present:
 
 1. `AGENTS.md` — Multi-agent patterns and memory guidance
@@ -201,6 +193,10 @@ For per-agent file-based instructions, edit the standard files under
 7. `MEMORY.md` — Long-term distilled memory
 
 Recent daily memory notes (`memory/{today}.md` and `memory/{yesterday}.md`) are loaded automatically. To suppress daily notes and `MEMORY.md`, set `memory.promptInjection` to `"none"`. Use conversation instructions for one conversation and model-specific instruction-file variants when instructions depend on the selected model.
+
+At startup, nonempty legacy inline instructions are exported unchanged to owner-restricted
+plain-text files in the agent workspace that are not loaded as instructions, then removed from
+configuration. Review the export and move any useful content into the appropriate workspace file.
 
 #### World-level instructions
 
@@ -802,7 +798,7 @@ changed; everything omitted is preserved.
 | `emoji` | string | New emoji. |
 | `modelId` | string | Persisted as `model`. Must be registered for the agent's provider. |
 | `apiProvider` | string | Provider **instance key** (`github-copilot`, `anthropic`), not an API contract name. Persisted as `provider`. |
-| `systemContext` | string | New system prompt. |
+| `systemContext` | string | Retired; requests containing this field are rejected. Use workspace instruction files instead. |
 | `toolIds` | string | A JSON array string; **replaces** the existing list rather than merging into it. |
 | `thinking` | string | `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or an empty string to clear. |
 | `contextWindow` | int | New default window in tokens, or `0` to clear. |

@@ -399,7 +399,13 @@ BotNexus loads standard instruction files from `~/.botnexus/agents/<agentId>/` i
 5. `IDENTITY.md` — Agent role and expertise
 6. `USER.md` — User preferences and context
 
-Put per-agent instructions in these standard files. Use `~/.botnexus/WORLD.md` for installation-wide instructions, inline `systemContext` text for short configuration-owned instructions, conversation instructions for one conversation, and model-specific instruction-file variants when instructions depend on the selected model.
+Put per-agent instructions in these standard files. Use `~/.botnexus/WORLD.md` for installation-wide instructions, conversation instructions for one conversation, and model-specific instruction-file variants when instructions depend on the selected model. Do not add agent instructions as inline `systemContext` configuration.
+
+At startup, BotNexus exports nonempty legacy inline instruction values unchanged to owner-restricted
+plain-text files in the agent workspace that are not loaded as instructions, then removes those
+values from configuration. The export is for review; move any useful content into the appropriate
+workspace instruction file. If an export fails, BotNexus preserves the configuration value and
+reports the failure rather than deleting the source.
 
 ---
 

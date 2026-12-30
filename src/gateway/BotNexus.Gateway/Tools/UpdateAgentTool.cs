@@ -63,14 +63,6 @@ public sealed class UpdateAgentTool(
                   "type": "string",
                   "description": "New provider instance key as registered in the model registry (e.g., 'github-copilot', 'anthropic') - NOT an API contract name such as 'github-copilot-messages'. Saved through the platform configuration writer."
                 },
-                "systemContext": {
-                  "type": ["string", "null"],
-                  "description": "New inline system context."
-                },
-                "systemPrompt": {
-                  "type": "string",
-                  "description": "Legacy alias for systemContext; the canonical field takes precedence."
-                },
                 "toolIds": {
                   "type": "string",
                   "description": "Optional JSON array string of tool IDs (replaces existing list)."
@@ -104,6 +96,9 @@ public sealed class UpdateAgentTool(
         AgentToolUpdateCallback? onUpdate = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (arguments.ContainsKey("systemContext") || arguments.ContainsKey("systemPrompt"))
+            return Error("Inline systemContext/systemPrompt inputs are retired. Put agent instructions in the agent workspace instead.");
 
         var id = ReadString(arguments, "id");
         if (string.IsNullOrWhiteSpace(id))
@@ -161,10 +156,6 @@ public sealed class UpdateAgentTool(
             updated = updated with { ModelId = mid };
         if (arguments.ContainsKey("apiProvider") && ReadString(arguments, "apiProvider") is { } ap)
             updated = updated with { ApiProvider = ap };
-        if (arguments.ContainsKey("systemContext"))
-            updated = updated with { SystemContext = ReadString(arguments, "systemContext") };
-        else if (arguments.ContainsKey("systemPrompt"))
-            updated = updated with { SystemContext = ReadString(arguments, "systemPrompt") };
         if (arguments.ContainsKey("toolIds"))
             updated = updated with { ToolIds = ParseToolIds(ReadString(arguments, "toolIds")) };
         if (arguments.ContainsKey("thinking"))
