@@ -37,14 +37,18 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
 
     private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Printed = new(() =>
     {
-        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(QualityRatchet.ProductionSources.Select(file => file.Root));
-        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindPrintedSecrets(root, custom));
+        var roots = QualityRatchet.ProductionSources.Select(file => file.Root).ToList();
+        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(roots);
+        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
+        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindPrintedSecrets(root, custom, bodyMembers));
     });
 
     private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Serialised = new(() =>
     {
-        var serialised = SecretPrintingDetector.JsonSerialisedTypes(QualityRatchet.ProductionSources.Select(file => file.Root));
-        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised));
+        var roots = QualityRatchet.ProductionSources.Select(file => file.Root).ToList();
+        var serialised = SecretPrintingDetector.JsonSerialisedTypes(roots);
+        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
+        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised, bodyMembers));
     });
 
     /// <summary>Upward direction for printing: no file may gain a record that prints a secret.</summary>
@@ -194,6 +198,23 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             public sealed record Derived(string User) : Base("k");
             """).ShouldHaveSingleItem().Detail.ShouldStartWith("Base.ApiKey");
         FindPrinted("public record Base(string ApiKey) { public sealed override string ToString() => \"Base\"; }").ShouldBeEmpty();
+
+        // A sealed ToString anywhere up the base-record chain is the ToString derived records use.
+        FindPrinted(
+            "namespace N { public abstract record Root { public sealed override string ToString() => \"Root\"; } }",
+            "namespace N { public record Middle : Root; public sealed record Leaf(string ApiKey) : Middle; }").ShouldBeEmpty();
+        FindPrinted("""
+            public abstract record Root { public override string ToString() => "Root"; }
+            public sealed record Leaf(string ApiKey) : Root;
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Leaf.ApiKey");
+
+        // A positional parameter redeclared in another partial is one member, reported once.
+        FindPrinted(
+            "namespace N { public partial record R(string ApiKey); }",
+            "namespace N { public partial record R { public string ApiKey { get; init; } = ApiKey; } }").ShouldHaveSingleItem();
+        FindPrinted(
+            "namespace N { public partial record R(string ApiKey); }",
+            "namespace N { public partial record R { private string ApiKey { get; init; } = ApiKey; } }").ShouldBeEmpty();
     }
 
     /// <summary>Non-vacuity for rule 1b: seeded serialised secrets are flagged; ignored or unserialised ones are not.</summary>
@@ -249,6 +270,54 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             public sealed class Root { [JsonPropertyName("n")] public string? Name { get; set; } [JsonIgnore] public Credentials? Credentials { get; init; } }
             public sealed class Credentials { public string? Password { get; set; } }
             """).ShouldBeEmpty();
+
+        // Polymorphic derived types and serializer-visible fields are part of the payload.
+        FindSerialised("""
+            [JsonDerivedType(typeof(Keyed), "keyed")] public class Auth { }
+            public sealed class Keyed : Auth { public string? ApiKey { get; set; } }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Keyed.ApiKey");
+        FindSerialised("""
+            public sealed class Root { [JsonPropertyName("n")] public string? Name { get; set; } [JsonInclude] internal Credentials Credentials = new(); }
+            public sealed class Credentials { public string? Password { get; set; } }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Credentials.Password");
+        FindSerialised("""
+            public sealed class Root { [JsonPropertyName("n")] public string? Name { get; set; } [JsonIgnore] public Credentials Credentials = new(); }
+            public sealed class Credentials { public string? Password { get; set; } }
+            """).ShouldBeEmpty();
+
+        // JsonContent.Create in both forms; an unrelated call's named "value" argument is not a payload.
+        FindSerialised("""
+            public sealed class Body { public string? Token { get; set; } }
+            public static class Use { public static HttpContent Make(Body body) => JsonContent.Create<Body>(body); }
+            """).Count.ShouldBe(1);
+        FindSerialised("""
+            public sealed class Body { public string? Token { get; set; } }
+            public static class Use { public static HttpContent Make() => JsonContent.Create(inputValue: new Body()); }
+            """).Count.ShouldBe(1);
+        FindSerialised("""
+            public sealed class Credentials { public string? Password { get; set; } }
+            public static class Use { public static void Run() => Consume(value: new Credentials()); static void Consume(Credentials value) { } }
+            """).ShouldBeEmpty();
+
+        // A using alias names the type it targets.
+        FindSerialised(
+            "namespace N { public sealed class Payload { public string? ApiKey { get; set; } } }",
+            "namespace M { public sealed class Payload { public string? ApiKey { get; set; } } }",
+            """
+            using P = N.Payload;
+            public static class Use { public static string Write(P payload) => JsonSerializer.Serialize(payload); }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Payload.ApiKey");
+
+        // A local declared in a block that has closed does not shadow the field it reuses the name of.
+        FindSerialised("""
+            public sealed class Credentials { public string? Password { get; set; } }
+            public sealed class Other { public int Count { get; set; } }
+            public sealed class Use
+            {
+                private readonly Credentials payload = new();
+                public string Write() { { var payload = new Other(); _ = payload; } return JsonSerializer.Serialize(payload); }
+            }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Credentials.Password");
     }
 
     /// <summary>Non-vacuity for <c>[JsonIgnore]</c>: only an unconditional ignore on the property itself exempts a secret.</summary>
@@ -263,6 +332,10 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             """).Count.ShouldBe(1);
 
         FindSerialised("public sealed class C { [JsonIgnore(Condition = JsonIgnoreCondition.Always)] public string? ApiKey { get; set; } }").ShouldBeEmpty();
+
+        // On a real field the field: target is the member itself; property: does not reach it.
+        FindSerialised("public sealed class C { [JsonPropertyName(\"n\")] public string? Name { get; set; } [field: JsonIgnore] public string? ApiKey; }").ShouldBeEmpty();
+        FindSerialised("public sealed class C { [JsonPropertyName(\"n\")] public string? Name { get; set; } [property: JsonIgnore] public string? ApiKey; }").Count.ShouldBe(1);
     }
 
     /// <summary>Non-vacuity for the baseline format: a regression and a stale ceiling are both reported.</summary>
@@ -288,16 +361,21 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
         Should.Throw<ShouldAssertException>(() => ShrinkOnlyBaseline.Parse("seed.baseline", ["src/a.cs|0"], requireReason: false));
     }
 
-    private static IReadOnlyList<RatchetSite> FindPrinted(string source)
+    // Each source is a separate file, so partial declarations and usings can be split across files.
+    private static IReadOnlyList<RatchetSite> FindPrinted(params string[] sources)
     {
-        var root = QualityRatchet.Parse(source);
-        return SecretPrintingDetector.FindPrintedSecrets(root, SecretPrintingDetector.RecordsWithCustomPrinting([root]));
+        var roots = sources.Select(QualityRatchet.Parse).ToList();
+        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(roots);
+        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
+        return roots.SelectMany(root => SecretPrintingDetector.FindPrintedSecrets(root, custom, bodyMembers)).ToList();
     }
 
-    private static IReadOnlyList<RatchetSite> FindSerialised(string source)
+    private static IReadOnlyList<RatchetSite> FindSerialised(params string[] sources)
     {
-        var root = QualityRatchet.Parse(source);
-        return SecretPrintingDetector.FindSerialisedSecrets(root, SecretPrintingDetector.JsonSerialisedTypes([root]));
+        var roots = sources.Select(QualityRatchet.Parse).ToList();
+        var serialised = SecretPrintingDetector.JsonSerialisedTypes(roots);
+        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
+        return roots.SelectMany(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised, bodyMembers)).ToList();
     }
 
     // Production assemblies only: test assemblies hold deliberate fixtures such as the ones below.

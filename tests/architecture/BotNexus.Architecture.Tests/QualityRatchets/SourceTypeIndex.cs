@@ -10,15 +10,17 @@ namespace BotNexus.Architecture.Tests.QualityRatchets;
 /// lookup rules approximately: a reference resolves to the declarations whose qualified name ends
 /// with the written name and whose remaining prefix is visible from the reference site (an
 /// enclosing namespace, an enclosing type, a <c>using</c> in scope, or a <c>global using</c>).
-/// Same-named types in unrelated namespaces therefore stay distinct. When nothing visible
-/// matches (an alias, or a namespace the scan cannot see), every same-named declaration is
-/// returned, so the ratchet over-reports rather than misses.
+/// Same-named types in unrelated namespaces therefore stay distinct. A <c>using</c> alias in
+/// scope (file, namespace or global) is expanded to its target before lookup. When nothing
+/// visible matches (a namespace the scan cannot see), every same-named declaration is returned,
+/// so the ratchet over-reports rather than misses.
 /// </summary>
 internal sealed class SourceTypeIndex
 {
     private readonly Dictionary<string, List<TypeDeclarationSyntax>> _bySimpleName = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<TypeDeclarationSyntax>> _byFullName = new(StringComparer.Ordinal);
     private readonly HashSet<string> _globalUsings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, NameSyntax> _globalAliases = new(StringComparer.Ordinal);
 
     /// <summary>Indexes every non-interface type declared in <paramref name="roots"/>.</summary>
     public SourceTypeIndex(IReadOnlyList<SyntaxNode> roots)
@@ -32,6 +34,8 @@ internal sealed class SourceTypeIndex
                 {
                     if (directive.Alias is null && directive.StaticKeyword.IsKind(SyntaxKind.None) && directive.Name is { } name)
                         _globalUsings.Add(name.ToString());
+                    else if (directive.Alias is { } alias && directive.NamespaceOrType is NameSyntax target)
+                        _globalAliases[alias.Name.Identifier.ValueText] = target;
                 }
             }
 
@@ -73,6 +77,18 @@ internal sealed class SourceTypeIndex
         }
     }
 
+    /// <summary>
+    /// Qualified names of the source type <paramref name="type"/> itself names, ignoring its
+    /// generic arguments (<c>Base&lt;Section&gt;</c> yields <c>Base</c> only); used to walk a
+    /// base-type chain.
+    /// </summary>
+    public IEnumerable<string> ResolveOuter(TypeSyntax type) => type switch
+    {
+        NullableTypeSyntax nullable => ResolveOuter(nullable.ElementType),
+        NameSyntax name => ResolveWritten(WrittenParts(name), type),
+        _ => [],
+    };
+
     /// <summary>The qualified name of a declaration: namespace, containing types and its own name.</summary>
     public static string FullName(BaseTypeDeclarationSyntax type)
     {
@@ -83,6 +99,9 @@ internal sealed class SourceTypeIndex
 
     private IEnumerable<string> ResolveWritten(IReadOnlyList<string> written, SyntaxNode site)
     {
+        if (AliasTarget(written[0], site) is { } target)
+            written = [.. WrittenParts(target), .. written.Skip(1)];
+
         if (!_bySimpleName.TryGetValue(written[^1], out var sameName))
             return [];
 
@@ -132,6 +151,29 @@ internal sealed class SourceTypeIndex
         }
 
         return visible;
+    }
+
+    // The nearest using alias named alias in scope at the site: namespace-level aliases shadow
+    // file-level ones, which shadow global ones.
+    private NameSyntax? AliasTarget(string alias, SyntaxNode site)
+    {
+        foreach (var ancestor in site.AncestorsAndSelf())
+        {
+            var usings = ancestor switch
+            {
+                CompilationUnitSyntax unit => unit.Usings,
+                BaseNamespaceDeclarationSyntax declaration => declaration.Usings,
+                _ => default,
+            };
+
+            foreach (var directive in usings)
+            {
+                if (directive.Alias?.Name.Identifier.ValueText == alias && directive.NamespaceOrType is NameSyntax target)
+                    return target;
+            }
+        }
+
+        return _globalAliases.GetValueOrDefault(alias);
     }
 
     private static string NamespaceOf(SyntaxNode node) =>
@@ -188,11 +230,16 @@ internal static class ExpressionTypeResolver
             if (parameter?.Type is { } parameterType)
                 return parameterType;
 
-            if (ancestor is BlockSyntax or SwitchSectionSyntax or GlobalStatementSyntax or CompilationUnitSyntax)
+            if (IsLocalScope(ancestor))
             {
+                // Only a local whose scope encloses the reference is visible: one declared in a
+                // nested block that has already closed does not shadow the field or parameter.
                 var local = ancestor.DescendantNodes()
                     .OfType<VariableDeclaratorSyntax>()
-                    .LastOrDefault(declarator => declarator.Identifier.ValueText == name && declarator.SpanStart < site.SpanStart);
+                    .LastOrDefault(declarator => declarator.Identifier.ValueText == name
+                        && declarator.SpanStart < site.SpanStart
+                        && declarator.Parent?.Parent is LocalDeclarationStatementSyntax or ForStatementSyntax or UsingStatementSyntax or FixedStatementSyntax
+                        && ScopeOf(declarator) == ancestor);
                 if (local?.Parent is VariableDeclarationSyntax declaration)
                 {
                     if (!declaration.Type.IsVar)
@@ -208,6 +255,11 @@ internal static class ExpressionTypeResolver
 
         return null;
     }
+
+    private static bool IsLocalScope(SyntaxNode node) =>
+        node is BlockSyntax or SwitchSectionSyntax or ForStatementSyntax or UsingStatementSyntax or FixedStatementSyntax or CompilationUnitSyntax;
+
+    private static SyntaxNode? ScopeOf(VariableDeclaratorSyntax declarator) => declarator.Ancestors().FirstOrDefault(IsLocalScope);
 
     private static TypeSyntax? MemberType(string name, SyntaxNode site)
     {
