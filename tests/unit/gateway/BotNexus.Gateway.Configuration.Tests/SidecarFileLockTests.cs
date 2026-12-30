@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using NSubstitute;
 
 namespace BotNexus.Gateway.Configuration.Tests;
 
@@ -26,6 +27,40 @@ public sealed class SidecarFileLockTests : IDisposable
         using var reacquired = authFileLock.TryAcquire(authPath);
         reacquired.ShouldNotBeNull();
         File.Exists(Path.Combine(_root, "locks", "auth.json.lock")).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80070070))] // ERROR_DISK_FULL
+    [InlineData(unchecked((int)0x80070003))] // ERROR_PATH_NOT_FOUND
+    public async Task TryAcquire_OpenFailsForAReasonOtherThanAnotherHolder_SurfacesTheFailureWithoutRetrying(int hResult)
+    {
+        var fileSystem = FailingOpen(new IOException("not contention", hResult));
+        var authFileLock = new SidecarFileLock(fileSystem, TimeSpan.Zero);
+        var authPath = Path.Combine(_root, "auth.json");
+
+        Should.Throw<IOException>(() => authFileLock.TryAcquire(authPath)).HResult.ShouldBe(hResult);
+        (await Should.ThrowAsync<IOException>(() => authFileLock.TryAcquireAsync(authPath, CancellationToken.None))).HResult.ShouldBe(hResult);
+        fileSystem.FileStream.Received(2).New(Arg.Any<string>(), Arg.Any<FileMode>(), Arg.Any<FileAccess>(), Arg.Any<FileShare>());
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80070020))] // ERROR_SHARING_VIOLATION
+    [InlineData(unchecked((int)0x80070021))] // ERROR_LOCK_VIOLATION
+    public void TryAcquire_SharingOrLockViolation_IsReportedAsAnotherHolder(int hResult)
+    {
+        var authFileLock = new SidecarFileLock(FailingOpen(new IOException("held", hResult)), TimeSpan.Zero);
+
+        authFileLock.TryAcquire(Path.Combine(_root, "auth.json")).ShouldBeNull();
+    }
+
+    private IFileSystem FailingOpen(IOException failure)
+    {
+        var fileSystem = Substitute.For<IFileSystem>();
+        fileSystem.Path.Returns(_fileSystem.Path);
+        fileSystem.Directory.Returns(_fileSystem.Directory);
+        fileSystem.FileStream.New(Arg.Any<string>(), Arg.Any<FileMode>(), Arg.Any<FileAccess>(), Arg.Any<FileShare>())
+            .Returns(_ => throw failure);
+        return fileSystem;
     }
 
     public void Dispose()

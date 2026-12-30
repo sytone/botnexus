@@ -91,13 +91,20 @@ public sealed class SidecarFileLock
         {
             return _fileSystem.FileStream.New(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
-        catch (IOException)
+        catch (IOException exception) when (IsHeldByAnotherHandle(exception))
         {
-            // Another handle holds the sidecar; anything else (denied access, a bad path) is not
-            // contention and must not be retried into a misleading timeout.
+            // Anything else (a full disk, a bad path, denied access) is not contention and must not
+            // be retried into a timeout reported as another holder.
             return null;
         }
     }
+
+    // .NET reports a FileShare.None conflict as ERROR_SHARING_VIOLATION or ERROR_LOCK_VIOLATION on
+    // Windows, and as the raw EWOULDBLOCK (EAGAIN) errno from flock on Unix: Linux 11, macOS/FreeBSD 35.
+    private static bool IsHeldByAnotherHandle(IOException exception) =>
+        exception.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021)
+        || (OperatingSystem.IsLinux() && exception.HResult == 11)
+        || ((OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()) && exception.HResult == 35);
 
     private static TimeSpan Next(TimeSpan backoff) => backoff * 2 < MaxBackoff ? backoff * 2 : MaxBackoff;
 }
