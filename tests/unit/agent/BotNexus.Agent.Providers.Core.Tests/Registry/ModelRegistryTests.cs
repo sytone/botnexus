@@ -36,7 +36,7 @@ public class ModelRegistryTests : IDisposable
     {
         var model = MakeModel(provider: "canonical");
         _registry.Register("canonical", model);
-        _registry.RegisterProviderAlias("short", "canonical");
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical" });
 
         _registry.GetModel("SHORT", model.Id).ShouldBe(model);
         _registry.GetModels("short").ShouldBe([model]);
@@ -47,8 +47,7 @@ public class ModelRegistryTests : IDisposable
     [Fact]
     public void GetProviderKeys_NamesTheCanonicalKeyAndEveryAlias_FromAnyOfThem()
     {
-        _registry.RegisterProviderAlias("short", "canonical");
-        _registry.RegisterProviderAlias("legacy", "canonical");
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical", ["legacy"] = "canonical" });
 
         _registry.GetProviderKeys("SHORT").ShouldBe(["canonical", "legacy", "short"]);
         _registry.GetProviderKeys("canonical").ShouldBe(["canonical", "legacy", "short"]);
@@ -85,12 +84,28 @@ public class ModelRegistryTests : IDisposable
 
         _registry.GetModel("short", model.Id).ShouldBeNull();
 
-        _registry.RegisterProviderAlias("short", "canonical");
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical" });
         _registry.Clear();
         _registry.Register("canonical", model);
 
         _registry.GetModel("short", model.Id).ShouldBeNull();
     }
+
+    [Fact]
+    public void ReplaceProviderAliases_DropsAliasesTheReplacementNoLongerClaims()
+    {
+        var model = MakeModel(provider: "canonical");
+        _registry.Register("canonical", model);
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical", ["old"] = "canonical" });
+
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical" });
+
+        _registry.GetModel("short", model.Id).ShouldBe(model);
+        _registry.GetModel("old", model.Id).ShouldBeNull();
+        _registry.ReplaceProviderAliases(new Dictionary<string, string>());
+        _registry.ResolveProviderKey("short").ShouldBe("short");
+    }
+
     [Fact]
     public void GetSupportedThinkingLevels_NonReasoningModel_IsEmpty()
     {

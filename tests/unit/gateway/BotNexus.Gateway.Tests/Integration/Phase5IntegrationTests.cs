@@ -121,6 +121,7 @@ public sealed class Phase5IntegrationTests
                 validPath,
                 new TestOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 new ConfigurationBuilder().Build(),
+                DeployedProviderAuth.Validator(),
                 CancellationToken.None);
             var validPayload = validResult.Result.ShouldBeOfType<OkObjectResult>().Value
                 .ShouldBeOfType<ConfigValidationResponse>();
@@ -131,6 +132,7 @@ public sealed class Phase5IntegrationTests
                 missingPath,
                 new TestOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 new ConfigurationBuilder().Build(),
+                DeployedProviderAuth.Validator(),
                 CancellationToken.None);
             var missingPayload = missingResult.Result.ShouldBeOfType<OkObjectResult>().Value
                 .ShouldBeOfType<ConfigValidationResponse>();

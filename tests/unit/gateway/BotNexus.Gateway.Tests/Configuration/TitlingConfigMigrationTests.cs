@@ -132,7 +132,7 @@ public sealed class TitlingConfigMigrationTests
         try
         {
             File.WriteAllText(tempFile, json);
-            return PlatformConfigLoader.Load(tempFile);
+            return PlatformConfigLoader.Load(tempFile, DeployedProviderAuth.Validator());
         }
         finally
         {

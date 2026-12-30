@@ -10,7 +10,7 @@ namespace BotNexus.Agent.Providers.Copilot;
 /// </summary>
 public static class CopilotProviderInstances
 {
-    /// <summary>The canonical Copilot instance key, always present whether or not it is configured.</summary>
+    /// <summary>The canonical Copilot instance key, served whenever no other provider owns it.</summary>
     public const string Canonical = "github-copilot";
 
     /// <summary>The legacy alias of <see cref="Canonical"/>.</summary>
@@ -28,13 +28,21 @@ public static class CopilotProviderInstances
     /// <summary>
     /// Lists the Copilot instances to serve: the canonical instance first, then every enabled
     /// instance declared with the Copilot type in configuration order, excluding the canonical keys
-    /// and case-insensitive duplicates.
+    /// and case-insensitive duplicates. While another provider owns <see cref="Canonical"/>, the two
+    /// canonical keys are no longer one instance, so the canonical key is not served and an enabled
+    /// <see cref="LegacyAlias"/> configured as Copilot is served as its own instance instead.
     /// </summary>
     /// <param name="configured">Every configured provider instance, in configuration order.</param>
     public static IReadOnlyList<string> Enumerate(IReadOnlyList<ConfiguredProviderInstance> configured)
     {
         ArgumentNullException.ThrowIfNull(configured);
-        var instances = new List<string> { Canonical };
+        var instances = new List<string>();
+        if (IsCopilotInstance(configured, Canonical))
+            instances.Add(Canonical);
+        else if (ConfiguredProviderInstance.Find(configured, LegacyAlias) is { Enabled: true } legacy
+            && IsCopilotType(legacy.Type ?? legacy.Name))
+            instances.Add(LegacyAlias);
+
         foreach (var instance in configured)
         {
             if (instance.Enabled &&
@@ -51,7 +59,9 @@ public static class CopilotProviderInstances
 
     /// <summary>
     /// Finds an instance's configuration: exact name, then case-insensitive, and for the canonical
-    /// keys only, the other canonical key. Returns <c>null</c> when nothing is configured.
+    /// keys only, the other canonical key while that key is configured as Copilot. An alias configured
+    /// for another provider is a separate instance, matching the host's credential lookup. Returns
+    /// <c>null</c> when nothing is configured.
     /// </summary>
     /// <param name="configured">Every configured provider instance.</param>
     /// <param name="providerInstance">The instance key.</param>
@@ -59,14 +69,16 @@ public static class CopilotProviderInstances
         IReadOnlyList<ConfiguredProviderInstance> configured,
         string providerInstance)
     {
-        var match = ConfiguredProviderInstance.Find(configured, providerInstance);
-        if (match is null && IsCopilotType(providerInstance))
+        if (ConfiguredProviderInstance.Find(configured, providerInstance) is { } exact)
+            return exact;
+
+        foreach (var alias in EquivalentKeys(providerInstance))
         {
-            var alias = string.Equals(providerInstance, LegacyAlias, StringComparison.OrdinalIgnoreCase) ? Canonical : LegacyAlias;
-            match = ConfiguredProviderInstance.Find(configured, alias);
+            if (ConfiguredProviderInstance.Find(configured, alias) is { } aliased && IsCopilotType(aliased.Type ?? aliased.Name))
+                return aliased;
         }
 
-        return match;
+        return null;
     }
 
     /// <summary>
@@ -90,6 +102,42 @@ public static class CopilotProviderInstances
             && TryParseHost(FindConfiguration(configured, providerInstance)?.Host, out var authority)
                 ? authority
                 : null;
+
+    /// <summary>
+    /// Returns the other canonical key for a canonical Copilot key (<c>copilot</c> and
+    /// <c>github-copilot</c> name the same instance), or an empty list for any other key.
+    /// </summary>
+    /// <param name="providerInstance">The instance key.</param>
+    public static IReadOnlyList<string> EquivalentKeys(string? providerInstance)
+    {
+        if (!IsCopilotType(providerInstance))
+            return [];
+
+        return [string.Equals(providerInstance, LegacyAlias, StringComparison.OrdinalIgnoreCase) ? Canonical : LegacyAlias];
+    }
+
+    /// <summary>
+    /// Binds a stored credential to the instance's authority (#4789): the configured host and the
+    /// host that issued the credential must both parse and agree. A blank host on either side means
+    /// github.com, so legacy installs are unaffected, while a github.com token can never be presented
+    /// to a tenant (or the reverse) after the configuration or the auth file is edited by hand.
+    /// </summary>
+    /// <param name="configuredHost">The instance's configured host, or <c>null</c> for github.com.</param>
+    /// <param name="credentialHost">The host recorded with the credential, or <c>null</c> for github.com.</param>
+    /// <param name="authority">The bound authority, or github.com when binding fails.</param>
+    public static bool TryBindCredentialHost(string? configuredHost, string? credentialHost, out CopilotAuthority authority)
+    {
+        if (TryParseHost(configuredHost, out var configured)
+            && TryParseHost(credentialHost, out var issued)
+            && configured == issued)
+        {
+            authority = configured;
+            return true;
+        }
+
+        authority = CopilotAuthority.GitHub;
+        return false;
+    }
 
     /// <summary>
     /// Parses an optional host: blank means github.com; anything else must be a valid authority.

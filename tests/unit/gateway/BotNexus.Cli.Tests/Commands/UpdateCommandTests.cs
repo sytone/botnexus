@@ -15,7 +15,7 @@ public class UpdateCommandTests
     /// can focus on the stop/restart logic without running real git/dotnet build.
     /// </summary>
     private sealed class NoOpPreStopUpdateCommand(IGatewayProcessManager processManager)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         protected override Task<int> RunGitPullStepAsync(
             string repoRoot, bool verbose, CancellationToken cancellationToken)
@@ -27,7 +27,7 @@ public class UpdateCommandTests
     }
 
     private sealed class DeploymentFailureUpdateCommand(IGatewayProcessManager processManager)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         internal bool RestartCalled { get; private set; }
         protected override Task<int> RunGitPullStepAsync(
@@ -53,7 +53,7 @@ public class UpdateCommandTests
     }
 
     private sealed class GitPullStepProbeCommand(IGatewayProcessManager processManager)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         public Task<int> RunGitPullStepForTestAsync(string repoRoot, bool verbose, CancellationToken cancellationToken)
             => RunGitPullStepAsync(repoRoot, verbose, cancellationToken);
@@ -68,7 +68,7 @@ public class UpdateCommandTests
         IReadOnlyList<string> commitSubjects,
         Version? runningCliVersion = null,
         Version? sourceCliVersion = null)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         private int _shaReads;
         public bool CliUpdateWarningPrinted { get; private set; }
@@ -113,7 +113,7 @@ public class UpdateCommandTests
         IGatewayProcessManager processManager,
         UpdateCommand.GitCommandResult fetchResult,
         UpdateCommand.GitBehindResult behindResult)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         protected override Task<GitCommandResult> RunGitFetchAsync(string repoRoot, bool verbose, CancellationToken cancellationToken)
             => Task.FromResult(fetchResult);
@@ -129,7 +129,7 @@ public class UpdateCommandTests
             .Returns(new GatewayStopResult(true, null));
         pm.StartAsync(Arg.Any<GatewayStartOptions>(), Arg.Any<CancellationToken>())
             .Returns(new GatewayStartResult(true, 99999, null));
-        return new UpdateCommand(pm);
+        return new UpdateCommand(pm, CliTestConfiguration.Mutation);
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public class UpdateCommandTests
             .Returns(new GatewayStopResult(true, null));
         pm.StartAsync(Arg.Any<GatewayStartOptions>(), Arg.Any<CancellationToken>())
             .Returns(new GatewayStartResult(false, null, "not expected in this test"));
-        var cmd = new UpdateCommand(pm);
+        var cmd = new UpdateCommand(pm, CliTestConfiguration.Mutation);
 
         var tempDir = Path.Combine(Path.GetTempPath(), $"botnexus-update-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -296,7 +296,7 @@ public class UpdateCommandTests
     public async Task Update_WhenCancelledBeforeGitPull_ReturnsCancelledExitCodeAndSkipsGatewaySteps()
     {
         var pm = Substitute.For<IGatewayProcessManager>();
-        var cmd = new UpdateCommand(pm);
+        var cmd = new UpdateCommand(pm, CliTestConfiguration.Mutation);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 

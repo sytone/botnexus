@@ -20,7 +20,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         ConfigStoreBootstrap.ReleaseConnections(StorePath);
         if (compatibility is not null)
             await File.WriteAllTextAsync(ConfigPath, compatibility);
-        var writer = ConfigWriterFactory.Create(ConfigPath, new FileSystem());
+        var writer = ConfigWriterFactory.Create(ConfigPath, new FileSystem(), NoProviderAuthRules.Validator());
         writer.Backends.ShouldContain(backend => backend.Name == "sqlite" && backend.Location == StorePath && backend.WinsOnRead);
         writer.Backends.ShouldContain(backend => backend.Name == "json" && backend.Location == ConfigPath);
         return writer;
@@ -35,7 +35,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     {
         var writer = await SeedAsync(sql, compatibility);
         var before = Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeTrue();
         Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).Order().ShouldBe(before.Keys.Order());
         Directory.GetDirectories(_home).ShouldBeEmpty();
@@ -62,7 +62,23 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     {
         await SeedAsync(sql, compatibility);
         var before = Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
+        preview.CanApply.ShouldBeFalse();
+        foreach (var (path, bytes) in before)
+            File.ReadAllBytes(path).ShouldBe(bytes);
+        Directory.GetDirectories(_home).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task PreviewReconciliationAsync_UnionRefusedByProviderRules_RefusesWithoutWrites()
+    {
+        // A compatibility-only host binding no provider package claims; the gateway would refuse
+        // to load it, so reconciliation must refuse it before either backend is written.
+        await SeedAsync("{}", "{\"providers\":{\"plain\":{\"type\":\"unclaimed\",\"host\":\"acme.example\"}}}");
+        var before = Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
+
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
+
         preview.CanApply.ShouldBeFalse();
         foreach (var (path, bytes) in before)
             File.ReadAllBytes(path).ShouldBe(bytes);
@@ -75,7 +91,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task ApplyReconciliationAsync_EitherBeforeImageChanged_RefusesWithoutConfigurationWrite(bool sql)
     {
         var writer = await SeedAsync("{\"x\":1}", "{\"x\":2}");
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeTrue();
         if (sql)
             await ConfigStoreBootstrap.PopulateAsync(StorePath, JsonNode.Parse("{\"x\":3}").ShouldBeOfType<JsonObject>());
@@ -92,11 +108,11 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     [Fact]
     public async Task PreviewReconciliationAsync_AbsentOrUninitializedStore_DoesNotCreateOrInitialize()
     {
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         Directory.EnumerateFileSystemEntries(_home).ShouldBeEmpty();
         await File.WriteAllTextAsync(ConfigPath, "{}");
         using (File.Create(StorePath)) { }
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         new FileInfo(StorePath).Length.ShouldBe(0);
         Directory.GetDirectories(_home).ShouldBeEmpty();
     }
@@ -107,7 +123,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         await SeedAsync("{}", "{}");
         var legacy = Path.ChangeExtension(StorePath, ".db");
         File.Move(StorePath, legacy);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         File.Exists(StorePath).ShouldBeFalse();
         File.Exists(legacy).ShouldBeTrue();
         Directory.GetDirectories(_home).ShouldBeEmpty();
@@ -120,7 +136,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     {
         await SeedAsync(sql, compatibility);
         var before = File.ReadAllBytes(ConfigPath);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         File.ReadAllBytes(ConfigPath).ShouldBe(before);
         Directory.GetDirectories(_home).ShouldBeEmpty();
     }
@@ -142,7 +158,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
             await command.ExecuteNonQueryAsync();
         }
         var before = Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         foreach (var (path, bytes) in before)
             File.ReadAllBytes(path).ShouldBe(bytes);
         Directory.GetDirectories(_home).ShouldBeEmpty();
@@ -156,7 +172,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     {
         await SeedAsync("{}", compatibility);
         var before = File.ReadAllBytes(ConfigPath);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         File.ReadAllBytes(ConfigPath).ShouldBe(before);
         Directory.GetDirectories(_home).ShouldBeEmpty();
     }
@@ -166,7 +182,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     {
         var writer = await SeedAsync("{\"x\":null}", "{ \"x\": null }");
         var before = Directory.GetFiles(_home).Where(path => !path.EndsWith("-wal", StringComparison.Ordinal) && !path.EndsWith("-shm", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         (await writer.ApplyReconciliationAsync(preview)).ShouldBeEmpty();
         foreach (var (path, bytes) in before)
             File.ReadAllBytes(path).ShouldBe(bytes);
@@ -177,23 +193,39 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task ApplyReconciliationAsync_PartialBackendFailure_ThrowsAndDoesNotClaimSuccess()
     {
         await SeedAsync("{\"x\":1}", "{\"x\":2,\"fileOnly\":null}");
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeTrue();
         var backend = new FanOutConfigurationWriter([
             new JsonConfigurationWriter(ConfigPath, new FileSystem()),
             new FailingSqlWriter(StorePath)
         ]);
-        var writer = new PlatformConfigWriter(ConfigPath, new FileSystem(), null, backend);
+        var writer = new PlatformConfigWriter(ConfigPath, new FileSystem(), null, backend, null, NoProviderAuthRules.Validator());
         var failure = await Should.ThrowAsync<AggregateException>(() => writer.ApplyReconciliationAsync(preview));
         failure.Message.ShouldContain("Persisted to: json");
         (await ConfigStoreParityDiagnostic.InspectAsync(ConfigPath)).Status.ShouldBe(ConfigStoreParityStatus.Drift);
     }
 
     [Fact]
+    public async Task ApplyReconciliationAsync_WriterWithoutProviderRules_RefusesWithoutWrites()
+    {
+        await SeedAsync("{\"x\":1}", "{\"x\":2,\"fileOnly\":null}");
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
+        preview.CanApply.ShouldBeTrue();
+        var backend = new FanOutConfigurationWriter([
+            new JsonConfigurationWriter(ConfigPath, new FileSystem()),
+            new FailingSqlWriter(StorePath)
+        ]);
+        var before = File.ReadAllBytes(ConfigPath);
+        var writer = new PlatformConfigWriter(ConfigPath, new FileSystem(), null, backend);
+        (await writer.ApplyReconciliationAsync(preview)).ShouldBe(["Reconciliation refused: provider authentication rules are required."]);
+        File.ReadAllBytes(ConfigPath).ShouldBe(before);
+    }
+
+    [Fact]
     public async Task ApplyReconciliationAsync_AbsentCompatibilityCreatedAfterPreview_Refuses()
     {
         var writer = await SeedAsync("{\"x\":1}", null);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         await File.WriteAllTextAsync(ConfigPath, "{\"x\":2}");
         var before = File.ReadAllBytes(ConfigPath);
         (await writer.ApplyReconciliationAsync(preview)).ShouldNotBeEmpty();
@@ -205,7 +237,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task ApplyReconciliationAsync_StoreDeletedAfterPreview_DoesNotRecreate()
     {
         var writer = await SeedAsync("{\"x\":1}", "{\"x\":2}");
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         File.Delete(StorePath);
         var before = File.ReadAllBytes(ConfigPath);
         (await writer.ApplyReconciliationAsync(preview)).ShouldNotBeEmpty();
@@ -218,7 +250,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task ApplyReconciliationAsync_UnsafePreview_DoesNotAcquireLockOrWrite()
     {
         var writer = await SeedAsync("{\"x\":1}", "{\"x\":{\"a\":1}}");
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeFalse();
         (await writer.ApplyReconciliationAsync(preview)).ShouldNotBeEmpty();
         Directory.GetDirectories(_home).ShouldBeEmpty();
@@ -231,11 +263,11 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         var legacy = Path.ChangeExtension(StorePath, ".db");
         File.Copy(StorePath, legacy);
         var before = File.ReadAllBytes(StorePath);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         File.ReadAllBytes(StorePath).ShouldBe(before);
         File.Delete(legacy);
         await File.WriteAllTextAsync(StorePath, "corrupt-private-payload");
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         (await File.ReadAllTextAsync(StorePath)).ShouldBe("corrupt-private-payload");
         Directory.GetDirectories(_home).ShouldBeEmpty();
     }
@@ -248,7 +280,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
             """, """
             {"providers":{"test":{"chat":{"modelCapacities":{"model.1":{"contextWindow":20000},"vendor:model":{"contextWindow":99999}}}}}}
             """);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeTrue();
         (await writer.ApplyReconciliationAsync(preview)).ShouldBeEmpty();
         var root = JsonNode.Parse(await File.ReadAllTextAsync(ConfigPath)).ShouldBeOfType<JsonObject>();
@@ -266,7 +298,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task PreviewReconciliationAsync_OrdinaryBinderAliases_StillRefuses(string compatibility)
     {
         await SeedAsync("{}", compatibility);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeFalse();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeFalse();
         Directory.GetDirectories(_home).ShouldBeEmpty();
     }
 
@@ -285,7 +317,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
             compatibility["file" + index] = index;
         var writer = await SeedAsync(sql.ToJsonString(), compatibility.ToJsonString());
         var before = File.ReadAllBytes(ConfigPath);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBe(accepted);
         if (!accepted)
         {
@@ -311,7 +343,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
             .ShouldBeGreaterThan(ConfigStoreParityDiagnostic.MaximumDocumentBytes);
         var writer = await SeedAsync("{}", compatibility.ToJsonString());
         var before = File.ReadAllBytes(ConfigPath);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeFalse();
         (await writer.ApplyReconciliationAsync(preview)).ShouldNotBeEmpty();
         File.ReadAllBytes(ConfigPath).ShouldBe(before);
@@ -324,7 +356,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         var payload = new string('a', ConfigStoreParityDiagnostic.MaximumDocumentBytes / 2);
         var writer = await SeedAsync(new JsonObject { ["sql"] = payload }.ToJsonString(),
             new JsonObject { ["file"] = payload }.ToJsonString());
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeFalse();
         (await writer.ApplyReconciliationAsync(preview)).ShouldNotBeEmpty();
         Directory.GetDirectories(_home).ShouldBeEmpty();
@@ -343,7 +375,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
         var writer = await SeedAsync(new JsonObject { ["sql"] = sqlArray }.ToJsonString(),
             new JsonObject { ["file"] = compatibilityArray }.ToJsonString());
         var before = File.ReadAllBytes(ConfigPath);
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         preview.CanApply.ShouldBeFalse();
         (await writer.ApplyReconciliationAsync(preview)).ShouldNotBeEmpty();
         File.ReadAllBytes(ConfigPath).ShouldBe(before);
@@ -354,7 +386,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task ApplyReconciliationAsync_NormalizedCaseEquivalentTarget_FollowsOperatingSystemRules()
     {
         await SeedAsync("{\"x\":1}", "{\"x\":2}");
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         var alternate = Path.Combine(_home, ".", "CONFIG.JSON");
         var backend = new FanOutConfigurationWriter([
             new JsonConfigurationWriter(alternate, new FileSystem()),
@@ -380,7 +412,7 @@ public sealed class ConfigStoreReconciliationTests : IDisposable
     public async Task ApplyReconciliationAsync_WrongLocationOrJsonOnly_RefusesWithoutWrites(bool jsonOnly)
     {
         await SeedAsync("{\"x\":1}", "{\"x\":2}");
-        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath);
+        var preview = await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator());
         IConfigurationWriter backend = new JsonConfigurationWriter(ConfigPath, new FileSystem());
         if (!jsonOnly)
             backend = new FanOutConfigurationWriter([backend,

@@ -36,6 +36,32 @@ public sealed class PlatformConfigWriterAdditionalValidationTests : IDisposable
         (await File.ReadAllTextAsync(path)).ShouldBe(original);
     }
 
+    [Fact]
+    public async Task ProviderAuthRules_RejectAProviderSettingItsOwnerRefusesWithoutWriting()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "config.json");
+        const string original = """{ "providers": { "plain": { "apiKey": "key" } } }""";
+        await File.WriteAllTextAsync(path, original);
+        var writer = new PlatformConfigWriter(
+            path, new FileSystem(), backup: null, writer: null, pristineStore: null,
+            new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([])));
+        const string expected = "providers.plain.host is not supported by this provider type.";
+
+        var errors = await writer.MutateValidatedAsync(
+            root =>
+            {
+                root["providers"]!["plain"]!["host"] = "acme.example";
+                return null;
+            },
+            "provider-host");
+
+        errors.ShouldContain(expected);
+        (await File.ReadAllTextAsync(path)).ShouldBe(original);
+        writer.ValidateDocument("""{ "providers": { "plain": { "apiKey": "key", "host": "acme.example" } } }""")
+            .ShouldContain(expected);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

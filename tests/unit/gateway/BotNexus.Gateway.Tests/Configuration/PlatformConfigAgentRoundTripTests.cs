@@ -52,12 +52,12 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
             {"agents":{"alpha":{"skills":{"enabled":false,"allowed":["reviewed"]}}}}
             """);
         using var platform = (ConfigurationRoot)new ConfigurationBuilder()
-            .AddPlatformConfiguration(_configPath).Build();
+            .AddPlatformConfiguration(_configPath, DeployedProviderAuth.Validator()).Build();
         using var host = (ConfigurationRoot)new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IConfiguration>(host);
-        services.AddPlatformConfiguration(_configPath, platform);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), _configPath, platform);
         using var provider = services.BuildServiceProvider();
 
         var config = provider.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;
@@ -174,7 +174,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
         delete.ShouldBeOfType<NoContentResult>();
 
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
 
         reloaded.Agents.ShouldNotBeNull();
         reloaded.Agents!.ShouldContainKey("existing-agent");
@@ -199,7 +199,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
 
         // Simulate a process restart: nothing survives except the file on disk.
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
         var freshSource = new PlatformConfigAgentSource(
             new TestOptionsMonitor<PlatformConfig>(reloaded),
             _rootPath,
@@ -333,7 +333,7 @@ public sealed class PlatformConfigAgentRoundTripTests : IDisposable
     private async Task<AgentDescriptor> ReloadEffectiveAsync(string agentId)
     {
         var reloaded = await PlatformConfigLoader.LoadAsync(
-            _configPath, CancellationToken.None, validateOnLoad: true, fileSystem: _fileSystem);
+            _configPath, validateWith: DeployedProviderAuth.Validator(), cancellationToken: CancellationToken.None, fileSystem: _fileSystem);
         var source = new PlatformConfigAgentSource(
             new TestOptionsMonitor<PlatformConfig>(reloaded),
             _rootPath,

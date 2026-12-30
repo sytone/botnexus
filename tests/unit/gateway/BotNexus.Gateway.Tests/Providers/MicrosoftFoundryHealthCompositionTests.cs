@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions;
 using System.Net;
 using Azure.Core;
@@ -37,7 +38,7 @@ public sealed class MicrosoftFoundryHealthCompositionTests
         };
         var options = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(configuration);
-        var authentication = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, Substitute.For<IFileSystem>());
+        var authentication = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, Substitute.For<IFileSystem>(), [new CopilotProviderAuthContributor()]);
         var credential = new TestCredential(failCredential);
         var handler = new TestHandler();
         using var provider = new MicrosoftFoundryResponsesProvider(

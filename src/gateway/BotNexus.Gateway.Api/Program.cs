@@ -61,7 +61,14 @@ var resolvedConfigPath = string.IsNullOrWhiteSpace(platformConfigPath)
     ? PlatformConfigLoader.GetDefaultConfigPath(new System.IO.Abstractions.FileSystem())
     : Path.GetFullPath(platformConfigPath);
 
-await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(),
+// The provider-owned configuration rules are composed once, here, from the provider packages deployed
+// with the gateway: the configuration source, every writer, options validation and the credential
+// manager all receive this instance (or its resolver), so one process never judges a provider binding
+// by two different rule sets.
+var providerAuth = new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver(
+    ProviderContributorServiceCollectionExtensions.CreateDeployedContracts<BotNexus.Agent.Providers.Core.Authentication.IProviderAuthContributor>()));
+
+await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(), providerAuth,
     (exception, path) => Log.Warning(exception, "Ignoring invalid extension manifest during skills upgrade: {ManifestPath}", path));
 
 // Add config.json to the IConfiguration pipeline so IOptionsMonitor<T> gets reload and extension
@@ -85,7 +92,8 @@ if (IsValidJsonFile(resolvedConfigPath))
             resolvedConfigPath,
             optional: true,
             reloadOnChange: true,
-            onLoadFailure: (message, ex) => Log.Error(ex, "{Message}", message));
+            onLoadFailure: (message, ex) => Log.Error(ex, "{Message}", message),
+            providerAuth: providerAuth);
     }
     catch (Exception ex)
     {
@@ -196,11 +204,12 @@ builder.Services.AddBotNexusGateway(builder.Configuration);
 builder.Services.AddDiagnosticsHardening();
 builder.Services.AddProviderHealthCheck();
 builder.Services.AddBotNexusCron();
-builder.Services.AddPlatformConfiguration(resolvedConfigPath, builder.Configuration);
-builder.Services.AddSingleton(new ExtensionRepositoryRegistryService(resolvedConfigPath, new System.IO.Abstractions.FileSystem()));
+builder.Services.AddPlatformConfiguration(providerAuth, resolvedConfigPath, builder.Configuration);
+builder.Services.AddSingleton(new ExtensionRepositoryRegistryService(resolvedConfigPath, new System.IO.Abstractions.FileSystem(), providerAuth));
 builder.Services.AddSingleton(sp => ExtensionLifecycleReconciler.CreateDefault(
     Path.GetDirectoryName(resolvedConfigPath)!,
-    builder.Environment.ContentRootPath));
+    builder.Environment.ContentRootPath,
+    providerAuth));
 builder.Services.Configure<CronOptions>(options =>
 {
     options.PromptTemplates = startupPlatformConfig.PromptTemplates?

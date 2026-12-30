@@ -7,8 +7,5 @@ namespace BotNexus.Gateway.Configuration;
 internal static class PlatformConfigProviderProjection
 {
     public static ConfiguredProviderInstance ToInstance(KeyValuePair<string, ProviderConfig> declaration)
-        => new(declaration.Key, declaration.Value.Type, declaration.Value.Enabled, declaration.Value.Host, declaration.Value.BaseUrl)
-        {
-            ChatApi = declaration.Value.ResolveChatApi(),
-        };
+        => declaration.Value.ToConfiguredProviderInstance(declaration.Key);
 }

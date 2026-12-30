@@ -23,7 +23,7 @@ public sealed class ServeCommandTests : IDisposable
         Directory.CreateDirectory(debugDir);
         File.WriteAllText(Path.Combine(debugDir, "Sample.Debug.dll"), "debug");
 
-        var deployed = ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false);
+        var deployed = ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false);
 
         deployed.DeployedCount.ShouldBe(1);
         File.Exists(Path.Combine(home, "extensions", "sample-debug", "Sample.Debug.dll")).ShouldBeTrue();
@@ -49,7 +49,7 @@ public sealed class ServeCommandTests : IDisposable
         File.WriteAllText(debugDll, "debug-fresh");
         Directory.SetLastWriteTimeUtc(debugDir, DateTime.UtcNow);
 
-        var deployed = ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false);
+        var deployed = ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false);
 
         deployed.DeployedCount.ShouldBe(1);
         var deployedDll = Path.Combine(home, "extensions", "sample-fresh", "Sample.Fresh.dll");
@@ -67,13 +67,13 @@ public sealed class ServeCommandTests : IDisposable
         Directory.CreateDirectory(debugDir);
         File.WriteAllText(Path.Combine(debugDir, "Sample.Prune.dll"), "gen1");
         File.WriteAllText(Path.Combine(debugDir, "CoreLib.oldhash.wasm"), "stale");
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
         var staleDest = Path.Combine(home, "extensions", "sample-prune", "CoreLib.oldhash.wasm");
         File.Exists(staleDest).ShouldBeTrue();
         // Second generation: the stale hashed file is gone from source.
         File.Delete(Path.Combine(debugDir, "CoreLib.oldhash.wasm"));
         File.WriteAllText(Path.Combine(debugDir, "CoreLib.newhash.wasm"), "fresh");
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
         File.Exists(staleDest).ShouldBeFalse();
     }
 
@@ -87,8 +87,8 @@ public sealed class ServeCommandTests : IDisposable
         Directory.CreateDirectory(debugDir);
         File.WriteAllText(Path.Combine(debugDir, "Sample.Keep.dll"), "main");
         File.WriteAllText(Path.Combine(debugDir, "CoreLib.newhash.wasm"), "fresh");
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
         var extDest = Path.Combine(home, "extensions", "sample-keep");
         File.Exists(Path.Combine(extDest, "Sample.Keep.dll")).ShouldBeTrue();
         File.Exists(Path.Combine(extDest, "CoreLib.newhash.wasm")).ShouldBeTrue();
@@ -105,12 +105,12 @@ public sealed class ServeCommandTests : IDisposable
         Directory.CreateDirectory(debugDir);
         File.WriteAllText(Path.Combine(debugDir, "Sample.Locked.dll"), "main");
         File.WriteAllText(Path.Combine(debugDir, "CoreLib.oldhash.wasm"), "stale");
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
         // Remove stale from source, then hold an exclusive lock on the deployed copy.
         File.Delete(Path.Combine(debugDir, "CoreLib.oldhash.wasm"));
         var lockedDest = Path.Combine(home, "extensions", "sample-locked", "CoreLib.oldhash.wasm");
         using var handle = new FileStream(lockedDest, FileMode.Open, FileAccess.Read, FileShare.None);
-        Should.NotThrow(() => ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false));
+        Should.NotThrow(() => ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false));
     }
 
     private static string CreateExtensionProject(string repoRoot, string extensionId, string projectName)

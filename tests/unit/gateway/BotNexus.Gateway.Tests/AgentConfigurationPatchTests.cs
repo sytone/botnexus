@@ -115,8 +115,7 @@ public sealed class AgentConfigurationPatchTests
             await store.WriteDocumentAsync(JsonNode.Parse("""{"agents":{"sample":{"provider":"test","model":"test","metadata":{"unknown":"keep"},"toolPolicy":{"askFallback":"deny","future":"keep"}}}}""")?.AsObject() ?? throw new InvalidOperationException());
             if (projection != "absent") await File.WriteAllTextAsync(path, projection == "corrupt" ? "not-json" : """{"agents":{"sample":{"model":"wrong","toolTimeoutSeconds":1}}}""");
             var projectionBefore = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
-            PlatformConfigWriter Writer() => new(path, new FileSystem(), null,
-                new BotNexus.Gateway.Configuration.Writers.SqliteConfigurationWriter(store, db), store);
+            PlatformConfigWriter Writer() => new(path, new FileSystem(), null, new BotNexus.Gateway.Configuration.Writers.SqliteConfigurationWriter(store, db), store, DeployedProviderAuth.Validator());
             Assert.IsType<OkObjectResult>(await Patch(Writer(), """{"toolTimeoutSeconds":91,"sessionAccess":{"level":"allowlist","allowedAgents":["peer"]},"conversationAccess":{"level":"allowlist","allowedAgents":["peer"]},"toolPolicy":{"alwaysApprove":["read"],"neverApprove":["shell"],"denied":["delete"]}}"""));
             Assert.IsType<OkObjectResult>(await Patch(Writer(), """{"description":"unrelated"}"""));
             var canonical = await Writer().ReadPlatformConfigAsync();

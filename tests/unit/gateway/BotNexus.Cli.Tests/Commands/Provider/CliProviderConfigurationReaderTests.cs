@@ -29,7 +29,7 @@ public sealed class CliProviderConfigurationReaderTests : IDisposable
         else
             await File.WriteAllTextAsync(Path.Combine(_home, "config.json"), projection);
 
-        var snapshot = await new CliProviderConfigurationReader().ReadAsync(_home, CancellationToken.None);
+        var snapshot = await new CliProviderConfigurationReader(CliTestConfiguration.Mutation).ReadAsync(_home, CancellationToken.None);
 
         var key = snapshot.FindProviderKey("COPILOT-ACME").ShouldNotBeNull();
         key.ShouldBe("copilot-acme");
@@ -49,7 +49,7 @@ public sealed class CliProviderConfigurationReaderTests : IDisposable
             """{"providers":{"acme":{"type":"acme","region":"eu-west"}}}""").ShouldNotBeNull().AsObject();
         await ConfigStoreBootstrap.PopulateAsync(StorePath, root);
 
-        var snapshot = await new CliProviderConfigurationReader().ReadAsync(_home, CancellationToken.None);
+        var snapshot = await new CliProviderConfigurationReader(CliTestConfiguration.Mutation).ReadAsync(_home, CancellationToken.None);
 
         var key = snapshot.FindProviderKey("acme").ShouldNotBeNull();
         snapshot.GetSetting(key, "region").ShouldBe("eu-west");
@@ -67,7 +67,7 @@ public sealed class CliProviderConfigurationReaderTests : IDisposable
             Path.Combine(_home, "config.json"),
             """{"providers":{"team.eu":{"type":"openai","baseUrl":"https://eu.example/v1"}}}""");
 
-        var snapshot = await new CliProviderConfigurationReader().ReadAsync(_home, CancellationToken.None);
+        var snapshot = await new CliProviderConfigurationReader(CliTestConfiguration.Mutation).ReadAsync(_home, CancellationToken.None);
 
         var key = snapshot.FindProviderKey("TEAM.EU").ShouldNotBeNull();
         key.ShouldBe("team.eu");

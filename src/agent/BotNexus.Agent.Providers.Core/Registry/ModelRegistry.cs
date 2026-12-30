@@ -22,7 +22,7 @@ public sealed class ModelRegistry
     private volatile IReadOnlyDictionary<string, IReadOnlyDictionary<string, LlmModel>> _registry =
         new Dictionary<string, IReadOnlyDictionary<string, LlmModel>>(StringComparer.OrdinalIgnoreCase);
 
-    // Provider-key aliases claimed by provider packages (see RegisterProviderAlias). Swapped as an
+    // Provider-key aliases claimed by provider packages (see ReplaceProviderAliases). Swapped as an
     // immutable snapshot under _sync so lookups stay lock-free.
     private volatile IReadOnlyDictionary<string, string> _providerAliases =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -174,29 +174,30 @@ public sealed class ModelRegistry
     }
 
     /// <summary>
-    /// Declares <paramref name="alias"/> as another name for the provider key
-    /// <paramref name="canonicalProvider"/>, so operators may write the shorter or legacy name in
-    /// configuration. Provider packages claim their own aliases while registering their catalogue;
-    /// the registry itself names no provider. Re-registering an alias replaces its target.
+    /// Replaces every provider-key alias with <paramref name="aliases"/> (alias → canonical provider
+    /// key), so operators may write a shorter or legacy name in configuration. Provider packages
+    /// declare their aliases as a function of configuration and the host replaces the whole set on
+    /// every catalogue build and configuration reload, so an alias that stops applying is removed and
+    /// one that starts applying is added; the registry itself names no provider.
     /// </summary>
-    /// <param name="alias">The alternative provider key, matched case-insensitively.</param>
-    /// <param name="canonicalProvider">The provider key that owns the models.</param>
-    public void RegisterProviderAlias(string alias, string canonicalProvider)
+    /// <param name="aliases">The aliases, matched case-insensitively.</param>
+    public void ReplaceProviderAliases(IReadOnlyDictionary<string, string> aliases)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(alias);
-        ArgumentException.ThrowIfNullOrWhiteSpace(canonicalProvider);
+        ArgumentNullException.ThrowIfNull(aliases);
+        var replacement = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (alias, canonicalProvider) in aliases)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(alias);
+            ArgumentException.ThrowIfNullOrWhiteSpace(canonicalProvider);
+            replacement[alias] = canonicalProvider;
+        }
 
         lock (_sync)
-        {
-            _providerAliases = new Dictionary<string, string>(_providerAliases, StringComparer.OrdinalIgnoreCase)
-            {
-                [alias] = canonicalProvider
-            };
-        }
+            _providerAliases = replacement;
     }
 
     /// <summary>
-    /// Maps a provider key through the aliases declared with <see cref="RegisterProviderAlias"/>.
+    /// Maps a provider key through the aliases declared with <see cref="ReplaceProviderAliases"/>.
     /// Callers that compare provider keys for identity canonicalise both sides through this, so an
     /// alias and its target are treated as the same provider instance.
     /// </summary>

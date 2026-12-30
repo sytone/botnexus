@@ -31,12 +31,28 @@ public sealed class CopilotModelCatalogContributor : IModelCatalogContributor
     public void RegisterCatalog(ModelCatalogContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        CopilotModelCatalog.RegisterLegacyAlias(context.Registry);
         foreach (var instance in CopilotProviderInstances.Enumerate(context.ConfiguredInstances))
         {
             if (CopilotProviderInstances.ConfiguredAuthority(context.ConfiguredInstances, instance) is { IsGitHubDotCom: true })
                 CopilotModelCatalog.RegisterInstance(context.Registry, instance, context.Endpoints.GetApiEndpoint);
         }
+    }
+
+    /// <summary>
+    /// Lets operators keep writing the legacy <c>copilot</c> key for the canonical
+    /// <c>github-copilot</c> instance, even when that instance is a GHE.com tenant whose models arrive
+    /// only through discovery. Claimed only while both keys are Copilot instances: a key configured
+    /// for another provider is a separate instance, as it is for credentials, so its model lookups
+    /// never select Copilot models.
+    /// </summary>
+    /// <param name="configured">Every configured provider instance.</param>
+    public IReadOnlyDictionary<string, string> GetProviderAliases(IReadOnlyList<ConfiguredProviderInstance> configured)
+    {
+        ArgumentNullException.ThrowIfNull(configured);
+        return CopilotProviderInstances.IsCopilotInstance(configured, CopilotProviderInstances.LegacyAlias)
+            && CopilotProviderInstances.IsCopilotInstance(configured, CopilotProviderInstances.Canonical)
+                ? new Dictionary<string, string> { [CopilotProviderInstances.LegacyAlias] = CopilotProviderInstances.Canonical }
+                : new Dictionary<string, string>();
     }
 
     /// <inheritdoc />

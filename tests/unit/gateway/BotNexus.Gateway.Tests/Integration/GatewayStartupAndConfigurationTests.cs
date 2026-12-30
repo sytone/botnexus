@@ -101,7 +101,7 @@ public sealed class GatewayStartupAndConfigurationTests
 
         await fixture.WithEnvironmentAsync(() =>
         {
-            var config = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
+            var config = PlatformConfigLoader.Load(configPath, validateWith: null);
 
             config.Providers.ShouldNotBeNull();
             var providers = config.Providers ?? throw new InvalidOperationException("Expected providers.");
@@ -133,7 +133,7 @@ public sealed class GatewayStartupAndConfigurationTests
                     .Build();
 
                 var resolvedConfigPath = configuration["BotNexus:ConfigPath"];
-                var config = PlatformConfigLoader.Load(resolvedConfigPath, validateOnLoad: false);
+                var config = PlatformConfigLoader.Load(resolvedConfigPath, validateWith: null);
                 config.Gateway?.DefaultAgentId.ShouldBe("from-env");
                 return Task.CompletedTask;
             }
@@ -162,7 +162,7 @@ public sealed class GatewayStartupAndConfigurationTests
                 .Build();
 
             var resolvedConfigPath = configuration["BotNexus:ConfigPath"];
-            var config = PlatformConfigLoader.Load(resolvedConfigPath, validateOnLoad: false);
+            var config = PlatformConfigLoader.Load(resolvedConfigPath, validateWith: null);
             config.Gateway?.DefaultAgentId.ShouldBe("from-appsettings");
             return Task.CompletedTask;
         });
@@ -229,7 +229,7 @@ public sealed class GatewayStartupAndConfigurationTests
         await fixture.WithEnvironmentAsync(() =>
         {
             Environment.SetEnvironmentVariable(ConfigPathKey, null);
-            var config = PlatformConfigLoader.Load(validateOnLoad: false);
+            var config = PlatformConfigLoader.Load(null,validateWith: null);
             config.Gateway?.DefaultAgentId.ShouldBe("from-default");
             return Task.CompletedTask;
         });

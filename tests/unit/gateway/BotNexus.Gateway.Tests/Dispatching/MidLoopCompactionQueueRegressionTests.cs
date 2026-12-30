@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions;
 using BotNexus.Agent.Core.Tools;
@@ -146,7 +147,7 @@ public sealed class MidLoopCompactionQueueRegressionTests
             new GatewayAuthManager(
                 new FixedOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                new FileSystem()),
+                new FileSystem(), [new CopilotProviderAuthContributor()]),
             contextBuilder.Object,
             toolFactory.Object,
             workspaceManager.Object,

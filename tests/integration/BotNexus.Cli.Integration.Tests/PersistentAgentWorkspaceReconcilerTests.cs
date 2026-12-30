@@ -41,7 +41,7 @@ public sealed class PersistentAgentWorkspaceReconcilerTests : IDisposable
         string? prompt = null;
         try
         {
-            var result = await new DoctorCommand().ExecuteAgentsAsync(
+            var result = await new DoctorCommand(new DoctorConfigCommand(CliTestConfiguration.Mutation)).ExecuteAgentsAsync(
                 _root,
                 cleanupOrphans: false,
                 interactive: true,

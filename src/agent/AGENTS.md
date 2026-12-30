@@ -119,6 +119,14 @@ runtime-data exception under `Types/`; it does not authorize other callbacks the
    - `IProviderAccountUsageSource` (`AccountUsage`) reports account quota. The API serves every source
      through the neutral `/api/providers/quota` and `/api/providers/usage/details` routes, and the
      Portal renders them without knowing the provider.
+   - `IProviderAuthContributor` (`Authentication`) owns the provider's authentication rules: instance
+     ownership, alias keys, the authority host a stored sign-in is bound to, token refresh, the token
+     its account APIs accept and the execution-metadata keys it stamps (which the host strips from
+     caller metadata on every call). It returns an `IProviderAuthPolicy` for each instance it claims. The gateway's credential manager,
+     configuration validator, reload guard and configuration writers consume only that contract. It
+     derives from `IDeployedProviderContract`, so only provider packages deployed with the host
+     contribute it, never extensions, because configuration is validated before extensions load
+     (#5298 tracks extension-contributed auth).
    - `IEmbeddingProviderFactory` (`Embeddings`) builds an embeddings provider for its wire protocol.
    - `IProviderHostClaim` declares the API hosts the provider serves, and `IRateLimitHeaderDialect`
      (`RateLimits`) any vendor-specific rate-limit headers. `IProviderTenantBoundary` declares

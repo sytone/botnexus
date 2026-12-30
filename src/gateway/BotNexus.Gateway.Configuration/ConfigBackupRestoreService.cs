@@ -83,7 +83,8 @@ public sealed class ConfigBackupRestoreService
     /// Judges a single backup against the current schema without writing anything.
     /// </summary>
     /// <remarks>
-    /// Validation runs <see cref="PlatformConfigLoader.ValidateRawJson"/>, which is the same
+    /// Validation runs <see cref="PlatformConfigWriter.ValidateDocument"/>, the writer's own
+    /// candidate check built on <see cref="PlatformConfigLoader.ValidateRawJson"/>, which is the same
     /// deserialize -&gt; migrate -&gt; validate pipeline the real loader uses. That matters: a
     /// verdict derived from a bespoke check could pass a document the gateway then refuses to load,
     /// which would make the verdict worse than useless. The migration is part of that pipeline, so
@@ -125,7 +126,7 @@ public sealed class ConfigBackupRestoreService
                 ["Backup is not a JSON object; a config document must have an object at its root."]);
         }
 
-        var errors = PlatformConfigLoader.ValidateRawJson(raw);
+        var errors = _writer.ValidateDocument(raw);
         if (errors.Count > 0)
             return new ConfigBackupInspection(backup, ConfigBackupVerdict.Unloadable, errors);
 

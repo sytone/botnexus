@@ -43,6 +43,36 @@ public sealed class ModelCatalogComposerTests
     }
 
     [Fact]
+    public void ApplyProviderAliases_EarliestContributorWins_AndAReapplyRemovesAnAliasNoLongerClaimed()
+    {
+        var registry = new ModelRegistry();
+        var composer = new ModelCatalogComposer([new LateAliasContributor(), new EarlyAliasContributor()]);
+
+        composer.RegisterCatalogs(new ModelCatalogContext(registry, [new("short", null, true, null, null)], FakeProviderHost.Empty));
+        registry.ResolveProviderKey("short").ShouldBe("early");
+
+        composer.ApplyProviderAliases(registry, []);
+        registry.ResolveProviderKey("short").ShouldBe("short");
+
+        composer.ApplyProviderAliases(registry, [new("short", null, true, null, null)]);
+        registry.ResolveProviderKey("short").ShouldBe("early");
+    }
+
+    [Fact]
+    public void ApplyProviderAliases_TargetWhoseCatalogueAnotherContributorRegistered_IsNotAliased()
+    {
+        // "target" was composed for another provider; a reload that hands the key to the claiming
+        // provider must not route "short" to the previous owner's models before they are recomposed.
+        var registry = new ModelRegistry();
+        var composer = new ModelCatalogComposer([new TargetOwnerContributor(), new ShortClaimContributor()]);
+        composer.RegisterCatalogs(new ModelCatalogContext(registry, [], FakeProviderHost.Empty));
+
+        composer.ApplyProviderAliases(registry, [new("short", null, true, null, null)]);
+
+        registry.ResolveProviderKey("short").ShouldBe("short");
+    }
+
+    [Fact]
     public void FindModel_SkipsProvidersTheFilterRejects()
     {
         var registry = new ModelRegistry();
@@ -136,6 +166,8 @@ public sealed class ModelCatalogComposerTests
     {
         public int Precedence => precedence;
 
+        protected string Provider => provider;
+
         public void RegisterCatalog(ModelCatalogContext context)
             => context.Registry.Register(provider, Model("shared", provider));
 
@@ -169,6 +201,29 @@ public sealed class ModelCatalogComposerTests
         public Task<IReadOnlyList<LlmModel>?> DiscoverModelsAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<LlmModel>?>(null);
     }
+
+    // Claims "short" for its provider only while an instance named "short" is configured.
+    private abstract class AliasContributor(string provider, int precedence) : FakeContributor(provider, precedence), IModelCatalogContributor
+    {
+        public IReadOnlyDictionary<string, string> GetProviderAliases(IReadOnlyList<ConfiguredProviderInstance> configured)
+            => configured.Any(c => c.Name == "short")
+                ? new Dictionary<string, string> { ["short"] = Provider }
+                : new Dictionary<string, string>();
+    }
+
+    private sealed class EarlyAliasContributor() : AliasContributor("early", 0);
+
+    private sealed class TargetOwnerContributor() : FakeContributor("target", 0);
+
+    private sealed class ShortClaimContributor() : FakeContributor("short", 10), IModelCatalogContributor
+    {
+        public IReadOnlyDictionary<string, string> GetProviderAliases(IReadOnlyList<ConfiguredProviderInstance> configured)
+            => configured.Any(c => c.Name == "short")
+                ? new Dictionary<string, string> { ["short"] = "target" }
+                : new Dictionary<string, string>();
+    }
+
+    private sealed class LateAliasContributor() : AliasContributor("late", 100);
 
     private static LlmModel Model(string id, string provider) => new(
         Id: id,

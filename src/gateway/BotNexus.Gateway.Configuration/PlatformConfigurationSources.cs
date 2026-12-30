@@ -42,22 +42,6 @@ public static class PlatformConfigurationSources
     internal static string ProjectionPathForHome(string homePath) => Path.Combine(homePath, GeneratedProjectionFileName);
 
     /// <summary>
-    /// Builds the effective configuration rooted at a BotNexus home.
-    /// </summary>
-    /// <remarks>
-    /// This is the ordinary runtime composition boundary. Backend names are resolved here rather
-    /// than accepted from callers, so generated projections cannot become configuration identity.
-    /// </remarks>
-    public static IOptionsMonitor<PlatformConfig> BuildMonitorForHome(
-        string homePath,
-        Action<string, Exception?>? onLoadFailure = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-
-        return BuildMonitor(ProjectionPathForHome(homePath), onLoadFailure);
-    }
-
-    /// <summary>
     /// Adds the platform configuration sources for <paramref name="configPath"/>, in precedence
     /// order.
     /// </summary>
@@ -73,13 +57,19 @@ public static class PlatformConfigurationSources
     /// commands under test do - must pass it, or the probe hits the real disk while everything else
     /// reads the mock, and the resulting configuration is neither.
     /// </param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a reloaded configuration file must also satisfy before it replaces the
+    /// last-known-good configuration. Required so a read-only composition that applies none says so
+    /// with an explicit <c>null</c>.
+    /// </param>
     public static IConfigurationBuilder AddPlatformConfiguration(
         this IConfigurationBuilder builder,
         string configPath,
+        ProviderAuthConfigurationValidator? providerAuth,
         Action<string, Exception?>? onLoadFailure = null,
         IFileSystem? fileSystem = null)
     {
-        AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true);
+        AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true, providerAuth);
         return builder;
     }
 
@@ -92,7 +82,8 @@ public static class PlatformConfigurationSources
         Action<string, Exception?>? onProjectionLoadFailure,
         Action<string, Exception?>? onStoreLoadFailure,
         IFileSystem? fileSystem,
-        bool reloadOnChange)
+        bool reloadOnChange,
+        ProviderAuthConfigurationValidator? providerAuth)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
@@ -101,6 +92,7 @@ public static class PlatformConfigurationSources
 
         builder.AddResilientJsonFile(
             configPath,
+            providerAuth,
             optional: true,
             reloadOnChange: reloadOnChange,
             onLoadFailure: onProjectionLoadFailure);
@@ -160,7 +152,10 @@ public static class PlatformConfigurationSources
             },
             (message, ex) => storeFailure ??= new PlatformConfigUnreadableException(message, ex),
             fileSystem: null,
-            reloadOnChange: false);
+            reloadOnChange: false,
+            // A one-shot read reports what is configured, including a binding the gateway would
+            // refuse, so an operator can see and repair it; writers and the gateway enforce the rules.
+            providerAuth: null);
         var configuration = builder.Build();
 
         var failure = storeRegistered ? storeFailure : projectionFailure;
@@ -179,7 +174,7 @@ public static class PlatformConfigurationSources
     public static PlatformConfig BuildSnapshot(string configPath)
     {
         var builder = new ConfigurationBuilder();
-        AddPlatformConfigurationCore(builder, configPath, null, null, null, reloadOnChange: false);
+        AddPlatformConfigurationCore(builder, configPath, null, null, null, reloadOnChange: false, providerAuth: null);
         return BuildSnapshot(builder.Build(), configPath);
     }
 
@@ -202,12 +197,19 @@ public static class PlatformConfigurationSources
     /// last-known-good - is performed by the framework and by the sources added above.
     /// </para>
     /// </remarks>
+    /// <param name="configPath">Absolute path to the generated configuration projection.</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a reloaded file must also satisfy before it replaces the last-known-good
+    /// configuration. Required so a composition that applies none says so with an explicit <c>null</c>.
+    /// </param>
+    /// <param name="onLoadFailure">Invoked with a reason when a source rejects a load and keeps its previous values.</param>
     public static IOptionsMonitor<PlatformConfig> BuildMonitor(
         string configPath,
+        ProviderAuthConfigurationValidator? providerAuth,
         Action<string, Exception?>? onLoadFailure = null)
     {
         var configuration = new ConfigurationBuilder()
-            .AddPlatformConfiguration(configPath, onLoadFailure)
+            .AddPlatformConfiguration(configPath, providerAuth, onLoadFailure)
             .Build();
 
         return BuildMonitor(configuration, configPath);

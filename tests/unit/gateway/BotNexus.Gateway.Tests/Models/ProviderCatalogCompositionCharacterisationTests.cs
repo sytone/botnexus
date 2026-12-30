@@ -1,5 +1,5 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions.TestingHelpers;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot.Tests.Fakes;
@@ -776,14 +776,13 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         var authFilePath = Path.Combine(root, "auth.json");
         fileSystem.File.WriteAllText(authFilePath, JsonSerializer.Serialize(authEntries.ToDictionary(e => e.Key, e => e.Entry)));
 
-        var manager = new GatewayAuthManager(
+        return new GatewayAuthManager(
             new StaticOptionsMonitor(WithoutAmbientCredentials(config)),
             NullLogger<GatewayAuthManager>.Instance,
             fileSystem,
-            NullProviderHealthObserver.Instance);
-        SetField(manager, "_authFilePath", authFilePath);
-        SetField(manager, "_legacyAuthFilePath", Path.Combine(root, "missing-legacy.json"));
-        return manager;
+            [new CopilotProviderAuthContributor()],
+            NullProviderHealthObserver.Instance,
+            new AuthFilePaths(authFilePath, Path.Combine(root, "missing-legacy.json")));
     }
 
     // Every provider the composition could ask for a key gets an explicit blank declaration, so an
@@ -812,13 +811,6 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
             providers.TryAdd(key, new ProviderConfig { ApiKey = string.Empty });
         }
         return new PlatformConfig { Providers = providers };
-    }
-
-    private static void SetField(GatewayAuthManager manager, string field, string value)
-    {
-        var info = typeof(GatewayAuthManager).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance);
-        info.ShouldNotBeNull();
-        info.SetValue(manager, value);
     }
 
     private sealed class ReloadingOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>

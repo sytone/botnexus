@@ -18,11 +18,11 @@ public sealed class ExtensionDeploymentReconcilerTests : IDisposable
         Directory.CreateDirectory(staged);
         WriteManifest(staged, "community-tools", "community.dll");
         File.WriteAllText(Path.Combine(staged, "community.dll"), "community-v1");
-        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem());
+        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem(), CliTestConfiguration.Mutation.ProviderAuth);
         await registry.AddAsync("community", "https://example.test/community.git", "main");
 
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
-        ServeCommand.DeployExtensionsSilent(repoRoot, home, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
+        ServeCommand.DeployExtensionsSilent(repoRoot, home, CliTestConfiguration.Mutation.ProviderAuth, verbose: false).DeployedCount.ShouldBe(1);
 
         File.ReadAllText(Path.Combine(home, "extensions", "community-tools", "community.dll"))
             .ShouldBe("community-v1");

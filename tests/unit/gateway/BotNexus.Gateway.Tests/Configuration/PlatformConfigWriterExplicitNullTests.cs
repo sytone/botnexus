@@ -125,7 +125,7 @@ public sealed class PlatformConfigWriterExplicitNullTests : IDisposable
         config.Agents!["gamma"].Model = "gpt-5";
         await writer.UpdatePlatformConfigAsync(config, "explicit-null-merger-test");
 
-        var reloaded = PlatformConfigLoader.Load(_configPath, validateOnLoad: false, fileSystem: _fileSystem);
+        var reloaded = PlatformConfigLoader.Load(_configPath, validateWith: null, fileSystem: _fileSystem);
         reloaded.AgentDefaults.ShouldNotBeNull();
         reloaded.AgentDefaults!.Memory.ShouldNotBeNull("World defaults must still carry a memory section.");
 

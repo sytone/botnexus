@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using System.Reflection;
@@ -10,6 +11,7 @@ using BotNexus.Gateway.Abstractions.Isolation;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Agents;
+using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Isolation;
 using BotNexus.Gateway.Tools;
@@ -623,11 +625,13 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
 
     private GatewayAuthManager CreateGatewayAuthManagerWithTempAuthPath()
     {
-        var authManager = new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem());
-        var authPathField = typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        authPathField.ShouldNotBeNull();
-        authPathField!.SetValue(authManager, Path.Combine(_configDirectory, "auth.json"));
-        return authManager;
+        return new GatewayAuthManager(
+            new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
+            NullLogger<GatewayAuthManager>.Instance,
+            new FileSystem(),
+            [new CopilotProviderAuthContributor()],
+            NullProviderHealthObserver.Instance,
+            new AuthFilePaths(Path.Combine(_configDirectory, "auth.json"), Path.Combine(_configDirectory, "missing-legacy-auth.json")));
     }
 
     private static void AssertJsonEquals(JsonElement actual, string expectedJson)
@@ -1097,7 +1101,7 @@ public sealed class PlatformConfigAgentSourceTests : IDisposable
             Cost: new ModelCost(0m, 0m, 0m, 0m),
             ContextWindow: 128_000,
             MaxTokens: 16_000));
-        BotNexus.Agent.Providers.Copilot.CopilotModelCatalog.RegisterLegacyAlias(registry);
+        registry.ReplaceProviderAliases(new BotNexus.Agent.Providers.Copilot.CopilotModelCatalogContributor().GetProviderAliases([]));
         return registry;
     }
 

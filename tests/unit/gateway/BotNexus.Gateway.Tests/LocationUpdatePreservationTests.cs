@@ -304,7 +304,7 @@ public sealed class LocationUpdatePreservationTests : IDisposable
 
     private static async Task<LocationConfig> LoadLocationAsync(string configPath, string name)
     {
-        var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         config.Gateway.ShouldNotBeNull();
         config.Gateway.Locations.ShouldNotBeNull();
         config.Gateway.Locations!.ShouldContainKey(name);
@@ -326,7 +326,7 @@ public sealed class LocationUpdatePreservationTests : IDisposable
     {
         var writer = new PlatformConfigWriter(configPath, new FileSystem());
         var configOptions = new TestOptionsMonitor<PlatformConfig>(
-            PlatformConfigLoader.Load(configPath, validateOnLoad: false));
+            PlatformConfigLoader.Load(configPath, validateWith: null));
 
         return (new LocationsController(
             writer,

@@ -96,7 +96,10 @@ public sealed partial class PlatformConfigWriter
     /// </summary>
     private readonly IConfigStore? _pristineStore;
 
-    public PlatformConfigWriter(string configPath, IFileSystem fileSystem, ConfigBackupService? backup = null)
+    // Null only through the internal convenience constructors, which apply the provider-neutral rules.
+    private readonly ProviderAuthConfigurationValidator? _providerAuth;
+
+    internal PlatformConfigWriter(string configPath, IFileSystem fileSystem, ConfigBackupService? backup = null)
         : this(configPath, fileSystem, backup, writer: null)
     {
     }
@@ -108,12 +111,12 @@ public sealed partial class PlatformConfigWriter
     /// The persistence backend. <see langword="null"/> builds the JSON-only writer, preserving the
     /// existing behaviour for every caller that has not been given a store.
     /// </param>
-    public PlatformConfigWriter(
+    internal PlatformConfigWriter(
         string configPath,
         IFileSystem fileSystem,
         ConfigBackupService? backup,
         Writers.IConfigurationWriter? writer)
-        : this(configPath, fileSystem, backup, writer, pristineStore: null)
+        : this(providerAuth: null, configPath, fileSystem, backup, writer, pristineStore: null)
     {
     }
 
@@ -127,7 +130,23 @@ public sealed partial class PlatformConfigWriter
     /// <see cref="ReadRootAsync"/> for why an empty fallback is actively dangerous rather than merely
     /// incomplete.
     /// </param>
+    /// <param name="providerAuth">
+    /// Provider-owned authentication rules applied to every validated candidate, so a binding the
+    /// owning provider refuses (for example a lookalike authority host) is never persisted.
+    /// </param>
     public PlatformConfigWriter(
+        string configPath,
+        IFileSystem fileSystem,
+        ConfigBackupService? backup,
+        Writers.IConfigurationWriter? writer,
+        IConfigStore? pristineStore,
+        ProviderAuthConfigurationValidator providerAuth)
+        : this(providerAuth ?? throw new ArgumentNullException(nameof(providerAuth)), configPath, fileSystem, backup, writer, pristineStore)
+    {
+    }
+
+    private PlatformConfigWriter(
+        ProviderAuthConfigurationValidator? providerAuth,
         string configPath,
         IFileSystem fileSystem,
         ConfigBackupService? backup,
@@ -138,8 +157,19 @@ public sealed partial class PlatformConfigWriter
         _fileSystem = fileSystem;
         _backup = backup;
         _pristineStore = pristineStore;
+        _providerAuth = providerAuth;
         _writer = writer ?? new Writers.JsonConfigurationWriter(configPath, fileSystem, backup);
     }
+
+    /// <summary>
+    /// Judges a complete candidate document by the same rules a validated write applies, including
+    /// this writer's provider-owned rules, without writing anything. Lets a caller such as backup
+    /// restore refuse a document up front with exactly the verdict the write would reach.
+    /// </summary>
+    /// <param name="rawJson">The candidate document's full JSON text.</param>
+    /// <returns>One message per problem; empty when the candidate is safe to persist.</returns>
+    public IReadOnlyList<string> ValidateDocument(string rawJson)
+        => PlatformConfigLoader.ValidateRawJsonCore(rawJson, _providerAuth);
 
     // Identity bootstrap must detect an unwritable mount before the timed writer lock. File
     // attributes cannot detect a Linux read-only bind mount. Probe only a unique sibling, never
@@ -813,9 +843,12 @@ public sealed partial class PlatformConfigWriter
             ConfigReconciliationPreview? current = null;
             if (reconciliation is not null)
             {
+                // A writer built without provider rules cannot judge the union, so it refuses.
+                if (_providerAuth is null)
+                    return ["Reconciliation refused: provider authentication rules are required."];
                 // Do not call ReadRootAsync here: it initializes SQL and falls back on empty SQL.
                 // Both independent before-images must be re-read under the canonical lock.
-                current = await PreviewReconciliationAsync(_configPath, ct);
+                current = await PreviewReconciliationAsync(_configPath, _providerAuth, ct);
                 if (!current.CanApply)
                     return [current.Outcome];
                 if (current.SqlRevision != reconciliation.SqlRevision
@@ -838,14 +871,14 @@ public sealed partial class PlatformConfigWriter
             if (!string.IsNullOrWhiteSpace(mutationError))
                 return [mutationError];
 
-            var validationErrors = ValidateMutation(pristine, root, validateCandidate, namedSections, additionalValidation, _configPath);
+            var validationErrors = ValidateMutation(pristine, root, validateCandidate, namedSections, additionalValidation, _providerAuth, _configPath);
             if (validationErrors.Count > 0)
                 return validationErrors;
             if (current is not null)
             {
                 if (current.Compatibility is { } compatibility)
                 {
-                    var compatibilityErrors = ValidateMutation(compatibility, root, true, null, null);
+                    var compatibilityErrors = ValidateMutation(compatibility, root, true, null, null, _providerAuth);
                     if (compatibilityErrors.Count > 0)
                         return compatibilityErrors;
                 }
@@ -872,6 +905,7 @@ public sealed partial class PlatformConfigWriter
         bool validateCandidate,
         IReadOnlyCollection<string>? namedSections,
         Func<JsonObject, JsonObject, IReadOnlyList<string>>? additionalValidation,
+        ProviderAuthConfigurationValidator? providerAuth,
         string configPath = "configuration")
     {
         var destroyed = ConfigSectionGuard.FindDestroyedSections(pristine, root, namedSections);
@@ -896,7 +930,7 @@ public sealed partial class PlatformConfigWriter
             // Validate the complete candidate document, not just the mutated fragment: a
             // locally plausible edit can still violate a cross-field rule elsewhere in the graph.
             var candidateJson = root.ToJsonString(PlatformPersistOptions);
-            var errors = PlatformConfigLoader.ValidateRawJson(candidateJson);
+            var errors = PlatformConfigLoader.ValidateRawJsonCore(candidateJson, providerAuth);
             if (errors.Count > 0)
                 return errors;
         }

@@ -9,7 +9,7 @@ using BotNexus.Cli.Services;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class LocationsCommand
+internal sealed class LocationsCommand(CliConfigMutation configMutation)
 {
     private static readonly string[] ValidTypes = ["filesystem", "api", "mcp-server", "database", "remote-node"];
     private const string RedactedConnectionStringDisplay = "(redacted)";
@@ -245,7 +245,7 @@ internal sealed class LocationsCommand
             AnsiConsole.MarkupLine($"[yellow]Warning:[/] Filesystem path [dim]{CliText.SafeDisplay(locationConfig.Path)}[/] does not exist.");
         }
 
-        var saveCode = await CliConfigMutation.ApplyAsync(
+        var saveCode = await configMutation.ApplyAsync(
             configPath,
             document => document.TrySetEntryFrom(LocationsPath, normalizedName, locationConfig, out var error)
                 ? null
@@ -325,7 +325,7 @@ internal sealed class LocationsCommand
         if (description is not null)
             locationPatch.Set("description", NullIfWhiteSpace(description));
 
-        var saveCode = await CliConfigMutation.ApplyAsync(
+        var saveCode = await configMutation.ApplyAsync(
             configPath,
             document => document.TryPatchEntry(LocationsPath, matchedName, locationPatch, out var error)
                 ? null
@@ -371,7 +371,7 @@ internal sealed class LocationsCommand
                 AnsiConsole.MarkupLine($"  [yellow]\u2022[/] {CliText.SafeDisplay(reference)}");
         }
 
-        var saveCode = await CliConfigMutation.ApplyAsync(
+        var saveCode = await configMutation.ApplyAsync(
             configPath,
             document => document.TryRemoveEntry(LocationsPath, matchedName, out var error) ? null : error,
             "before-locations-update",

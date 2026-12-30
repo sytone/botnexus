@@ -104,6 +104,24 @@ public interface IOAuthCredentialStore
     /// <param name="record">The credentials to store.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     Task SaveAsync(string home, string entry, OAuthCredentialRecord record, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes <paramref name="replacement"/> under <paramref name="entry"/> only while the entry still
+    /// holds <paramref name="expected"/>, so a sign-in that completed while a refresh derived from
+    /// <paramref name="expected"/> was in flight is never overwritten by it.
+    /// </summary>
+    /// <param name="home">The BotNexus home directory.</param>
+    /// <param name="entry">The entry key, normally the provider instance name.</param>
+    /// <param name="expected">The stored sign-in the replacement was derived from.</param>
+    /// <param name="replacement">The credentials to store.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns><see langword="true"/> when the replacement was stored; <see langword="false"/> when the entry changed or is gone.</returns>
+    Task<bool> ReplaceAsync(
+        string home,
+        string entry,
+        OAuthCredentialRecord expected,
+        OAuthCredentialRecord replacement,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>One stored OAuth sign-in.</summary>

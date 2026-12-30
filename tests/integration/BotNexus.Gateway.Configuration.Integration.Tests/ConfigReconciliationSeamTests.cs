@@ -27,7 +27,7 @@ public sealed class ConfigReconciliationSeamTests : IDisposable
         await File.WriteAllTextAsync(ConfigPath, """
             {"version":1,"gateway":{"listenUrl":"http://localhost:5000"},"extensionOwned":{"shared":"compatibility","fileOnly":null}}
             """);
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         writer.Backends.ShouldContain(backend => backend.Name == "sqlite" && backend.Location == StorePath && backend.WinsOnRead);
         writer.Backends.ShouldContain(backend => backend.Name == "json" && backend.Location == ConfigPath);
         return writer;

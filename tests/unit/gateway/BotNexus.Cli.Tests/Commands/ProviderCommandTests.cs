@@ -91,7 +91,7 @@ public partial class ProviderCommandTests : IDisposable
     [Fact]
     public void AuthFileEntry_serializes_in_GatewayAuthManager_compatible_format()
     {
-        var entry = new AuthFileCredentialStore.AuthFileEntry
+        var entry = new AuthFileEntry
         {
             Type = "oauth",
             Refresh = "ghu_refresh_token",
@@ -120,7 +120,7 @@ public partial class ProviderCommandTests : IDisposable
     [Fact]
     public void AuthFileEntry_roundtrips_through_dictionary_serialization()
     {
-        var entries = new Dictionary<string, AuthFileCredentialStore.AuthFileEntry>(StringComparer.OrdinalIgnoreCase)
+        var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase)
         {
             ["github-copilot"] = new()
             {
@@ -128,34 +128,27 @@ public partial class ProviderCommandTests : IDisposable
                 Refresh = "refresh123",
                 Access = "access456",
                 Expires = 1700000000000,
-                Endpoint = "https://api.githubcopilot.com"
+                Endpoint = "https://api.githubcopilot.com",
+                Host = "acme.ghe.com"
             }
         };
 
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        };
+        var json = AuthFileFormat.Serialize(entries);
+        var deserialized = AuthFileFormat.Parse(json);
 
-        var json = JsonSerializer.Serialize(entries, options);
-        var deserialized = JsonSerializer.Deserialize<Dictionary<string, AuthFileCredentialStore.AuthFileEntry>>(
-            json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-
-        deserialized.ShouldNotBeNull();
         deserialized.ShouldContainKey("github-copilot");
         deserialized["github-copilot"].Type.ShouldBe("oauth");
         deserialized["github-copilot"].Refresh.ShouldBe("refresh123");
         deserialized["github-copilot"].Access.ShouldBe("access456");
         deserialized["github-copilot"].Expires.ShouldBe(1700000000000);
         deserialized["github-copilot"].Endpoint.ShouldBe("https://api.githubcopilot.com");
+        deserialized["github-copilot"].Host.ShouldBe("acme.ghe.com");
     }
 
     [Fact]
     public void AuthFileEntry_omits_null_endpoint()
     {
-        var entry = new AuthFileCredentialStore.AuthFileEntry
+        var entry = new AuthFileEntry
         {
             Type = "oauth",
             Refresh = "r",
@@ -176,7 +169,7 @@ public partial class ProviderCommandTests : IDisposable
     {
         // CopilotOAuth returns ExpiresAt in seconds; auth.json stores milliseconds
         long expiresAtSeconds = 1700000000;
-        var entry = new AuthFileCredentialStore.AuthFileEntry
+        var entry = new AuthFileEntry
         {
             Expires = expiresAtSeconds * 1000
         };

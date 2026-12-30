@@ -1,5 +1,4 @@
 using System.IO.Abstractions.TestingHelpers;
-using System.Reflection;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Copilot.Discovery;
@@ -46,7 +45,8 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         var manager = CreateManager(Config(("github-copilot", null)));
 
         (await manager.GetApiKeyAsync("github-copilot")).ShouldBe(GitHub.CopilotToken);
-        manager.GetConfiguredCopilotAuthority("github-copilot").ShouldBe(CopilotAuthority.GitHub);
+        CopilotProviderInstances.ConfiguredAuthority(Instances(Config(("github-copilot", null))).GetConfiguredProviderInstances(), "github-copilot")
+            .ShouldBe(CopilotAuthority.GitHub);
 
         _server.Requests.ShouldHaveSingleItem().Uri.ToString().ShouldBe("https://api.github.com/copilot_internal/v2/token");
         ReadAuth()["github-copilot"].TryGetProperty("host", out _).ShouldBeFalse();
@@ -84,7 +84,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         (outcome.ErrorMessage ?? string.Empty).ShouldNotContain("contoso");
         (await manager.GetApiKeyAsync("copilot-x")).ShouldBeNull();
         manager.GetApiEndpoint("copilot-x").ShouldBeNull();
-        manager.ResolveCopilotAccountCredential("copilot-x").ShouldBeNull();
+        manager.ResolveAccountCredential("copilot-x").ShouldBeNull();
         _server.Requests.ShouldBeEmpty();
     }
 
@@ -224,9 +224,9 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         WriteAuth(("copilot-team", Entry(Acme, Acme.Host, expired: true)));
         var config = Config(("copilot-team", Acme.Host));
         GatewayAuthManager? manager = null;
-        manager = CreateManager(config, async (entry, ct) =>
+        manager = CreateManager(config, async (credentials, ct) =>
         {
-            var refreshed = await RefreshThroughFakeServer(entry, ct);
+            var refreshed = await ExchangeThroughFakeServer(credentials, ct);
             config.Providers.ShouldNotBeNull()["copilot-team"].Host = Contoso.Host;
             WriteAuth(("copilot-team", Entry(Contoso, Contoso.Host, expired: false)));
             manager?.InvalidateCache();
@@ -257,15 +257,15 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
             ("copilot-acme", Entry(Acme, Acme.Host, expired: false)));
         var manager = CreateManager(Config(("github-copilot", null), ("copilot-acme", Acme.Host)));
 
-        var publicCredential = manager.ResolveCopilotAccountCredential("github-copilot");
+        var publicCredential = manager.ResolveAccountCredential("github-copilot");
         publicCredential.ShouldNotBeNull();
-        publicCredential.Authority.ShouldBe(CopilotAuthority.GitHub);
-        publicCredential.OAuthToken.ShouldBe(GitHub.GitHubToken);
+        CopilotAuthority.FromOptional(publicCredential.IssuerHost).ShouldBe(CopilotAuthority.GitHub);
+        publicCredential.Token.ShouldBe(GitHub.GitHubToken);
 
-        var acmeCredential = manager.ResolveCopilotAccountCredential("copilot-acme");
+        var acmeCredential = manager.ResolveAccountCredential("copilot-acme");
         acmeCredential.ShouldNotBeNull();
-        acmeCredential.Authority.Value.ShouldBe("acme.ghe.com");
-        acmeCredential.OAuthToken.ShouldBe(Acme.GitHubToken);
+        CopilotAuthority.FromOptional(acmeCredential.IssuerHost).Value.ShouldBe("acme.ghe.com");
+        acmeCredential.Token.ShouldBe(Acme.GitHubToken);
     }
 
     [Fact]
@@ -326,9 +326,9 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         var discoveryClient = new CopilotDiscoveryClient(_http);
         foreach (var instance in new[] { "copilot-acme", "copilot-contoso" })
         {
-            var credential = reloaded.ResolveCopilotAccountCredential(instance);
+            var credential = reloaded.ResolveAccountCredential(instance);
             credential.ShouldNotBeNull();
-            (await discoveryClient.GetUserAsync(credential.OAuthToken, credential.Authority, CancellationToken.None)).ShouldNotBeNull();
+            (await discoveryClient.GetUserAsync(credential.Token, CopilotAuthority.FromOptional(credential.IssuerHost), CancellationToken.None)).ShouldNotBeNull();
         }
 
         _server.RequestsFor(Acme).ShouldContain(r => r.Uri.Host == "copilot-api.acme.ghe.com" && r.Bearer == Acme.CopilotToken);
@@ -391,7 +391,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
     [InlineData("https://acme.ghe.com/path", false)]
     public void Validator_AcceptsOnlyGitHubDotComOrGheDotComHosts(string host, bool valid)
     {
-        var errors = PlatformConfigValidator.Validate(Config(("copilot-x", host)));
+        var errors = ValidationFailures(Config(("copilot-x", host)));
 
         errors.Any(e => e.Contains("providers.copilot-x.host", StringComparison.OrdinalIgnoreCase)).ShouldBe(!valid);
     }
@@ -407,7 +407,7 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
             }
         };
 
-        PlatformConfigValidator.Validate(config)
+        ValidationFailures(config)
             .ShouldContain(e => e.Contains("providers.openai.host", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -462,28 +462,22 @@ public sealed class GatewayAuthManagerCopilotAuthorityTests : IDisposable
         => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(_fileSystem.File.ReadAllText(_authFilePath))
            ?? throw new InvalidOperationException("auth.json is empty.");
 
-    private GatewayAuthManager CreateManager(PlatformConfig config, Func<GatewayAuthManager.AuthEntry, CancellationToken, Task<GatewayAuthManager.AuthEntry>>? refresh = null)
-    {
-        var manager = new GatewayAuthManager(
+    private GatewayAuthManager CreateManager(
+        PlatformConfig config,
+        Func<OAuthCredentials, CancellationToken, Task<OAuthCredentials>>? exchange = null)
+        => new(
             new StaticOptionsMonitor(config),
             NullLogger<GatewayAuthManager>.Instance,
             _fileSystem,
+            [new CopilotProviderAuthContributor(new CopilotCredentialRefresher(exchange ?? ExchangeThroughFakeServer))],
             NullProviderHealthObserver.Instance,
-            refresh ?? RefreshThroughFakeServer);
-        SetPath(manager, "_authFilePath", _authFilePath);
-        SetPath(manager, "_legacyAuthFilePath", Path.Combine(Path.GetDirectoryName(_authFilePath) ?? string.Empty, "missing-legacy.json"));
-        return manager;
-    }
+            new AuthFilePaths(_authFilePath, Path.Combine(Path.GetDirectoryName(_authFilePath) ?? string.Empty, "missing-legacy.json")));
 
-    private Task<GatewayAuthManager.AuthEntry> RefreshThroughFakeServer(GatewayAuthManager.AuthEntry entry, CancellationToken cancellationToken)
-        => GatewayAuthManager.RefreshEntryAsync(entry, (credentials, token) => CopilotOAuth.RefreshAsync(_http, credentials, token), cancellationToken);
+    private Task<OAuthCredentials> ExchangeThroughFakeServer(OAuthCredentials credentials, CancellationToken cancellationToken)
+        => CopilotOAuth.RefreshAsync(_http, credentials, cancellationToken);
 
-    private static void SetPath(GatewayAuthManager manager, string field, string value)
-    {
-        var info = typeof(GatewayAuthManager).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance);
-        info.ShouldNotBeNull();
-        info.SetValue(manager, value);
-    }
+    private static IEnumerable<string> ValidationFailures(PlatformConfig config)
+        => new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new CopilotProviderAuthContributor()])).Validate(null, config).Failures ?? [];
 
     private sealed class StaticOptionsMonitor(PlatformConfig value) : IOptionsMonitor<PlatformConfig>
     {

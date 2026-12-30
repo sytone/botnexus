@@ -291,7 +291,7 @@ public sealed class PostConfigureStoreNormalisationTests : IDisposable
             """;
         File.WriteAllText(_configPath, json);
         var configuration = new ConfigurationBuilder()
-            .AddResilientJsonFile(_configPath, optional: false, reloadOnChange: false, validatePlatformConfig: false)
+            .AddResilientJsonFile(_configPath, providerAuth: NoProviderAuthRules.Validator(), optional: false, reloadOnChange: false, validatePlatformConfig: false)
             .Build();
         var config = new PlatformConfig();
         configuration.Bind(config);

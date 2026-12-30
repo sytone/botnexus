@@ -35,6 +35,39 @@ public static class CopilotAuthorityEndpoints
     public static string DefaultApiBaseUrl(CopilotAuthority authority)
         => authority.IsGitHubDotCom ? GitHubDotComDefaultApiBaseUrl : $"https://copilot-api.{authority.Value}";
 
+    // The exact public Copilot API hosts a github.com account's session may be attributed to. Account
+    // attribution is stricter than routing (any *.githubcopilot.com host), because quota and header
+    // scope must only ever describe the public service the account signed in to.
+    private static readonly string[] PublicAccountApiHosts =
+    [
+        "api.githubcopilot.com",
+        "api.individual.githubcopilot.com",
+        "api.business.githubcopilot.com",
+        "api.enterprise.githubcopilot.com",
+    ];
+
+    /// <summary>
+    /// Returns <c>true</c> when calls through <paramref name="endpoint"/> may be attributed to an
+    /// account of <paramref name="authority"/>: blank (not yet exchanged), or for github.com one of
+    /// the exact public API hosts over https on the default port without userinfo, and for a GHE.com
+    /// authority an endpoint that passes <see cref="IsTrustedApiEndpoint"/>.
+    /// </summary>
+    /// <param name="authority">The account's authentication authority.</param>
+    /// <param name="endpoint">The stored or configured API endpoint (may be null).</param>
+    public static bool IsAccountApiEndpoint(CopilotAuthority authority, string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+            return true;
+        if (!authority.IsGitHubDotCom)
+            return IsTrustedApiEndpoint(authority, endpoint);
+
+        return Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttps
+            && PublicAccountApiHosts.Contains(uri.Host, StringComparer.Ordinal)
+            && uri.IsDefaultPort
+            && string.IsNullOrEmpty(uri.UserInfo);
+    }
+
     /// <summary>
     /// Returns <c>true</c> when <paramref name="apiEndpoint"/> may carry this authority's Copilot
     /// session token. github.com keeps the existing <see cref="CopilotEndpointAllowlist"/> policy. An

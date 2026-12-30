@@ -40,7 +40,7 @@ public sealed class LocalChildEnvironmentConfigStoreTests
                 await File.WriteAllTextAsync(configPath,
                     "{\"gateway\":{\"localChildEnvironmentPassThrough\":[\"BN4749_PROJECTION_ONLY\"]}}");
 
-            var configuration = new ConfigurationBuilder().AddPlatformConfiguration(configPath).Build();
+            var configuration = new ConfigurationBuilder().AddPlatformConfiguration(configPath, NoProviderAuthRules.Validator()).Build();
             using var configurationLifetime = (IDisposable)configuration;
             var services = new ServiceCollection();
             services.Configure<PlatformConfig>(configuration);

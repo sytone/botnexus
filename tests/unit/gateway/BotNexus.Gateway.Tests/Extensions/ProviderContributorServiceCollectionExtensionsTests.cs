@@ -3,10 +3,11 @@ using System.IO.Abstractions.TestingHelpers;
 using System.Reflection;
 using BotNexus.Agent.Providers.Anthropic;
 using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Authentication;
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.ModelFamilies;
 using BotNexus.Agent.Providers.Copilot.AccountUsage;
-using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Agent.Providers.Core.Embeddings;
@@ -64,6 +65,15 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddProviderContributors_FindsTheCopilotAuthContributor()
+    {
+        using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
+
+        services.GetServices<IProviderAuthContributor>().Select(c => c.GetType())
+            .ShouldBe([typeof(CopilotProviderAuthContributor)]);
+    }
+
+    [Fact]
     public void AddProviderContributors_FindsEveryShippedRuntimeContract()
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
@@ -112,12 +122,33 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void ExtensionProviderContracts_NeverIncludesADeployedOnlyContract()
+    {
+        ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(DeployedOnlyContributor))
+            .ShouldBe([typeof(IProviderHostClaim), typeof(IDeployedOnlyContract)], ignoreOrder: true);
+        ProviderContributorServiceCollectionExtensions.ExtensionProviderContracts(typeof(DeployedOnlyContributor))
+            .ShouldBe([typeof(IProviderHostClaim)]);
+    }
+
+    [Fact]
+    public void ExtensionProviderContracts_DeployedOnlyContractWithConstructorDependencies_IsRefusedWithoutFailingTheLoad()
+    {
+        // Shaped like an extension's IProviderAuthContributor: deployed-only and stateless, but taking a dependency.
+        Should.Throw<InvalidOperationException>(() => ProviderContributorServiceCollectionExtensions.ProviderContracts(typeof(PortedDeployedOnlyContributor)));
+
+        ProviderContributorServiceCollectionExtensions.ExtensionProviderContracts(typeof(PortedDeployedOnlyContributor)).ShouldBeEmpty();
+        ProviderContributorServiceCollectionExtensions.HostOnlyProviderContracts(typeof(PortedDeployedOnlyContributor))
+            .ShouldBe([typeof(IStatelessDeployedOnlyContract)]);
+    }
+
+    [Fact]
     public void AddProviderContributors_IsIdempotent()
     {
         var services = new ServiceCollection().AddProviderContributors().AddProviderContributors();
 
         services.Count(d => d.ServiceType == typeof(IModelCatalogContributor)).ShouldBe(6);
         services.Count(d => d.ServiceType == typeof(IProviderServiceContributor)).ShouldBe(1);
+        services.Count(d => d.ServiceType == typeof(IProviderAuthContributor)).ShouldBe(1);
     }
 
     [Fact]
@@ -487,6 +518,22 @@ public sealed class ProviderContributorServiceCollectionExtensionsTests
     }
 
     private sealed class HiddenContributor;
+
+    public interface IDeployedOnlyContract : IDeployedProviderContract;
+
+    public interface IStatelessDeployedOnlyContract : IDeployedProviderContract, IStatelessProviderContract;
+
+    private sealed class PortedDeployedOnlyContributor(FixedEndpoint endpoint) : IStatelessDeployedOnlyContract
+    {
+        public string? Endpoint => endpoint.GetApiEndpoint("ported");
+    }
+
+    private sealed class DeployedOnlyContributor : IProviderHostClaim, IDeployedOnlyContract
+    {
+        public string ProviderId => "deployed";
+        public IReadOnlyList<string> Domains => [];
+        public int Precedence => 0;
+    }
 
     private sealed class FixedEndpoint(string? endpoint) : IProviderEndpointResolver
     {

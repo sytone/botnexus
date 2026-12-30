@@ -8,7 +8,7 @@ using BotNexus.Gateway.Configuration.Writers;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class InitCommand
+internal sealed class InitCommand(CliConfigMutation configMutation)
 {
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
     {
@@ -148,7 +148,7 @@ internal sealed class InitCommand
         return 0;
     }
 
-    private static async Task WriteConfigAsync(PlatformConfig config, string configPath, CancellationToken cancellationToken)
+    private async Task WriteConfigAsync(PlatformConfig config, string configPath, CancellationToken cancellationToken)
     {
         PlatformConfigLoader.EnsureConfigDirectory(Path.GetDirectoryName(configPath) ?? PlatformConfigLoader.DefaultHomePath);
         var generated = ConfigDocument.CreateForFreshInstall(config);
@@ -159,7 +159,7 @@ internal sealed class InitCommand
         var homeRoot = Path.GetDirectoryName(configPath) ?? BotNexusHome.ResolveHomePath();
         var backupsDir = PlatformAgentReconciliationService.ResolveBackupDirectory(
             new BotNexusHome(fileSystem, homeRoot));
-        var writer = ConfigWriterFactory.Create(configPath, fileSystem, new ConfigBackupService(backupsDir, fileSystem));
+        var writer = ConfigWriterFactory.Create(configPath, fileSystem, configMutation.ProviderAuth, new ConfigBackupService(backupsDir, fileSystem));
         await writer.MutateDocumentAsync(
             document => document.ReplaceWith(generated),
             "before-init-write",

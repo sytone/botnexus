@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Domain;
@@ -321,6 +322,14 @@ public sealed class ProviderAuthenticationConfig
 /// <summary>Provider-specific configuration.</summary>
 public sealed class ProviderConfig
 {
+    /// <summary>
+    /// Projects this configuration into the provider-neutral view provider packages read, so a
+    /// provider decides what its own settings mean without referencing gateway configuration types.
+    /// </summary>
+    /// <param name="name">The provider-instance key this configuration is declared under.</param>
+    public ConfiguredProviderInstance ToConfiguredProviderInstance(string name)
+        => new(name, Type, Enabled, Host, BaseUrl) { ChatApi = this.ResolveChatApi(), AuthenticationMode = Authentication?.Type };
+
     /// <summary>
     /// Built-in provider type implemented by this configured provider instance. Null preserves the
     /// legacy behavior where the dictionary key itself identifies the provider.

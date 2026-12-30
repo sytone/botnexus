@@ -24,6 +24,12 @@ public sealed record ConfiguredProviderInstance(
     public string? ChatApi { get; init; }
 
     /// <summary>
+    /// The configured authentication mode, or <c>null</c> when the provider's default applies. A
+    /// provider only attributes calls to an account under the mode it declares for that purpose.
+    /// </summary>
+    public string? AuthenticationMode { get; init; }
+
+    /// <summary>
     /// Finds an instance by name, preferring an exact match and then a case-insensitive one: the
     /// same lookup the host's configuration uses, so a provider package and the host never disagree
     /// about which configuration an instance key names. Returns <c>null</c> when none matches.

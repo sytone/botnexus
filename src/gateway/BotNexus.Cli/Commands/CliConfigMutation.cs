@@ -35,8 +35,28 @@ internal sealed record CliConfigMutationResult(
     }
 }
 
-internal static class CliConfigMutation
+/// <summary>
+/// The CLI's configuration authority: every command reads and writes configuration through the one
+/// instance the CLI root composes, so every write applies the same provider-owned rules.
+/// </summary>
+/// <param name="providerAuth">The provider-owned configuration rules, composed once per process.</param>
+internal sealed class CliConfigMutation(ProviderAuthConfigurationValidator providerAuth)
 {
+    /// <summary>
+    /// The provider-owned configuration rules every write and validation applies. Exposed for the
+    /// commands that drive a writer operation this class does not wrap (store reconciliation).
+    /// </summary>
+    public ProviderAuthConfigurationValidator ProviderAuth { get; } = providerAuth
+        ?? throw new ArgumentNullException(nameof(providerAuth));
+
+    /// <summary>
+    /// Validates a complete candidate document by the rules a write applies, including the
+    /// provider-owned ones, without writing anything.
+    /// </summary>
+    /// <param name="rawJson">The candidate document's full JSON text.</param>
+    /// <returns>One message per problem; empty when the candidate is valid.</returns>
+    public IReadOnlyList<string> Validate(string rawJson) => PlatformConfigLoader.ValidateRawJson(rawJson, ProviderAuth);
+
     /// <summary>
     /// Applies <paramref name="mutation"/> to the raw config document at
     /// <paramref name="configPath"/> and persists it only if the resulting document validates.
@@ -55,7 +75,7 @@ internal static class CliConfigMutation
     /// fails closed.
     /// </param>
     /// <returns>Process exit code: 0 when persisted, 1 when rejected.</returns>
-    public static async Task<CliConfigMutationResult> ApplyAsync(
+    public async Task<CliConfigMutationResult> ApplyAsync(
         string configPath,
         Func<ConfigDocument, string?> mutation,
         string reason,
@@ -70,7 +90,7 @@ internal static class CliConfigMutation
     /// <see cref="ApplyAsync(string, Func{ConfigDocument, string?}, string, bool, CancellationToken, IReadOnlyCollection{string}?)"/>
     /// but takes the home as the configuration identity, so the caller never names a backend file.
     /// </summary>
-    public static async Task<CliConfigMutationResult> ApplyToHomeAsync(
+    public async Task<CliConfigMutationResult> ApplyToHomeAsync(
         string homePath,
         Func<ConfigDocument, string?> mutation,
         string reason,
@@ -140,14 +160,14 @@ internal static class CliConfigMutation
     /// is therefore advisory only - the authoritative read happens inside
     /// <see cref="ApplyAsync"/>, so the mutation callback must re-check anything it depends on.
     /// </summary>
-    public static async Task<ConfigDocument> ReadAsync(string configPath, CancellationToken cancellationToken)
+    public async Task<ConfigDocument> ReadAsync(string configPath, CancellationToken cancellationToken)
         => await CreateWriter(configPath).ReadDocumentAsync(cancellationToken);
 
     /// <summary>
     /// Reads the configuration document of the BotNexus home at <paramref name="homePath"/>; the
     /// home-keyed counterpart of <see cref="ReadAsync"/>, with the same advisory-only semantics.
     /// </summary>
-    public static async Task<ConfigDocument> ReadFromHomeAsync(string homePath, CancellationToken cancellationToken)
+    public async Task<ConfigDocument> ReadFromHomeAsync(string homePath, CancellationToken cancellationToken)
         => await CreateWriterForHome(homePath).ReadDocumentAsync(cancellationToken);
 
     /// <summary>
@@ -156,24 +176,28 @@ internal static class CliConfigMutation
     /// non-validating mutate overload go through the same construction rather than re-deriving the
     /// backup directory.
     /// </summary>
-    public static PlatformConfigWriter CreateWriter(string configPath)
+    public PlatformConfigWriter CreateWriter(string configPath)
     {
         var directory = Path.GetDirectoryName(configPath) ?? BotNexusHome.ResolveHomePath();
         PlatformConfigLoader.EnsureConfigDirectory(directory);
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backupsDir = Path.Combine(directory, "backups");
-        return ConfigWriterFactory.Create(configPath, fileSystem, new ConfigBackupService(backupsDir, fileSystem));
+        return ConfigWriterFactory.Create(
+            configPath, fileSystem, ProviderAuth, new ConfigBackupService(backupsDir, fileSystem));
     }
 
-    private static PlatformConfigWriter CreateWriterForHome(string homePath)
+    private PlatformConfigWriter CreateWriterForHome(string homePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
         PlatformConfigLoader.EnsureConfigDirectory(homePath);
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         return ConfigWriterFactory.CreateForHome(
-            homePath, fileSystem, new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem));
+            homePath,
+            fileSystem,
+            ProviderAuth,
+            new ConfigBackupService(Path.Combine(homePath, "backups"), fileSystem));
     }
 
     /// <summary>
@@ -187,14 +211,14 @@ internal static class CliConfigMutation
     /// <see cref="CreateWriter"/> writes into would list snapshots it could not restore, and
     /// restore snapshots it had never listed.
     /// </remarks>
-    public static ConfigBackupRestoreService CreateRestoreService(string configPath)
+    public ConfigBackupRestoreService CreateRestoreService(string configPath)
     {
         var directory = Path.GetDirectoryName(configPath) ?? BotNexusHome.ResolveHomePath();
         PlatformConfigLoader.EnsureConfigDirectory(directory);
 
         var fileSystem = new System.IO.Abstractions.FileSystem();
         var backups = new ConfigBackupService(Path.Combine(directory, "backups"), fileSystem);
-        var writer = ConfigWriterFactory.Create(configPath, fileSystem, backups);
+        var writer = ConfigWriterFactory.Create(configPath, fileSystem, ProviderAuth, backups);
         return new ConfigBackupRestoreService(backups, writer, fileSystem);
     }
 }

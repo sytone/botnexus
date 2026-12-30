@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -19,7 +20,7 @@ public sealed class DefaultProviderHealthCheckTests
         var config = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         config.CurrentValue.Returns(new PlatformConfig());
         var fileSystem = Substitute.For<IFileSystem>();
-        _authManager = new GatewayAuthManager(config, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        _authManager = new GatewayAuthManager(config, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
     }
 
     private DefaultProviderHealthCheck CreateSut() =>

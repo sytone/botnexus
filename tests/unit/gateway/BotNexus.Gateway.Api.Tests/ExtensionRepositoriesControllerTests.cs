@@ -17,10 +17,10 @@ public sealed class ExtensionRepositoriesControllerTests : IDisposable
     private ExtensionRepositoriesController Create(ExtensionCloneOutcome? cloneOutcome = null)
     {
         Directory.CreateDirectory(_root);
-        var registry = new ExtensionRepositoryRegistryService(Path.Combine(_root, "config.json"), new FileSystem());
+        var registry = new ExtensionRepositoryRegistryService(Path.Combine(_root, "config.json"), new FileSystem(), NoProviderAuthRules.Validator());
         var source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         if (cloneOutcome is null)
-            return new ExtensionRepositoriesController(registry, ExtensionLifecycleReconciler.CreateDefault(_root, source));
+            return new ExtensionRepositoriesController(registry, ExtensionLifecycleReconciler.CreateDefault(_root, source, NoProviderAuthRules.Validator()));
 
         var reconciler = new ExtensionLifecycleReconciler(
             _root,

@@ -15,6 +15,7 @@ public sealed class CopilotProviderCliContributor : IProviderCliContributor
     private readonly CopilotProviderSetup _setup;
     private readonly CopilotDiagnostics _diagnostics;
     private readonly IProviderCliHome _home;
+    private readonly IProviderConfigurationReader _configuration;
 
     /// <summary>
     /// Creates the contributor from the host's CLI ports; the diagnostics talk to GitHub over the
@@ -28,14 +29,20 @@ public sealed class CopilotProviderCliContributor : IProviderCliContributor
         : this(
             new CopilotProviderSetup(store, configuration, display),
             new CopilotDiagnostics(display, store, configuration, CopilotCliTransport.Default),
+            configuration,
             home)
     {
     }
 
-    internal CopilotProviderCliContributor(CopilotProviderSetup setup, CopilotDiagnostics diagnostics, IProviderCliHome home)
+    internal CopilotProviderCliContributor(
+        CopilotProviderSetup setup,
+        CopilotDiagnostics diagnostics,
+        IProviderConfigurationReader configuration,
+        IProviderCliHome home)
     {
         _setup = setup;
         _diagnostics = diagnostics;
+        _configuration = configuration;
         _home = home;
     }
 
@@ -80,11 +87,12 @@ public sealed class CopilotProviderCliContributor : IProviderCliContributor
         cmd.SetHandler(async invocation =>
         {
             var parse = invocation.ParseResult;
+            var home = _home.Resolve(parse.GetValueForOption(context.TargetOption));
             var launch = new ProviderSetupLaunch(
                 _setup.ForHost(parse.GetValueForOption(hostOption)),
-                ResolveInstance(parse.GetValueForOption(instanceOption)),
+                await ResolveInstanceAsync(home, parse.GetValueForOption(instanceOption)),
                 CopilotProviderInstance.DefaultKey,
-                _home.Resolve(parse.GetValueForOption(context.TargetOption)),
+                home,
                 parse.GetValueForOption(context.VerboseOption));
             invocation.ExitCode = await context.Setup.RunAsync(launch, CancellationToken.None);
         });
@@ -104,7 +112,7 @@ public sealed class CopilotProviderCliContributor : IProviderCliContributor
         {
             var parse = invocation.ParseResult;
             var home = _home.Resolve(parse.GetValueForOption(context.TargetOption));
-            var instance = ResolveInstance(parse.GetValueForOption(instanceOption));
+            var instance = await ResolveInstanceAsync(home, parse.GetValueForOption(instanceOption));
             invocation.ExitCode = await execute(home, instance, CancellationToken.None);
         });
         return cmd;
@@ -123,7 +131,7 @@ public sealed class CopilotProviderCliContributor : IProviderCliContributor
         {
             var parse = invocation.ParseResult;
             var home = _home.Resolve(parse.GetValueForOption(context.TargetOption));
-            var instance = ResolveInstance(parse.GetValueForOption(instanceOption));
+            var instance = await ResolveInstanceAsync(home, parse.GetValueForOption(instanceOption));
             var modelId = parse.GetValueForOption(modelOption);
             var prompt = parse.GetValueForOption(promptOption) ?? DefaultPrompt;
             invocation.ExitCode = await _diagnostics.ExecuteTestAsync(home, instance, modelId, prompt, CancellationToken.None);
@@ -134,8 +142,8 @@ public sealed class CopilotProviderCliContributor : IProviderCliContributor
     private static Option<string> CreateInstanceOption()
         => new("--instance", () => CopilotProviderInstance.DefaultKey, "Configured GitHub Copilot provider-instance name.");
 
-    private static string ResolveInstance(string? instance)
-        => CopilotProviderInstance.Normalize(instance ?? CopilotProviderInstance.DefaultKey);
+    private Task<string> ResolveInstanceAsync(string home, string? instance)
+        => CopilotProviderInstance.NormalizeAsync(_configuration, home, instance ?? CopilotProviderInstance.DefaultKey, CancellationToken.None);
 }
 
 /// <summary>

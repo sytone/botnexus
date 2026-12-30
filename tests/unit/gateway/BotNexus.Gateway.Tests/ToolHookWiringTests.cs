@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
@@ -151,7 +152,7 @@ public sealed class ToolHookWiringTests
 
         return new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new StaticToolFactory(),
             new StubWorkspaceManager(),

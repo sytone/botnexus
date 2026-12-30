@@ -58,7 +58,11 @@ public interface IProviderSetupSession
 
     /// <summary>
     /// Persists anything the session staged, after the provider entry has been written. Not called
-    /// when the write fails.
+    /// when the write fails. Persisting is the commit point and must be the last thing it does: it
+    /// either persists everything and returns, or throws having persisted nothing, and it never
+    /// reports to the operator (the host prints <see cref="ProviderSetupResult.CommitReceipt"/>
+    /// afterwards). When it throws, the host restores the entry it wrote, as far as it can, before
+    /// the failure propagates, so the configuration does not reference state that was not persisted.
     /// </summary>
     /// <param name="cancellationToken">Cancels the commit.</param>
     Task CommitAsync(CancellationToken cancellationToken);
@@ -94,12 +98,19 @@ public sealed record ProviderSetupResult(string ApiKey)
     /// <summary>Further provider settings written after the common ones, in insertion order.</summary>
     public ProviderSettings AdditionalSettings { get; init; } = new();
 
+    /// <summary>
+    /// Plain text the host prints once <see cref="IProviderSetupSession.CommitAsync"/> has succeeded,
+    /// describing what the commit saved; <see langword="null"/> prints nothing. Reporting it from the
+    /// host keeps a console failure from being mistaken for a failed commit.
+    /// </summary>
+    public string? CommitReceipt { get; init; }
+
     // For an API-key setup ApiKey is the raw key the operator typed, so the generated member
     // printing would leak it into any log line or failure message that formats the result.
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append($"ApiKey = redacted, BaseUrl = {BaseUrl}, Api = {Api}, DefaultModel = {DefaultModel}, ");
-        builder.Append($"OfferCatalogueModels = {OfferCatalogueModels}");
+        builder.Append($"OfferCatalogueModels = {OfferCatalogueModels}, CommitReceipt = {CommitReceipt}");
         return true;
     }
 }

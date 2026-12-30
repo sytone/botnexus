@@ -328,7 +328,7 @@ public sealed class RuntimeConfigProviderIntegrationTests : IAsyncLifetime
         Action<string, Exception?>? onLoadFailure = null)
     {
         var builder = new ConfigurationBuilder()
-            .AddResilientJsonFile(configPath, optional: false, reloadOnChange: true, onLoadFailure: onLoadFailure);
+            .AddResilientJsonFile(configPath, providerAuth: DeployedProviderAuth.Validator(), optional: false, reloadOnChange: true, onLoadFailure: onLoadFailure);
         if (ownershipProbe is not null)
             builder.Add(ownershipProbe);
         var root = builder.Build();

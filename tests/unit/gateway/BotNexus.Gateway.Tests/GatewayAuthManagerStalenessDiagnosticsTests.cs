@@ -1,7 +1,8 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
-using System.Reflection;
 using System.Text.Json;
+using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -145,9 +146,8 @@ public sealed class GatewayAuthManagerStalenessDiagnosticsTests
             fileSystem.Directory.Returns(_storage.Directory);
             var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
             monitor.CurrentValue.Returns(new PlatformConfig());
-            Manager = new GatewayAuthManager(monitor, Logger, fileSystem);
-            SetPath("_authFilePath", PrimaryPath);
-            SetPath("_legacyAuthFilePath", LegacyPath);
+            Manager = new GatewayAuthManager(monitor, Logger, fileSystem, [new CopilotProviderAuthContributor()],
+                NullProviderHealthObserver.Instance, new AuthFilePaths(PrimaryPath, LegacyPath));
         }
 
         public void WriteCredentials(string primary, string legacy)
@@ -165,12 +165,6 @@ public sealed class GatewayAuthManagerStalenessDiagnosticsTests
             _storage.File.SetLastWriteTimeUtc(path, _stamp);
         }
 
-        private void SetPath(string name, string path)
-        {
-            var field = typeof(GatewayAuthManager).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException($"Missing auth field {name}");
-            field.SetValue(Manager, path);
-        }
     }
 
     private sealed record LogRecord(LogLevel Level, string Message,

@@ -80,11 +80,16 @@ public sealed class ExtensionLifecycleReconciler
     }
 
     /// <summary>Creates the production pipeline shared by CLI and gateway API hosts.</summary>
-    public static ExtensionLifecycleReconciler CreateDefault(string home, string repoRoot, bool verbose = false, Action<string>? report = null)
+    public static ExtensionLifecycleReconciler CreateDefault(
+        string home,
+        string repoRoot,
+        ProviderAuthConfigurationValidator providerAuth,
+        bool verbose = false,
+        Action<string>? report = null)
     {
         home = Path.GetFullPath(home);
         repoRoot = ResolveRepositoryRoot(repoRoot);
-        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new System.IO.Abstractions.FileSystem());
+        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new System.IO.Abstractions.FileSystem(), providerAuth);
         var cloneReconciler = new ExtensionRepositoryCloneReconciler(home, registry);
         var buildService = new ExtensionProjectBuildService(
             new DotNetExtensionProjectBuildRunner(verbose),

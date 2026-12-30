@@ -23,8 +23,8 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
             """,
             configPath =>
             {
-                var sync = PlatformConfigLoader.Load(configPath, validateOnLoad: true);
-                var async = PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true).GetAwaiter().GetResult();
+                var sync = PlatformConfigLoader.Load(configPath, validateWith: DeployedProviderAuth.Validator());
+                var async = PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()).GetAwaiter().GetResult();
 
                 sync.PlatformVersion.ShouldBe(async.PlatformVersion);
                 sync.Agents.ShouldNotBeNull();
@@ -39,7 +39,7 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
     [Fact]
     public Task LoadAndLoadAsync_ValidationDisabled_BothSkipValidation()
         => WithConfigFileAsync(
-            // Missing the agent provider would normally fail validation; with validateOnLoad: false
+            // Missing the agent provider would normally fail validation; with validateWith: null
             // both paths must return the (un-validated) config rather than throw.
             """
             {
@@ -49,8 +49,8 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
             """,
             configPath =>
             {
-                var sync = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
-                var async = PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false).GetAwaiter().GetResult();
+                var sync = PlatformConfigLoader.Load(configPath, validateWith: null);
+                var async = PlatformConfigLoader.LoadAsync(configPath, validateWith: null).GetAwaiter().GetResult();
 
                 sync.Gateway?.ListenUrl.ShouldBe("not-a-valid-url");
                 async.Gateway?.ListenUrl.ShouldBe("not-a-valid-url");
@@ -68,9 +68,9 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
             """,
             configPath =>
             {
-                var syncEx = Record.Exception(() => PlatformConfigLoader.Load(configPath, validateOnLoad: true));
+                var syncEx = Record.Exception(() => PlatformConfigLoader.Load(configPath, validateWith: DeployedProviderAuth.Validator()));
                 var asyncEx = Record.Exception(() =>
-                    PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: true).GetAwaiter().GetResult());
+                    PlatformConfigLoader.LoadAsync(configPath, validateWith: DeployedProviderAuth.Validator()).GetAwaiter().GetResult());
 
                 syncEx.ShouldBeOfType<OptionsValidationException>();
                 asyncEx.ShouldBeOfType<OptionsValidationException>();
@@ -83,9 +83,9 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
             "{ this is not valid json",
             configPath =>
             {
-                var syncEx = Record.Exception(() => PlatformConfigLoader.Load(configPath));
+                var syncEx = Record.Exception(() => PlatformConfigLoader.Load(configPath, DeployedProviderAuth.Validator()));
                 var asyncEx = Record.Exception(() =>
-                    PlatformConfigLoader.LoadAsync(configPath).GetAwaiter().GetResult());
+                    PlatformConfigLoader.LoadAsync(configPath, DeployedProviderAuth.Validator()).GetAwaiter().GetResult());
 
                 var syncValidation = syncEx.ShouldBeOfType<OptionsValidationException>();
                 var asyncValidation = asyncEx.ShouldBeOfType<OptionsValidationException>();
@@ -109,8 +109,8 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
             """,
             configPath =>
             {
-                var sync = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
-                var async = PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false).GetAwaiter().GetResult();
+                var sync = PlatformConfigLoader.Load(configPath, validateWith: null);
+                var async = PlatformConfigLoader.LoadAsync(configPath, validateWith: null).GetAwaiter().GetResult();
 
                 sync.Gateway?.ListenUrl.ShouldBe("http://localhost:5005");
                 sync.Gateway?.ListenUrl.ShouldBe(async.Gateway?.ListenUrl);
@@ -125,8 +125,8 @@ public sealed class PlatformConfigLoaderFinishLoadParityTests
             {
                 var missing = Path.Combine(Path.GetDirectoryName(configPath)!, "does-not-exist.json");
 
-                var sync = PlatformConfigLoader.Load(missing);
-                var async = PlatformConfigLoader.LoadAsync(missing).GetAwaiter().GetResult();
+                var sync = PlatformConfigLoader.Load(missing, DeployedProviderAuth.Validator());
+                var async = PlatformConfigLoader.LoadAsync(missing, DeployedProviderAuth.Validator()).GetAwaiter().GetResult();
 
                 sync.ShouldNotBeNull();
                 async.ShouldNotBeNull();

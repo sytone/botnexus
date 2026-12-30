@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
@@ -12,6 +13,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Agents;
+using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Isolation;
@@ -237,11 +239,8 @@ public sealed class InProcessIsolationStrategyTests
             {"github-copilot":{"type":"oauth","refresh":"synthetic-refresh","access":"synthetic-access","expires":4102444800000,"endpoint":"https://api.individual.githubcopilot.com"}}
             """));
         var auth = new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
-            NullLogger<GatewayAuthManager>.Instance, fileSystem);
-        typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
-            .ShouldNotBeNull().SetValue(auth, authPath);
-        typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
-            .ShouldNotBeNull().SetValue(auth, authPath + ".absent");
+            NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()],
+            NullProviderHealthObserver.Instance, new AuthFilePaths(authPath, authPath + ".absent"));
         var builder = new HostModelContextBuilder();
         CompactionOptions? concreteCompactionOptions = null;
         var compactionCalls = 0;
@@ -561,7 +560,7 @@ public sealed class InProcessIsolationStrategyTests
         var llmClient = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
         var strategy = new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
@@ -1754,7 +1753,7 @@ public sealed class InProcessIsolationStrategyTests
         var llmClient = new LlmClient(apiProviders ?? new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             contextBuilder ?? new PassthroughContextBuilder(),
             toolFactory ?? new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
@@ -2018,7 +2017,7 @@ public sealed class InProcessIsolationStrategyTests
         var llmClient = new LlmClient(new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new StaticAgentToolFactory(),
             new TestWorkspaceManager(),

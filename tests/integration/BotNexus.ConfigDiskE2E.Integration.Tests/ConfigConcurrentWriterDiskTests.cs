@@ -169,7 +169,7 @@ public sealed class ConfigConcurrentWriterDiskTests
     public async Task TwoWriterInstances_OnTheSameFile_DoNotClobberEachOther()
     {
         using var home = new ConfigHomeFixture(MaximalConfig.Json);
-        var second = new PlatformConfigWriter(home.ConfigPath, home.FileSystem, home.BackupService);
+        var second = new PlatformConfigWriter(home.ConfigPath, home.FileSystem, home.BackupService, writer: null, pristineStore: null, providerAuth: NoProviderAuthRules.Validator());
 
         var first = Task.Run(async () =>
         {

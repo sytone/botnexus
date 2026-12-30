@@ -25,6 +25,7 @@ internal sealed class ProviderCommand
     private readonly IReadOnlyList<IProviderAddContributor> _addForms;
     private readonly IReadOnlyList<IProviderAuthDisplayContributor> _authDisplays;
     private readonly IPlatformConfigAccessor _configuration;
+    private readonly CliConfigMutation _configMutation;
 
     public ProviderCommand(
         ProviderSetupWizard setup,
@@ -32,8 +33,10 @@ internal sealed class ProviderCommand
         IEnumerable<IProviderCliContributor> commands,
         IEnumerable<IProviderAddContributor> addForms,
         IEnumerable<IProviderAuthDisplayContributor> authDisplays,
-        IPlatformConfigAccessor configuration)
+        IPlatformConfigAccessor configuration,
+        CliConfigMutation configMutation)
     {
+        _configMutation = configMutation;
         _setup = setup;
         _activationReceipt = activationReceipt;
         _commands = commands.OrderBy(c => c.Order).ToArray();
@@ -206,7 +209,7 @@ internal sealed class ProviderCommand
             return 1;
         }
 
-        var existed = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+        var existed = (await _configMutation.ReadFromHomeAsync(home, cancellationToken))
             .FindEntryKey(ProvidersPath, name) is not null;
 
         // PATCH semantics: only the flags the caller actually supplied are written. Fields the CLI
@@ -222,7 +225,7 @@ internal sealed class ProviderCommand
         if (models.Count > 0)
             patch.Set("models", models.ToArray());
 
-        var exitCode = await CliConfigMutation.ApplyToHomeAsync(
+        var exitCode = await _configMutation.ApplyToHomeAsync(
             home,
             document =>
             {
@@ -247,7 +250,7 @@ internal sealed class ProviderCommand
             ? $"[green]✓[/] Provider [green]{name}[/] updated."
             : $"[green]✓[/] Provider [green]{name}[/] added.");
         exitCode.PrintReceipt();
-        var effectiveDocument = await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken);
+        var effectiveDocument = await _configMutation.ReadFromHomeAsync(home, cancellationToken);
         var effectiveKey = effectiveDocument.FindEntryKey(ProvidersPath, name);
         string? effectiveType = null;
         if (effectiveKey is not null)
@@ -286,9 +289,9 @@ internal sealed class ProviderCommand
             return WriteValidationError(binding.Error ?? "The provider settings are invalid.");
 
         var patch = ProviderSettingsProjection.ToConfigValueMap(binding.Settings);
-        var existed = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+        var existed = (await _configMutation.ReadFromHomeAsync(home, cancellationToken))
             .FindEntryKey(ProvidersPath, request.Name) is not null;
-        var exitCode = await CliConfigMutation.ApplyToHomeAsync(
+        var exitCode = await _configMutation.ApplyToHomeAsync(
             home,
             document => document.TryPatchEntry(ProvidersPath, request.Name, patch, out var error) ? null : error,
             "before-provider-update",
@@ -433,14 +436,14 @@ internal sealed class ProviderCommand
             return 1;
         }
 
-        var document = await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken);
+        var document = await _configMutation.ReadFromHomeAsync(home, cancellationToken);
         if (document.FindEntryKey(ProvidersPath, name) is null)
         {
             AnsiConsole.MarkupLine($"[yellow]No provider named '{CliText.SafeDisplay(name)}' to remove.[/]");
             return 0;
         }
 
-        var exitCode = await CliConfigMutation.ApplyToHomeAsync(
+        var exitCode = await _configMutation.ApplyToHomeAsync(
             home,
             candidate =>
             {
@@ -462,7 +465,7 @@ internal sealed class ProviderCommand
         exitCode.PrintReceipt();
         if (verbose)
         {
-            var remaining = (await CliConfigMutation.ReadFromHomeAsync(home, cancellationToken))
+            var remaining = (await _configMutation.ReadFromHomeAsync(home, cancellationToken))
                 .CountEntries(ProvidersPath);
             AnsiConsole.MarkupLine($"[dim]Remaining providers: {remaining}[/]");
         }

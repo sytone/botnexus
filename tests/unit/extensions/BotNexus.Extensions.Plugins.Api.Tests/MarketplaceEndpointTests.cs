@@ -21,7 +21,7 @@ namespace BotNexus.Extensions.Plugins.Api.Tests;
 public sealed class MarketplaceEndpointTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "botnexus-marketplace-api", Guid.NewGuid().ToString("N"));
-    private MarketplaceRegistryService Registry => new(Path.Combine(_root, "config.json"), new FileSystem());
+    private MarketplaceRegistryService Registry => new(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), new FileSystem(), NoProviderAuthRules.Validator()));
 
     [Fact]
     public async Task Crud_ReturnsTypedPersistedRowsAndStatusCodes()
@@ -70,7 +70,7 @@ public sealed class MarketplaceEndpointTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton<IFileSystem>(fileSystem);
         services.AddSingleton(new BotNexusHome(fileSystem, Path.Combine(_root, "different-home"), dataRoot));
-        services.AddSingleton(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), fileSystem));
+        services.AddSingleton(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), fileSystem, NoProviderAuthRules.Validator()));
         new PluginLifecycleServiceContributor().ConfigureServices(services);
         await using var provider = services.BuildServiceProvider();
         await provider.GetRequiredService<MarketplaceRegistryService>().AddAsync(
@@ -100,7 +100,7 @@ public sealed class MarketplaceEndpointTests : IDisposable
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddSingleton<IFileSystem>(new FileSystem());
         builder.Services.AddSingleton(new BotNexusHome(new FileSystem(), _root, Path.Combine(_root, "data")));
-        builder.Services.AddSingleton(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), new FileSystem()));
+        builder.Services.AddSingleton(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), new FileSystem(), NoProviderAuthRules.Validator()));
         new PluginLifecycleServiceContributor().ConfigureServices(builder.Services);
         await using var app = builder.Build();
         app.Urls.Add("http://127.0.0.1:0");
@@ -164,7 +164,7 @@ public sealed class MarketplaceEndpointTests : IDisposable
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddSingleton<IFileSystem>(new FileSystem());
         builder.Services.AddSingleton(new BotNexusHome(new FileSystem(), _root, Path.Combine(_root, "data")));
-        builder.Services.AddSingleton(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), new FileSystem()));
+        builder.Services.AddSingleton(ConfigWriterFactory.Create(Path.Combine(_root, "config.json"), new FileSystem(), NoProviderAuthRules.Validator()));
         new PluginLifecycleServiceContributor().ConfigureServices(builder.Services);
         await using var app = builder.Build();
         app.Urls.Add("http://127.0.0.1:0");

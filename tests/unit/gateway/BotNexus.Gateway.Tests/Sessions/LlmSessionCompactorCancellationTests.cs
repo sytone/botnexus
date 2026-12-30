@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Providers.Core;
@@ -215,7 +216,7 @@ public sealed class LlmSessionCompactorCancellationTests
         return new GatewayAuthManager(
             new CancellationStaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
             NullLogger<GatewayAuthManager>.Instance,
-            fileSystem);
+            fileSystem, [new CopilotProviderAuthContributor()]);
     }
 }
 

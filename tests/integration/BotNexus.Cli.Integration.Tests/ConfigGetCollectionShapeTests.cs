@@ -48,7 +48,7 @@ public sealed class ConfigGetCollectionShapeTests
             AnsiConsole.Console.Profile.Width = 300;
 
             // An unrelated real CLI mutation must not materialize an absent collection.
-            (await new ConfigCommands(new ConfigPathResolver()).ExecuteSetAsync(
+            (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteSetAsync(
                 "agents.alpha.displayName", "Renamed", configPath, false, CancellationToken.None)).ShouldBe(0, output.ToString());
             expected["agents"].ShouldBeOfType<JsonObject>()["alpha"].ShouldBeOfType<JsonObject>()["displayName"] = "Renamed";
             var absentEntries = await ReadEntriesAsync(storePath);
@@ -65,7 +65,7 @@ public sealed class ConfigGetCollectionShapeTests
             foreach (var shape in new[] { populated, empty, "null", populated })
             {
                 output.GetStringBuilder().Clear();
-                (await new ConfigCommands(new ConfigPathResolver()).ExecuteSetAsync(
+                (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteSetAsync(
                     keyPath, shape, configPath, false, CancellationToken.None)).ShouldBe(0, output.ToString());
                 SetExpected(expected, keyPath, shape);
                 var entries = await ReadEntriesAsync(storePath);
@@ -174,7 +174,7 @@ public sealed class ConfigGetCollectionShapeTests
         // property by post-configuration; the CLI resolver reads that typed property directly.
         var readPath = keyPath.StartsWith("agents.defaults.", StringComparison.Ordinal)
             ? "agentDefaults." + keyPath["agents.defaults.".Length..] : keyPath;
-        (await new ConfigCommands(new ConfigPathResolver()).ExecuteGetAsync(
+        (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteGetAsync(
             readPath, configPath, false, CancellationToken.None)).ShouldBe(0, output.ToString());
         var expected = JsonNode.Parse(shape);
         // The CLI prints strings unquoted, but serializes other values as JSON.
@@ -287,7 +287,7 @@ public sealed class ConfigGetCollectionShapeTests
                 ColorSystem = ColorSystemSupport.NoColors,
                 Out = new AnsiConsoleOutput(output)
             });
-            var command = new ConfigCommands(new ConfigPathResolver());
+            var command = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
             (await command.ExecuteGetAsync("gateway.fileAccess.allowedReadPaths", configPath,
                 verbose: false, CancellationToken.None)).ShouldBe(0);
             output.ToString().Trim().ShouldBe(expected);

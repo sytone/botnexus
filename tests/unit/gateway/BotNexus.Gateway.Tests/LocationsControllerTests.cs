@@ -36,7 +36,7 @@ public sealed class LocationsControllerTests : IDisposable
         }, CancellationToken.None);
         create.Result.ShouldBeOfType<CreatedAtActionResult>();
 
-        var afterCreate = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var afterCreate = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         var afterCreateGateway = afterCreate.Gateway;
         afterCreateGateway.ShouldNotBeNull();
         var afterCreateLocations = afterCreateGateway.Locations;
@@ -53,14 +53,14 @@ public sealed class LocationsControllerTests : IDisposable
         }, CancellationToken.None);
         update.Result.ShouldBeOfType<OkObjectResult>();
 
-        var afterUpdate = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var afterUpdate = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         afterUpdate.Gateway!.Locations!["repo"].Path.ShouldBe(updatedPath);
         afterUpdate.Gateway.Locations["repo"].Description.ShouldBe("Repository v2");
 
         var delete = await controller.Delete("repo", CancellationToken.None);
         delete.ShouldBeOfType<NoContentResult>();
 
-        var afterDelete = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var afterDelete = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         afterDelete.Gateway?.Locations?.ContainsKey("repo").ShouldBeFalse();
     }
 
@@ -166,7 +166,7 @@ public sealed class LocationsControllerTests : IDisposable
         listedDb.PathOrEndpoint.ShouldBe("(redacted)");
         listedDb.HasConfiguredSecret.ShouldBeTrue();
 
-        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         persisted.Gateway!.Locations!["db-primary"].ConnectionString.ShouldBe(secret);
     }
 
@@ -202,7 +202,7 @@ public sealed class LocationsControllerTests : IDisposable
         response.PathOrEndpoint.ShouldBe("(redacted)");
         response.HasConfiguredSecret.ShouldBeTrue();
 
-        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         persisted.Gateway!.Locations!["db-primary"].ConnectionString.ShouldBe(originalSecret);
         persisted.Gateway.Locations["db-primary"].Description.ShouldBe("Updated description");
     }
@@ -232,7 +232,7 @@ public sealed class LocationsControllerTests : IDisposable
         createdLocation.PathOrEndpoint.ShouldNotBeNull();
         createdLocation.PathOrEndpoint.ShouldNotContain("SuperSecret123!");
 
-        var afterCreate = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var afterCreate = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         afterCreate.Gateway!.Locations!["db-main"].ConnectionString.ShouldBe(secret);
 
         await RefreshOptionsFromDiskAsync(options, configPath);
@@ -270,7 +270,7 @@ public sealed class LocationsControllerTests : IDisposable
         updatedLocation.PathOrEndpoint.ShouldNotBeNull();
         updatedLocation.PathOrEndpoint.ShouldNotContain("EvenMoreSecret456!");
 
-        var afterUpdate = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var afterUpdate = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         afterUpdate.Gateway!.Locations!["db-main"].ConnectionString.ShouldBe(updatedSecret);
     }
 
@@ -317,7 +317,7 @@ public sealed class LocationsControllerTests : IDisposable
         }, CancellationToken.None);
         create.Result.ShouldBeOfType<CreatedAtActionResult>();
 
-        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         persisted.Gateway!.Locations!.ShouldContainKey("repo");
 
         var staleRead = await controller.Get("repo", CancellationToken.None);
@@ -348,7 +348,7 @@ public sealed class LocationsControllerTests : IDisposable
     {
         var writer = new PlatformConfigWriter(configPath, new FileSystem());
         var configOptions = new TestOptionsMonitor<PlatformConfig>(
-            monitorConfig ?? PlatformConfigLoader.Load(configPath, validateOnLoad: false));
+            monitorConfig ?? PlatformConfigLoader.Load(configPath, validateWith: null));
         var agentRegistry = new EmptyAgentRegistry();
         var httpClientFactory = new StubHttpClientFactory();
 
@@ -363,7 +363,7 @@ public sealed class LocationsControllerTests : IDisposable
 
     private static async Task RefreshOptionsFromDiskAsync(TestOptionsMonitor<PlatformConfig> options, string configPath)
     {
-        options.RaiseChanged(await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false));
+        options.RaiseChanged(await PlatformConfigLoader.LoadAsync(configPath, validateWith: null));
     }
 
     private sealed class EmptyAgentRegistry : IAgentRegistry

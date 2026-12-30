@@ -212,7 +212,7 @@ public sealed class AuxiliaryModelBoundaryTests
             .ParamName.ShouldBe("modelBoundary");
 
     private static GatewayAuthManager CreateAuthManager()
-        => new(Mock.Of<IOptionsMonitor<PlatformConfig>>(monitor => monitor.CurrentValue == new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new System.IO.Abstractions.TestingHelpers.MockFileSystem());
+        => new(Mock.Of<IOptionsMonitor<PlatformConfig>>(monitor => monitor.CurrentValue == new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new System.IO.Abstractions.TestingHelpers.MockFileSystem(), []);
 
     private const string Disputed = "disputed-instance";
 
@@ -282,7 +282,7 @@ public sealed class AuxiliaryModelBoundaryTests
     private static LlmClient CreateClient()
     {
         var models = new ModelRegistry();
-        CopilotModelCatalog.RegisterLegacyAlias(models);
+        models.ReplaceProviderAliases(new CopilotModelCatalogContributor().GetProviderAliases([]));
         foreach (var provider in new[] { Acme, Contoso, "github-copilot", "openai" })
         {
             models.Register(provider, Model(provider, SharedModel));

@@ -11,11 +11,19 @@ internal sealed class ServeCommand
 {
     private readonly GatewayCommand _gatewayCommand;
     private readonly IGatewayProcessManager _processManager;
+    private readonly InitCommand _init;
+    private readonly CliConfigMutation _configMutation;
 
-    public ServeCommand(GatewayCommand gatewayCommand, IGatewayProcessManager processManager)
+    public ServeCommand(
+        GatewayCommand gatewayCommand,
+        IGatewayProcessManager processManager,
+        InitCommand init,
+        CliConfigMutation configMutation)
     {
         _gatewayCommand = gatewayCommand;
         _processManager = processManager;
+        _init = init;
+        _configMutation = configMutation;
     }
 
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
@@ -89,8 +97,7 @@ internal sealed class ServeCommand
         if (!File.Exists(configPath))
         {
             AnsiConsole.MarkupLine("[blue][[serve]][/] No configuration found — creating default config...");
-            var init = new InitCommand();
-            var initResult = await init.ExecuteAsync(force: false, verbose, cancellationToken);
+            var initResult = await _init.ExecuteAsync(force: false, verbose, cancellationToken);
             if (initResult != 0)
                 return initResult;
             AnsiConsole.MarkupLine("[dim]Configure your gateway via the WebUI at the root URL.[/]");
@@ -103,7 +110,7 @@ internal sealed class ServeCommand
             return 1;
         }
 
-        await ReconcileLifecycleAsync(repoRoot, home, verbose, cancellationToken, "serve");
+        await ReconcileLifecycleAsync(repoRoot, home, _configMutation.ProviderAuth, verbose, cancellationToken, "serve");
 
         // The gateway binds gateway.listenUrl when one is configured, overriding the --urls
         // argument below, so probe where it will actually listen rather than where we asked.
@@ -231,21 +238,21 @@ internal sealed class ServeCommand
     /// Deploys built in-tree and registered extensions silently and returns the count deployed.
     /// Registered outputs are read from each registration's managed staging directory.
     /// </summary>
-    public static ExtensionDeploymentResult DeployExtensionsSilent(string repoRoot, string home, bool verbose)
-        => ReconcileExtensions(repoRoot, home);
+    public static ExtensionDeploymentResult DeployExtensionsSilent(string repoRoot, string home, ProviderAuthConfigurationValidator providerAuth, bool verbose)
+        => ReconcileExtensions(repoRoot, home, providerAuth);
 
     /// <summary>Runs the shared non-fatal lifecycle reconciler after the platform build succeeds.</summary>
-    internal static async Task<ExtensionLifecycleResult> ReconcileLifecycleAsync(string repoRoot, string home, bool verbose, CancellationToken cancellationToken, string operation)
+    internal static async Task<ExtensionLifecycleResult> ReconcileLifecycleAsync(string repoRoot, string home, ProviderAuthConfigurationValidator providerAuth, bool verbose, CancellationToken cancellationToken, string operation)
     {
-        var result = await ExtensionLifecycleReconciler.CreateDefault(home, repoRoot, verbose).ReconcileAsync(cancellationToken: cancellationToken);
+        var result = await ExtensionLifecycleReconciler.CreateDefault(home, repoRoot, providerAuth, verbose).ReconcileAsync(cancellationToken: cancellationToken);
         ExtensionRepositoryCommand.Report(result, operation);
         return result;
     }
 
     /// <summary>Deploys built extensions and reports registered-source failures without failing startup.</summary>
-    public static void DeployExtensions(string repoRoot, string home, bool verbose)
+    public static void DeployExtensions(string repoRoot, string home, ProviderAuthConfigurationValidator providerAuth, bool verbose)
     {
-        var result = ReconcileExtensions(repoRoot, home);
+        var result = ReconcileExtensions(repoRoot, home, providerAuth);
         foreach (var failure in result.Failures)
         {
             AnsiConsole.MarkupLine(
@@ -256,10 +263,10 @@ internal sealed class ServeCommand
             $"[green]✓[/] {result.DeployedCount} extension(s) deployed to [dim]{CliText.SafeDisplay(Path.Combine(home, "extensions"))}[/]");
     }
 
-    private static ExtensionDeploymentResult ReconcileExtensions(string repoRoot, string home)
+    private static ExtensionDeploymentResult ReconcileExtensions(string repoRoot, string home, ProviderAuthConfigurationValidator providerAuth)
     {
         var sources = DiscoverInTreeDeploymentSources(repoRoot).ToList();
-        sources.AddRange(DiscoverRegisteredDeploymentSources(home));
+        sources.AddRange(DiscoverRegisteredDeploymentSources(home, providerAuth));
         return ExtensionDeploymentReconciler.Reconcile(Path.Combine(home, "extensions"), sources);
     }
 
@@ -289,11 +296,12 @@ internal sealed class ServeCommand
         }
     }
 
-    private static IEnumerable<ExtensionDeploymentSource> DiscoverRegisteredDeploymentSources(string home)
+    private static IEnumerable<ExtensionDeploymentSource> DiscoverRegisteredDeploymentSources(string home, ProviderAuthConfigurationValidator providerAuth)
     {
         var registrations = new ExtensionRepositoryRegistryService(
                 Path.Combine(home, "config.json"),
-                new System.IO.Abstractions.FileSystem())
+                new System.IO.Abstractions.FileSystem(),
+                providerAuth)
             .ListAsync()
             .GetAwaiter()
             .GetResult();

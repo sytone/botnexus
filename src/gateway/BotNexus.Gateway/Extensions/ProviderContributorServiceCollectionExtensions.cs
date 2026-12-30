@@ -1,9 +1,11 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Authentication;
 using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Agent.Providers.Core.Embeddings;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -11,12 +13,13 @@ namespace BotNexus.Gateway.Extensions;
 
 /// <summary>
 /// Discovers the provider contracts (every interface deriving from <see cref="IProviderContract"/>,
-/// such as <see cref="IModelCatalogContributor"/>, <see cref="IApiProviderContributor"/> and
-/// <see cref="IEmbeddingProviderFactory"/>) and the <see cref="IProviderModule"/> shipped by every
-/// provider package deployed with the host, so the host never names a provider. Adding a provider
-/// package to the build is enough for its transports, catalogue and services to participate, and
-/// adding a contract needs no edit here; extension-loaded providers contribute the same contracts
-/// through the extension loader.
+/// such as <see cref="IModelCatalogContributor"/>, <see cref="IApiProviderContributor"/>,
+/// <see cref="IEmbeddingProviderFactory"/> and <see cref="IProviderAuthContributor"/>) and the
+/// <see cref="IProviderModule"/> shipped by every provider package deployed with the host, so the host
+/// never names a provider. Adding a provider package to the build is enough for its transports,
+/// catalogue, services and authentication rules to participate, and adding a contract needs no edit
+/// here. Extension-loaded providers contribute the same contracts through the extension loader, except
+/// an <see cref="IDeployedProviderContract"/>, which only this deployed set may supply.
 /// </summary>
 public static class ProviderContributorServiceCollectionExtensions
 {
@@ -52,6 +55,32 @@ public static class ProviderContributorServiceCollectionExtensions
             AddProviderContributors(services, assembly, hostContracts);
         services.TryAddSingleton<ModelCatalogComposer>();
         return services;
+    }
+
+    /// <summary>
+    /// Activates every implementation of <typeparamref name="TContract"/> shipped by the provider
+    /// packages deployed with the host. A deployed contract is consulted before the host's container
+    /// exists (for example the configuration source's reload guard), so a composition root activates
+    /// it here, once, and hands the same instances to everything that needs them.
+    /// </summary>
+    /// <typeparam name="TContract">A contract deriving from <see cref="IDeployedProviderContract"/>.</typeparam>
+    /// <exception cref="InvalidOperationException">An implementation has no public parameterless constructor.</exception>
+    public static IReadOnlyList<TContract> CreateDeployedContracts<TContract>()
+        where TContract : class, IDeployedProviderContract
+    {
+        var contracts = new List<TContract>();
+        foreach (var assembly in ProviderAssemblies())
+        {
+            foreach (var type in ExportedTypes(assembly))
+            {
+                if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || !typeof(TContract).IsAssignableFrom(type))
+                    continue;
+
+                contracts.Add((TContract)Activator.CreateInstance(RequireParameterlessConstructor(type))!);
+            }
+        }
+
+        return contracts;
     }
 
     /// <summary>
@@ -140,18 +169,37 @@ public static class ProviderContributorServiceCollectionExtensions
     public static IReadOnlyList<Type> ProviderContracts(Type implementation)
     {
         ArgumentNullException.ThrowIfNull(implementation);
-        var contracts = implementation.GetInterfaces().Where(contract =>
+        var contracts = ImplementedProviderContracts(implementation);
+        if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation))
+            RequireStatelessConstructor(implementation);
+        if (typeof(IDeployedProviderContract).IsAssignableFrom(implementation))
+            RequireParameterlessConstructor(implementation);
+
+        return contracts;
+    }
+
+    private static IReadOnlyList<Type> ImplementedProviderContracts(Type implementation)
+        => implementation.GetInterfaces().Where(contract =>
             contract != typeof(IProviderContract) && contract != typeof(IStatelessProviderContract)
-            && typeof(IProviderContract).IsAssignableFrom(contract)).ToList();
-        if (typeof(IStatelessProviderContract).IsAssignableFrom(implementation) && implementation.GetConstructor(Type.EmptyTypes) is null)
+            && contract != typeof(IDeployedProviderContract)
+            && typeof(IProviderContract).IsAssignableFrom(contract)).ToArray();
+
+    private static void RequireStatelessConstructor(Type implementation)
+    {
+        if (implementation.GetConstructor(Type.EmptyTypes) is null)
         {
             throw new InvalidOperationException(
                 $"'{implementation.FullName}' implements a stateless provider contract but has no public parameterless constructor. "
                 + "Hosts such as the CLI activate these contracts without the gateway's ports.");
         }
-
-        return contracts;
     }
+
+    private static Type RequireParameterlessConstructor(Type implementation)
+        => implementation.GetConstructor(Type.EmptyTypes) is not null
+            ? implementation
+            : throw new InvalidOperationException(
+                $"'{implementation.FullName}' implements a deployed provider contract but has no public parameterless constructor. "
+                + "Hosts activate these contracts before their container exists.");
 
     private static void Register(IServiceCollection services, Type type, IEnumerable<Type> contracts)
     {
@@ -196,6 +244,40 @@ public static class ProviderContributorServiceCollectionExtensions
             services.AddProviderHttpPipeline().AddProviderHttpClient(name, options);
             return this;
         }
+    }
+
+    /// <summary>
+    /// The provider contracts an extension-loaded <paramref name="implementation"/> may supply: every
+    /// provider contract except an <see cref="IDeployedProviderContract"/>, which the host has already
+    /// consulted before extensions load. Only the contracts that will be registered are held to the
+    /// constructor rules, so a refused deployed-only contract never fails the extension's load.
+    /// </summary>
+    /// <param name="implementation">A candidate implementation type from an extension assembly.</param>
+    /// <exception cref="InvalidOperationException">
+    /// A supplied contract is an <see cref="IStatelessProviderContract"/> but <paramref name="implementation"/>
+    /// has no public parameterless constructor.
+    /// </exception>
+    public static IReadOnlyList<Type> ExtensionProviderContracts(Type implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        var contracts = ImplementedProviderContracts(implementation)
+            .Where(contract => !typeof(IDeployedProviderContract).IsAssignableFrom(contract)).ToArray();
+        if (contracts.Any(contract => typeof(IStatelessProviderContract).IsAssignableFrom(contract)))
+            RequireStatelessConstructor(implementation);
+
+        return contracts;
+    }
+
+    /// <summary>
+    /// The deployed-only provider contracts <paramref name="implementation"/> implements. An extension's
+    /// implementation of these is refused, never activated, so no constructor rule applies.
+    /// </summary>
+    /// <param name="implementation">A candidate implementation type from an extension assembly.</param>
+    public static IReadOnlyList<Type> HostOnlyProviderContracts(Type implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        return ImplementedProviderContracts(implementation)
+            .Where(contract => typeof(IDeployedProviderContract).IsAssignableFrom(contract)).ToArray();
     }
 
     // The provider packages are ordinary project references of the host, so they sit next to it in

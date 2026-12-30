@@ -486,36 +486,7 @@ public static class PlatformConfigValidator
                 errors.Add($"providers.{providerKey}.baseUrl must be a valid http or https absolute URL.");
             }
 
-            ValidateProviderHost(providerKey, providerConfig, errors);
             ValidateProviderEmbeddings(providerKey, providerConfig.Embeddings, errors);
-        }
-    }
-
-    /// <summary>
-    /// #4789: the Copilot authentication authority is a trust boundary, so a malformed or lookalike
-    /// host must be refused at load time rather than discovered when a token is about to be sent.
-    /// The setting is meaningless for non-Copilot providers and is rejected there so it cannot be
-    /// mistaken for an endpoint override.
-    /// </summary>
-    private static void ValidateProviderHost(string providerKey, ProviderConfig providerConfig, List<string> errors)
-    {
-        if (string.IsNullOrWhiteSpace(providerConfig.Host))
-            return;
-
-        var type = providerConfig.Type ?? providerKey;
-        var isCopilot = string.Equals(type, "github-copilot", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(type, "copilot", StringComparison.OrdinalIgnoreCase);
-        if (!isCopilot)
-        {
-            errors.Add($"providers.{providerKey}.host is only supported for github-copilot providers.");
-            return;
-        }
-
-        if (!BotNexus.Agent.Providers.Copilot.CopilotAuthority.TryFrom(providerConfig.Host, out _))
-        {
-            errors.Add(
-                $"providers.{providerKey}.host must be github.com or a SUBDOMAIN.ghe.com host (bare host or https origin, " +
-                "without credentials, port, path, query or fragment).");
         }
     }
 

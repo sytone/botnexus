@@ -28,11 +28,11 @@ public sealed class RawConfigPathMutationTests : RawConfigPathMutationTestBase
             await ConfigStoreBootstrap.PopulateAsync(storePath, ReadRoot());
         }
 
-        var commands = new ConfigCommands(new ConfigPathResolver());
+        var commands = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteSetAsync("providers.copilot.chat.modelCapacities", map,
             ConfigPath, verbose: false, CancellationToken.None);
         exitCode.ShouldBe(0);
-        var config = PlatformConfigurationSources.BuildMonitor(ConfigPath).CurrentValue;
+        var config = PlatformConfigurationSources.BuildMonitor(ConfigPath, providerAuth: null).CurrentValue;
         var capacities = config.Providers.ShouldNotBeNull()["copilot"].Chat.ShouldNotBeNull().ModelCapacities;
         capacities.Count.ShouldBe(3);
         capacities["Model.1"].ContextWindow.ShouldBe(100000);
