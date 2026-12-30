@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Reflection;
 using System.Text.Json;
@@ -415,7 +416,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
                 new GatewayAuthManager(
                     new FixedOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                     NullLogger<GatewayAuthManager>.Instance,
-                    new System.IO.Abstractions.FileSystem()),
+                    new System.IO.Abstractions.FileSystem(), [new CopilotProviderAuthContributor()]),
                 contextBuilder.Object,
                 toolFactory.Object,
                 workspaceManager.Object,
@@ -423,6 +424,7 @@ public sealed class StreamingTurnPersistenceBoundaryTests
                 [],
                 Mock.Of<IMemoryStoreFactory>(),
                 Mock.Of<BotNexus.Gateway.Contracts.Memory.IAgentMemoryFactory>(),
+                BotNexus.Gateway.Tests.TestInfrastructure.NoProviderServices.Instance,
                 serviceProvider,
                 NullLogger<InProcessIsolationStrategy>.Instance);
             var descriptor = new AgentDescriptor

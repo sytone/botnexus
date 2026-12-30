@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Utilities;
 

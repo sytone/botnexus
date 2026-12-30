@@ -316,6 +316,66 @@ public sealed class ConfigDefinedModelRegistryReconcilerTests
         registry.GetModels("dynamic").Select(model => model.Id).ShouldBe(["new-model"]);
     }
 
+    [Fact]
+    public async Task Start_ProviderOwnedApi_ProjectsInstanceModelsAndAgentModelsOnThatApi()
+    {
+        var config = ConfigWithProvider("hosted", enabled: true, baseUrl: "https://hosted.example/openai/v1",
+            api: "hosted-responses", models: ["deployment"]);
+        config.Agents = new(StringComparer.OrdinalIgnoreCase) { ["assistant"] = new() { Provider = "hosted", Model = "agent-deployment" } };
+        var registry = new ModelRegistry();
+        using var reconciler = new ConfigDefinedModelRegistryReconciler(new TestOptionsMonitor<PlatformConfig>(config), registry,
+            ApiProviders("hosted-responses"), NullLogger<ConfigDefinedModelRegistryReconciler>.Instance);
+
+        await reconciler.StartAsync(CancellationToken.None);
+
+        var model = registry.GetModel("hosted", "deployment");
+        model.ShouldNotBeNull();
+        model.Api.ShouldBe("hosted-responses");
+        model.Provider.ShouldBe("hosted");
+        model.BaseUrl.ShouldBe("https://hosted.example/openai/v1");
+        registry.GetModel("hosted", "agent-deployment").ShouldNotBeNull().Api.ShouldBe("hosted-responses");
+    }
+
+    [Fact]
+    public async Task Start_PerModelCapacity_UsesSharedResolutionAndProvenance()
+    {
+        var config = ConfigWithProvider("hosted", enabled: true, baseUrl: "https://hosted.example/openai/v1",
+            api: "hosted-responses", models: ["large", "small"]);
+        config.Providers.ShouldNotBeNull()["hosted"].Chat.ShouldNotBeNull().ModelCapacities["large"] =
+            new() { ContextWindow = 1_050_000, MaxTokens = 128_000 };
+        var registry = new ModelRegistry();
+        using var reconciler = new ConfigDefinedModelRegistryReconciler(new TestOptionsMonitor<PlatformConfig>(config), registry,
+            NullLogger<ConfigDefinedModelRegistryReconciler>.Instance);
+
+        await reconciler.StartAsync(CancellationToken.None);
+
+        var large = registry.GetModel("hosted", "large").ShouldNotBeNull();
+        large.ContextWindow.ShouldBe(1_050_000);
+        large.MaxTokens.ShouldBe(128_000);
+        large.ContextWindowSource.ShouldBe("configured-model");
+        large.MaxTokensSource.ShouldBe("configured-model");
+        var small = registry.GetModel("hosted", "small").ShouldNotBeNull();
+        small.ContextWindow.ShouldBe(128_000);
+        small.MaxTokensSource.ShouldBe("fallback");
+    }
+
+    [Fact]
+    public async Task Start_InvalidCapacity_DoesNotPartiallyRegisterModels()
+    {
+        var config = ConfigWithProvider("hosted", enabled: true, baseUrl: "https://hosted.example/openai/v1",
+            api: "hosted-responses", models: ["valid", "invalid"]);
+        config.Providers.ShouldNotBeNull()["hosted"].Chat.ShouldNotBeNull().ModelCapacities["invalid"] =
+            new() { ContextWindow = 100, MaxTokens = 100 };
+        var registry = new ModelRegistry();
+        using var reconciler = new ConfigDefinedModelRegistryReconciler(new TestOptionsMonitor<PlatformConfig>(config), registry,
+            NullLogger<ConfigDefinedModelRegistryReconciler>.Instance);
+
+        await reconciler.StartAsync(CancellationToken.None);
+
+        registry.GetModel("hosted", "valid").ShouldBeNull();
+        registry.GetModel("hosted", "invalid").ShouldBeNull();
+    }
+
     private static PlatformConfig StartupConfig(string model) => ConfigWithProvider(
         "dynamic", enabled: true, baseUrl: "https://example.invalid/v1",
         api: "openai-responses", models: [model]);

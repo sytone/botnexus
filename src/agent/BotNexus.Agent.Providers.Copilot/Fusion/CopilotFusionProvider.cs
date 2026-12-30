@@ -1,7 +1,9 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Copilot.Headers;
+using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.ProviderExecution;
@@ -34,6 +36,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     private readonly Func<string, string, LlmModel?> _concreteLookup;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
+    private readonly Func<string, CopilotAuthority?> _authorityLookup;
 
     /// <summary>Creates the Fusion resolver.</summary>
     /// <param name="httpClient">Client used for the <c>/auto</c> routing call.</param>
@@ -43,16 +46,24 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     /// </param>
     /// <param name="logger">Optional logger; never receives the routing token.</param>
     /// <param name="time">Clock used for lease expiry; defaults to the system clock.</param>
+    /// <param name="authorityLookup">
+    /// Returns the authority a provider instance is bound to, or <c>null</c> when its binding is
+    /// invalid (which denies routing). The routing endpoint is validated against this registered
+    /// binding rather than against an authority guessed from the URL, so a GHE.com instance can only
+    /// route on its own tenant. When omitted every instance is treated as github.com.
+    /// </param>
     public CopilotFusionProvider(
         HttpClient httpClient,
         Func<string, string, LlmModel?> concreteLookup,
         ILogger<CopilotFusionProvider>? logger = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Func<string, CopilotAuthority?>? authorityLookup = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _concreteLookup = concreteLookup ?? throw new ArgumentNullException(nameof(concreteLookup));
         _logger = logger ?? NullLogger<CopilotFusionProvider>.Instance;
         _time = time ?? TimeProvider.System;
+        _authorityLookup = authorityLookup ?? (static _ => CopilotAuthority.GitHub);
     }
 
     /// <inheritdoc />
@@ -94,10 +105,19 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         var selected = request.SelectedModel;
-        if (selected.Api != FusionApi || !CopilotEndpointAllowlist.IsAllowedApiEndpoint(selected.BaseUrl))
+        if (selected.Api != FusionApi
+            || _authorityLookup(selected.Provider) is not { } authority
+            || !CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, selected.BaseUrl)
+            // The token's own issuing authority must also accept the endpoint, in case configuration
+            // moved the instance after the execution credential was resolved.
+            || !CopilotExecutionAuthority.Permits(selected.BaseUrl, request.Execution?.Metadata, out _))
             throw new ProviderPreparationException();
         var (prompt, hasImage) = LatestUserInput(request.Context) ?? throw new ProviderPreparationException();
-        var apiKey = ProviderCredentialResolver.Resolve(selected.Provider, request.Execution?.ApiKey, _logger).Value;
+        // A tenant instance only ever presents the credential the host resolved for it; the ambient
+        // github.com token fallback is never consulted for an enterprise authority.
+        var apiKey = authority.IsGitHubDotCom
+            ? ProviderCredentialResolver.Resolve(selected.Provider, request.Execution?.ApiKey, _logger).Value
+            : request.Execution?.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new ProviderPreparationException();
 
@@ -123,6 +143,10 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         if (!response.IsSuccessStatusCode)
         {
             _logger.LogWarning("Copilot Fusion routing was refused with HTTP {StatusCode} for {Provider}.", (int)response.StatusCode, selected.Provider);
+            if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+                or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+                throw new ProviderTransientPreparationException("Copilot Fusion routing is temporarily unavailable.");
             throw new ProviderPreparationException();
         }
 
@@ -149,6 +173,14 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
 
         _logger.LogInformation("Copilot Fusion routed {Provider} to {Model}.", selected.Provider, concrete.Id);
         return new ProviderModelResolution(concrete, new CopilotFusionLease(token, expiresAt, _time));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Fusion routes only to the instance's own Copilot wire APIs, never back to itself.</remarks>
+    public bool AdmitsConcrete(LlmModel concrete)
+    {
+        ArgumentNullException.ThrowIfNull(concrete);
+        return concrete.Api is "github-copilot-responses" or CopilotMessagesProvider.ApiId or "github-copilot-completions";
     }
 
     /// <summary>Fusion is a selection, not a model; inference always runs on the resolved concrete model.</summary>

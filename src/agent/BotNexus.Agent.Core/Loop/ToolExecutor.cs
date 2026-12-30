@@ -76,9 +76,10 @@ internal static class ToolExecutor
 
             RecordTurnTaint(preparation.Prepared?.Tool, toolCall);
 
+            using var executionScope = ToolExecutionScope.Begin();
             var (result, isError) = preparation.Prepared is null
                 ? (preparation.Result!, preparation.IsError)
-                : await ExecutePreparedToolCallAsync(preparation.Prepared, emit, cancellationToken, config.ToolTimeout, config.SatelliteToolExecution).ConfigureAwait(false);
+                : await ExecutePreparedToolCallAsync(preparation.Prepared, emit, cancellationToken, config, executionScope).ConfigureAwait(false);
 
             if (preparation.Prepared is not null)
             {
@@ -110,6 +111,7 @@ internal static class ToolExecutor
                     emit,
                     cancellationToken)
                 .ConfigureAwait(false));
+            executionScope.Accept();
         }
 
         return results;
@@ -178,12 +180,13 @@ internal static class ToolExecutor
 
         var executionTasks = preparedItems.Select(async item =>
         {
+            using var executionScope = ToolExecutionScope.Begin();
             var execution = await ExecutePreparedToolCallAsync(
                     item.Prepared,
                     emit,
                     cancellationToken,
-                    config.ToolTimeout,
-                    config.SatelliteToolExecution)
+                    config,
+                    executionScope)
                 .ConfigureAwait(false);
             var outcome = new ToolExecutionOutcome(
                 item.Index,
@@ -205,6 +208,7 @@ internal static class ToolExecutor
                     emit,
                     cancellationToken)
                 .ConfigureAwait(false);
+            executionScope.Accept();
             return outcome;
         });
 
@@ -537,8 +541,8 @@ internal static class ToolExecutor
         PreparedToolCall prepared,
         Func<AgentEvent, Task> emit,
         CancellationToken cancellationToken,
-        TimeSpan? toolTimeout = null,
-        SatelliteToolExecutionOptions? satelliteExecution = null)
+        AgentLoopConfig config,
+        ToolExecutionScope executionScope)
     {
         AgentToolResult result;
         var isError = false;
@@ -546,16 +550,13 @@ internal static class ToolExecutor
 
         // Resolve the per-tool cancellation budget from the configured safety cap, the tool's own
         // declared default, and any caller-requested timeout argument the tool declares.
-        var effectiveTimeout = ResolveEffectiveTimeout(prepared.Tool, prepared.ValidatedArgs, toolTimeout);
-        // Create a linked CancellationTokenSource for the per-tool timeout if configured.
-        using var timeoutCts = effectiveTimeout.HasValue
-            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
-            : null;
-        if (timeoutCts is not null && effectiveTimeout.HasValue)
-        {
-            timeoutCts.CancelAfter(effectiveTimeout.Value);
-        }
-        var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+        var effectiveTimeout = ResolveEffectiveTimeout(prepared.Tool, prepared.ValidatedArgs, config.ToolTimeout);
+        var satelliteExecution = config.SatelliteToolExecution;
+        // The executor owns cancellation but must not wait for arbitrary tool callbacks.
+        // Owned live-state invalidation is handled separately by the execution scope.
+        var executionCts = new CancellationTokenSource();
+        var cancellationRequested = false;
+        var effectiveToken = executionCts.Token;
         var terminalState = 0;
         Task<AgentToolResult>? executionTask = null;
 
@@ -590,75 +591,65 @@ internal static class ToolExecutor
                 return (result, isError);
             }
 
-            executionTask = toolClass == SatelliteToolClass.RemoteCapable
-                ? ExecuteSatelliteToolAsync(
-                    satelliteExecution!,
-                    prepared,
-                    effectiveTimeout,
-                    effectiveToken,
-                    EmitUpdate)
-                : prepared.Tool is IContextAwareAgentTool contextAware
-                    ? contextAware.ExecuteAsync(prepared.ExecutionContext, effectiveToken, EmitUpdate)
-                    : prepared.Tool.ExecuteAsync(prepared.ToolCall.Id, prepared.ValidatedArgs, effectiveToken, EmitUpdate);
+            // ExecuteAsync may block before returning a task. Dispatch that prefix off the
+            // caller so it cannot serialize parallel siblings or prevent the deadline below.
+            executionTask = config.ToolStartupDispatcher.RunAsync(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                effectiveToken.ThrowIfCancellationRequested();
+                return toolClass == SatelliteToolClass.RemoteCapable
+                    ? ExecuteSatelliteToolAsync(
+                        satelliteExecution!,
+                        prepared,
+                        effectiveTimeout,
+                        effectiveToken,
+                        EmitUpdate)
+                    : prepared.Tool is IContextAwareAgentTool contextAware
+                        ? contextAware.ExecuteAsync(prepared.ExecutionContext, effectiveToken, EmitUpdate)
+                        : prepared.Tool.ExecuteAsync(prepared.ToolCall.Id, prepared.ValidatedArgs, effectiveToken, EmitUpdate);
+            },
+                effectiveToken);
 
-            // CancelAfter only requests cooperative cancellation. WaitAsync supplies the hard
-            // executor-side bound: a tool that blocks or ignores its token can no longer hold the
-            // owning agent turn and conversation queue forever.
+            // Bound the caller independently of cooperative cancellation, including startup.
             result = effectiveTimeout.HasValue
                 ? await executionTask.WaitAsync(effectiveTimeout.Value, cancellationToken).ConfigureAwait(false)
-                : await executionTask.ConfigureAwait(false);
+                : await executionTask.WaitAsync(cancellationToken).ConfigureAwait(false);
             Interlocked.Exchange(ref terminalState, 1);
         }
         catch (TimeoutException) when (effectiveTimeout.HasValue && !cancellationToken.IsCancellationRequested)
         {
             Interlocked.Exchange(ref terminalState, 1);
-            timeoutCts?.Cancel();
-            ObserveAbandonedToolExecution(executionTask);
+            CancelExecution();
             result = BuildErrorResult(
                 $"Tool '{prepared.ToolCall.Name}' timed out after {effectiveTimeout.Value.TotalSeconds:0}s. " +
-                "The operation did not complete; an incomplete result was recorded and late output will be ignored.") with { IsIncomplete = true };
-            isError = true;
-        }
-        catch (OperationCanceledException) when (timeoutCts is not null && timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            Interlocked.Exchange(ref terminalState, 1);
-            // Tool cooperated with its timeout. Return the same explicit terminal shape as the hard
-            // wait deadline so callers do not need to distinguish implementation details.
-            result = BuildErrorResult(
-                $"Tool '{prepared.ToolCall.Name}' timed out after {effectiveTimeout!.Value.TotalSeconds:0}s. " +
-                "The operation did not complete.") with { IsIncomplete = true };
+                "The operation did not complete; an incomplete result was recorded and late output will be ignored.") with
+            { IsIncomplete = true };
             isError = true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             Interlocked.Exchange(ref terminalState, 1);
-            // The outer wait can finish before ambient cancellation reaches the linked source.
-            // Forward cancellation before disposal unregisters that link and abandons the tool.
-            try
-            {
-                timeoutCts?.Cancel();
-            }
-            catch (AggregateException)
-            {
-                // Cancellation callbacks must not replace the original ambient cancellation.
-            }
-            finally
-            {
-                ObserveAbandonedToolExecution(executionTask);
-            }
+            CancelExecution();
             throw;
         }
         catch (SatelliteToolExecutionException ex)
         {
             Interlocked.Exchange(ref terminalState, 1);
+            executionScope.Abandon();
             result = ex.Result;
             isError = true;
         }
         catch (Exception ex)
         {
             Interlocked.Exchange(ref terminalState, 1);
+            executionScope.Abandon();
             result = BuildErrorResult(ex.Message);
             isError = true;
+        }
+        finally
+        {
+            if (!cancellationRequested)
+                executionCts.Dispose();
         }
 
         if (!updateTasks.IsEmpty)
@@ -667,6 +658,40 @@ internal static class ToolExecutor
         }
 
         return (result, isError);
+
+        void CancelExecution()
+        {
+            cancellationRequested = true;
+            var cleanup = executionCts.CancelAsync();
+            try
+            {
+                executionScope.Abandon();
+            }
+            catch (AggregateException ex)
+            {
+                DiagnosticNotification.Report(config.DiagnosticObserver,
+                    $"Tool-owned cancellation invalidation failed ({ex.GetType().Name}).");
+            }
+            finally
+            {
+                ObserveAbandonedToolExecution(executionTask);
+                _ = cleanup.ContinueWith(static (completed, state) =>
+                {
+                    var (source, loopConfig) = ((CancellationTokenSource, AgentLoopConfig))state!;
+                    try
+                    {
+                        if (completed.Exception is { } failure)
+                            DiagnosticNotification.Report(loopConfig.DiagnosticObserver,
+                                $"Tool cancellation callback failed ({failure.GetType().Name}).");
+                    }
+                    finally
+                    {
+                        source.Dispose();
+                    }
+                }, (executionCts, config), CancellationToken.None,
+                    TaskContinuationOptions.None, TaskScheduler.Default);
+            }
+        }
     }
 
     private static async Task<AgentToolResult> ExecuteSatelliteToolAsync(

@@ -18,6 +18,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using BotNexus.Gateway.Tests.Helpers;
 
 namespace BotNexus.Gateway.Tests.Integration;
 
@@ -100,7 +101,7 @@ public sealed class GatewayStartupAndConfigurationTests
 
         await fixture.WithEnvironmentAsync(() =>
         {
-            var config = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
+            var config = PlatformConfigLoader.Load(configPath, validateWith: null);
 
             config.Providers.ShouldNotBeNull();
             var providers = config.Providers ?? throw new InvalidOperationException("Expected providers.");
@@ -132,7 +133,7 @@ public sealed class GatewayStartupAndConfigurationTests
                     .Build();
 
                 var resolvedConfigPath = configuration["BotNexus:ConfigPath"];
-                var config = PlatformConfigLoader.Load(resolvedConfigPath, validateOnLoad: false);
+                var config = PlatformConfigLoader.Load(resolvedConfigPath, validateWith: null);
                 config.Gateway?.DefaultAgentId.ShouldBe("from-env");
                 return Task.CompletedTask;
             }
@@ -161,7 +162,7 @@ public sealed class GatewayStartupAndConfigurationTests
                 .Build();
 
             var resolvedConfigPath = configuration["BotNexus:ConfigPath"];
-            var config = PlatformConfigLoader.Load(resolvedConfigPath, validateOnLoad: false);
+            var config = PlatformConfigLoader.Load(resolvedConfigPath, validateWith: null);
             config.Gateway?.DefaultAgentId.ShouldBe("from-appsettings");
             return Task.CompletedTask;
         });
@@ -228,7 +229,7 @@ public sealed class GatewayStartupAndConfigurationTests
         await fixture.WithEnvironmentAsync(() =>
         {
             Environment.SetEnvironmentVariable(ConfigPathKey, null);
-            var config = PlatformConfigLoader.Load(validateOnLoad: false);
+            var config = PlatformConfigLoader.Load(null,validateWith: null);
             config.Gateway?.DefaultAgentId.ShouldBe("from-default");
             return Task.CompletedTask;
         });
@@ -250,7 +251,7 @@ public sealed class GatewayStartupAndConfigurationTests
         apiProviders.Register(new CopilotCompletionsProvider(httpClient, NullLogger<CopilotCompletionsProvider>.Instance));
         apiProviders.Register(new OpenAICompatProvider(httpClient));
 
-        new BuiltInModels().RegisterAll(models);
+        ShippedModelCatalogs.Register(models);
 
         var llmClient = new LlmClient(apiProviders, models);
         var registeredApis = llmClient.ApiProviders.GetAll().Select(provider => provider.Api).ToArray();
@@ -269,7 +270,7 @@ public sealed class GatewayStartupAndConfigurationTests
     [Fact]
     public void GatewayConfiguration_CopilotMessagesProvider_IsRoutedFromBuiltInClaudeModels()
     {
-        // Phase 1b (#810): BuiltInModels now routes the Copilot Claude entries through the
+        // Phase 1b (#810): CopilotModelCatalog now routes the Copilot Claude entries through the
         // carved-out CopilotMessagesProvider (Api="github-copilot-messages"). Both providers
         // remain registered so direct-Anthropic users are unaffected; the user-visible wire
         // contract for Copilot Claude requests is pinned by Phase 0a + the Phase 1a parity
@@ -285,7 +286,7 @@ public sealed class GatewayStartupAndConfigurationTests
         apiProviders.Register(new OpenAIResponsesProvider(httpClient, NullLogger<OpenAIResponsesProvider>.Instance));
         apiProviders.Register(new OpenAICompatProvider(httpClient));
 
-        new BuiltInModels().RegisterAll(models);
+        ShippedModelCatalogs.Register(models);
 
         var llmClient = new LlmClient(apiProviders, models);
         var registeredApis = llmClient.ApiProviders.GetAll().Select(provider => provider.Api).ToArray();
@@ -300,7 +301,7 @@ public sealed class GatewayStartupAndConfigurationTests
         foreach (var modelId in new[] { "claude-haiku-4.5", "claude-opus-4.6", "claude-sonnet-4.6" })
         {
             var model = llmClient.Models.GetModel("github-copilot", modelId);
-            model.ShouldNotBeNull($"BuiltInModels must register github-copilot/{modelId}");
+            model.ShouldNotBeNull($"CopilotModelCatalog must register github-copilot/{modelId}");
             model!.Api.ShouldBe("github-copilot-messages",
                 $"Phase 1b — github-copilot/{modelId} must route via the carved-out provider.");
         }
@@ -309,7 +310,7 @@ public sealed class GatewayStartupAndConfigurationTests
     [Fact]
     public void GatewayConfiguration_CopilotResponsesAndCompletionsProviders_AreRoutedFromBuiltInOpenAIModels()
     {
-        // Phase 2b (#810): BuiltInModels now routes the Copilot gpt-5.x entries through the
+        // Phase 2b (#810): CopilotModelCatalog now routes the Copilot gpt-5.x entries through the
         // carved-out CopilotResponsesProvider (Api="github-copilot-responses") and the Copilot
         // gemini/grok/gpt-4.x entries through CopilotCompletionsProvider
         // (Api="github-copilot-completions"). The legacy openai-responses /
@@ -329,7 +330,7 @@ public sealed class GatewayStartupAndConfigurationTests
         apiProviders.Register(new CopilotCompletionsProvider(httpClient, NullLogger<CopilotCompletionsProvider>.Instance));
         apiProviders.Register(new OpenAICompatProvider(httpClient));
 
-        new BuiltInModels().RegisterAll(models);
+        ShippedModelCatalogs.Register(models);
 
         var llmClient = new LlmClient(apiProviders, models);
         var registeredApis = llmClient.ApiProviders.GetAll().Select(provider => provider.Api).ToArray();
@@ -348,7 +349,7 @@ public sealed class GatewayStartupAndConfigurationTests
         foreach (var modelId in new[] { "gpt-5", "gpt-5.1-codex", "gpt-5.4" })
         {
             var model = llmClient.Models.GetModel("github-copilot", modelId);
-            model.ShouldNotBeNull($"BuiltInModels must register github-copilot/{modelId}");
+            model.ShouldNotBeNull($"CopilotModelCatalog must register github-copilot/{modelId}");
             model!.Api.ShouldBe("github-copilot-responses",
                 $"Phase 2b — github-copilot/{modelId} must route via the carved-out Responses provider.");
         }
@@ -358,7 +359,7 @@ public sealed class GatewayStartupAndConfigurationTests
         foreach (var modelId in new[] { "gemini-2.5-pro", "gpt-4.1", "gpt-4o", "grok-code-fast-1" })
         {
             var model = llmClient.Models.GetModel("github-copilot", modelId);
-            model.ShouldNotBeNull($"BuiltInModels must register github-copilot/{modelId}");
+            model.ShouldNotBeNull($"CopilotModelCatalog must register github-copilot/{modelId}");
             model!.Api.ShouldBe("github-copilot-completions",
                 $"Phase 2b — github-copilot/{modelId} must route via the carved-out Completions provider.");
         }

@@ -83,7 +83,9 @@ public sealed class CopilotResponsesProvider : IApiProvider
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
+        options = CopilotCredentialPolicy.WithoutAmbientFallback(model, options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
             ? copilotOptions.TransportPreference
@@ -103,7 +105,8 @@ public sealed class CopilotResponsesProvider : IApiProvider
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
-        var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, _logger);
+        CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
+        var credential = CopilotCredentialPolicy.Resolve(model, options?.ApiKey, _logger);
         var apiKey = credential.Value;
         var reasoning = ModelRegistry.SupportsExtraHigh(model) ? options?.Reasoning : SimpleOptionsHelper.ClampReasoning(options?.Reasoning);
         var responsesOptions = new CopilotResponsesOptions
@@ -151,7 +154,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
         try
         {
             await using var socket = _webSocketFactory();
-            var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, _logger);
+            var credential = CopilotCredentialPolicy.Resolve(model, options?.ApiKey, _logger);
         var apiKey = credential.Value;
             if (string.IsNullOrWhiteSpace(apiKey))
                 throw new InvalidOperationException($"No API key for {model.Provider}. Set credentials before using model '{model.Id}'.");

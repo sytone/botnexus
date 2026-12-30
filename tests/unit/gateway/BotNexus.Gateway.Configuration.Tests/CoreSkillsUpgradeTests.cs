@@ -129,7 +129,7 @@ public sealed class CoreSkillsUpgradeTests
             }
             """));
 
-        var config = PlatformConfigLoader.Load(path, validateOnLoad: false, fileSystem: fs);
+        var config = PlatformConfigLoader.Load(path, validateWith: null, fileSystem: fs);
         var defaults = JsonSerializer.SerializeToNode(config.AgentDefaults);
         var named = JsonSerializer.SerializeToNode(config.Agents?["worker"]);
 
@@ -166,7 +166,7 @@ public sealed class CoreSkillsUpgradeTests
             }
             """));
 
-        var config = PlatformConfigLoader.Load(path, validateOnLoad: false, fileSystem: fs);
+        var config = PlatformConfigLoader.Load(path, validateWith: null, fileSystem: fs);
         var named = JsonSerializer.SerializeToNode(config.Agents?["worker"]);
         var skills = named?["Skills"];
         skills.ShouldNotBeNull();

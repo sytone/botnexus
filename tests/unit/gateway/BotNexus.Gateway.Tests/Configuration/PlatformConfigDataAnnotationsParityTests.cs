@@ -437,7 +437,7 @@ public sealed class PlatformConfigDataAnnotationsParityTests
         try
         {
             await File.WriteAllTextAsync(configPath, json);
-            return await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+            return await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         }
         finally
         {

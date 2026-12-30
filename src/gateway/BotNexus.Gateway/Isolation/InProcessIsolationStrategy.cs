@@ -39,6 +39,7 @@ using BotNexus.Gateway.Telemetry;
 using BotNexus.Gateway.Tools;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Contracts.Memory;
 using BotNexus.Memory;
@@ -77,10 +78,12 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
     private readonly IEnumerable<IAgentToolContributor> _toolContributors;
     private readonly IMemoryStoreFactory _memoryStoreFactory;
     private readonly IAgentMemoryFactory _agentMemoryFactory;
+    private readonly IProviderServiceResolver _providerServices;
     private readonly ISharedMemoryStoreRegistry? _sharedMemoryRegistry;
     private readonly IAgentRegistry? _agentRegistry;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<InProcessIsolationStrategy> _logger;
+    private readonly BotNexus.Gateway.Context.ProviderModelFamilyHints? _providerFamilyHints;
 
     public InProcessIsolationStrategy(
         LlmClient llmClient,
@@ -92,12 +95,15 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         IEnumerable<IAgentToolContributor> toolContributors,
         IMemoryStoreFactory memoryStoreFactory,
         IAgentMemoryFactory agentMemoryFactory,
+        IProviderServiceResolver providerServices,
         IServiceProvider serviceProvider,
         ILogger<InProcessIsolationStrategy> logger,
         ISharedMemoryStoreRegistry? sharedMemoryRegistry = null,
-        IAgentRegistry? agentRegistry = null)
+        IAgentRegistry? agentRegistry = null,
+        BotNexus.Gateway.Context.ProviderModelFamilyHints? providerFamilyHints = null)
     {
         _llmClient = llmClient;
+        _providerFamilyHints = providerFamilyHints;
         _authManager = authManager;
         _contextBuilder = contextBuilder;
         _toolFactory = toolFactory;
@@ -106,6 +112,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         _toolContributors = toolContributors;
         _memoryStoreFactory = memoryStoreFactory;
         _agentMemoryFactory = agentMemoryFactory;
+        _providerServices = providerServices;
         _sharedMemoryRegistry = sharedMemoryRegistry;
         _agentRegistry = agentRegistry;
         _serviceProvider = serviceProvider;
@@ -184,9 +191,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             conversation: conversationOverrideLayer);
         var resolvedModelId = effectiveModel.Model ?? descriptor.ModelId;
 
-        // #1639: the model is already registered with the correct per-provider endpoint (enterprise
-        // vs individual GitHub Copilot resolved at registration in BuiltInModels/discovery), so no
-        // consumer-side BaseUrl patch is needed here anymore.
+        // #1639: the model is already registered with the correct per-provider endpoint (resolved by
+        // the provider's catalogue contributor at registration or by discovery), so no consumer-side
+        // BaseUrl patch is needed here anymore.
         var model = _llmClient.Models.GetModel(descriptor.ApiProvider, resolvedModelId)
             ?? throw new InvalidOperationException($"Model '{resolvedModelId}' for provider '{descriptor.ApiProvider}' is not registered.");
 
@@ -209,8 +216,10 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             Thinking: effectiveModel.Thinking.ToGatewayThinking(),
             ContextWindow: effectiveModel.ContextWindow);
 
-        var isDynamic = _llmClient.ApiProviders.Get(model.Api)
-            is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        // Captured once per agent: the selection's own resolver decides which concrete models it may route to.
+        var dynamicResolver = _llmClient.ApiProviders.Get(model.Api)
+            as BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver;
+        var isDynamic = dynamicResolver is not null;
         ActiveProviderSnapshotState? activeSnapshot = null;
         var workspacePath = _workspaceManager.GetWorkspacePath(descriptor.AgentId.Value);
         var platformHome = _serviceProvider.GetService<BotNexusHome>() ?? new BotNexusHome();
@@ -335,7 +344,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     ? new ModelProfileTool(null, descriptor.ApiProvider, workspaceDir: workspacePath,
                         activeProfile: () => activeSnapshot?.Current is { } snapshot
                             ? new ModelProfileTool.ActiveProfile(snapshot.Model.Id, snapshot.Model.Provider, snapshot.Capabilities)
-                            : null)
+                            : null,
+                        providerFamilyHints: _providerFamilyHints)
                     : tool));
         }
 
@@ -345,8 +355,13 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             context,
             workspacePath,
             pathValidator,
-            _authManager.GetCopilotMcpEndpoint(descriptor.ApiProvider),
-            (provider, ct) => _authManager.GetApiKeyAsync(provider, ct));
+            (provider, ct) => _authManager.GetApiKeyAsync(provider, ct))
+        {
+            ResolveProviderServiceAsync = (serviceKind, _) =>
+                Task.FromResult(_providerServices.Resolve(serviceKind, descriptor.ApiProvider) is { } binding
+                    ? new ProviderServiceEndpoint(binding.Endpoint, binding.GetCredentialAsync) { Headers = binding.Headers }
+                    : null)
+        };
 
         foreach (var contributor in _toolContributors)
         {
@@ -906,9 +921,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolExecutionDecisionObserver: onToolCallDisposition,
             MaxToolResults: platformConfig?.Value.Gateway?.MaxToolResults ?? 128)
         {
-            ProviderExecutionPreparer = _llmClient.ApiProviders.Get(model.Api)
-                is BotNexus.Agent.Providers.Core.ProviderExecution.IProviderModelResolver
-                ? PrepareDynamicExecutionAsync : null,
+            ProviderExecutionPreparer = isDynamic ? PrepareDynamicExecutionAsync : null,
             TrustedContextCompactionService = trustedCompactAsync
         };
 
@@ -930,7 +943,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                 || registered.BaseUrl.TrimEnd('/') != concrete.BaseUrl.TrimEnd('/')
                 || registered.ContextWindow != concrete.ContextWindow || registered.MaxTokens != concrete.MaxTokens
                 || concrete.ContextWindow <= 0 || concrete.MaxTokens <= 0
-                || concrete.Api is not ("github-copilot-responses" or "github-copilot-messages" or "github-copilot-completions")
+                || dynamicResolver is null || !dynamicResolver.AdmitsConcrete(concrete)
                 || _llmClient.ApiProviders.Get(concrete.Api) is null
                 || (providerConfig is not null && (!providerConfig.Enabled
                     || (providerConfig.Models is { } allowed && !allowed.Contains(concrete.Id, StringComparer.Ordinal))))
@@ -1187,7 +1200,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             new ToolProviders.DateTimeToolProvider(platformConfig),
             new ToolProviders.FileWatcherToolProvider(_serviceProvider.GetService<IOptions<FileWatcherToolOptions>>()),
             new ToolProviders.AgentFilesToolProvider(_serviceProvider.GetService<System.IO.Abstractions.IFileSystem>()),
-            new ToolProviders.ModelProfileToolProvider(),
+            new ToolProviders.ModelProfileToolProvider(_providerFamilyHints),
             new ToolProviders.SubAgentToolProvider(
                 _serviceProvider.GetService<ISubAgentManager>(),
                 _serviceProvider.GetService<IOptions<GatewayOptions>>(),

@@ -59,7 +59,7 @@ public sealed class PlatformConfigConcurrentWriteTests : IDisposable
         foreach (var result in results)
             result.Result.ShouldBeOfType<CreatedAtActionResult>();
 
-        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         var locations = persisted.Gateway?.Locations;
         locations.ShouldNotBeNull();
 
@@ -108,7 +108,7 @@ public sealed class PlatformConfigConcurrentWriteTests : IDisposable
         foreach (var result in results)
             result.ShouldBeOfType<NoContentResult>();
 
-        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         (persisted.Gateway?.Locations is null || persisted.Gateway.Locations.Count == 0)
             .ShouldBeTrue("Every concurrent delete must survive; a stale snapshot must not resurrect a removed location.");
     }
@@ -201,7 +201,7 @@ public sealed class PlatformConfigConcurrentWriteTests : IDisposable
 
         await writer.UpdatePlatformConfigAsync(snapshot, "fresh-replace", CancellationToken.None, revision);
 
-        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var persisted = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         persisted.Gateway!.Locations!.ShouldContainKey("repo");
     }
 

@@ -45,7 +45,7 @@ public sealed class ExtensionConfigPathCommandTests
                 Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No
             });
             AnsiConsole.Console.Profile.Width = 300;
-            var commands = new ConfigCommands(new ConfigPathResolver());
+            var commands = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
             var key = $"agents.{scope}.skills.allowSymlinkedSkills";
 
             foreach (var value in new[] { "true", "false" })
@@ -122,7 +122,7 @@ public sealed class ExtensionConfigPathCommandTests
                 ColorSystem = ColorSystemSupport.NoColors
             });
             AnsiConsole.Console.Profile.Width = 300;
-            var commands = new ConfigCommands(new ConfigPathResolver());
+            var commands = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
             var key = prefix + ".settings.enabled";
             (await commands.ExecuteGetAsync(key, configPath, false, CancellationToken.None)).ShouldBe(0, output.ToString());
             output.ToString().Trim().ShouldBe("true");
@@ -132,7 +132,7 @@ public sealed class ExtensionConfigPathCommandTests
             parent[segments[^1]].ShouldBeOfType<JsonObject>()["Settings"].ShouldBeOfType<JsonObject>()["enabled"] = false;
             await AssertPersistedAsync();
             output.GetStringBuilder().Clear();
-            (await new ConfigCommands(new ConfigPathResolver()).ExecuteGetAsync(
+            (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteGetAsync(
                 key, configPath, false, CancellationToken.None)).ShouldBe(0, output.ToString());
             output.ToString().Trim().ShouldBe("false");
             File.Exists(configPath).ShouldBe(fileOnly);
@@ -194,7 +194,7 @@ public sealed class ExtensionConfigPathCommandTests
                 {
                     File.Copy(storePath, freshStore);
                     output.GetStringBuilder().Clear();
-                    (await new ConfigCommands(new ConfigPathResolver()).ExecuteGetAsync(prefix + ".newParent.child",
+                    (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteGetAsync(prefix + ".newParent.child",
                         freshConfig, false, CancellationToken.None)).ShouldBe(0, output.ToString());
                     output.ToString().Trim().ShouldBe("true");
                     File.Exists(freshConfig).ShouldBeFalse();

@@ -199,6 +199,7 @@ public sealed class ShellTool : IAgentTool
         CancellationToken cancellationToken = default,
         AgentToolUpdateCallback? onUpdate = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var command = arguments["command"]?.ToString()
                       ?? throw new ArgumentException("Missing required argument: command.");
 
@@ -292,6 +293,7 @@ public sealed class ShellTool : IAgentTool
 
         LocalChildEnvironment.Apply(startInfo, _environmentPolicy);
         using var process = new Process { StartInfo = startInfo };
+        cancellationToken.ThrowIfCancellationRequested();
         if (!process.Start())
         {
             throw new InvalidOperationException("Failed to start shell process.");

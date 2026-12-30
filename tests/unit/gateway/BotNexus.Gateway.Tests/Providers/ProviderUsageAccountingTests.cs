@@ -3,8 +3,8 @@ using System.Text;
 using BotNexus.Agent.Providers.Core.Resilience;
 using BotNexus.Gateway.Api.Controllers;
 using BotNexus.Gateway.Providers;
+using BotNexus.Gateway.Tests.Helpers;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Tests.Providers;
 
@@ -17,10 +17,7 @@ public sealed class ProviderUsageAccountingTests
     public async Task Handler_records_supported_calls_without_headers_or_model()
     {
         var store = Store();
-        using var handler = new ProviderRateLimitHandler(store, NullLogger<ProviderRateLimitHandler>.Instance)
-        {
-            InnerHandler = new SequenceHandler(new HttpResponseMessage(HttpStatusCode.OK)),
-        };
+        using var handler = ShippedProviderContracts.RateLimitHandler(store, new SequenceHandler(new HttpResponseMessage(HttpStatusCode.OK)));
         using var client = new HttpClient(handler);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages")
         {
@@ -39,12 +36,9 @@ public sealed class ProviderUsageAccountingTests
     public async Task Handler_records_large_request_and_failed_unparseable_request()
     {
         var store = Store();
-        using var handler = new ProviderRateLimitHandler(store, NullLogger<ProviderRateLimitHandler>.Instance)
-        {
-            InnerHandler = new SequenceHandler(
+        using var handler = ShippedProviderContracts.RateLimitHandler(store, new SequenceHandler(
                 new HttpResponseMessage(HttpStatusCode.OK),
-                new HttpResponseMessage(HttpStatusCode.BadRequest)),
-        };
+                new HttpResponseMessage(HttpStatusCode.BadRequest)));
         using var client = new HttpClient(handler);
 
         using var large = new StringContent("{\"model\":\"ignored\",\"payload\":\"" + new string('x', 70_000) + "\"}");
@@ -169,12 +163,9 @@ public sealed class ProviderUsageAccountingTests
     public async Task Retry_composition_counts_each_response_wire_attempt()
     {
         var store = Store();
-        using var usage = new ProviderRateLimitHandler(store, NullLogger<ProviderRateLimitHandler>.Instance)
-        {
-            InnerHandler = new SequenceHandler(
+        using var usage = ShippedProviderContracts.RateLimitHandler(store, new SequenceHandler(
                 new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
-                new HttpResponseMessage(HttpStatusCode.OK)),
-        };
+                new HttpResponseMessage(HttpStatusCode.OK)));
         using var retry = new TransientHttpRetryHandler(maxRetries: 1, baseDelay: TimeSpan.FromMilliseconds(1), randomSource: () => 0)
         {
             InnerHandler = usage,
@@ -197,10 +188,7 @@ public sealed class ProviderUsageAccountingTests
     public async Task Transport_exception_without_response_is_not_counted()
     {
         var store = Store();
-        using var handler = new ProviderRateLimitHandler(store, NullLogger<ProviderRateLimitHandler>.Instance)
-        {
-            InnerHandler = new ThrowingHandler(),
-        };
+        using var handler = ShippedProviderContracts.RateLimitHandler(store, new ThrowingHandler());
         using var client = new HttpClient(handler);
 
         await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync("https://api.anthropic.com/v1/messages"));

@@ -74,7 +74,8 @@ public sealed class WriterPristineDocumentFromStoreTests : IDisposable
             _fileSystem,
             backup: null,
             writer: recorder,
-            pristineStore: new SqliteConfigStore($"Data Source={StorePath}"));
+            pristineStore: new SqliteConfigStore($"Data Source={StorePath}"),
+            providerAuth: NoProviderAuthRules.Validator());
 
     [Fact]
     public async Task WriteWithNoConfigFile_DiffsAgainstTheStore_NotAnEmptyDocument()

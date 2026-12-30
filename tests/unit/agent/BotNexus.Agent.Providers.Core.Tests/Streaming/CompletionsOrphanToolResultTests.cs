@@ -54,7 +54,7 @@ public class CompletionsOrphanToolResultTests
             new ToolResultMessage("tc-missing", "do_thing", [new TextContent("stranded")], false, Ts),
         };
 
-        var result = CompletionsMessageConverter.Convert(null, Model(), messages, new OpenAICompletionsCompat());
+        var result = new CompletionsMessageConverter([]).Convert(null, Model(), messages, new ChatCompletionsCompat());
 
         ToolRoleCallIds(result).ShouldBeEmpty();
     }
@@ -70,7 +70,7 @@ public class CompletionsOrphanToolResultTests
             new ToolResultMessage("tc-ok", "do_thing", [new TextContent("done")], false, Ts),
         };
 
-        var result = CompletionsMessageConverter.Convert(null, Model(), messages, new OpenAICompletionsCompat());
+        var result = new CompletionsMessageConverter([]).Convert(null, Model(), messages, new ChatCompletionsCompat());
 
         ToolRoleCallIds(result).ShouldBe(["tc-ok"]);
     }
@@ -85,7 +85,7 @@ public class CompletionsOrphanToolResultTests
             new ToolResultMessage("tc-ok", "do_thing", [new TextContent("done")], false, Ts),
         };
 
-        var result = CompletionsMessageConverter.Convert(null, Model(), messages, new OpenAICompletionsCompat());
+        var result = new CompletionsMessageConverter([]).Convert(null, Model(), messages, new ChatCompletionsCompat());
 
         ToolRoleCallIds(result).ShouldBe(["tc-ok"]);
     }

@@ -74,7 +74,7 @@ public sealed class PlatformConfigRecoveryTests
         fs.AddDirectory(backupsDir);
         fs.AddFile(backupPath, new MockFileData(ValidBackupJson));
 
-        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, out var recovered, fs);
+        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, DeployedProviderAuth.Validator(), out var recovered, fs);
 
         result.ShouldNotBeNull();
         recovered.ShouldNotBeNull();
@@ -83,13 +83,56 @@ public sealed class PlatformConfigRecoveryTests
         result.Agents.ContainsKey("assistant").ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("github-copilot", "evil-ghe.com")]
+    [InlineData("openai", "acme.ghe.com")]
+    public void TryRecoverFromBackup_NewestBackupBindsAHostItsProviderRefuses_RecoversTheOlderValidBackup(string type, string host)
+    {
+        var fs = new MockFileSystem();
+        var configPath = "/home/user/.botnexus/config.json";
+        var backupsDir = "/home/user/.botnexus/backups";
+        var olderPath = backupsDir + "/config-20260601-120000-pre-write.json";
+        var newerPath = backupsDir + "/config-20260602-120000-pre-write.json";
+        fs.AddDirectory(backupsDir);
+        fs.AddFile(olderPath, new MockFileData(ValidBackupJson) { LastWriteTime = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero) });
+        fs.AddFile(newerPath, new MockFileData(BackupBindingHost(type, host)) { LastWriteTime = new DateTimeOffset(2026, 6, 2, 12, 0, 0, TimeSpan.Zero) });
+
+        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, DeployedProviderAuth.Validator(), out var recovered, fs);
+
+        result.ShouldNotBeNull();
+        Path.GetFileName(recovered).ShouldBe(Path.GetFileName(olderPath));
+    }
+
+    [Theory]
+    [InlineData("github-copilot", "evil-ghe.com")]
+    [InlineData("openai", "acme.ghe.com")]
+    public async Task Load_ConfigBindingAHostItsProviderRefuses_IsRejectedByBothLoaders(string type, string host)
+    {
+        var fs = new MockFileSystem();
+        var configPath = "/home/user/.botnexus/config.json";
+        fs.AddFile(configPath, new MockFileData(BackupBindingHost(type, host)));
+
+        Should.Throw<Microsoft.Extensions.Options.OptionsValidationException>(
+            () => PlatformConfigLoader.Load(configPath, DeployedProviderAuth.Validator(), fs));
+        await Should.ThrowAsync<Microsoft.Extensions.Options.OptionsValidationException>(
+            () => PlatformConfigLoader.LoadAsync(configPath, DeployedProviderAuth.Validator(), CancellationToken.None, fs));
+    }
+
+    private static string BackupBindingHost(string type, string host) => $$"""
+        {
+          "version": 1,
+          "providers": { "work": { "type": "{{type}}", "host": "{{host}}", "apiKey": "backup-key" } },
+          "agents": { "assistant": { "provider": "work", "model": "gpt-4.1" } }
+        }
+        """;
+
     [Fact]
     public void TryRecoverFromBackup_NoBackupsDirectory_ReturnsNull()
     {
         var fs = new MockFileSystem();
         var configPath = "/home/user/.botnexus/config.json";
 
-        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, out var recovered, fs);
+        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, DeployedProviderAuth.Validator(), out var recovered, fs);
 
         result.ShouldBeNull();
         recovered.ShouldBeNull();
@@ -105,7 +148,7 @@ public sealed class PlatformConfigRecoveryTests
         fs.AddDirectory(backupsDir);
         fs.AddFile(backupsDir + "/config-20260601-120000-bad.json", new MockFileData("not-json{{{{"));
 
-        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, out var recovered, fs);
+        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, DeployedProviderAuth.Validator(), out var recovered, fs);
 
         result.ShouldBeNull();
         recovered.ShouldBeNull();
@@ -130,7 +173,7 @@ public sealed class PlatformConfigRecoveryTests
         fs.AddFile(newer, new MockFileData(newerJson));
         fs.GetFile(newer).LastWriteTime = new DateTime(2026, 6, 1);
 
-        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, out var recovered, fs);
+        var result = PlatformConfigLoader.TryRecoverFromBackup(configPath, DeployedProviderAuth.Validator(), out var recovered, fs);
 
         result.ShouldNotBeNull();
         recovered.ShouldNotBeNull();

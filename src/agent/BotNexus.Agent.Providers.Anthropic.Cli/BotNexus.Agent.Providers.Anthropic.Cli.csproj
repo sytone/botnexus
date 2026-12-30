@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Anthropic `botnexus provider setup` flow (#5288). References the runtime package so the
+    CLI ships its model catalogue for the setup wizard's default-model picker.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BotNexus.Agent.Providers.Anthropic.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Core.Cli\BotNexus.Agent.Providers.Core.Cli.csproj" />
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Anthropic\BotNexus.Agent.Providers.Anthropic.csproj" />
+  </ItemGroup>
+
+</Project>

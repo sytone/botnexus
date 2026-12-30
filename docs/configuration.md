@@ -810,7 +810,7 @@ The current common fields are `enabled`, `apiKey`, `baseUrl`, `streamIdleTimeout
 #### Copilot Provider: Supported Models
 
 The Copilot provider exposes **31 registered models** organized by API format. The table below is
-generated from the built-in registrations in `BuiltInModels.cs`; `botnexus provider list --provider
+generated from the built-in registrations in `CopilotModelCatalog.cs` (Copilot provider package); `botnexus provider list --provider
 github-copilot` prints the same set from the live registry, which is the authority if the two ever
 disagree. **Extra-high** marks a model that accepts the `xhigh` thinking level.
 

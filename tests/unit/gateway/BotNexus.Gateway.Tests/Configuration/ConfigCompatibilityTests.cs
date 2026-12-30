@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Tests.Helpers;
 
 namespace BotNexus.Gateway.Tests.Configuration;
 
@@ -36,7 +37,7 @@ public sealed class ConfigCompatibilityTests
     [Fact]
     public void PreCarveOutConfig_Loads_WithoutErrors()
     {
-        var config = PlatformConfigLoader.Load(FixturePath);
+        var config = PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator());
 
         config.ShouldNotBeNull();
         config.PlatformVersion.ShouldBe(1);
@@ -48,7 +49,7 @@ public sealed class ConfigCompatibilityTests
     [Fact]
     public void PreCarveOutConfig_PreservesAllProviderEntries()
     {
-        var config = PlatformConfigLoader.Load(FixturePath);
+        var config = PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator());
         config.Providers.ShouldNotBeNull();
         var providers = config.Providers!;
 
@@ -61,7 +62,7 @@ public sealed class ConfigCompatibilityTests
     [Fact]
     public void PreCarveOutConfig_CopilotAliasEntry_RoundTripsAllProviderFields()
     {
-        var providers = PlatformConfigLoader.Load(FixturePath).Providers!;
+        var providers = PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator()).Providers!;
         var copilot = providers["copilot"];
 
         copilot.Enabled.ShouldBeTrue();
@@ -75,7 +76,7 @@ public sealed class ConfigCompatibilityTests
     [Fact]
     public void PreCarveOutConfig_GitHubCopilotCanonicalEntry_RoundTripsAllProviderFields()
     {
-        var providers = PlatformConfigLoader.Load(FixturePath).Providers!;
+        var providers = PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator()).Providers!;
         var copilot = providers["github-copilot"];
 
         copilot.Enabled.ShouldBeTrue();
@@ -89,9 +90,9 @@ public sealed class ConfigCompatibilityTests
     [Fact]
     public void PreCarveOutConfig_EveryConfiguredCopilotModel_ResolvesThroughAliasAndCanonicalKeys()
     {
-        var providers = PlatformConfigLoader.Load(FixturePath).Providers!;
+        var providers = PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator()).Providers!;
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        ShippedModelCatalogs.Register(modelRegistry);
 
         // S2 invariant: the "copilot" alias must keep resolving to Copilot built-ins.
         foreach (var modelId in CollectModelIds(providers["copilot"]))
@@ -112,7 +113,7 @@ public sealed class ConfigCompatibilityTests
     public void PreCarveOutConfig_AliasAndCanonical_ResolveToTheSameModel()
     {
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        ShippedModelCatalogs.Register(modelRegistry);
 
         var viaAlias = modelRegistry.GetModel("copilot", "claude-sonnet-4");
         var viaCanonical = modelRegistry.GetModel("github-copilot", "claude-sonnet-4");
@@ -125,9 +126,9 @@ public sealed class ConfigCompatibilityTests
     [Fact]
     public void PreCarveOutConfig_DirectVendorModels_ResolveUnaffected()
     {
-        var providers = PlatformConfigLoader.Load(FixturePath).Providers!;
+        var providers = PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator()).Providers!;
         var modelRegistry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(modelRegistry);
+        ShippedModelCatalogs.Register(modelRegistry);
 
         foreach (var modelId in CollectModelIds(providers["anthropic"]))
         {
@@ -161,7 +162,7 @@ public sealed class ConfigCompatibilityTests
         config.ShouldNotBeNull();
         config.Providers.ShouldNotBeNull();
         config.Providers["copilot-work"].Type.ShouldBe("github-copilot");
-        PlatformConfigLoader.Load(FixturePath).Providers!["github-copilot"].Type.ShouldBeNull();
+        PlatformConfigLoader.Load(FixturePath, DeployedProviderAuth.Validator()).Providers!["github-copilot"].Type.ShouldBeNull();
     }
 
     [Fact]
@@ -170,7 +171,7 @@ public sealed class ConfigCompatibilityTests
         var registry = new ModelRegistry();
         string? resolvedProvider = null;
 
-        new BuiltInModels().RegisterCopilotInstance(
+        BotNexus.Agent.Providers.Copilot.CopilotModelCatalog.RegisterInstance(
             registry,
             "copilot-work",
             provider =>

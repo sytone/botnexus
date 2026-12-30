@@ -20,7 +20,7 @@ namespace BotNexus.Tools;
 [ToolSchema]
 [ToolParameter("pattern", "string", Description = "Search pattern (supports regex)", Required = true)]
 [ToolParameter("path", "string", Description = "Directory or file to search (default: working directory)")]
-[ToolParameter("glob", "string", Description = "Glob pattern to include files (e.g., *.cs, *.ts)")]
+[ToolParameter("glob", "string", Description = "Glob pattern to include files (e.g., *.cs, *.ts). Dot-directories, node_modules, __pycache__ and __pypackages__ are only searched when the glob names them (e.g., .github/**/*.yml) or path points into one.")]
 [ToolParameter("ignore_case", "boolean", Description = "Perform case-insensitive matching (default: false)")]
 [ToolParameter("ignoreCase", "boolean", Description = "Case-insensitive matching alias.", AliasOf = "ignore_case")]
 [ToolParameter("literal", "boolean", Description = "Treat pattern as literal string (default: false)")]

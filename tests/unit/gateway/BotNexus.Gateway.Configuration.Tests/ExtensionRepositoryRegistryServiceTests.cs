@@ -23,7 +23,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
     }
 
     private ExtensionRepositoryRegistryService CreateService()
-        => new(_configPath, _fileSystem);
+        => new(_configPath, _fileSystem, NoProviderAuthRules.Validator());
 
     [Fact]
     public async Task AddAsync_ValidRegistration_PersistsAllFieldsWithEnabledDefaults()
@@ -39,7 +39,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
         registration.Enabled.ShouldBeTrue();
         registration.UpdatesEnabled.ShouldBeTrue();
 
-        var config = await ConfigWriterFactory.Create(_configPath, _fileSystem).ReadPlatformConfigAsync();
+        var config = await ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator()).ReadPlatformConfigAsync();
         config.ExtensionRepositories.ShouldNotBeNull();
         config.ExtensionRepositories.ShouldContainKey("community-tools");
         config.ExtensionRepositories["community-tools"].RepositoryUrl.ShouldBe(registration.RepositoryUrl);
@@ -93,7 +93,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
     public async Task AddAsync_InvalidId_IsActionableAndDoesNotMutate(string id)
     {
         var service = CreateService();
-        var before = await ConfigWriterFactory.Create(_configPath, _fileSystem).ReadAsync();
+        var before = await ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator()).ReadAsync();
 
         Func<Task> act = () => service.AddAsync(id, "https://example.test/repo.git", "main");
 
@@ -101,7 +101,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
         error.Message.ShouldContain("id");
         error.Message.ShouldContain("lowercase");
         (await service.ListAsync()).ShouldBeEmpty();
-        (await ConfigWriterFactory.Create(_configPath, _fileSystem).ReadAsync()).ToJsonString().ShouldBe(before.ToJsonString());
+        (await ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator()).ReadAsync()).ToJsonString().ShouldBe(before.ToJsonString());
     }
 
     [Theory]
@@ -144,7 +144,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
     {
         var service = CreateService();
         await service.AddAsync("existing", "https://example.test/repo.git", "main");
-        var before = (await ConfigWriterFactory.Create(_configPath, _fileSystem).ReadAsync()).ToJsonString();
+        var before = (await ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator()).ReadAsync()).ToJsonString();
 
         Func<Task> duplicate = () => service.AddAsync("existing", "https://example.test/other.git", "next");
         (await Should.ThrowAsync<InvalidOperationException>(duplicate)).Message.ShouldContain("already exists");
@@ -156,7 +156,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
         Func<Task> removeMissing = () => service.RemoveAsync("missing");
         (await Should.ThrowAsync<KeyNotFoundException>(removeMissing)).Message.ShouldContain("missing");
 
-        (await ConfigWriterFactory.Create(_configPath, _fileSystem).ReadAsync()).ToJsonString().ShouldBe(before);
+        (await ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator()).ReadAsync()).ToJsonString().ShouldBe(before);
     }
 
     [Fact]

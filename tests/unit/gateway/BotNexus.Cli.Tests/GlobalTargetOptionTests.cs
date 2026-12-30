@@ -16,7 +16,7 @@ public sealed class GlobalTargetOptionTests
         var root = new RootCommand("test");
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new ValidateCommand().Build(verbose, target));
+        root.AddCommand(new ValidateCommand(CliTestConfiguration.Mutation).Build(verbose, target));
 
         // Global options are inherited by all subcommands.
         var result = root.Parse("validate --target /tmp/my-instance");
@@ -32,7 +32,7 @@ public sealed class GlobalTargetOptionTests
         var root = new RootCommand("test");
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new AgentCommands().Build(verbose, target));
+        root.AddCommand(new AgentCommands(CliTestConfiguration.Mutation).Build(verbose, target));
 
         // Verify --target works on nested subcommands (agent list).
         var result = root.Parse("agent list --target /tmp/dev");
@@ -48,7 +48,7 @@ public sealed class GlobalTargetOptionTests
         var root = new RootCommand("test");
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new ValidateCommand().Build(verbose, target));
+        root.AddCommand(new ValidateCommand(CliTestConfiguration.Mutation).Build(verbose, target));
 
         var result = root.Parse("validate");
         result.Errors.ShouldBeEmpty();

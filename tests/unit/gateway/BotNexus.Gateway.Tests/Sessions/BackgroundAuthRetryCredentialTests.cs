@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Providers.Core;
@@ -14,6 +15,7 @@ using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using BotNexus.Gateway.Tests.TestInfrastructure;
 
 namespace BotNexus.Gateway.Tests.Sessions;
 
@@ -46,7 +48,7 @@ public sealed class BackgroundAuthRetryCredentialTests
         store.Setup(item => item.GetAsync(conversationId, It.IsAny<CancellationToken>())).ReturnsAsync(conversation);
         store.Setup(item => item.SaveAsync(It.IsAny<Conversation>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var service = new ConversationAutoTitleService(
-            store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: auth.Manager);
+            store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: auth.Manager, modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
 
         var result = await service.GenerateAndSaveAsync(
             conversationId, agentId, "question", "answer", preferredModelId: Model.Id, timeoutSeconds: 30,
@@ -69,7 +71,7 @@ public sealed class BackgroundAuthRetryCredentialTests
         var observed = new List<SimpleStreamOptions?>();
         var llmClient = CreateRetryingClient(observed, auth.ReplaceWith, replacementKey, "Retry summary");
         var compactor = new LlmSessionCompactor(
-            llmClient, NullLogger<LlmSessionCompactor>.Instance, authManager: auth.Manager);
+            llmClient, NullLogger<LlmSessionCompactor>.Instance, authManager: auth.Manager, modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
         var session = CreateLargeSession("retry-compaction-session");
         const int setupTimeoutMs = 4321;
 
@@ -167,7 +169,7 @@ public sealed class BackgroundAuthRetryCredentialTests
             Manager = new GatewayAuthManager(
                 new RetryStaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                _fileSystem);
+                _fileSystem, [new CopilotProviderAuthContributor()]);
         }
 
         public GatewayAuthManager Manager { get; }

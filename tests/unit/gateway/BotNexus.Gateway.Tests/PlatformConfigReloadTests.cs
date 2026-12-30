@@ -85,7 +85,7 @@ public sealed class PlatformConfigReloadTests : IDisposable
             """);
 
         var configBuilder = new ConfigurationBuilder();
-        configBuilder.AddResilientJsonFile(_configPath, optional: false, reloadOnChange: false);
+        configBuilder.AddResilientJsonFile(_configPath, providerAuth: DeployedProviderAuth.Validator(), optional: false, reloadOnChange: false);
         var configuration = configBuilder.Build();
 
         var services = new ServiceCollection();
@@ -122,7 +122,7 @@ public sealed class PlatformConfigReloadTests : IDisposable
             """);
 
         var configBuilder = new ConfigurationBuilder();
-        configBuilder.AddResilientJsonFile(_configPath, optional: false, reloadOnChange: false);
+        configBuilder.AddResilientJsonFile(_configPath, providerAuth: DeployedProviderAuth.Validator(), optional: false, reloadOnChange: false);
         var configuration = configBuilder.Build();
 
         var services = new ServiceCollection();
@@ -156,7 +156,7 @@ public sealed class PlatformConfigReloadTests : IDisposable
             """);
 
         var configuration = new ConfigurationBuilder()
-            .AddResilientJsonFile(_configPath, optional: false, reloadOnChange: false)
+            .AddResilientJsonFile(_configPath, providerAuth: DeployedProviderAuth.Validator(), optional: false, reloadOnChange: false)
             .Build();
         var config = new PlatformConfig();
         configuration.Bind(config);
@@ -182,7 +182,7 @@ public sealed class PlatformConfigReloadTests : IDisposable
             """);
 
         var configuration = new ConfigurationBuilder()
-            .AddResilientJsonFile(_configPath, optional: false, reloadOnChange: false)
+            .AddResilientJsonFile(_configPath, providerAuth: DeployedProviderAuth.Validator(), optional: false, reloadOnChange: false)
             .Build();
         var config = new PlatformConfig();
         configuration.Bind(config);

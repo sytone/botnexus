@@ -1,3 +1,7 @@
+using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Net;
 using System.Text.Json;
@@ -39,10 +43,10 @@ public sealed partial class CopilotQuotaControllerTests
         var options = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(config);
         var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs,
-            BotNexus.Gateway.Abstractions.Providers.NullProviderHealthObserver.Instance,
-            (_, _) => throw new InvalidOperationException("Synthetic credentials must never refresh"));
-        var account = new CopilotQuotaService(auth, new CopilotDiscoveryClient(new HttpClient(fixture.Handler)), NullLogger<CopilotQuotaService>.Instance);
-        var details = new ProviderUsageDetailsService(auth, account, fixture.Headers, fixture.Cron, options);
+            [new CopilotProviderAuthContributor(new CopilotCredentialRefresher(
+                (_, _) => throw new InvalidOperationException("Synthetic credentials must never refresh")))]);
+        var account = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(new HttpClient(fixture.Handler)), NullLogger<CopilotAccountUsageSource>.Instance, headers: fixture.Headers, config: options);
+        var details = CopilotAccountUsageTesting.Details(account, fixture.Cron);
         var payload = api switch
         {
             "messages" => "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",

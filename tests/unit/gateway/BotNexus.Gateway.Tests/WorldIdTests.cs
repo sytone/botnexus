@@ -110,7 +110,7 @@ public sealed class WorldIdTests
         services.AddLogging();
         services.AddSingleton<IFeatureManager>(new AllOffFeatureManager());
         services.AddSingleton<IFileSystem>(new FileSystem());
-        services.AddPlatformConfiguration(home.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), home.ConfigPath);
         await using var provider = services.BuildServiceProvider();
 
         await RunWorldIdBootstrapAsync(services, provider);
@@ -132,7 +132,7 @@ public sealed class WorldIdTests
         services.AddLogging();
         services.AddSingleton<IFeatureManager>(new AllOffFeatureManager());
         services.AddSingleton<IFileSystem>(new FileSystem());
-        services.AddPlatformConfiguration(configPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), configPath);
         await using var provider = services.BuildServiceProvider();
 
         await RunWorldIdBootstrapAsync(services, provider);

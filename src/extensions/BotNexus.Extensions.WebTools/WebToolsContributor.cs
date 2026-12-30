@@ -1,4 +1,5 @@
 using BotNexus.Agent.Core.Tools;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
@@ -48,7 +49,7 @@ public sealed class WebToolsContributor : IAgentToolContributor
     }
 
     /// <inheritdoc />
-    public Task<AgentToolContribution> ContributeAsync(
+    public async Task<AgentToolContribution> ContributeAsync(
         AgentToolContributionContext context,
         CancellationToken cancellationToken = default)
     {
@@ -57,7 +58,7 @@ public sealed class WebToolsContributor : IAgentToolContributor
         var defaults = ExtensionConfigBinder.BindAgentDefaults<WebToolsOverrides>(context.Descriptor, "botnexus-web");
         var named = ExtensionConfigBinder.BindNamedAgent<WebToolsOverrides>(context.Descriptor, "botnexus-web");
         if (defaults is null && named is null)
-            return Task.FromResult(new AgentToolContribution([]));
+            return new AgentToolContribution([]);
 
         var tools = new List<IAgentTool>();
         var fetchConfig = ResolveFetch(named?.Fetch, defaults?.Fetch);
@@ -65,27 +66,29 @@ public sealed class WebToolsContributor : IAgentToolContributor
 
         if (ResolveSearch(named?.Search, defaults?.Search) is { } searchConfig)
         {
-            var useCopilotProvider = string.Equals(searchConfig.Provider, "copilot", StringComparison.OrdinalIgnoreCase);
+            // Provider-hosted search is MCP web search served by the agent's own provider. The
+            // provider decides the endpoint and binds its credential to it. When the agent's
+            // provider offers no such service there is no endpoint its credential is bound to, so
+            // the search sends no credential rather than handing the provider's key to a host it
+            // was never issued for (#4789).
+            var useProviderSearch = searchConfig.UsesProviderHostedSearch;
             var hasApiKey = !string.IsNullOrWhiteSpace(searchConfig.ApiKey);
 
-            if (useCopilotProvider || hasApiKey)
+            if (useProviderSearch || hasApiKey)
             {
-                var copilotApiEndpoint = useCopilotProvider
-                    ? context.CopilotMcpEndpoint
+                var binding = useProviderSearch
+                    ? await context.ResolveProviderServiceAsync(ProviderServiceKinds.WebSearchMcp, cancellationToken).ConfigureAwait(false)
                     : null;
 
                 tools.Add(new WebSearchTool(
                     searchConfig,
-                    copilotApiKeyResolver: useCopilotProvider
-                        ? ct => context.GetProviderApiKeyAsync(context.Descriptor.ApiProvider, ct)
-                        : null,
-                    copilotApiEndpoint: copilotApiEndpoint,
+                    providerSearch: binding,
                     logger: _loggerFactory?.CreateLogger<WebSearchTool>(),
                     secretRedactor: _secretRedactor));
             }
         }
 
-        return Task.FromResult(new AgentToolContribution(tools));
+        return new AgentToolContribution(tools);
     }
 
     private static WebSearchConfig? ResolveSearch(WebSearchOverrides? named, WebSearchOverrides? defaults)
@@ -94,11 +97,22 @@ public sealed class WebToolsContributor : IAgentToolContributor
             return null;
         return new WebSearchConfig
         {
-            Provider = named?.Provider ?? defaults?.Provider ?? "brave",
+            Provider = CanonicalSearchProvider(named?.Provider ?? defaults?.Provider ?? "brave"),
             ApiKey = named?.ApiKey ?? defaults?.ApiKey,
             MaxResults = named?.MaxResults ?? defaults?.MaxResults ?? 5
         };
     }
+
+    // Provider-hosted search was first configured under this name, and existing agent configuration
+    // keeps selecting it. It is translated here, where agent configuration is read, so the rest of
+    // the extension sees only the neutral value. It names the setting, not a provider: the agent's
+    // provider still decides whether it serves search, and where.
+    private const string LegacyProviderHostedSearch = "copilot";
+
+    private static string CanonicalSearchProvider(string provider)
+        => string.Equals(provider, LegacyProviderHostedSearch, StringComparison.OrdinalIgnoreCase)
+            ? WebSearchConfig.ProviderHostedSearch
+            : provider;
 
     private sealed class WebToolsOverrides
     {

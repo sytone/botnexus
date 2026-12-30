@@ -1,8 +1,12 @@
+using System.CommandLine;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using BotNexus.Agent.Providers.Copilot;
+using BotNexus.Agent.Providers.Core.Cli;
 using BotNexus.Cli.Commands;
-using BotNexus.Cli.Wizard;
+using BotNexus.Cli.Commands.Provider;
+using BotNexus.Cli.Tests.Commands.Provider;
+using BotNexus.Gateway.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
 
 namespace BotNexus.Cli.Tests.Commands;
@@ -23,7 +27,9 @@ public partial class ProviderCommandTests : IDisposable
         {
             Out = new AnsiConsoleOutput(_output),
             Ansi = AnsiSupport.No,
-            Interactive = InteractionSupport.No
+            Interactive = InteractionSupport.No,
+            // CI enrichers (GitHub Actions, ...) would otherwise force colour back on.
+            Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false },
         });
         AnsiConsole.Console.Profile.Width = 300;
     }
@@ -43,15 +49,14 @@ public partial class ProviderCommandTests : IDisposable
         Directory.CreateDirectory(tempDir);
         try
         {
-            var configPath = Path.Combine(tempDir, "config.json");
-            var command = new ProviderCommand();
-            (await command.ExecuteAddMicrosoftFoundryAsync(
-                configPath, "foundry", "https://example.services.ai.azure.com/openai/v1", mode,
+            var command = ProviderCliTestServices.Command();
+            (await InvokeAddAsync(command, tempDir, FoundryAddArgs(
+                "foundry", "https://example.services.ai.azure.com/openai/v1", mode,
                 mode == "user-assigned-managed-identity" ? "00000000-0000-0000-0000-000000000001" : null,
-                null, "deployment", ["deployment"], true, false, CancellationToken.None)).ShouldBe(0);
+                null, "deployment"))).ShouldBe(0);
             _output.GetStringBuilder().Clear();
 
-            (await command.ExecuteListAsync(configPath, false, CancellationToken.None)).ShouldBe(0);
+            (await command.ExecuteListAsync(tempDir, false, CancellationToken.None)).ShouldBe(0);
 
             _output.ToString().ShouldContain(mode);
             _output.ToString().ShouldContain("configured; not validated");
@@ -64,9 +69,29 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task AddForm_MarkupInTheInstanceName_IsConfirmedLiterally()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var services = ProviderCliTestServices.CreateWithAcmeOnly();
+            var command = services.GetRequiredService<ProviderCommand>();
+
+            (await InvokeAddAsync(command, tempDir, ["--name", "work[/]team", "--type", "acme"])).ShouldBe(0);
+
+            AnsiEscapeSequence().Replace(_output.ToString(), string.Empty).ShouldContain("✓ acme work[/]team added.");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AuthFileEntry_serializes_in_GatewayAuthManager_compatible_format()
     {
-        var entry = new ProviderCommand.AuthFileEntry
+        var entry = new AuthFileEntry
         {
             Type = "oauth",
             Refresh = "ghu_refresh_token",
@@ -95,7 +120,7 @@ public partial class ProviderCommandTests : IDisposable
     [Fact]
     public void AuthFileEntry_roundtrips_through_dictionary_serialization()
     {
-        var entries = new Dictionary<string, ProviderCommand.AuthFileEntry>(StringComparer.OrdinalIgnoreCase)
+        var entries = new Dictionary<string, AuthFileEntry>(StringComparer.OrdinalIgnoreCase)
         {
             ["github-copilot"] = new()
             {
@@ -103,34 +128,27 @@ public partial class ProviderCommandTests : IDisposable
                 Refresh = "refresh123",
                 Access = "access456",
                 Expires = 1700000000000,
-                Endpoint = "https://api.githubcopilot.com"
+                Endpoint = "https://api.githubcopilot.com",
+                Host = "acme.ghe.com"
             }
         };
 
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        };
+        var json = AuthFileFormat.Serialize(entries);
+        var deserialized = AuthFileFormat.Parse(json);
 
-        var json = JsonSerializer.Serialize(entries, options);
-        var deserialized = JsonSerializer.Deserialize<Dictionary<string, ProviderCommand.AuthFileEntry>>(
-            json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-
-        deserialized.ShouldNotBeNull();
         deserialized.ShouldContainKey("github-copilot");
         deserialized["github-copilot"].Type.ShouldBe("oauth");
         deserialized["github-copilot"].Refresh.ShouldBe("refresh123");
         deserialized["github-copilot"].Access.ShouldBe("access456");
         deserialized["github-copilot"].Expires.ShouldBe(1700000000000);
         deserialized["github-copilot"].Endpoint.ShouldBe("https://api.githubcopilot.com");
+        deserialized["github-copilot"].Host.ShouldBe("acme.ghe.com");
     }
 
     [Fact]
     public void AuthFileEntry_omits_null_endpoint()
     {
-        var entry = new ProviderCommand.AuthFileEntry
+        var entry = new AuthFileEntry
         {
             Type = "oauth",
             Refresh = "r",
@@ -151,7 +169,7 @@ public partial class ProviderCommandTests : IDisposable
     {
         // CopilotOAuth returns ExpiresAt in seconds; auth.json stores milliseconds
         long expiresAtSeconds = 1700000000;
-        var entry = new ProviderCommand.AuthFileEntry
+        var entry = new AuthFileEntry
         {
             Expires = expiresAtSeconds * 1000
         };
@@ -159,8 +177,195 @@ public partial class ProviderCommandTests : IDisposable
         entry.Expires.ShouldBe(1700000000000);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ this is not json")]
+    [InlineData("""{"providers":{"stored":{"enabled":false,"apiKey":"sk-json-projection-9999"}}}""")]
+    public async Task ExecuteListAsync_SqliteStore_ListsTheStoredProvidersWhateverTheProjectionHolds(string? projection)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
+        try
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(
+                """{"providers":{"stored":{"enabled":true,"apiKey":"sk-sqlite-store-1234"}}}""").ShouldNotBeNull().AsObject();
+            await ConfigStoreBootstrap.PopulateAsync(storePath, root);
+            if (projection is not null)
+                await File.WriteAllTextAsync(Path.Combine(home, "config.json"), projection);
+
+            (await ProviderCliTestServices.Command().ExecuteListAsync(home, false, CancellationToken.None)).ShouldBe(0);
+
+            var row = _output.ToString().ReplaceLineEndings("\n").Split('\n').Single(line => line.Contains("stored"));
+            row.ShouldContain("Yes");
+            row.ShouldContain("sk-s...1234");
+            _output.ToString().ShouldNotContain("sk-j...9999");
+            _output.ToString().ShouldNotContain("No providers configured.");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
     [Fact]
-    public async Task SaveAuthEntry_NamedInstance_PreservesOtherCredentialEntries()
+    public async Task ExecuteListAsync_ReadableProjectionThatFailsValidation_StillListsItsProviders()
+    {
+        // A semantically invalid but readable projection is what an operator lists while repairing
+        // it; only a source that cannot be read at all is an unreadable authority.
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(home, "config.json"),
+                """{"providers":{"repairing":{"type":"openai","host":"acme.ghe.com","apiKey":"sk-repair-0000"}}}""");
+
+            (await ProviderCliTestServices.Command().ExecuteListAsync(home, false, CancellationToken.None)).ShouldBe(0);
+
+            _output.ToString().ShouldContain("repairing");
+            _output.ToString().ShouldNotContain("Could not read the provider configuration");
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("config.sqlite")]
+    [InlineData("config.json")]
+    public async Task ExecuteListAsync_UnreadableAuthority_FailsInsteadOfReportingNoProviders(string authority)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
+        try
+        {
+            // With a store the store is the authority; without one the projection is.
+            await File.WriteAllTextAsync(Path.Combine(home, authority), "{ this is neither sqlite nor json");
+
+            var exit = await ProviderCliTestServices.Command().ExecuteListAsync(home, false, CancellationToken.None);
+
+            exit.ShouldNotBe(0);
+            _output.ToString().ShouldContain("Could not read the provider configuration");
+            _output.ToString().ShouldNotContain("No providers configured.");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("config.sqlite")]
+    [InlineData("config.json")]
+    public async Task ExecuteDefaultAsync_UnreadableAuthority_FailsWithoutLaunchingTheSetupWizard(string authority)
+    {
+        var home = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var storePath = Path.Combine(home, ConfigStoreBootstrap.StoreFileName);
+        try
+        {
+            // With a store the store is the authority; without one the projection is.
+            await File.WriteAllTextAsync(Path.Combine(home, authority), "{ this is neither sqlite nor json");
+
+            var exit = await ProviderCliTestServices.Command().ExecuteDefaultAsync(home, false, CancellationToken.None);
+
+            exit.ShouldNotBe(0);
+            _output.ToString().ShouldContain("Could not read the provider configuration");
+            _output.ToString().ShouldNotContain("Starting provider setup wizard");
+        }
+        finally
+        {
+            ConfigStoreBootstrap.ReleaseConnections(storePath);
+            Directory.Delete(home, recursive: true);
+        }
+    }
+    [Fact]
+    public async Task ExecuteSetupAsync_UnknownPreselectedProvider_ListsKnownProvidersAndFails()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var services = ProviderCliTestServices.CreateWithAcmeOnly();
+            var exit = await services.GetRequiredService<ProviderCommand>().ExecuteSetupAsync(
+                tempDir, false, "nope", CancellationToken.None);
+
+            exit.ShouldBe(1);
+            _output.ToString().ReplaceLineEndings("\n").ShouldBe(
+                "Unknown provider 'nope'. Known providers: acme.\n" +
+                "For any other provider, use botnexus provider add.\n");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteSetupAsync_PreselectedOAuthProviderWithInvalidSavedHost_FailsBeforeAnyPrompt()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var configPath = Path.Combine(tempDir, "config.json");
+            await File.WriteAllTextAsync(configPath, """
+                { "providers": { "github-copilot": { "enabled": true, "apiKey": "auth:github-copilot", "host": "acme.ghe.com.evil" } } }
+                """);
+
+            var exit = await ProviderCliTestServices.Command().ExecuteSetupAsync(
+                tempDir, false, "github-copilot", CancellationToken.None);
+
+            exit.ShouldBe(1);
+            _output.ToString().ReplaceLineEndings("\n").ShouldBe(
+                "Provider 'github-copilot' has an invalid saved host. Pass --host github.com or --host SUBDOMAIN.ghe.com.\n");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteListAsync_DescribesEachCredentialShape()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var configPath = Path.Combine(tempDir, "config.json");
+            await File.WriteAllTextAsync(configPath, """
+                {
+                  "providers": {
+                    "signed-in": { "enabled": true, "apiKey": "auth:signed-in" },
+                    "long-key": { "enabled": true, "apiKey": "sk-abcdefghijkl" },
+                    "short-key": { "enabled": false, "apiKey": "short" },
+                    "keyless": { "enabled": true }
+                  }
+                }
+                """);
+
+            (await ProviderCliTestServices.Command().ExecuteListAsync(tempDir, false, CancellationToken.None)).ShouldBe(0);
+
+            var rows = _output.ToString().ReplaceLineEndings("\n").Split('\n');
+            rows.Single(row => row.Contains("signed-in")).ShouldContain("OAuth");
+            rows.Single(row => row.Contains("long-key")).ShouldContain("sk-a...ijkl");
+            rows.Single(row => row.Contains("short-key")).ShouldContain("configured");
+            rows.Single(row => row.Contains("keyless")).ShouldContain("none");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AuthFileCredentialStore_NamedInstance_PreservesOtherCredentialEntries()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -179,16 +384,79 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            ProviderCommand.SaveAuthEntry(
+            await new AuthFileCredentialStore().SaveAsync(
+                tempDir,
                 "copilot-work",
-                new OAuthCredentials("work-access", "work-refresh", 1800000000, "https://api.enterprise.githubcopilot.com"),
-                tempDir);
+                new OAuthCredentialRecord("oauth", "work-refresh", "work-access", 1800000000000, "https://api.enterprise.githubcopilot.com", Host: null),
+                CancellationToken.None);
 
             using var document = JsonDocument.Parse(await File.ReadAllTextAsync(authPath));
             var entries = document.RootElement;
             entries.GetProperty("github-copilot").GetProperty("access").GetString().ShouldBe("default-access");
             entries.GetProperty("copilot-work").GetProperty("access").GetString().ShouldBe("work-access");
             entries.GetProperty("copilot-work").GetProperty("refresh").GetString().ShouldBe("work-refresh");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    [Fact]
+    public async Task AuthFileCredentialStore_WritesHostOnlyForEntriesThatHaveOne()
+    {
+        // A github.com sign-in keeps the legacy entry shape, while a GHE.com sign-in round-trips
+        // its host so the gateway binds it to the right tenant (#4789).
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var store = new AuthFileCredentialStore();
+        try
+        {
+            await store.SaveAsync(
+                tempDir,
+                "github-copilot",
+                new OAuthCredentialRecord("oauth", "public-refresh", "public-access", 1800000000000, Endpoint: null, Host: null),
+                CancellationToken.None);
+            await store.SaveAsync(
+                tempDir,
+                "copilot-acme",
+                new OAuthCredentialRecord("oauth", "acme-refresh", "acme-access", 1800000000000, Endpoint: null, Host: "acme.ghe.com"),
+                CancellationToken.None);
+
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(tempDir, "auth.json")));
+            document.RootElement.GetProperty("github-copilot").TryGetProperty("host", out _).ShouldBeFalse();
+            document.RootElement.GetProperty("copilot-acme").GetProperty("host").GetString().ShouldBe("acme.ghe.com");
+            (await store.ReadAsync(tempDir, "COPILOT-ACME", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBe("acme.ghe.com");
+            (await store.ReadAsync(tempDir, "github-copilot", CancellationToken.None)).ShouldNotBeNull().Host.ShouldBeNull();
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    [Fact]
+    public async Task AuthFileCredentialStore_ResignInWithDifferentCasing_ReplacesTheEntry()
+    {
+        // Provider lookup and the gateway's auth store are case-insensitive, so a casing-only
+        // difference names the same sign-in rather than adding a second entry.
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        var store = new AuthFileCredentialStore();
+        try
+        {
+            await store.SaveAsync(
+                tempDir,
+                "copilot-work",
+                new OAuthCredentialRecord("oauth", "old-refresh", "old-access", 1800000000000, Endpoint: null, Host: null),
+                CancellationToken.None);
+            await store.SaveAsync(
+                tempDir,
+                "Copilot-Work",
+                new OAuthCredentialRecord("oauth", "new-refresh", "new-access", 1800000000000, Endpoint: null, Host: null),
+                CancellationToken.None);
+
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(tempDir, "auth.json")));
+            document.RootElement.EnumerateObject().Count().ShouldBe(1);
+            (await store.ReadAsync(tempDir, "copilot-work", CancellationToken.None)).ShouldNotBeNull().Access.ShouldBe("new-access");
         }
         finally
         {
@@ -270,10 +538,10 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             var exit = await cmd.ExecuteAddAsync(
-                configPath,
+                tempDir,
                 name: "integration-mock",
                 api: "integration-mock",
                 apiKey: "n/a",
@@ -308,7 +576,7 @@ public partial class ProviderCommandTests : IDisposable
     [InlineData("managed-identity", null)]
     [InlineData("user-assigned-managed-identity", "00000000-0000-0000-0000-000000000001")]
     [InlineData("api-key", null)]
-    public async Task ExecuteAddMicrosoftFoundryAsync_persists_explicit_provider_and_authentication(
+    public async Task AddMicrosoftFoundry_persists_explicit_provider_and_authentication(
         string authenticationType,
         string? clientId)
     {
@@ -318,18 +586,13 @@ public partial class ProviderCommandTests : IDisposable
         {
             var configPath = Path.Combine(tempDir, "config.json");
 
-            var exit = await new ProviderCommand().ExecuteAddMicrosoftFoundryAsync(
-                configPath,
-                name: "azure-foundry-test",
-                baseUrl: "https://example.services.ai.azure.com/openai/v1",
+            var exit = await InvokeAddAsync(ProviderCliTestServices.Command(), tempDir, FoundryAddArgs(
+                "azure-foundry-test",
+                "https://example.services.ai.azure.com/openai/v1",
                 authenticationType,
                 clientId,
-                apiKey: authenticationType == "api-key" ? "example-secret" : null,
-                defaultModel: "example-deployment",
-                models: ["example-deployment"],
-                enabled: true,
-                verbose: false,
-                CancellationToken.None);
+                authenticationType == "api-key" ? "example-secret" : null,
+                "example-deployment"));
 
             exit.ShouldBe(0);
             using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
@@ -348,23 +611,21 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteAddMicrosoftFoundryAsync_switching_from_api_key_to_entra_clears_stale_secret()
+    public async Task AddMicrosoftFoundry_switching_from_api_key_to_entra_clears_stale_secret()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var command = new ProviderCommand();
-            await command.ExecuteAddMicrosoftFoundryAsync(
-                configPath, "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
-                "api-key", null, "example-secret", "example-deployment", ["example-deployment"],
-                enabled: true, verbose: false, CancellationToken.None);
+            var command = ProviderCliTestServices.Command();
+            await InvokeAddAsync(command, tempDir, FoundryAddArgs(
+                "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
+                "api-key", null, "example-secret", "example-deployment"));
 
-            var exit = await command.ExecuteAddMicrosoftFoundryAsync(
-                configPath, "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
-                "entra-default", null, null, "example-deployment", ["example-deployment"],
-                enabled: true, verbose: false, CancellationToken.None);
+            var exit = await InvokeAddAsync(command, tempDir, FoundryAddArgs(
+                "azure-foundry-test", "https://example.services.ai.azure.com/openai/v1",
+                "entra-default", null, null, "example-deployment"));
 
             exit.ShouldBe(0);
             using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
@@ -384,7 +645,7 @@ public partial class ProviderCommandTests : IDisposable
     [InlineData("user-assigned-managed-identity", null, null)]
     [InlineData("api-key", null, null)]
     [InlineData("unsupported", null, null)]
-    public async Task ExecuteAddMicrosoftFoundryAsync_rejects_incomplete_or_unsupported_authentication_without_writing(
+    public async Task AddMicrosoftFoundry_rejects_incomplete_or_unsupported_authentication_without_writing(
         string authenticationType,
         string? clientId,
         string? apiKey)
@@ -398,18 +659,13 @@ public partial class ProviderCommandTests : IDisposable
                 ? "http://example.services.ai.azure.com/openai/v1"
                 : "https://example.services.ai.azure.com/openai/v1";
 
-            var exit = await new ProviderCommand().ExecuteAddMicrosoftFoundryAsync(
-                configPath,
+            var exit = await InvokeAddAsync(ProviderCliTestServices.Command(), tempDir, FoundryAddArgs(
                 "azure-foundry-test",
                 invalidBaseUrl,
                 authenticationType,
                 clientId,
                 apiKey,
-                "example-deployment",
-                ["example-deployment"],
-                enabled: true,
-                verbose: false,
-                CancellationToken.None);
+                "example-deployment"));
 
             exit.ShouldBe(1);
             File.Exists(configPath).ShouldBeFalse();
@@ -421,6 +677,30 @@ public partial class ProviderCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAddAsync_verbose_shows_the_saved_entry_with_its_api_key_redacted()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
+                tempDir, "acme", api: "openai-completions", apiKey: "sk-live-secret-123",
+                baseUrl: "https://acme.example/v1", defaultModel: null, models: Array.Empty<string>(),
+                enabled: true, verbose: true, CancellationToken.None);
+
+            exit.ShouldBe(0);
+            _output.ToString().ShouldNotContain("sk-live-secret-123");
+            _output.ToString().ShouldContain("\"apiKey\": \"***\"");
+            _output.ToString().ShouldContain("https://acme.example/v1");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAddAsync_updates_existing_provider_preserving_unspecified_fields()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "botnexus-cli-test-" + Guid.NewGuid().ToString("N"));
@@ -428,16 +708,16 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             await cmd.ExecuteAddAsync(
-                configPath, "openai", api: "openai-completions", apiKey: "sk-original",
+                tempDir, "openai", api: "openai-completions", apiKey: "sk-original",
                 baseUrl: "https://example.test", defaultModel: "gpt-x", models: Array.Empty<string>(),
                 enabled: true, verbose: false, CancellationToken.None);
 
             // Update only the default model — other fields should remain.
             var exit = await cmd.ExecuteAddAsync(
-                configPath, "openai", api: null, apiKey: null,
+                tempDir, "openai", api: null, apiKey: null,
                 baseUrl: null, defaultModel: "gpt-y", models: Array.Empty<string>(),
                 enabled: true, verbose: false, CancellationToken.None);
 
@@ -464,10 +744,10 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             await cmd.ExecuteAddAsync(
-                configPath, "foo", api: null, apiKey: "k",
+                tempDir, "foo", api: null, apiKey: "k",
                 baseUrl: null, defaultModel: null, models: Array.Empty<string>(),
                 enabled: false, verbose: false, CancellationToken.None);
 
@@ -505,8 +785,8 @@ public partial class ProviderCommandTests : IDisposable
                 """;
             await File.WriteAllTextAsync(configPath, original);
 
-            var exit = await new ProviderCommand().ExecuteAddAsync(
-                configPath, "copilot-work", api: null, apiKey: null, baseUrl: null,
+            var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
+                tempDir, "copilot-work", api: null, apiKey: null, baseUrl: null,
                 defaultModel: "changed", models: Array.Empty<string>(), enabled: false,
                 verbose: false, CancellationToken.None);
 
@@ -543,8 +823,8 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            var exit = await new ProviderCommand().ExecuteAddAsync(
-                configPath, "copilot-work", api: null, apiKey: null, baseUrl: null,
+            var exit = await ProviderCliTestServices.Command().ExecuteAddAsync(
+                tempDir, "copilot-work", api: null, apiKey: null, baseUrl: null,
                 defaultModel: "updated", models: Array.Empty<string>(), enabled: false,
                 verbose: false, CancellationToken.None);
 
@@ -573,10 +853,10 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
-            await cmd.ExecuteAddAsync(configPath, "to-remove", null, "k", null, null, Array.Empty<string>(), true, false, CancellationToken.None);
+            var cmd = ProviderCliTestServices.Command();
+            await cmd.ExecuteAddAsync(tempDir, "to-remove", null, "k", null, null, Array.Empty<string>(), true, false, CancellationToken.None);
 
-            var exit = await cmd.ExecuteRemoveAsync(configPath, "to-remove", verbose: false, CancellationToken.None);
+            var exit = await cmd.ExecuteRemoveAsync(tempDir, "to-remove", verbose: false, CancellationToken.None);
 
             exit.ShouldBe(0);
             var json = await File.ReadAllTextAsync(configPath);
@@ -622,8 +902,8 @@ public partial class ProviderCommandTests : IDisposable
                 }
                 """);
 
-            var exit = await new ProviderCommand().ExecuteRemoveAsync(
-                configPath, "copilot-work", verbose: false, CancellationToken.None);
+            var exit = await ProviderCliTestServices.Command().ExecuteRemoveAsync(
+                tempDir, "copilot-work", verbose: false, CancellationToken.None);
 
             exit.ShouldBe(1);
             var json = await File.ReadAllTextAsync(configPath);
@@ -644,8 +924,8 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
-            var exit = await cmd.ExecuteRemoveAsync(configPath, "never-existed", verbose: false, CancellationToken.None);
+            var cmd = ProviderCliTestServices.Command();
+            var exit = await cmd.ExecuteRemoveAsync(tempDir, "never-existed", verbose: false, CancellationToken.None);
             exit.ShouldBe(0);
         }
         finally
@@ -662,10 +942,10 @@ public partial class ProviderCommandTests : IDisposable
         try
         {
             var configPath = Path.Combine(tempDir, "config.json");
-            var cmd = new ProviderCommand();
+            var cmd = ProviderCliTestServices.Command();
 
             var exit = await cmd.ExecuteAddAsync(
-                configPath,
+                tempDir,
                 name: "ollama",
                 api: "openai-completions",
                 apiKey: "ollama",
@@ -692,44 +972,37 @@ public partial class ProviderCommandTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task OAuthFlowStep_on_success_jumps_to_pick_model_not_ollama_setup()
-    {
-        // Regression: the OAuth path used to return Continue(), falling through
-        // into the Ollama setup step which overwrote baseUrl/api with local
-        // Ollama values. It must jump straight to model selection instead.
-        var step = new ProviderCommand.OAuthFlowStep(
-            (_, _, _) => Task.FromResult<OAuthCredentials?>(
-                new OAuthCredentials("access", "refresh", 1700000000)));
-
-        var context = new WizardContext();
-        context.Set("provider", "github-copilot");
-        context.Set("home", Path.GetTempPath());
-
-        var result = await step.ExecuteAsync(context, CancellationToken.None);
-
-        result.Outcome.ShouldBe(StepOutcome.GoTo);
-        result.GoToStep.ShouldBe("pick-model");
-    }
-
     private static string NormalizeOutput(string value)
         => AnsiEscapeSequence().Replace(value, string.Empty);
 
     [GeneratedRegex("\\x1B\\[[0-?]*[ -/]*[@-~]")]
     private static partial Regex AnsiEscapeSequence();
 
-    [Fact]
-    public async Task OAuthFlowStep_on_failure_aborts()
+    private static string[] FoundryAddArgs(
+        string name, string baseUrl, string authentication, string? clientId, string? apiKey, string model)
     {
-        var step = new ProviderCommand.OAuthFlowStep(
-            (_, _, _) => Task.FromResult<OAuthCredentials?>(null));
+        var args = new List<string>
+        {
+            "--name", name, "--type", "microsoft-foundry", "--base-url", baseUrl,
+            "--authentication", authentication, "--default-model", model, "--model", model,
+        };
+        if (clientId is not null)
+            args.AddRange(["--client-id", clientId]);
+        if (apiKey is not null)
+            args.AddRange(["--api-key", apiKey]);
+        return [.. args];
+    }
 
-        var context = new WizardContext();
-        context.Set("provider", "github-copilot");
-        context.Set("home", Path.GetTempPath());
-
-        var result = await step.ExecuteAsync(context, CancellationToken.None);
-
-        result.Outcome.ShouldBe(StepOutcome.Abort);
+    // Runs `botnexus provider add ... --target <home>` through the composed command tree, the way
+    // an operator invokes it, so provider-contributed add forms are exercised end to end.
+    private static Task<int> InvokeAddAsync(ProviderCommand command, string home, string[] addArgs)
+    {
+        var verbose = new Option<bool>("--verbose");
+        var target = new Option<string?>("--target");
+        var root = new RootCommand();
+        root.AddGlobalOption(verbose);
+        root.AddGlobalOption(target);
+        root.AddCommand(command.Build(verbose, target));
+        return root.InvokeAsync(["provider", "add", .. addArgs, "--target", home]);
     }
 }

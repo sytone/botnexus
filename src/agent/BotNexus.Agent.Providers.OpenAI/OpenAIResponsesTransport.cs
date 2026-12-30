@@ -1,5 +1,6 @@
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.Core.Utilities;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Gateway.Abstractions.Security;
@@ -15,6 +16,10 @@ public static class OpenAIResponsesTransport
     /// <summary>
     /// Creates a profile that reuses the OpenAI Responses wire format while allowing a provider to own transport authentication and routing.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="headerContributors"/> lets other provider packages add the headers their models need when
+    /// this wire format carries them; omit it when the calling provider owns every model it sends.
+    /// </remarks>
     public static ResponsesTransportProfile CreateProfile(
         ILogger logger,
         string api = "openai-responses",
@@ -23,7 +28,8 @@ public static class OpenAIResponsesTransport
         ISecretRedactor? secretRedactor = null,
         Func<LlmModel, Uri>? buildRequestUri = null,
         Func<HttpRequestMessage, CancellationToken, ValueTask>? authenticateRequest = null,
-        bool resolveApiKey = true) => new(
+        bool resolveApiKey = true,
+        IProviderRequestHeaderContributor[]? headerContributors = null) => new(
         Api: api,
         ActivityName: activityName,
         BuildPayload: static (model, systemContext, messages, tools, options) =>
@@ -36,15 +42,13 @@ public static class OpenAIResponsesTransport
                 onParsedEvent: null,
                 resolveConfiguredServiceTier: static o => o is OpenAIResponsesOptions ro ? ro.ServiceTier : null,
                 ct, secretRedactor),
-        DecorateHeaders: static (request, model, messages, _) =>
-        {
-            if (string.Equals(model.Provider, "github-copilot", StringComparison.OrdinalIgnoreCase))
+        DecorateHeaders: headerContributors is { Length: > 0 } contributors
+            ? (request, model, messages, _) =>
             {
-                var hasImages = CopilotHeaders.HasVisionInput(messages);
-                foreach (var (key, value) in CopilotHeaders.BuildDynamicHeaders(messages, hasImages))
-                    request.Headers.TryAddWithoutValidation(key, value);
+                foreach (var contributor in contributors)
+                    contributor.Contribute(request, model, messages);
             }
-        },
+            : static (_, _, _, _) => { },
         ThrowForError: (response, errorBody, redactor) =>
             ProviderHttpErrorHelper.ThrowForFailedResponse(response, errorBody, errorProviderName, redactor),
         SecretRedactor: secretRedactor,

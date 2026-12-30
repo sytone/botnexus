@@ -62,6 +62,8 @@ public sealed class ApiProviderRegistry
     {
         public Task<ProviderExecution.ProviderModelResolution> ResolveAsync(ProviderExecution.ProviderModelResolutionRequest request, CancellationToken cancellationToken)
             => resolver.ResolveAsync(request, cancellationToken);
+
+        public bool AdmitsConcrete(LlmModel concrete) => resolver.AdmitsConcrete(concrete);
     }
 
     private sealed class GuardedResolverHealthProvider(IApiProvider inner, ProviderExecution.IProviderModelResolver resolver, IProviderHealthCheck healthCheck)

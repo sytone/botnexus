@@ -4,18 +4,20 @@ using BotNexus.Agent.Providers.Core.Models;
 namespace BotNexus.Agent.Providers.Core.Tests.Compatibility;
 
 /// <summary>
-/// Tests for <see cref="CompatResolver"/>, the shared model-compatibility resolver
-/// extracted from the duplicated OpenAI/Copilot Completions providers (#1406).
-/// Verifies vendor detection by provider name and base URL, the per-model special
-/// cases (groq qwen3-32b, qwen thinking formats), and the model-supplied override merge.
+/// Tests for <see cref="CompatResolver"/>, the shared Chat Completions compatibility resolver: the
+/// plain baseline, the endpoint defaults a provider package declares, the model-id rules that apply
+/// on every endpoint, the explicit-settings merge, and the refusal to let two packages both claim an
+/// endpoint. Vendor rows are pinned by their owning package's tests.
 /// </summary>
 public class CompatResolverTests
 {
+    private static readonly CompatResolver Neutral = new([]);
+
     private static LlmModel Model(
-        string provider,
-        string baseUrl,
+        string provider = "custom",
+        string baseUrl = "https://example.com",
         string id = "some-model",
-        OpenAICompletionsCompat? compat = null)
+        ChatCompletionsCompat? compat = null)
         => new(
             Id: id,
             Name: id,
@@ -30,108 +32,60 @@ public class CompatResolverTests
             Compat: compat);
 
     [Fact]
-    public void Resolve_UnknownVendor_ReturnsDefaults()
+    public void Resolve_NoEndpointDefaults_ReturnsTheChatCompletionsBaseline()
     {
-        var compat = CompatResolver.Resolve(Model("openai", "https://api.openai.com"));
+        var compat = Neutral.Resolve(Model());
 
-        compat.SupportsStore.ShouldBe(true);
-        compat.SupportsStoreParam.ShouldBe(true);
-        compat.SupportsDeveloperRole.ShouldBe(true);
-        compat.SupportsTemperature.ShouldBe(true);
-        compat.SupportsMetadata.ShouldBe(true);
-        compat.SupportsReasoningEffort.ShouldBe(true);
-        compat.SupportsUsageInStreaming.ShouldBe(true);
+        compat.ShouldBe(new ChatCompletionsCompat());
         compat.MaxTokensField.ShouldBe("max_completion_tokens");
-        compat.ThinkingFormat.ShouldBe("openai");
-        compat.SupportsStrictMode.ShouldBe(true);
         compat.ReasoningEffortMap.ShouldBeNull();
     }
 
     [Fact]
-    public void Resolve_Cerebras_ByProvider_DisablesStoreAndDeveloperRole()
+    public void Resolve_DeclaredEndpointDefaults_AreApplied_AndStartFromTheBaseline()
     {
-        var compat = CompatResolver.Resolve(Model("cerebras", "https://example.com"));
+        var declared = new FakeCompatDefaults("acme", baseline => baseline with { SupportsStore = false });
+
+        var compat = new CompatResolver([declared]).Resolve(Model(provider: "acme"));
 
         compat.SupportsStore.ShouldBe(false);
-        compat.SupportsStoreParam.ShouldBe(false);
-        compat.SupportsDeveloperRole.ShouldBe(false);
-        compat.SupportsMetadata.ShouldBe(false);
-        compat.MaxTokensField.ShouldBe("max_completion_tokens");
+        compat.SupportsDeveloperRole.ShouldBe(true);
+        declared.LastBaseline.ShouldBe(new ChatCompletionsCompat());
     }
 
     [Fact]
-    public void Resolve_Cerebras_ByBaseUrl_DisablesStoreAndDeveloperRole()
+    public void Resolve_EndpointNoContributorRecognises_KeepsTheBaseline()
     {
-        var compat = CompatResolver.Resolve(Model("custom", "https://api.cerebras.ai/v1"));
+        var declared = new FakeCompatDefaults("acme", baseline => baseline with { SupportsStore = false });
 
-        compat.SupportsStore.ShouldBe(false);
-        compat.SupportsDeveloperRole.ShouldBe(false);
+        new CompatResolver([declared]).Resolve(Model(provider: "other")).SupportsStore.ShouldBe(true);
     }
 
     [Fact]
-    public void Resolve_Xai_AlsoDisablesReasoningEffort()
+    public void Resolve_TwoContributorsClaimTheSameEndpoint_Throws_RatherThanLettingOrderDecide()
     {
-        var compat = CompatResolver.Resolve(Model("xai", "https://example.com"));
+        var first = new FakeCompatDefaults("acme", baseline => baseline with { SupportsStore = false });
+        var second = new FakeCompatDefaults("acme", baseline => baseline with { SupportsMetadata = false });
 
-        compat.SupportsStore.ShouldBe(false);
-        compat.SupportsReasoningEffort.ShouldBe(false);
+        var ex = Should.Throw<InvalidOperationException>(() => new CompatResolver([first, second]).Resolve(Model(provider: "acme")));
+
+        ex.Message.ShouldContain(nameof(IChatCompletionsCompatDefaults));
     }
 
-    [Fact]
-    public void Resolve_Zai_SetsThinkingFormatZai()
-    {
-        var compat = CompatResolver.Resolve(Model("zai", "https://example.com"));
-
-        compat.SupportsReasoningEffort.ShouldBe(false);
-        compat.ThinkingFormat.ShouldBe("zai");
-    }
-
-    [Fact]
-    public void Resolve_Chutes_ByBaseUrl_SetsMaxTokensField()
-    {
-        var compat = CompatResolver.Resolve(Model("custom", "https://llm.chutes.ai/v1"));
-
-        compat.SupportsStore.ShouldBe(false);
-        compat.MaxTokensField.ShouldBe("max_tokens");
-    }
+    [Theory]
+    [InlineData("qwen/qwen2.5-7b", "qwen")]
+    [InlineData("QWEN/qwen2.5-7b", "qwen")]
+    [InlineData("my-qwen-chat-template-model", "qwen-chat-template")]
+    [InlineData("qwen/qwen-chat-template", "qwen-chat-template")]
+    public void Resolve_QwenModelIds_SetTheirThinkingFormatOnAnyEndpoint(string id, string expected)
+        => Neutral.Resolve(Model(id: id)).ThinkingFormat.ShouldBe(expected);
 
     [Fact]
-    public void Resolve_OpenRouter_SetsThinkingFormatOpenRouter()
+    public void Resolve_QwenModelId_OverridesTheEndpointThinkingFormat()
     {
-        var compat = CompatResolver.Resolve(Model("openrouter", "https://openrouter.ai/api/v1"));
+        var declared = new FakeCompatDefaults("acme", baseline => baseline with { ThinkingFormat = "acme-format" });
 
-        compat.ThinkingFormat.ShouldBe("openrouter");
-        // openrouter profile only changes ThinkingFormat; store flags stay default.
-        compat.SupportsStore.ShouldBe(true);
-    }
-
-    [Fact]
-    public void Resolve_GroqQwen3_32b_AssignsDefaultReasoningEffortMap()
-    {
-        var compat = CompatResolver.Resolve(Model("groq", "https://api.groq.com", id: "qwen/qwen3-32b"));
-
-        compat.SupportsStore.ShouldBe(false);
-        compat.ReasoningEffortMap.ShouldNotBeNull();
-        compat.ReasoningEffortMap![ThinkingLevel.Minimal].ShouldBe("default");
-        compat.ReasoningEffortMap[ThinkingLevel.High].ShouldBe("default");
-        // qwen/ prefix also forces qwen thinking format unless overridden by the qwen3-32b map only.
-        compat.ThinkingFormat.ShouldBe("qwen");
-    }
-
-    [Fact]
-    public void Resolve_QwenSlashModel_SetsQwenThinkingFormat()
-    {
-        var compat = CompatResolver.Resolve(Model("custom", "https://example.com", id: "qwen/qwen2.5-7b"));
-
-        compat.ThinkingFormat.ShouldBe("qwen");
-    }
-
-    [Fact]
-    public void Resolve_QwenChatTemplateModel_SetsQwenChatTemplateThinkingFormat()
-    {
-        var compat = CompatResolver.Resolve(Model("custom", "https://example.com", id: "my-qwen-chat-template-model"));
-
-        compat.ThinkingFormat.ShouldBe("qwen-chat-template");
+        new CompatResolver([declared]).Resolve(Model(provider: "acme", id: "qwen/x")).ThinkingFormat.ShouldBe("qwen");
     }
 
     [Theory]
@@ -140,25 +94,28 @@ public class CompatResolverTests
     [InlineData(null, true)]
     public void Resolve_ModelSupportsToolsOverride_PreservesExplicitValueOrDetectedDefault(bool? configured, bool expected)
     {
-        var compat = CompatResolver.Resolve(Model("openai", "https://api.openai.com",
-            compat: new OpenAICompletionsCompat { SupportsTools = configured }));
+        var compat = Neutral.Resolve(Model(compat: new ChatCompletionsCompat { SupportsTools = configured }));
 
         compat.SupportsTools.ShouldBe(expected);
     }
 
     [Fact]
-    public void Resolve_ModelCompatOverride_TakesPrecedenceOverDetected()
+    public void Resolve_ModelCompatOverride_TakesPrecedenceOverTheEndpointDefaults()
     {
-        // cerebras detection would set SupportsStore=false; an explicit override flips it back to true.
-        var configured = new OpenAICompletionsCompat
+        var declared = new FakeCompatDefaults("acme", baseline => baseline with
+        {
+            SupportsStore = false,
+            SupportsDeveloperRole = false,
+            MaxTokensField = "max_tokens",
+        });
+        var configured = new ChatCompletionsCompat
         {
             SupportsStore = true,
-            SupportsDeveloperRole = true,
             ThinkingFormat = "custom-format",
-            MaxTokensField = "custom_tokens"
+            MaxTokensField = "custom_tokens",
         };
 
-        var compat = CompatResolver.Resolve(Model("cerebras", "https://example.com", compat: configured));
+        var compat = new CompatResolver([declared]).Resolve(Model(provider: "acme", compat: configured));
 
         compat.SupportsStore.ShouldBe(true);
         compat.SupportsDeveloperRole.ShouldBe(true);
@@ -167,20 +124,30 @@ public class CompatResolverTests
     }
 
     [Fact]
-    public void Resolve_ModelCompatOverride_NullFieldsFallBackToDetected()
+    public void Resolve_ModelCompatOverride_NullFieldsFallBackToTheEndpointDefaults()
     {
-        // An override that only sets ThinkingFormat must leave the cerebras-detected store flags intact.
-        var configured = new OpenAICompletionsCompat
-        {
-            SupportsStore = null,
-            SupportsDeveloperRole = null,
-            ThinkingFormat = "only-format"
-        };
+        var declared = new FakeCompatDefaults("acme", baseline => baseline with { SupportsStore = false, SupportsDeveloperRole = false });
+        var configured = new ChatCompletionsCompat { SupportsStore = null, SupportsDeveloperRole = null, ThinkingFormat = "only-format" };
 
-        var compat = CompatResolver.Resolve(Model("cerebras", "https://example.com", compat: configured));
+        var compat = new CompatResolver([declared]).Resolve(Model(provider: "acme", compat: configured));
 
         compat.SupportsStore.ShouldBe(false);
         compat.SupportsDeveloperRole.ShouldBe(false);
         compat.ThinkingFormat.ShouldBe("only-format");
+    }
+
+    private sealed class FakeCompatDefaults(string providerId, Func<ChatCompletionsCompat, ChatCompletionsCompat> apply)
+        : IChatCompletionsCompatDefaults
+    {
+        public ChatCompletionsCompat? LastBaseline { get; private set; }
+
+        public ChatCompletionsCompat? DefaultsFor(LlmModel model, ChatCompletionsCompat baseline)
+        {
+            if (!string.Equals(model.Provider, providerId, StringComparison.Ordinal))
+                return null;
+
+            LastBaseline = baseline;
+            return apply(baseline);
+        }
     }
 }

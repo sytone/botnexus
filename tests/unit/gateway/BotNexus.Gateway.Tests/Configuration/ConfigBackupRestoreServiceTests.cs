@@ -62,7 +62,7 @@ public sealed class ConfigBackupRestoreServiceTests
         PlatformConfigWriter Writer,
         ConfigBackupRestoreService Service);
 
-    private static Harness CreateHarness(string liveConfig = LiveConfig)
+    private static Harness CreateHarness(string liveConfig = LiveConfig, ProviderAuthConfigurationValidator? providerAuth = null, bool withoutProviderRules = false)
     {
         var fs = new MockFileSystem();
         var home = Path.Combine(Path.GetTempPath(), "botnexus-tests", Guid.NewGuid().ToString("N"));
@@ -74,7 +74,11 @@ public sealed class ConfigBackupRestoreServiceTests
         fs.File.WriteAllText(configPath, liveConfig);
 
         var backups = new ConfigBackupService(backupsDir, fs);
-        var writer = new PlatformConfigWriter(configPath, fs, backups);
+        // The internal constructor is the only writer without provider rules; it exists so a test
+        // can prove which refusals come from the provider rather than from the neutral rules.
+        var writer = withoutProviderRules
+            ? new PlatformConfigWriter(configPath, fs, backups)
+            : new PlatformConfigWriter(configPath, fs, backups, writer: null, pristineStore: null, providerAuth ?? DeployedProviderAuth.Validator());
         return new Harness(fs, configPath, backupsDir, backups, writer,
             new ConfigBackupRestoreService(backups, writer, fs));
     }
@@ -199,6 +203,41 @@ public sealed class ConfigBackupRestoreServiceTests
 
         var result = await h.Service.RestoreAsync(id, commit: true);
 
+        result.Restored.ShouldBeFalse();
+        result.Verdict.ShouldBe(ConfigBackupVerdict.Unloadable);
+        h.FileSystem.File.ReadAllText(h.ConfigPath).ShouldBe(before);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_BackupWithAHostItsProviderRefuses_IsRefusedOnlyByAProviderValidatingWriter(bool providerValidated)
+    {
+        var h = CreateHarness(
+            providerAuth: new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver([new BotNexus.Agent.Providers.Copilot.CopilotProviderAuthContributor()])),
+            withoutProviderRules: !providerValidated);
+        var id = SeedBackup(h, "20260101-101500", "lookalike-host", """
+            {
+              "version": 1,
+              "gateway": { "listenUrl": "http://localhost:5099", "defaultAgentId": "assistant" },
+              "providers": { "github-copilot": { "host": "github.com.attacker.example" } }
+            }
+            """);
+        var before = h.FileSystem.File.ReadAllText(h.ConfigPath);
+
+        var inspection = h.Service.ListWithVerdicts().ShouldHaveSingleItem();
+        var result = await h.Service.RestoreAsync(id, commit: true);
+
+        if (!providerValidated)
+        {
+            // The provider-neutral rules alone accept it, so the refusal below comes from the provider.
+            inspection.Verdict.ShouldBe(ConfigBackupVerdict.Valid);
+            result.Restored.ShouldBeTrue();
+            return;
+        }
+
+        inspection.Verdict.ShouldBe(ConfigBackupVerdict.Unloadable);
+        inspection.Errors.ShouldContain(error => error.StartsWith("providers.github-copilot.host must be github.com", StringComparison.Ordinal));
         result.Restored.ShouldBeFalse();
         result.Verdict.ShouldBe(ConfigBackupVerdict.Unloadable);
         h.FileSystem.File.ReadAllText(h.ConfigPath).ShouldBe(before);
@@ -394,7 +433,7 @@ public sealed class ConfigBackupRestoreServiceTests
         result.Verdict.ShouldBe(ConfigBackupVerdict.NeedsMigration);
 
         // And it genuinely loads: the legacy root key is lifted into gateway by the loader.
-        var loaded = PlatformConfigLoader.ValidateRawJson(h.FileSystem.File.ReadAllText(h.ConfigPath));
+        var loaded = PlatformConfigLoader.ValidateRawJson(h.FileSystem.File.ReadAllText(h.ConfigPath), DeployedProviderAuth.Validator());
         loaded.ShouldBeEmpty();
     }
 

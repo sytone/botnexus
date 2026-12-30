@@ -62,7 +62,7 @@ Configure in your agent's extension config block:
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `provider` | string | `"brave"` | Search provider: `brave`, `tavily`, `bing`, `microsoft` (alias `microsoft-ai`), or `copilot`. |
+| `provider` | string | `"brave"` | Search provider: `brave`, `tavily`, `bing`, `microsoft` (alias `microsoft-ai`), or `provider` (alias `copilot`). |
 | `apiKey` | string | — | API key for the search provider. Supports `${env:VAR}` syntax. |
 | `maxResults` | integer | 5 | Maximum number of results to return. |
 
@@ -85,7 +85,7 @@ Configure in your agent's extension config block:
 | `tavily` | Yes | Tavily Search API. Set `TAVILY_API_KEY`. |
 | `bing` | Yes | Bing Web Search API. Set `BING_API_KEY`. |
 | `microsoft` / `microsoft-ai` | Yes | Microsoft [Web IQ](https://webiq.microsoft.ai/) (`api.microsoft.ai/v3/search/web`). AI-grounding search built on Bing; returns rich markdown content. Sends the `x-apikey` header. |
-| `copilot` | No | Uses GitHub Copilot MCP bridge (requires Copilot provider configured). |
+| `provider` (alias `copilot`) | No | Uses the MCP web search served by the agent's own model provider, with that provider's credential. GitHub Copilot provides it. If the agent's provider does not offer web search, the tool reports that and sends no credential. |
 
 > **Microsoft Web IQ** returns full-page markdown content per result; the provider truncates each
 > result's content to keep search responses compact for the model's context window. Web IQ also

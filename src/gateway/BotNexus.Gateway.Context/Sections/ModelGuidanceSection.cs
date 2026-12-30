@@ -45,12 +45,12 @@ public sealed class ModelGuidanceSection() : ContextSection(
     public const string ModelIdExtensionKey = "modelId";
 
     /// <summary>
-    /// The <see cref="ContextResolutionContext.Extensions"/> key used to pass the provider identifier
-    /// through to the section builder. Without it, a model served under a vanity id by a
-    /// family-specific provider resolves <see cref="ModelFamilyDetector.Unknown"/> and loses
-    /// its guidance silently (#3104).
+    /// The <see cref="ContextResolutionContext.Extensions"/> key used to pass the family the active
+    /// provider exclusively serves (see <see cref="ProviderModelFamilyHints"/>) through to the section
+    /// builder. Without it, a model served under a vanity id by a family-specific provider resolves
+    /// <see cref="ModelFamilyDetector.Unknown"/> and loses its guidance silently (#3104).
     /// </summary>
-    public const string ProviderIdExtensionKey = "providerId";
+    public const string ProviderFamilyExtensionKey = "providerFamily";
 
     /// <summary>Stable rule ids, so a family variant can target one rule rather than restate the set.</summary>
     internal static class Rules
@@ -209,7 +209,7 @@ public sealed class ModelGuidanceSection() : ContextSection(
     private static string ResolveFamily(ContextResolutionContext context) =>
         ModelFamilyDetector.GetModelFamily(
             context.Get<string>(ModelIdExtensionKey),
-            context.Get<string>(ProviderIdExtensionKey));
+            context.Get<string>(ProviderFamilyExtensionKey));
 
     public override IReadOnlyList<string> Build(ContextResolutionContext context) =>
         ContextVariantRegistry.Shared.Resolve(
@@ -221,6 +221,6 @@ public sealed class ModelGuidanceSection() : ContextSection(
     protected override IReadOnlyList<string?> Source(ContextResolutionContext context) =>
     [
         context.Get<string>(ModelGuidanceSection.ModelIdExtensionKey),
-        context.Get<string>(ModelGuidanceSection.ProviderIdExtensionKey)
+        context.Get<string>(ModelGuidanceSection.ProviderFamilyExtensionKey)
     ];
 }

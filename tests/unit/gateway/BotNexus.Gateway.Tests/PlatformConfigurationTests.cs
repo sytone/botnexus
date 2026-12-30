@@ -103,7 +103,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway(stale);
-        services.AddPlatformConfiguration(fixture.ConfigPath, canonical);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath, canonical);
         using var provider = services.BuildServiceProvider();
         var monitor = provider.GetRequiredService<IOptionsMonitor<CompactionOptions>>();
         monitor.CurrentValue.PreservedTailTokens.ShouldBe(2400);
@@ -146,7 +146,7 @@ public sealed class PlatformConfigurationTests
     [Fact]
     public async Task PlatformConfigLoader_LoadAsync_WhenFileMissing_ReturnsDefaultConfig()
     {
-        var config = await PlatformConfigLoader.LoadAsync(Path.Combine(Guid.NewGuid().ToString("N"), "missing.json"));
+        var config = await PlatformConfigLoader.LoadAsync(Path.Combine(Guid.NewGuid().ToString("N"), "missing.json"), DeployedProviderAuth.Validator());
 
         config.ShouldNotBeNull();
         config.PlatformVersion.ShouldBe(1);
@@ -174,7 +174,7 @@ public sealed class PlatformConfigurationTests
                    """;
         await File.WriteAllTextAsync(configPath, json);
 
-        var config = await PlatformConfigLoader.LoadAsync(configPath);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, DeployedProviderAuth.Validator());
 
         config.Gateway?.ListenUrl.ShouldBe("http://localhost:18790");
         config.Gateway?.DefaultAgentId.ShouldBe("agent-a");
@@ -209,7 +209,7 @@ public sealed class PlatformConfigurationTests
                    """;
         await File.WriteAllTextAsync(configPath, json);
 
-        var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         var fileAccess = config.Agents!["agent-a"].FileAccess;
 
         fileAccess.ShouldNotBeNull();
@@ -229,7 +229,7 @@ public sealed class PlatformConfigurationTests
                                                 }
                                                 """);
 
-        var config = await PlatformConfigLoader.LoadAsync(configPath);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, DeployedProviderAuth.Validator());
 
         config.Gateway?.DefaultAgentId.ShouldBe("custom-agent");
     }
@@ -419,7 +419,7 @@ public sealed class PlatformConfigurationTests
         var configPath = Path.Combine(fixture.RootPath, "missing-version.json");
         await File.WriteAllTextAsync(configPath, """{"defaultAgentId":"assistant"}""");
 
-        var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
 
         config.PlatformVersion.ShouldBe(1);
     }
@@ -431,7 +431,7 @@ public sealed class PlatformConfigurationTests
         var configPath = Path.Combine(fixture.RootPath, "missing-version-sync.json");
         File.WriteAllText(configPath, """{"defaultAgentId":"assistant"}""");
 
-        var config = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
+        var config = PlatformConfigLoader.Load(configPath, validateWith: null);
 
         config.PlatformVersion.ShouldBe(1);
     }
@@ -463,7 +463,7 @@ public sealed class PlatformConfigurationTests
         Trace.Listeners.Add(listener);
         try
         {
-            _ = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
+            _ = PlatformConfigLoader.Load(configPath, validateWith: null);
         }
         finally
         {
@@ -500,7 +500,7 @@ public sealed class PlatformConfigurationTests
         Trace.Listeners.Add(listener);
         try
         {
-            _ = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
+            _ = PlatformConfigLoader.Load(configPath, validateWith: null);
         }
         finally
         {
@@ -524,7 +524,7 @@ public sealed class PlatformConfigurationTests
         Trace.Listeners.Add(listener);
         try
         {
-            _ = PlatformConfigLoader.Load(configPath, validateOnLoad: false);
+            _ = PlatformConfigLoader.Load(configPath, validateWith: null);
         }
         finally
         {
@@ -558,7 +558,7 @@ public sealed class PlatformConfigurationTests
         services.AddLogging();
         services.AddBotNexusGateway();
         services.AddSingleton<ILocationResolver>(new StubLocationResolver());
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var gatewayOptions = provider.GetRequiredService<IOptions<GatewayOptions>>().Value;
@@ -613,7 +613,7 @@ public sealed class PlatformConfigurationTests
         var configPath = Path.Combine(fixture.RootPath, "invalid-config.json");
         await File.WriteAllTextAsync(configPath, """{"apiKeys":{"tenant-a":{}}}""");
 
-        Func<Task> act = async () => await PlatformConfigLoader.LoadAsync(configPath);
+        Func<Task> act = async () => await PlatformConfigLoader.LoadAsync(configPath, DeployedProviderAuth.Validator());
 
         (await act.ShouldThrowAsync<OptionsValidationException>())
             .Message.ShouldContain("gateway.apiKeys.tenant-a.apiKey");
@@ -698,11 +698,30 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var sessionStore = provider.GetRequiredService<ISessionStore>();
         sessionStore.ShouldBeOfType<InMemorySessionStore>();
+    }
+
+    [Fact]
+    public void AddPlatformConfiguration_SharesTheComposedProviderRules_WithAuthentication()
+    {
+        using var fixture = new PlatformConfigFixture(new PlatformConfig());
+        var validator = DeployedProviderAuth.Validator();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBotNexusGateway();
+        services.AddPlatformConfiguration(validator, fixture.ConfigPath);
+
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<ProviderAuthConfigurationValidator>().ShouldBeSameAs(validator);
+        provider.GetServices<IValidateOptions<PlatformConfig>>().ShouldContain(validator);
+        provider.GetRequiredService<ProviderAuthPolicyResolver>().ShouldBeSameAs(validator.Policies);
+        provider.GetRequiredService<GatewayAuthManager>().ShouldBeSameAs(provider.GetRequiredService<GatewayAuthManager>());
+        provider.GetRequiredService<AuthFileCredentialCache>().ShouldBeSameAs(provider.GetRequiredService<AuthFileCredentialCache>());
     }
 
     [Fact]
@@ -723,7 +742,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var sessionStore = provider.GetRequiredService<ISessionStore>();
@@ -748,7 +767,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var sessionStore = provider.GetRequiredService<ISessionStore>();
@@ -772,7 +791,7 @@ public sealed class PlatformConfigurationTests
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddBotNexusGateway();
-            services.AddPlatformConfiguration(configPath);
+            services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), configPath);
 
             using var provider = services.BuildServiceProvider();
             var sessionStore = provider.GetRequiredService<ISessionStore>();
@@ -807,7 +826,7 @@ public sealed class PlatformConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
         var compaction = provider.GetRequiredService<IOptions<CompactionOptions>>().Value;
@@ -827,7 +846,7 @@ public sealed class PlatformConfigurationTests
         var configPath = Path.Combine(fixture.RootPath, "minimal-config.json");
         await File.WriteAllTextAsync(configPath, """{"gateway":{"listenUrl":"http://localhost:5005"}}""");
 
-        var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         var errors = PlatformConfigLoader.Validate(config);
 
         config.Gateway?.ListenUrl.ShouldBe("http://localhost:5005");
@@ -850,7 +869,7 @@ public sealed class PlatformConfigurationTests
                                                  }
                                                  """);
 
-        var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
         var errors = PlatformConfigLoader.Validate(config);
 
         config.Providers.ShouldNotBeNull();
@@ -881,7 +900,7 @@ public sealed class PlatformConfigurationTests
                                                  """);
 
         var loads = Enumerable.Range(0, 32)
-            .Select(_ => PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false))
+            .Select(_ => PlatformConfigLoader.LoadAsync(configPath, validateWith: null))
             .ToArray();
 
         var results = await Task.WhenAll(loads);
@@ -894,7 +913,7 @@ public sealed class PlatformConfigurationTests
     public async Task PlatformConfigLoader_RoundTripSaveLoad_PersistsChanges()
     {
         using var fixture = new PlatformConfigFixture();
-        var original = await PlatformConfigLoader.LoadAsync(fixture.ConfigPath, validateOnLoad: false);
+        var original = await PlatformConfigLoader.LoadAsync(fixture.ConfigPath, validateWith: null);
         original.Gateway ??= new GatewaySettingsConfig();
         original.Gateway.LogLevel = "Warning";
         original.Providers = new Dictionary<string, ProviderConfig>
@@ -906,7 +925,7 @@ public sealed class PlatformConfigurationTests
         };
 
         await File.WriteAllTextAsync(fixture.ConfigPath, JsonSerializer.Serialize(original));
-        var reloaded = await PlatformConfigLoader.LoadAsync(fixture.ConfigPath, validateOnLoad: false);
+        var reloaded = await PlatformConfigLoader.LoadAsync(fixture.ConfigPath, validateWith: null);
 
         reloaded.Gateway?.LogLevel.ShouldBe("Warning");
         reloaded.Providers.ShouldNotBeNull();
@@ -1215,7 +1234,7 @@ public sealed class PlatformConfigurationTests
         services.AddLogging();
         services.AddBotNexusGateway();
         services.AddSingleton<ILocationResolver>(new StubLocationResolver());
-        services.AddPlatformConfiguration(fixture.ConfigPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), fixture.ConfigPath);
 
         using var provider = services.BuildServiceProvider();
 

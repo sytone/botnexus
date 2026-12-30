@@ -51,7 +51,7 @@ Alternatively, configure a literal key or an `auth:<entry>` reference on the pro
 
 ## Supported Models
 
-The following models are registered by `BuiltInModels.RegisterAnthropicModels`. The limits are built-in registry metadata; Anthropic discovery can add models or update metadata at runtime.
+The following models are registered by `AnthropicModelCatalog.Register`, which the Anthropic provider package contributes through `AnthropicModelCatalogContributor`. The limits are built-in registry metadata; Anthropic discovery can add models or update metadata at runtime.
 
 | Model | Identifier | Default Context Window | Max Output Tokens |
 |-------|------------|-----------------------:|------------------:|

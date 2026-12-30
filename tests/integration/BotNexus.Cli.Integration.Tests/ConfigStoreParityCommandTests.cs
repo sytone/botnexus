@@ -33,7 +33,7 @@ public sealed class ConfigStoreParityCommandTests : IDisposable
         var root = new RootCommand();
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new ConfigCommands(new ConfigPathResolver()).Build(verbose, target));
+        root.AddCommand(new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).Build(verbose, target));
         return await root.InvokeAsync(["config", "store", "parity", "--target", _home, "--verbose"]);
     }
 

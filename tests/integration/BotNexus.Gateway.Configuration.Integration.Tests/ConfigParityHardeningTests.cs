@@ -74,7 +74,7 @@ public sealed class ConfigParityHardeningTests : IDisposable
         var report = await ConfigStoreParityDiagnostic.InspectAsync(ConfigPath);
         report.Status.ShouldBe(ConfigStoreParityStatus.Clean);
         report.SqlBackend.ShouldBe(ConfigParityBackendState.Readable);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeTrue();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeTrue();
         AssertUnchanged(before);
         await using var observer = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -83,7 +83,7 @@ public sealed class ConfigParityHardeningTests : IDisposable
         await observer.OpenAsync();
         var applicationBefore = await ReadApplicationStateAsync(observer);
         (await ConfigStoreParityDiagnostic.InspectAsync(ConfigPath)).Status.ShouldBe(ConfigStoreParityStatus.Clean);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeTrue();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeTrue();
         (await ReadApplicationStateAsync(observer)).ShouldBe(applicationBefore);
         AssertUnchanged(before);
     }
@@ -113,7 +113,7 @@ public sealed class ConfigParityHardeningTests : IDisposable
         var report = await ConfigStoreParityDiagnostic.InspectAsync(ConfigPath);
         report.Status.ShouldBe(expected);
         report.SqlBackend.ShouldBe(ConfigParityBackendState.Readable);
-        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath)).CanApply.ShouldBeTrue();
+        (await PlatformConfigWriter.PreviewReconciliationAsync(ConfigPath, NoProviderAuthRules.Validator())).CanApply.ShouldBeTrue();
         (await ReadApplicationStateAsync(connection)).ShouldBe(applicationBefore);
         AssertUnchanged(before);
     }

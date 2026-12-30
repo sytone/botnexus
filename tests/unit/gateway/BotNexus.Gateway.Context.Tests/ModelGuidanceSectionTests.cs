@@ -203,7 +203,7 @@ public sealed class ModelGuidanceSectionTests
             Extensions = new Dictionary<string, object?>
             {
                 [ModelGuidanceSection.ModelIdExtensionKey] = "vanity-model-x",
-                [ModelGuidanceSection.ProviderIdExtensionKey] = "anthropic"
+                [ModelGuidanceSection.ProviderFamilyExtensionKey] = ModelFamilyDetector.Claude
             }
         });
 

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Domain;
@@ -322,6 +323,14 @@ public sealed class ProviderAuthenticationConfig
 public sealed class ProviderConfig
 {
     /// <summary>
+    /// Projects this configuration into the provider-neutral view provider packages read, so a
+    /// provider decides what its own settings mean without referencing gateway configuration types.
+    /// </summary>
+    /// <param name="name">The provider-instance key this configuration is declared under.</param>
+    public ConfiguredProviderInstance ToConfiguredProviderInstance(string name)
+        => new(name, Type, Enabled, Host, BaseUrl) { ChatApi = this.ResolveChatApi(), AuthenticationMode = Authentication?.Type };
+
+    /// <summary>
     /// Built-in provider type implemented by this configured provider instance. Null preserves the
     /// legacy behavior where the dictionary key itself identifies the provider.
     /// </summary>
@@ -369,6 +378,22 @@ public sealed class ProviderConfig
         Order = 2)]
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "provider", Order = 2)]
     public string? BaseUrl { get; set; }
+
+    /// <summary>
+    /// GitHub authentication authority for a <c>github-copilot</c> instance: empty for github.com
+    /// (including GitHub.com enterprise subscriptions) or a <c>SUBDOMAIN.ghe.com</c> host for GitHub
+    /// Enterprise Cloud with data residency. It selects where sign-in, token exchange, entitlement
+    /// and quota run and which model endpoints are trusted; it is not the model API base URL. The
+    /// credential for the instance must have been issued by the same host, otherwise the gateway
+    /// refuses to use it rather than sending it to a different authority.
+    /// </summary>
+    [Display(
+        Name = "GitHub host",
+        Description = "GitHub Copilot only. Leave empty for github.com; set SUBDOMAIN.ghe.com for GitHub Enterprise Cloud with data residency. Changing it requires `botnexus provider copilot login --host`.",
+        GroupName = "Provider",
+        Order = 2)]
+    [ConfigField(Widget = ConfigFieldWidget.Text, Group = "provider", Order = 2)]
+    public string? Host { get; set; }
 
     /// <summary>
     /// Maximum idle interval between streaming response chunks, in milliseconds. Null uses the

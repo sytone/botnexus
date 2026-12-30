@@ -24,10 +24,6 @@ public sealed class MarketplaceRegistryService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly PlatformConfigWriter _writer;
 
-    /// <summary>Uses the same home-rooted configuration identity as other platform configuration services.</summary>
-    public MarketplaceRegistryService(string configPath, IFileSystem fileSystem) =>
-        _writer = ConfigWriterFactory.Create(configPath, fileSystem);
-
     /// <summary>Uses the gateway's canonical writer, including its resolved configuration identity and backends.</summary>
     public MarketplaceRegistryService(PlatformConfigWriter writer) =>
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));

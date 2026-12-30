@@ -241,7 +241,7 @@ public class WarningEventContractTests
         });
 
         var callbackFired = false;
-        await new OpenAIStreamProcessor().ParseOpenAiCompletionsAsync(
+        await new CompletionsStreamProcessor().ParseCompletionsAsync(
             stream,
             reader,
             model,

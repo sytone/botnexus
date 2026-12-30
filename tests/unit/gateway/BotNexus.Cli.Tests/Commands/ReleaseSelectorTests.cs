@@ -32,7 +32,7 @@ public sealed class ReleaseSelectorTests : IDisposable
     }
 
     private sealed class ResolutionFailureCommand(IGatewayProcessManager processManager)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         public bool CheckoutCalled { get; private set; }
 
@@ -88,7 +88,7 @@ public sealed class ReleaseSelectorTests : IDisposable
         var verbose = new System.CommandLine.Option<bool>("--verbose");
         var target = new System.CommandLine.Option<string?>("--target");
         var install = new InstallCommand().Build(verbose, target);
-        var update = new UpdateCommand(Substitute.For<IGatewayProcessManager>()).Build(verbose, target);
+        var update = new UpdateCommand(Substitute.For<IGatewayProcessManager>(), CliTestConfiguration.Mutation).Build(verbose, target);
         var check = update.Subcommands.Single(command => command.Name == "check");
 
         install.Options.Select(option => option.Name).ShouldContain("latest");
@@ -188,7 +188,7 @@ public sealed class ReleaseSelectorTests : IDisposable
             return;
 
         var processManager = Substitute.For<IGatewayProcessManager>();
-        var command = new UpdateCommand(processManager)
+        var command = new UpdateCommand(processManager, CliTestConfiguration.Mutation)
         {
             ReleaseRequest = ReleaseTargetRequest.Exact("9.9.9")
         };

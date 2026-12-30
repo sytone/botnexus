@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core.Compatibility;

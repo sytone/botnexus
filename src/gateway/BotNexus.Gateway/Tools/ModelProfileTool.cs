@@ -48,6 +48,8 @@ public sealed class ModelProfileTool : IAgentTool
     private readonly Func<ActiveProfile?>? _activeProfile;
     private readonly string? _modelId;
     private readonly string? _providerId;
+    private readonly ProviderModelFamilyHints? _providerFamilyHints;
+    private readonly string? _providerFamily;
     private readonly ProviderCapabilities _capabilities;
     private readonly string? _workspaceDir;
     private readonly ContextVariantRegistry _registry;
@@ -65,6 +67,11 @@ public sealed class ModelProfileTool : IAgentTool
     /// Bare-file-name enumerator for a directory. Injected so the variant scan is testable without a
     /// real filesystem; defaults to a non-throwing directory listing.
     /// </param>
+    /// <param name="activeProfile">The concrete profile of a prepared dynamic run, read per report.</param>
+    /// <param name="providerFamilyHints">
+    /// Provider-declared single-family instances, used as the family fallback for vanity model ids;
+    /// without it only the model id identifies the family.
+    /// </param>
     public ModelProfileTool(
         string? modelId,
         string? providerId,
@@ -72,11 +79,14 @@ public sealed class ModelProfileTool : IAgentTool
         string? workspaceDir = null,
         ContextVariantRegistry? registry = null,
         Func<string, IReadOnlyList<string>>? listDirectory = null,
-        Func<ActiveProfile?>? activeProfile = null)
+        Func<ActiveProfile?>? activeProfile = null,
+        ProviderModelFamilyHints? providerFamilyHints = null)
     {
         _activeProfile = activeProfile;
+        _providerFamilyHints = providerFamilyHints;
         _modelId = modelId;
         _providerId = providerId;
+        _providerFamily = providerFamilyHints?.For(providerId);
         _capabilities = capabilities ?? ProviderCapabilities.Default;
         _workspaceDir = workspaceDir;
         _registry = registry ?? ContextVariantRegistry.Shared;
@@ -147,9 +157,9 @@ public sealed class ModelProfileTool : IAgentTool
             var active = _activeProfile();
             return active is null ? "## Model identity\n- unresolved: no successful concrete preparation for the current run."
                 : new ModelProfileTool(active.ModelId, active.ProviderId, active.Capabilities,
-                    _workspaceDir, _registry, _listDirectory).BuildReport(requestedBaseFile);
+                    _workspaceDir, _registry, _listDirectory, providerFamilyHints: _providerFamilyHints).BuildReport(requestedBaseFile);
         }
-        var family = ModelFamilyDetector.GetModelFamily(_modelId, _providerId);
+        var family = ModelFamilyDetector.GetModelFamily(_modelId, _providerFamily);
         var sb = new StringBuilder();
 
         sb.AppendLine("## Model identity");
@@ -240,11 +250,11 @@ public sealed class ModelProfileTool : IAgentTool
             if (variants.Count == 0)
                 continue;
 
-            var winner = ContextFileVariants.Resolve(present, baseFile, _modelId, _providerId);
+            var winner = ContextFileVariants.Resolve(present, baseFile, _modelId, _providerFamily);
             var rendered = variants.Select(name =>
             {
                 ContextFileVariants.TryParse(name, out var suffix);
-                var matches = suffix is not null && ContextFileVariants.Score(suffix, _modelId, _providerId) is not null;
+                var matches = suffix is not null && ContextFileVariants.Score(suffix, _modelId, _providerFamily) is not null;
                 return $"`{name}`{(matches ? " (matches this model)" : "")}";
             });
 

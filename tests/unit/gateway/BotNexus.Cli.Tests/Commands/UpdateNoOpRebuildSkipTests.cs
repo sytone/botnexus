@@ -23,7 +23,7 @@ public sealed class UpdateNoOpRebuildSkipTests
     /// porcelain parsing rather than a stub of it.
     /// </summary>
     private sealed class SkipProbeCommand(IGatewayProcessManager processManager, bool pullWasNoOp)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         public Task<bool> CanSkipForTestAsync(string repoRoot, CancellationToken cancellationToken)
         {
@@ -40,7 +40,7 @@ public sealed class UpdateNoOpRebuildSkipTests
         IGatewayProcessManager processManager,
         bool pullWasNoOp,
         UpdateCommand.WorkingTreeCleanliness cleanliness)
-        : UpdateCommand(processManager)
+        : UpdateCommand(processManager, CliTestConfiguration.Mutation)
     {
         public int BuildAndDeployCalls { get; private set; }
 

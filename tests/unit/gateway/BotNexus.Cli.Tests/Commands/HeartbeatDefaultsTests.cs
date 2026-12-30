@@ -23,7 +23,7 @@ public sealed class HeartbeatDefaultsTests
 
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
 
             // Act
             await cmd.ExecuteAsync(tempHome, force: false, verbose: false, CancellationToken.None);
@@ -61,7 +61,7 @@ public sealed class HeartbeatDefaultsTests
 
         try
         {
-            var cmd = new InitCommand();
+            var cmd = new InitCommand(CliTestConfiguration.Mutation);
 
             // Act
             await cmd.ExecuteAsync(tempHome, force: false, verbose: false, CancellationToken.None);
@@ -109,7 +109,7 @@ public sealed class HeartbeatDefaultsTests
                 """;
             await File.WriteAllTextAsync(configPath, minimalConfig);
 
-            var cmds = new AgentCommands();
+            var cmds = new AgentCommands(CliTestConfiguration.Mutation);
 
             // Act
             var result = await cmds.ExecuteAddAsync(
@@ -153,7 +153,7 @@ public sealed class HeartbeatDefaultsTests
             var configPath = Path.Combine(tempHome, "config.json");
             await File.WriteAllTextAsync(configPath, """{"version":1,"agents":{}}""");
 
-            var cmds = new AgentCommands();
+            var cmds = new AgentCommands(CliTestConfiguration.Mutation);
 
             await cmds.ExecuteAddAsync(
                 id: "alpha",

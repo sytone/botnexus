@@ -158,6 +158,7 @@ public sealed class QuickModelConfigurationPatchTests
             var models = new ModelRegistry();
             models.Register("github-copilot", new LlmModel("next", "Next", "completions", "github-copilot", "https://example.invalid",
                 false, ["text"], new(0m, 0m, 0m, 0m), 128_000, 16_000));
+            models.ReplaceProviderAliases(new BotNexus.Agent.Providers.Copilot.CopilotModelCatalogContributor().GetProviderAliases([]));
             var errors = await AgentConfigurationEditor.ApplyAsync(writer, AgentId.From("sample"),
                 new AgentConfigurationPatch { Model = "next" }, CancellationToken.None, models);
             errors.ShouldBeEmpty();
@@ -189,8 +190,7 @@ public sealed class QuickModelConfigurationPatchTests
                 "thinking":null,"description":"keep","memory":{"enabled":true,"future":7},
                 "toolPolicy":{"denied":["delete"],"future":true},"unknown":{"nested":[1,null,"keep"]}}}}
                 """)?.AsObject() ?? throw new InvalidOperationException());
-            PlatformConfigWriter Writer() => new(projection, new FileSystem(), null,
-                new SqliteConfigurationWriter(store, db), store);
+            PlatformConfigWriter Writer() => new(projection, new FileSystem(), null, new SqliteConfigurationWriter(store, db), store, DeployedProviderAuth.Validator());
             await action(Writer(), Writer);
             File.Exists(projection).ShouldBeFalse();
         }

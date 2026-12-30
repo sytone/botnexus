@@ -184,11 +184,11 @@ public sealed class PathUtilsTests : IDisposable
     }
 
     // ───────────────────────────────────────────────
-    //  GetGitIgnoredPaths tests
+    //  GetGitIgnoredPathsAsync tests
     // ───────────────────────────────────────────────
 
     [Fact]
-    public void GetGitIgnoredPaths_WithOutOfWorkspacePaths_DoesNotThrow()
+    public async Task GetGitIgnoredPathsAsync_WithOutOfWorkspacePaths_DoesNotThrow()
     {
         var outsideDirectory = Path.Combine(Path.GetTempPath(), $"botnexus-pathutils-outside-{Guid.NewGuid():N}");
         Directory.CreateDirectory(outsideDirectory);
@@ -202,7 +202,7 @@ public sealed class PathUtilsTests : IDisposable
             };
 
             // Out-of-workspace paths must not throw (the bug that was fixed).
-            var ignored = PathUtils.GetGitIgnoredPaths(outsidePaths, _workingDirectory);
+            var ignored = await PathUtils.GetGitIgnoredPathsAsync(outsidePaths, _workingDirectory);
 
             // Out-of-workspace paths are never reported as git-ignored by this workspace.
             ignored.ShouldBeEmpty();
@@ -217,7 +217,7 @@ public sealed class PathUtilsTests : IDisposable
     }
 
     [Fact]
-    public void GetGitIgnoredPaths_WithMixedWorkspaceAndOutOfWorkspacePaths_ProcessesWorkspaceOnly()
+    public async Task GetGitIgnoredPathsAsync_WithMixedWorkspaceAndOutOfWorkspacePaths_ProcessesWorkspaceOnly()
     {
         var outsideDirectory = Path.Combine(Path.GetTempPath(), $"botnexus-pathutils-outside-{Guid.NewGuid():N}");
         Directory.CreateDirectory(outsideDirectory);
@@ -230,7 +230,7 @@ public sealed class PathUtilsTests : IDisposable
             var allPaths = new[] { workspacePath, outsidePath };
 
             // Should not throw, and out-of-workspace paths must not appear in the ignored set.
-            var ignored = PathUtils.GetGitIgnoredPaths(allPaths, _workingDirectory);
+            var ignored = await PathUtils.GetGitIgnoredPathsAsync(allPaths, _workingDirectory);
 
             ignored.ShouldNotContain(outsidePath,
                 "out-of-workspace paths should never appear in the ignored set");
@@ -245,17 +245,17 @@ public sealed class PathUtilsTests : IDisposable
     }
 
     [Fact]
-    public void GetGitIgnoredPaths_WithEmptyPaths_ReturnsEmptySet()
+    public async Task GetGitIgnoredPathsAsync_WithEmptyPaths_ReturnsEmptySet()
     {
-        var paths = new[] { "", "   ", null! };
+        string?[] paths = ["", "   ", null];
 
-        var ignored = PathUtils.GetGitIgnoredPaths(paths, _workingDirectory);
+        var ignored = await PathUtils.GetGitIgnoredPathsAsync(paths, _workingDirectory);
 
         ignored.ShouldBeEmpty();
     }
 
     [Fact]
-    public void GetGitIgnoredPaths_WithOnlyWorkspacePaths_StillWorks()
+    public async Task GetGitIgnoredPathsAsync_WithOnlyWorkspacePaths_StillWorks()
     {
         // Regression test: existing behaviour for workspace-only paths must be preserved.
         var workspacePaths = new[]
@@ -266,9 +266,9 @@ public sealed class PathUtilsTests : IDisposable
 
         // The temp directory is not a git repo, so git check-ignore will exit quickly.
         // We only assert the call completes without throwing.
-        var action = () => PathUtils.GetGitIgnoredPaths(workspacePaths, _workingDirectory);
+        var ignored = await PathUtils.GetGitIgnoredPathsAsync(workspacePaths, _workingDirectory);
 
-        action.ShouldNotThrow();
+        ignored.ShouldBeEmpty();
     }
 
     public void Dispose()

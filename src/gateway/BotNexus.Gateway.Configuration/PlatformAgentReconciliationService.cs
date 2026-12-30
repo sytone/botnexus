@@ -75,6 +75,7 @@ public sealed class PlatformAgentReconciliationService : IHostedService
     public static PlatformAgentReconciliationService Create(
         BotNexusHome home,
         IFileSystem fileSystem,
+        ProviderAuthConfigurationValidator providerAuth,
         ILogger logger,
         IReadOnlyList<BundledAgentDefinition>? catalog = null)
     {
@@ -84,7 +85,7 @@ public sealed class PlatformAgentReconciliationService : IHostedService
         var configPath = fileSystem.Path.Combine(home.RootPath, "config.json");
         var backup = new ConfigBackupService(ResolveBackupDirectory(home), fileSystem);
         return new PlatformAgentReconciliationService(
-            Writers.ConfigWriterFactory.Create(configPath, fileSystem, backup),
+            Writers.ConfigWriterFactory.Create(configPath, fileSystem, providerAuth, backup),
             catalog ?? BundledPlatformAgents.All,
             logger);
     }

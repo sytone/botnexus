@@ -422,12 +422,52 @@ These limits prevent the LLM context from being flooded with large tool outputs.
 
 - Supports `offset` (1-indexed start line) and `limit` (max lines) parameters.
 - Detects image files (PNG, JPEG, GIF, WebP) via magic bytes and returns base64-encoded data URIs.
-- Directory paths trigger recursive listing (max depth 2).
+- Directory paths trigger recursive listing (max depth 2). Generated and dependency directories
+  (dot-directories such as `.git`, `node_modules`, `__pycache__`, `__pypackages__`) are listed but
+  their contents are not.
+
+### Workspace walks (GlobTool, GrepTool, directory listing, Portal file search)
+
+All four walk through the shared `WorkspaceTreeWalker`, which prunes generated and dependency trees
+while descending rather than filtering a whole-tree walk afterwards:
+
+- Dot-directories (including `.git`), `node_modules`, `__pycache__` and `__pypackages__` are not
+  descended into.
+- An explicit path into a pruned directory (for example `path: node_modules/pkg`) still works,
+  because pruning applies below the requested root, not to the root itself.
+- A glob that names a pruned directory at its position, through a directory segment with at least
+  one literal character, still descends into it: `.github/**` opens the root `.github`, and
+  `src/node_modules/**/*.js` opens `src/node_modules` but no other `node_modules`. Generic patterns
+  such as `**/*` (or `*.*`) do not. A trailing separator (`.github/`) means everything beneath that
+  directory, and `.` segments are ignored (`./.github/**` is `.github/**`).
+- Walks are lazy and cancellable, including within one large directory: a capped search stops
+  listing once it has enough results.
+- Gitignore checks send paths to `git check-ignore --stdin -z` in growing batches, draining git's
+  output while writing and bounding each exchange by a deadline. `-z` keeps names with non-ASCII or
+  special characters unquoted so they match. GlobTool sizes batches by the matches still needed;
+  GrepTool's cap counts lines rather than files, so it uses the growing batches alone. Each
+  candidate's links are resolved once per check, and git is not started for a workspace that is not
+  on disk.
+- Directory links are followed unless they lead back to a directory already being walked, including
+  a link to a drive or file system root. Cycles are judged on fully resolved paths, so a loop is
+  still caught when the workspace itself is reached through a linked ancestor. Other reparse points, such as cloud-file placeholders, are
+  walked as ordinary directories.
+
+### GlobTool specifics
+
+- Starts walking at the pattern's literal leading directories (`docs/**/*.md` walks `docs/` only)
+  when exactly one directory matches each one case-insensitively, and answers `No matches.`
+  without walking when no directory matches one. A directory link in the prefix is not promoted to
+  the walk root, so the walker's cycle guard still decides whether to follow it.
+- Rejects patterns with `..` segments; pass a different base directory as the `path` argument.
+- Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
+- Sorts the capped result for output. When more than 1,000 files match, it reports
+  `[Showing first 1000 matches; more matches exist]` instead of counting every match.
 
 ### GrepTool specifics
 
 - Excludes `.git/` directory.
-- Filters `.gitignore`'d files via `PathUtils.GetGitIgnoredPaths`.
+- Filters `.gitignore`'d files via `PathUtils.FilterGitIgnoredAsync`.
 - Skips binary files (null-byte detection in first 4 KB).
 - Continues silently on I/O errors.
 - Appends warnings for truncated results.

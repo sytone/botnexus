@@ -121,7 +121,8 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
         Sessions.IContextExhaustionNotifier? contextExhaustionNotifier = null,
         IConversationEventPublisher? conversationEventPublisher = null,
         PostRunEvaluationDispatcher? postRunEvaluationDispatcher = null,
-        ISessionCompactionCeilingResolver? compactionCeilingResolver = null)
+        ISessionCompactionCeilingResolver? compactionCeilingResolver = null,
+        AuxiliaryModelBoundary? auxiliaryModelBoundary = null)
     {
         _toolAudit = toolAudit ?? Audit.DefaultToolAuditSink.Instance;
         _conversationEventPublisher = conversationEventPublisher;
@@ -183,7 +184,8 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
                 _logger,
                 conversationChangeNotifier,
                 _authManager,
-                conversationEventPublisher);
+                conversationEventPublisher,
+                auxiliaryModelBoundary);
         }
         // The coordinator is the single source of truth for compaction (PR #602
         // followup). Tests that construct GatewayHost directly may not provide
@@ -1945,7 +1947,10 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             titling?.TimeoutSeconds ?? 30,
             // #3417: background LLM calls carry the originating session identity, exactly as every
             // interactive provider path does, so the Copilot prompt-cache key is emitted.
-            session.SessionId);
+            session.SessionId,
+            // #4789: titling stays inside the authority boundary of the provider this session
+            // actually runs on, including a provider-qualified session model override.
+            BotNexus.Gateway.Sessions.SessionModelOverride.EffectiveProvider(session, _registry?.Get(typedAgentId)?.ApiProvider));
     }
 
     private void TryTriggerAutoTitle(GatewaySession session, AgentId typedAgentId)
@@ -1996,7 +2001,8 @@ public sealed class GatewayHost : BackgroundService, IChannelDispatcher, IInboun
             titling?.Model,
             titling?.TimeoutSeconds ?? 30,
             // #3417: see TryTriggerProvisionalTitle - same session-identity threading.
-            session.SessionId);
+            session.SessionId,
+            BotNexus.Gateway.Sessions.SessionModelOverride.EffectiveProvider(session, _registry?.Get(typedAgentId)?.ApiProvider));
     }
 
     private SessionType ResolveSessionType(GatewaySession session, InboundMessage message, bool isNewSession)

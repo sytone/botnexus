@@ -57,9 +57,6 @@ public sealed class GatewayClientFactoryFenceArchitectureTests : ArchitectureTes
                 "Local reachability probe: doctor asks 'is anything listening', not the gateway API.",
             [CliRoot + "/Commands/Doctor/LocationAccessibilityCheck.cs"] =
                 "Local reachability probe for a configured location URL - not a gateway-API call.",
-            [CliRoot + "/Commands/Provider/CopilotProviderSubcommand.cs"] =
-                "Third-party GitHub Copilot device-code/token/model endpoints - a different service " +
-                "with its own credential, so the gateway credential policy does not apply.",
             [CliRoot + "/Services/GatewayProcessManager.cs"] =
                 "Liveness probe against the locally managed gateway process; never carries operator input.",
             [CliRoot + "/Services/HttpHealthChecker.cs"] =

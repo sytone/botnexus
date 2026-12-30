@@ -56,7 +56,7 @@ public class CopilotMessagesProviderParityTests
             anthropicBody,
             "CopilotMessagesProvider must emit a request body that is byte-identical to " +
             "AnthropicProvider's Copilot-mode output. A diff here will become a user-visible " +
-            "behaviour change the moment BuiltInModels flips Claude entries to github-copilot-messages.");
+            "behaviour change the moment CopilotModelCatalog flips Claude entries to github-copilot-messages.");
     }
 
     [Fact]

@@ -1,5 +1,8 @@
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.Loader;
 using System.Text.Json;
+using BotNexus.Agent.Providers.Core.Composition;
 using BotNexus.Gateway.Abstractions.Activity;
 using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Channels;
@@ -200,6 +203,42 @@ public sealed class ExtensionLoaderTests : IDisposable
         result.Error.ShouldNotBeNullOrWhiteSpace();
     }
 
+    /// <summary>
+    /// A provider module that throws after registering part of its services must fail the load and
+    /// leave the host container exactly as it was, applied marker included, so the provider is
+    /// neither reported as loaded nor half-configured.
+    /// </summary>
+    [Fact]
+    public async Task LoadAsync_ProviderModuleThrowsAfterRegistering_FailsAndRollsBackItsRegistrations()
+    {
+        var extensionDirectory = Path.Combine(_rootPath, "throwing-provider");
+        Directory.CreateDirectory(extensionDirectory);
+        const string assemblyName = "Acme.ThrowingProviderModule";
+        EmitThrowingProviderModule(assemblyName, Path.Combine(extensionDirectory, assemblyName + ".dll"));
+        await File.WriteAllTextAsync(Path.Combine(extensionDirectory, "botnexus-extension.json"), JsonSerializer.Serialize(new ExtensionManifest
+        {
+            Id = "throwing-provider",
+            Name = "Throwing Provider",
+            Version = "1.0.0",
+            EntryAssembly = assemblyName + ".dll",
+            ExtensionTypes = ["tool"]
+        }));
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var before = services.ToList();
+        var loader = CreateLoader(services);
+        var discovered = await loader.DiscoverAsync(_rootPath);
+
+        var result = await loader.LoadAsync(discovered.Single(x => x.Manifest.Id == "throwing-provider"));
+
+        result.Success.ShouldBeFalse();
+        result.Error.ShouldBe("module failed after registering");
+        services.ShouldBe(before);
+        services.ShouldNotContain(d => d.ServiceType == typeof(IProviderModule));
+        services.ShouldNotContain(d => d.ServiceType == typeof(Uri));
+        loader.GetLoaded().ShouldBeEmpty();
+    }
     [Fact]
     public async Task DiscoverAsync_WithMissingEntryAssembly_SkipsExtension()
     {
@@ -340,7 +379,7 @@ public sealed class ExtensionLoaderTests : IDisposable
         }));
         var warnings = new List<string>();
 
-        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), (_, manifestPath) => warnings.Add(manifestPath));
+        await CoreSkillsUpgrade.ApplyAsync(path, new FileSystem(), DeployedProviderAuth.Validator(), (_, manifestPath) => warnings.Add(manifestPath));
 
         warnings.ShouldBe([Path.Combine(brokenDirectory, "botnexus-extension.json")]);
         using var migrated = JsonDocument.Parse(await File.ReadAllTextAsync(path));
@@ -433,6 +472,50 @@ public sealed class ExtensionLoaderTests : IDisposable
     private static AssemblyLoadContextExtensionLoader CreateLoader(IServiceCollection services, IHookDispatcher hookDispatcher)
         => new(services, hookDispatcher, NullLogger<AssemblyLoadContextExtensionLoader>.Instance, new FileSystem());
 
+    // Emits an extension assembly whose provider module registers a service and then throws, without a
+    // compiler dependency: ConfigureServices(builder) => { builder.Services.AddSingleton(typeof(Uri), typeof(Uri)); throw ...; }.
+    private static void EmitThrowingProviderModule(string assemblyName, string path)
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName(assemblyName), typeof(object).Assembly);
+        var type = assembly.DefineDynamicModule(assemblyName)
+            .DefineType("Acme.ThrowingProviderModule", TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed);
+        type.AddInterfaceImplementation(typeof(IProviderModule));
+        type.DefineDefaultConstructor(MethodAttributes.Public);
+
+        var contract = typeof(IProviderModule).GetMethod(nameof(IProviderModule.ConfigureServices))
+            ?? throw new InvalidOperationException("IProviderModule.ConfigureServices not found.");
+        var method = type.DefineMethod(
+            contract.Name,
+            MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+            typeof(void),
+            [typeof(IProviderModuleBuilder)]);
+        var getServices = typeof(IProviderModuleBuilder).GetProperty(nameof(IProviderModuleBuilder.Services))?.GetMethod
+            ?? throw new InvalidOperationException("IProviderModuleBuilder.Services not found.");
+        var getTypeFromHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle), [typeof(RuntimeTypeHandle)])
+            ?? throw new InvalidOperationException("Type.GetTypeFromHandle not found.");
+        var addSingleton = typeof(ServiceCollectionServiceExtensions).GetMethod(
+                nameof(ServiceCollectionServiceExtensions.AddSingleton), [typeof(IServiceCollection), typeof(Type), typeof(Type)])
+            ?? throw new InvalidOperationException("AddSingleton(Type, Type) not found.");
+        var exception = typeof(InvalidOperationException).GetConstructor([typeof(string)])
+            ?? throw new InvalidOperationException("InvalidOperationException(string) not found.");
+
+        var il = method.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Callvirt, getServices);
+        il.Emit(OpCodes.Ldtoken, typeof(Uri));
+        il.Emit(OpCodes.Call, getTypeFromHandle);
+        il.Emit(OpCodes.Ldtoken, typeof(Uri));
+        il.Emit(OpCodes.Call, getTypeFromHandle);
+        il.Emit(OpCodes.Call, addSingleton);
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldstr, "module failed after registering");
+        il.Emit(OpCodes.Newobj, exception);
+        il.Emit(OpCodes.Throw);
+        type.DefineMethodOverride(method, contract);
+
+        type.CreateType();
+        assembly.Save(path);
+    }
     private static string ResolveTelegramAssemblyPath()
     {
         var localCopy = Path.Combine(AppContext.BaseDirectory, "BotNexus.Extensions.Channels.Telegram.dll");

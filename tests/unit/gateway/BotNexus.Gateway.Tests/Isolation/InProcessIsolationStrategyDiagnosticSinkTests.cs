@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using System.IO.Abstractions;
@@ -173,7 +174,7 @@ public sealed class InProcessIsolationStrategyDiagnosticSinkTests
             new GatewayAuthManager(
                 new DiagnosticStaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                new FileSystem()),
+                new FileSystem(), [new CopilotProviderAuthContributor()]),
             new DiagnosticPassthroughContextBuilder(),
             new DiagnosticAgentToolFactory(),
             new DiagnosticWorkspaceManager(),
@@ -181,6 +182,7 @@ public sealed class InProcessIsolationStrategyDiagnosticSinkTests
             Array.Empty<IAgentToolContributor>(),
             new DiagnosticMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             logger);
     }

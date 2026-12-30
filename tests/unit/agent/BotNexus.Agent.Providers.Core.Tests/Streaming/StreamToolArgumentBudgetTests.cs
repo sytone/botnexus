@@ -132,7 +132,7 @@ public class StreamToolArgumentBudgetTests
     }
 
     // ----------------------------------------------------------------------------------------
-    // End-to-end through OpenAIStreamProcessor.ParseOpenAiCompletionsAsync.
+    // End-to-end through CompletionsStreamProcessor.ParseCompletionsAsync.
     // ----------------------------------------------------------------------------------------
 
     [Fact]
@@ -236,8 +236,8 @@ public class StreamToolArgumentBudgetTests
     {
         var stream = new LlmStream();
         var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
-        var processor = new OpenAIStreamProcessor();
-        await processor.ParseOpenAiCompletionsAsync(
+        var processor = new CompletionsStreamProcessor();
+        await processor.ParseCompletionsAsync(
             stream,
             reader,
             Model,
@@ -268,7 +268,7 @@ public class StreamToolArgumentBudgetTests
     {
         var stream = new LlmStream();
         var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
-        var processor = new OpenAIStreamProcessor();
+        var processor = new CompletionsStreamProcessor();
         await processor.ParseCompatAsync(
             stream,
             reader,

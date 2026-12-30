@@ -137,7 +137,6 @@ public sealed class ExecToolContributorTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             workspace,
             new AllowAllPathValidator(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
     }
 

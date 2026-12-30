@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The provider CLI contract (#5288). Provider packages contribute their `botnexus provider`
+    subcommands, setup flows and `provider add` forms through these interfaces, and the CLI host
+    composes them without naming a provider. Kept apart from Providers.Core so the runtime
+    provider packages, which the gateway loads, take no System.CommandLine or Spectre.Console
+    dependency.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BotNexus.Agent.Providers.Core.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Spectre.Console" />
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
+  </ItemGroup>
+
+</Project>

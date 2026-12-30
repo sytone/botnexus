@@ -69,7 +69,6 @@ public sealed class QmdManifestDefaultOffTests
             new AgentExecutionContext { SessionId = SessionId.From("sess-no-optin") },
             "/tmp/workspace",
             Mock.Of<BotNexus.Gateway.Abstractions.Security.IPathValidator>(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
 
         var contribution = await new QmdToolContributor().ContributeAsync(context);

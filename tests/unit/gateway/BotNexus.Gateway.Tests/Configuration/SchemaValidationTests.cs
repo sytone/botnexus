@@ -116,7 +116,7 @@ public sealed class SchemaValidationTests
                                                  }
                                                  """);
 
-            Func<Task> act = () => PlatformConfigLoader.LoadAsync(configPath);
+            Func<Task> act = () => PlatformConfigLoader.LoadAsync(configPath, DeployedProviderAuth.Validator());
 
             (await act.ShouldThrowAsync<OptionsValidationException>())
                 .Message.ShouldContain("Invalid JSON");
@@ -153,7 +153,7 @@ public sealed class SchemaValidationTests
                                                  }
                                                  """);
 
-            var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+            var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
             var errors = PlatformConfigLoader.Validate(config);
 
             config.Gateway?.ListenUrl.ShouldBe("http://localhost:5005");
@@ -181,7 +181,7 @@ public sealed class SchemaValidationTests
         {
             await File.WriteAllTextAsync(configPath, """{"listenUrl":"http://localhost:5005","defaultAgentId":"assistant"}""");
 
-            var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+            var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
             var errors = PlatformConfigLoader.Validate(config);
 
             errors.ShouldBeEmpty();
@@ -225,7 +225,7 @@ public sealed class SchemaValidationTests
                 }
                 """);
 
-            var config = await PlatformConfigLoader.LoadAsync(configPath, validateOnLoad: false);
+            var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null);
             var errors = PlatformConfigLoader.Validate(config);
 
             errors.ShouldBeEmpty();

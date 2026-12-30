@@ -31,7 +31,7 @@ public sealed class ConfigValidationRejectionDiskTests
             new JsonObject { ["listenUrl"] = "not-a-url" });
 
         var failure = Should.Throw<OptionsValidationException>(
-            () => PlatformConfigLoader.Load(home.ConfigPath, validateOnLoad: true));
+            () => PlatformConfigLoader.Load(home.ConfigPath, validateWith: NoProviderAuthRules.Validator()));
         failure.Failures.ShouldContain(f => f.Contains("gateway.listenUrl", StringComparison.Ordinal));
 
         home.ReadFromDisk()["gateway"]!["listenUrl"]!.GetValue<string>().ShouldBe("not-a-url");
@@ -50,7 +50,7 @@ public sealed class ConfigValidationRejectionDiskTests
             "gateway",
             new JsonObject { ["listenUrl"] = "not-a-url" });
 
-        var config = PlatformConfigLoader.Load(home.ConfigPath, validateOnLoad: false);
+        var config = PlatformConfigLoader.Load(home.ConfigPath, validateWith: null);
         config.Gateway!.ListenUrl.ShouldBe("not-a-url");
         config.Providers!.Count.ShouldBe(2);
     }
@@ -111,7 +111,7 @@ public sealed class ConfigValidationRejectionDiskTests
         File.WriteAllText(home.ConfigPath, "{ this is not json ");
 
         var failure = Should.Throw<OptionsValidationException>(
-            () => PlatformConfigLoader.Load(home.ConfigPath, validateOnLoad: false));
+            () => PlatformConfigLoader.Load(home.ConfigPath, validateWith: null));
         failure.Failures.ShouldContain(f => f.Contains("Invalid JSON", StringComparison.Ordinal));
         failure.Failures.ShouldContain(f => f.Contains(home.ConfigPath, StringComparison.Ordinal));
 
@@ -155,7 +155,7 @@ public sealed class ConfigValidationRejectionDiskTests
 
         File.WriteAllText(home.ConfigPath, "{ corrupted ");
 
-        var recovered = PlatformConfigLoader.TryRecoverFromBackup(home.ConfigPath, out var recoveredPath);
+        var recovered = PlatformConfigLoader.TryRecoverFromBackup(home.ConfigPath, NoProviderAuthRules.Validator(), out var recoveredPath);
         recovered.ShouldNotBeNull();
         recoveredPath.ShouldNotBeNull();
         recovered!.Providers!.ShouldContainKey("github-copilot");

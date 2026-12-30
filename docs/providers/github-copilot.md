@@ -31,7 +31,7 @@ Set the provider on your agent in `config.json`:
 
 The canonical default instance is `github-copilot`. `copilot` is an alias for that default, not a second subscription. Existing named-provider seams support configured Copilot instances for model discovery/routing and the Portal Usage selection. The Usage view isolates account and header observations by the selected instance and credential generation; unknown or unsupported identity is unavailable, never an implicit default-account fallback.
 
-Canonical CLI login and diagnostics still use `github-copilot`; named-instance Usage support does not promise the complete provisioning/feature matrix tracked by [#4192](https://github.com/sytone/botnexus/issues/4192). Enterprise authority interoperability is separate work. Do not manually craft auth entries or assume that changing an instance name establishes another account. There is no automatic account fallback or subscription rotation.
+Canonical CLI login and diagnostics still use `github-copilot`; named-instance Usage support does not promise the complete provisioning/feature matrix tracked by [#4192](https://github.com/sytone/botnexus/issues/4192). An instance can sign in to github.com or to a GHE.com tenant; see [GHE.com (data residency) instances](#ghe-com-data-residency-instances). Do not manually craft auth entries or assume that changing an instance name establishes another account. There is no automatic account fallback or subscription rotation.
 
 ### Authentication
 
@@ -43,7 +43,7 @@ The gateway's `GatewayAuthManager.GetApiKeyAsync` resolves credentials in this o
 
 For stored OAuth credentials, BotNexus refreshes the Copilot session token by re-exchanging the retained GitHub credential directly over HTTP through `CopilotOAuth.RefreshAsync`. It does not invoke `gh` or read GitHub CLI auth state.
 
-The CLI diagnostics have a different entry point: `CopilotAuthLoader` loads the `github-copilot` entry from BotNexus `auth.json` in the selected target directory. It does not fall back to gateway provider configuration, environment variables or GitHub CLI auth state. When necessary it refreshes the session token over HTTP and attempts to persist the refreshed credentials. An ambient variable that works for the gateway therefore does not by itself configure these diagnostics.
+The CLI diagnostics have a different entry point: `CopilotCredentialResolver` in `BotNexus.Agent.Providers.Copilot.Cli` loads the `github-copilot` entry from BotNexus `auth.json` in the selected target directory. It does not fall back to gateway provider configuration, environment variables or GitHub CLI auth state. When necessary it refreshes the session token over HTTP and attempts to persist the refreshed credentials. An ambient variable that works for the gateway therefore does not by itself configure these diagnostics.
 
 ### CLI Setup
 
@@ -60,13 +60,41 @@ botnexus provider copilot whoami
 botnexus provider copilot models
 ```
 
-`whoami`, `models`, `quota`, and `test` read only the canonical `github-copilot` auth entry in the selected BotNexus home. `whoami` validates account identity, plan and endpoint; `models` projects the discovered catalog into the effective BotNexus model descriptors; `quota` reads its reported quota snapshots; and `test` resolves from that same discovered projection before sending a request. A newly entitled model therefore does not require a BotNexus release before the diagnostic can invoke it. `botnexus provider list` is different: it reports saved provider configuration and does not validate credentials or connectivity.
+`whoami`, `models`, `quota`, and `test` read only the selected instance's auth entry (default `github-copilot`, chosen with `--instance`) in the selected BotNexus home. `whoami` validates account identity, plan and endpoint; `models` projects the discovered catalog into the effective BotNexus model descriptors; `quota` reads its reported quota snapshots; and `test` resolves from that same discovered projection before sending a request. A newly entitled model therefore does not require a BotNexus release before the diagnostic can invoke it. `botnexus provider list` is different: it reports saved provider configuration and does not validate credentials or connectivity.
 
 See the [CLI Reference](../cli-reference.md#provider-copilot) for the full `provider copilot` diagnostic subcommand group (`login`, `whoami`, `models`, `quota`, `test`).
 
+### GHE.com (data residency) instances
+
+GitHub Enterprise Cloud with data residency runs on its own `SUBDOMAIN.ghe.com` host, and its accounts, tokens and Copilot models never use github.com. Bind a named Copilot instance to that host when you sign in:
+
+```bash
+botnexus provider copilot login --instance copilot-enterprise --host SUBDOMAIN.ghe.com
+botnexus provider copilot whoami --instance copilot-enterprise
+botnexus provider copilot models --instance copilot-enterprise
+botnexus provider copilot quota  --instance copilot-enterprise
+botnexus provider copilot test   --instance copilot-enterprise --model <entitled-model>
+```
+
+- **Accepted hosts.** `--host` accepts `github.com` or `SUBDOMAIN.ghe.com`, either as a bare host or as an `https://` origin with no path. Case is normalised. Ports, credentials, paths, query strings, `http://`, the bare `ghe.com` apex and lookalikes such as `acme.ghe.com.evil` are rejected.
+- **Where the host is stored.** Login saves the host as `providers.<instance>.host` in configuration and as `host` on the instance's `auth.json` entry. github.com is the default and is not written, so existing configurations and credentials keep their exact shape and meaning.
+- **Relogin.** Without `--host`, `login` reuses the instance's saved host. Passing a different host always runs a fresh device-code authorization on the new host; the old host's tokens are never reused. A failed or abandoned login leaves the existing credentials untouched.
+- **Fail closed.** If the configured host and the host recorded with the credential differ, the CLI and gateway refuse to use the credential before any token is sent. Sign in again with `login --instance <name>` to repair it.
+- **Tenant-only endpoints.** For host `H`, authorization uses `https://H/login/...`, token exchange and user, quota and entitlement reads use `https://api.H/copilot_internal/...`, and model requests use the endpoint advertised by the token exchange only when it is `https://H` or an `https://` subdomain of `H`. When nothing is advertised the default is `https://copilot-api.H`. An endpoint on another tenant, another `*.ghe.com` host or the public `githubcopilot.com` hosts is refused; BotNexus never falls back to the public individual endpoint for a GHE.com instance.
+- **Models.** A GHE.com instance advertises only the models its tenant returns from discovery. The public built-in catalogue is not registered for it, and if discovery fails no model is advertised. The interactive login therefore skips default-model selection; use `models` and then set the agent's model.
+- **Fusion Standard.** Fusion Standard works for a GHE.com instance when the tenant's Standard tier is enabled. Routing (`POST /auto`) and the selected model's requests go to the tenant's validated endpoint with the tenant's token only.
+- **Titles and compaction summaries.** For an agent on a GHE.com instance, conversation titles and compaction summaries use only that instance's models, even if another provider has a model with the same id. If the instance has no suitable model, that step is skipped or fails instead of moving to another provider. Agents on other providers never use a GHE.com instance for these steps. An explicit `summarizationProvider` sets the boundary for compaction.
+
+Limitations:
+
+- Sign-in and host binding are CLI-only. The Portal has no Copilot provisioning UI and does not run the device-code flow. Changing `host` by any other route needs a fresh `login` before the instance works again.
+- **Restart after a host change.** The gateway registers each instance's models for the host it had at startup. After `login --host` moves a running instance to another host, requests for that instance are refused with an endpoint validation error, and nothing is sent, until you restart the gateway.
+- Provider rate-limit observability attributes only `githubcopilot.com` traffic, so GHE.com requests are not attributed to Copilot there.
+- The GHE.com protocol support is tested against an in-memory fake of the documented endpoints. Verify a real tenant with the commands above before relying on it.
+
 ## Supported Models
 
-The following examples are a subset of BotNexus's built-in Copilot registrations in `BuiltInModels.RegisterCopilotModels`. The limits are registry metadata, not a guarantee of account entitlement or current upstream availability.
+The following examples are a subset of BotNexus's built-in Copilot registrations in `CopilotModelCatalog.RegisterInstance`, which the Copilot provider package contributes per configured instance through `CopilotModelCatalogContributor`. The limits are registry metadata, not a guarantee of account entitlement or current upstream availability.
 
 | Model | API path | Context Window | Max Output Tokens |
 |-------|----------|---------------:|------------------:|
@@ -111,10 +139,11 @@ When your account's Copilot **Standard** auto tier is enabled, discovery also re
 
 At the start of each run, BotNexus asks Copilot's router (`POST /auto`, the `balance` tier) to choose a concrete model for the latest user message. It then runs the turn on that model through its normal Messages, Responses or Completions path, attaching the routing session token Copilot returned.
 
+- **Your instance's host only.** Routing uses the instance's own validated Copilot endpoint. For a GHE.com instance that is the tenant endpoint; a public or other-tenant endpoint is refused.
 - **Registered models only.** The router's choice must already be registered for the same Copilot instance through discovery. The agent and provider model allowlists must also permit it. Otherwise the run fails before inference.
 - **One choice per run.** Every turn in a run uses the same concrete model and session. The next run routes again; BotNexus does not re-route part-way through a run.
 - **Fails closed.** A refused or malformed routing response, or a session token that expires mid-run, stops the run with a preparation error. BotNexus never falls back to an unattributed request.
-- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`). Enterprise (GHE) hosts are not supported yet ([#4789](https://github.com/sytone/botnexus/issues/4789)).
+- **Not offered:** the High and Max tiers, and hydrafusion (`/model/fusion`).
 
 `botnexus provider copilot models` lists only concrete models; Fusion Standard appears in the gateway's model registry.
 
@@ -151,7 +180,7 @@ Copilot supports prompt caching for compatible models. The `<!-- BOTNEXUS_CACHE_
 
 **CLI:** `botnexus provider copilot quota` reads quota for the canonical stored account. It does not select a named Portal instance or report gateway-wide scheduled activity.
 
-**Portal:** Open **Usage**, then choose the configured Copilot instance in **Copilot account quota**. Account API quota and response-header observations appear separately, with their units and observation times. **Refresh account** requests a throttled refresh; ordinary panel reads do not contact GitHub. Closing the panel stops its polling and cancels panel-owned requests.
+**Portal:** Open **Usage**, then choose the configured Copilot instance in **Provider account quota**. Account API quota and response-header observations appear separately, with their units and observation times. **Refresh account** requests a throttled refresh; ordinary panel reads do not contact GitHub. Closing the panel stops its polling and cancels panel-owned requests.
 
 Fractional quota values are preserved. Unknown, partial, stale and unlimited states are explicit. The latest header may disagree with the account API; do not add those observations together. Header percentage and count fields are distinct. Neither quota nor local tokens is converted into a bill.
 

@@ -169,6 +169,25 @@ public sealed class ConfigDocument
         return _root.FindEntryKey(sectionPath, key);
     }
 
+    /// <summary>
+    /// Reads the string <paramref name="setting"/> of the entry <paramref name="key"/> in
+    /// <paramref name="sectionPath"/>, or null when the entry or setting is absent or is not a
+    /// string. The entry and setting are matched case-insensitively, as binding does, and addressed
+    /// literally, so a dotted entry name is not split into path segments. Only the section is checked
+    /// against the host schema: an entry's settings may belong to the package that owns the entry
+    /// (a provider package's own settings, for example) rather than to a host model.
+    /// </summary>
+    public string? GetEntryString(string sectionPath, string key, string setting)
+    {
+        RequireRecognised(sectionPath);
+
+        return _root.GetEntry(sectionPath, key) is JsonObject entry
+               && entry[entry.ResolveKey(setting)] is JsonValue node
+               && node.TryGetValue<string>(out var value)
+            ? value
+            : null;
+    }
+
     /// <summary>Renders the entry at <paramref name="sectionPath"/>/<paramref name="key"/> as
     /// indented JSON for display, or null when absent.</summary>
     public string? DescribeEntry(string sectionPath, string key)
@@ -177,6 +196,37 @@ public sealed class ConfigDocument
 
         return _root.GetEntry(sectionPath, key)
             ?.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>
+    /// Renders the entry at <paramref name="sectionPath"/>/<paramref name="key"/> as indented JSON
+    /// with every secret field replaced by <see cref="ConfigSecretMerge.Placeholder"/>, or null
+    /// when absent. Use it for operator-facing output such as a verbose CLI receipt, which would
+    /// otherwise echo a key the operator has just typed. The document itself is not changed.
+    /// </summary>
+    public string? DescribeRedactedEntry(string sectionPath, string key)
+    {
+        RequireRecognised(sectionPath);
+
+        if (_root.GetEntry(sectionPath, key) is not { } stored)
+            return null;
+
+        // Redaction matches the camelCase secret paths, but configuration binds case-insensitively
+        // and patches keep an existing spelling such as ApiKey. Re-parsing the copy with
+        // case-insensitive objects lets every spelling match, and the masked value keeps the
+        // spelling the operator wrote.
+        var caseInsensitive = new JsonNodeOptions { PropertyNameCaseInsensitive = true };
+        if (JsonNode.Parse(stored.ToJsonString(), caseInsensitive) is not { } entry)
+            return null;
+
+        // Redaction walks whole-config paths, so rebuild the entry's ancestry around the copy and
+        // let it mask the copy in place.
+        var wrapper = new JsonObject(caseInsensitive) { [key] = entry };
+        foreach (var segment in sectionPath.Split('.').Reverse())
+            wrapper = new JsonObject(caseInsensitive) { [segment] = wrapper };
+        wrapper.Redact();
+
+        return entry.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
     // --------------------------------------------------------------- writes

@@ -22,7 +22,7 @@ public sealed class InitCommandTests
 
         try
         {
-            await new InitCommand().ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
+            await new InitCommand(CliTestConfiguration.Mutation).ExecuteAsync(home.Path, force: false, verbose: false, CancellationToken.None);
 
             var entries = await new SqliteConfigStore($"Data Source={storePath}").ReadEntriesAsync();
             entries["agents.defaults.skills.allowSharedSkillManagement"]

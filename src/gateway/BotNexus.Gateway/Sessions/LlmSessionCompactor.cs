@@ -1,6 +1,7 @@
 using BotNexus.Domain.Text;
 using System.Collections.Concurrent;
 using System.Text;
+using BotNexus.Gateway.Abstractions.Agents;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
@@ -9,6 +10,7 @@ using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -21,6 +23,8 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     private readonly ISecretRedactor? _redactor;
     private readonly IOptionsMonitor<PlatformConfig>? _platformConfig;
     private readonly GatewayAuthManager? _authManager;
+    private readonly AuxiliaryModelBoundary? _modelBoundary;
+    private readonly IAgentRegistry? _agentRegistry;
 
     /// <summary>
     /// #3362: the seam through which the history snapshot is READ. Defaults to
@@ -70,13 +74,26 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     /// input limit rather than by this constant.
     /// </summary>
     internal const int MaxSummarizationPromptChars = 400_000;
-    public LlmSessionCompactor(LlmClient llmClient, ILogger<LlmSessionCompactor> logger, ISecretRedactor? redactor = null, IOptionsMonitor<PlatformConfig>? platformConfig = null, GatewayAuthManager? authManager = null, Func<GatewaySession, HistorySnapshot>? historySnapshotReader = null)
+
+    /// <summary>
+    /// Creates the compactor. <paramref name="modelBoundary"/> keeps summary candidates inside the
+    /// session's authority boundary (#4789). It is required whenever <paramref name="authManager"/> is
+    /// supplied, because a caller that can authenticate tenant instances must also keep their content
+    /// inside the tenant.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="authManager"/> is supplied without <paramref name="modelBoundary"/>.</exception>
+    public LlmSessionCompactor(LlmClient llmClient, ILogger<LlmSessionCompactor> logger, ISecretRedactor? redactor = null, IOptionsMonitor<PlatformConfig>? platformConfig = null, GatewayAuthManager? authManager = null, Func<GatewaySession, HistorySnapshot>? historySnapshotReader = null, IAgentRegistry? agentRegistry = null, AuxiliaryModelBoundary? modelBoundary = null)
     {
+        if (authManager is not null && modelBoundary is null)
+            throw new ArgumentNullException(nameof(modelBoundary), "An auth manager requires the auxiliary model boundary so compaction cannot leave a tenant.");
+
         _llmClient = llmClient;
         _logger = logger;
         _redactor = redactor;
         _platformConfig = platformConfig;
         _authManager = authManager;
+        _modelBoundary = modelBoundary;
+        _agentRegistry = agentRegistry;
         _historySnapshotReader = historySnapshotReader ?? (static session => session.SnapshotHistoryForCompaction());
     }
 
@@ -647,7 +664,8 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         string summary;
         try
         {
-            summary = await CallLlmForSummaryAsync(summaryPrompt, effectiveOptions, session.SessionId, cancellationToken).ConfigureAwait(false);
+            var originProvider = ResolveSummaryOriginProvider(effectiveOptions.SummarizationProvider, session);
+            summary = await CallLlmForSummaryAsync(summaryPrompt, effectiveOptions, session.SessionId, originProvider, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1110,13 +1128,25 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         return TextTruncation.SafeTruncate(content, limit, $"... [truncated, {content.Length} chars total]")!;
     }
 
+    /// <summary>
+    /// #4789: the provider whose authority boundary confines the summary. A configured
+    /// summarization provider wins; a blank one counts as unset, so the summary stays on the
+    /// provider the session actually runs on: the agent's default, or the provider named by a
+    /// provider-qualified session model override.
+    /// </summary>
+    internal string? ResolveSummaryOriginProvider(string? summarizationProvider, GatewaySession session)
+        => string.IsNullOrWhiteSpace(summarizationProvider)
+            ? SessionModelOverride.EffectiveProvider(session, _agentRegistry?.Get(session.AgentId)?.ApiProvider)
+            : summarizationProvider;
+
     private async Task<string> CallLlmForSummaryAsync(
         string summaryPrompt,
         CompactionOptions options,
         SessionId? sessionId,
+        string? originProvider,
         CancellationToken cancellationToken)
     {
-        var candidates = BuildCandidateModels(options.SummarizationModel, options.SummarizationProvider);
+        var candidates = BuildCandidateModels(options.SummarizationModel, options.SummarizationProvider, originProvider);
 
         var context = new ProviderContext(
             SystemContext: null,
@@ -1238,33 +1268,24 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             {
                 StreamSetupTimeoutMs = ResolveStreamSetupTimeoutMs(model, options)
             };
-            var executionOptions = _authManager is not null
-                ? await _authManager.CreateExecutionOptionsAsync(model.Provider, baseExecutionOptions, attemptToken).ConfigureAwait(false)
-                : baseExecutionOptions;
             // #3833: a credential that rotates mid-flight would otherwise fail this call with an
             // opaque 403 that the fallback ladder cannot distinguish from a genuinely bad key.
             // Routing through the auth manager's bounded retry means the rotation costs one wasted
             // round trip instead of a failed compaction. Both attempts share the candidate budget.
+            // #4789: each attempt resolves its credential and Copilot authority together.
             completion = _authManager is not null
                 ? await _authManager
                     .InvokeWithAuthRetryAsync(
                         model.Provider,
-                        async (apiKey, _) =>
-                        {
-                            var attemptOptions = executionOptions with
-                            {
-                                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey
-                            };
-
-                            return await _llmClient
-                                .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
-                                .WaitAsync(attemptToken)
-                                .ConfigureAwait(false);
-                        },
+                        baseExecutionOptions,
+                        async (attemptOptions, _) => await _llmClient
+                            .CompleteSimpleAsync(model, context, generationOptions, attemptOptions)
+                            .WaitAsync(attemptToken)
+                            .ConfigureAwait(false),
                         attemptToken)
                     .ConfigureAwait(false)
                 : await _llmClient
-                    .CompleteSimpleAsync(model, context, generationOptions, executionOptions)
+                    .CompleteSimpleAsync(model, context, generationOptions, baseExecutionOptions)
                     .WaitAsync(attemptToken)
                     .ConfigureAwait(false);
         }
@@ -1321,9 +1342,14 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     /// the cheaper default summary models are tried in turn. This means one model's transient
     /// routing/outage problem cannot wedge a session — a different model can still produce the
     /// summary that lets the session shed context.
+    /// #4789: every candidate is confined to the authority boundary of <paramref name="originProvider"/>
+    /// (see <see cref="AuxiliaryModelBoundary"/>); a tenant-bound origin is also the preferred provider.
     /// </summary>
-    internal IReadOnlyList<LlmModel> BuildCandidateModels(string? requestedModelId, string? preferredProvider)
+    internal IReadOnlyList<LlmModel> BuildCandidateModels(string? requestedModelId, string? preferredProvider, string? originProvider = null)
     {
+        Func<string, bool> isAllowed = _modelBoundary is null ? static _ => true : _modelBoundary.AllowedProviders(originProvider ?? preferredProvider);
+        if (string.IsNullOrWhiteSpace(preferredProvider) && !string.IsNullOrWhiteSpace(originProvider) && _modelBoundary?.IsTenantBound(originProvider) == true)
+            preferredProvider = originProvider;
         var candidates = new List<LlmModel>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -1341,10 +1367,10 @@ public sealed class LlmSessionCompactor : ISessionCompactor
 
         // 1. Primary: the explicitly requested/aux model (throws if a requested model is unregistered,
         //    preserving existing behaviour), otherwise the first eligible discovered/registered model.
-        Add(ResolveModel(requestedModelId, preferredProvider));
+        Add(ResolveModel(requestedModelId, preferredProvider, isAllowed));
 
         // 2. Fallbacks: all remaining eligible models from the effective runtime registry.
-        foreach (var model in EnumerateFallbackModels(preferredProvider))
+        foreach (var model in EnumerateFallbackModels(preferredProvider, isAllowed))
         {
             Add(model);
         }
@@ -1353,19 +1379,19 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     }
 
 
-    private LlmModel ResolveModel(string? requestedModelId, string? preferredProvider = null)
+    private LlmModel ResolveModel(string? requestedModelId, string? preferredProvider, Func<string, bool> isAllowed)
     {
         if (!string.IsNullOrWhiteSpace(requestedModelId))
         {
             // If provider specified, look there first
-            if (!string.IsNullOrWhiteSpace(preferredProvider))
+            if (!string.IsNullOrWhiteSpace(preferredProvider) && isAllowed(preferredProvider))
             {
                 var providerMatch = _llmClient.Models.GetModel(preferredProvider, requestedModelId);
                 if (providerMatch is not null)
                     return providerMatch;
             }
 
-            var exact = FindModel(requestedModelId);
+            var exact = _llmClient.Models.FindModel(requestedModelId, isAllowed);
             if (exact is not null)
             {
                 return exact;
@@ -1374,7 +1400,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             throw new InvalidOperationException($"Summarization model '{requestedModelId}' is not registered.");
         }
 
-        if (!string.IsNullOrWhiteSpace(preferredProvider))
+        if (!string.IsNullOrWhiteSpace(preferredProvider) && isAllowed(preferredProvider))
         {
             var providerFirst = _llmClient.Models
                 .GetModels(preferredProvider)
@@ -1385,6 +1411,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
 
         var fallback = _llmClient.Models
             .GetProviders()
+            .Where(isAllowed)
             .OrderBy(provider => provider, StringComparer.Ordinal)
             .SelectMany(provider => _llmClient.Models.GetModels(provider))
             .Where(CanSummarizeWithModel)
@@ -1394,16 +1421,16 @@ public sealed class LlmSessionCompactor : ISessionCompactor
                ?? throw new InvalidOperationException("No models are registered for session compaction.");
     }
 
-    private IEnumerable<LlmModel> EnumerateFallbackModels(string? preferredProvider)
+    private IEnumerable<LlmModel> EnumerateFallbackModels(string? preferredProvider, Func<string, bool> isAllowed)
     {
-        if (!string.IsNullOrWhiteSpace(preferredProvider))
+        if (!string.IsNullOrWhiteSpace(preferredProvider) && isAllowed(preferredProvider))
         {
             foreach (var model in _llmClient.Models.GetModels(preferredProvider))
                 if (CanSummarizeWithModel(model))
                     yield return model;
         }
 
-        foreach (var provider in _llmClient.Models.GetProviders().OrderBy(provider => provider, StringComparer.Ordinal))
+        foreach (var provider in _llmClient.Models.GetProviders().Where(isAllowed).OrderBy(provider => provider, StringComparer.Ordinal))
         {
             foreach (var model in _llmClient.Models.GetModels(provider))
             {
@@ -1417,22 +1444,6 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         model.MaxTokens > 0 &&
         !string.IsNullOrWhiteSpace(model.Api) &&
         model.Input.Any(input => string.Equals(input, "text", StringComparison.OrdinalIgnoreCase));
-
-    private LlmModel? FindModel(string modelId)
-    {
-        foreach (var provider in _llmClient.Models.GetProviders())
-        {
-            var model = _llmClient.Models.GetModels(provider)
-                .FirstOrDefault(candidate => string.Equals(candidate.Id, modelId, StringComparison.OrdinalIgnoreCase));
-
-            if (model is not null)
-            {
-                return model;
-            }
-        }
-
-        return null;
-    }
 
     /// <summary>
     /// The estimate-side token count over LLM-visible entries, script-weighted via

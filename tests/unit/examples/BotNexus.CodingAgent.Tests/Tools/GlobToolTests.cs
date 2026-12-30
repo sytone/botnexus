@@ -1,3 +1,4 @@
+using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Tools;
 
 namespace BotNexus.CodingAgent.Tests.Tools;
@@ -49,18 +50,19 @@ public sealed class GlobToolTests : IDisposable
     [Fact]
     public async Task ExecuteAsync_WhenResultsExceedLimit_ShowsTruncationNotice()
     {
-        Directory.CreateDirectory(Path.Combine(_tempDirectory, "many"));
-        for (var index = 0; index < 1005; index++)
-        {
-            File.WriteAllText(Path.Combine(_tempDirectory, "many", $"{index}.txt"), "x");
-        }
+        // An in-memory workspace that is not on disk, so no git process is started to check .gitignore.
+        var root = Path.GetFullPath(_tempDirectory + "-in-memory");
+        var files = Enumerable.Range(0, 1005).ToDictionary(
+            index => Path.Combine(root, "many", $"{index}.txt"),
+            _ => new MockFileData("x"));
+        var tool = new GlobTool(root, new MockFileSystem(files, root));
 
-        var result = await _tool.ExecuteAsync("test-call", new Dictionary<string, object?>
+        var result = await tool.ExecuteAsync("test-call", new Dictionary<string, object?>
         {
             ["pattern"] = "**/*.txt"
         });
 
-        result.Content[0].Value.ShouldContain("[Showing first 1000 of 1005 matches]");
+        result.Content[0].Value.ShouldEndWith("[Showing first 1000 matches; more matches exist]");
     }
 
     public void Dispose()

@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Memory.Embeddings;
 using System.Reflection;
 using BotNexus.Domain.Primitives;
@@ -386,7 +387,7 @@ public sealed class SubAgentIntegrationTests
 
         return new InProcessIsolationStrategy(
             new LlmClient(new ApiProviderRegistry(), modelRegistry),
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new EmptyToolFactory(),
             new TestWorkspaceManager(),
@@ -394,6 +395,7 @@ public sealed class SubAgentIntegrationTests
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             services.BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }

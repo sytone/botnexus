@@ -11,8 +11,19 @@ namespace BotNexus.Agent.Providers.Copilot;
 /// RefreshToken holds the long-lived GitHub OAuth token for re-exchange.
 /// ExpiresAt is Unix epoch seconds.
 /// ApiEndpoint is the Copilot API base URL (enterprise vs individual).
+/// Authority is the GHE.com authentication authority the tokens were issued by; <c>null</c> means
+/// github.com, so legacy credentials keep their meaning and github.com values stay unchanged.
 /// </summary>
-public record OAuthCredentials(string AccessToken, string RefreshToken, long ExpiresAt, string? ApiEndpoint = null);
+public record OAuthCredentials(
+    string AccessToken,
+    string RefreshToken,
+    long ExpiresAt,
+    string? ApiEndpoint = null,
+    CopilotAuthority? Authority = null)
+{
+    /// <summary>The authority these credentials belong to, treating an unset authority as github.com.</summary>
+    public CopilotAuthority EffectiveAuthority => Authority ?? CopilotAuthority.GitHub;
+}
 
 /// <summary>
 /// GitHub Copilot OAuth device code flow and token management.
@@ -22,7 +33,6 @@ public static class CopilotOAuth
     private const string ClientId = "Iv1.b507a08c87ecfe98";
     private const string DeviceCodeUrl = "https://github.com/login/device/code";
     private const string AccessTokenUrl = "https://github.com/login/oauth/access_token";
-    private const string CopilotTokenUrl = "https://api.github.com/copilot_internal/v2/token";
 
     // Cap for the peer-controlled OAuth token-exchange JSON bodies (device-code, access-token,
     // copilot-token). A GitHub OAuth device/token response is a few hundred bytes; 256 KiB is
@@ -40,26 +50,83 @@ public static class CopilotOAuth
     /// </summary>
     public static readonly long MaxValidExpiresAt = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
-    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
-    {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-    })
+    /// <summary>
+    /// Environment variable that redirects the device-code and access-token requests of
+    /// <see cref="LoginAsync"/> to a loopback stand-in for <c>https://github.com</c>. It exists so
+    /// packaged-CLI tests can drive the real device-code prompt without depending on github.com,
+    /// whose availability and rate limits are outside the test's control. Only loopback hosts are
+    /// honoured, so the variable cannot route a user's OAuth flow to a remote host.
+    /// </summary>
+    public const string OAuthBaseUrlOverrideVariable = "BOTNEXUS_COPILOT_OAUTH_BASE_URL";
+
+    private static readonly HttpClient SharedClient = new(CreateNoRedirectHandler())
     {
         Timeout = TimeSpan.FromSeconds(30)
+    };
+
+    /// <summary>
+    /// Builds the OAuth transport. Redirects are never followed: a 3xx from a device-code, polling
+    /// or token-exchange endpoint is a failure, so neither a form body carrying a device code nor a
+    /// bearer OAuth token can be replayed to a host outside the selected authority. Every other
+    /// client that carries a Copilot credential (discovery, the model transports, the CLI
+    /// diagnostics) uses this handler for the same reason (#4789).
+    /// </summary>
+    public static SocketsHttpHandler CreateNoRedirectHandler() => new()
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        AllowAutoRedirect = false
     };
 
     /// <summary>
     /// Perform GitHub device code OAuth flow for Copilot access.
     /// Returns credentials with the GitHub OAuth token (requires exchange before API use).
     /// </summary>
-    public static async Task<OAuthCredentials> LoginAsync(
+    public static Task<OAuthCredentials> LoginAsync(
         Func<string, string?, Task> onAuth,
         Func<string, Task<string>>? onPrompt = null,
         Action<string>? onProgress = null,
         CancellationToken ct = default)
+        => LoginAsync(CopilotAuthority.GitHub, onAuth, onPrompt, onProgress, ct);
+
+    /// <summary>
+    /// Performs the device-code flow against <paramref name="authority"/>: the code is issued, shown
+    /// and polled on that host only, and the returned credentials remember the authority so every
+    /// later exchange, refresh and entitlement read stays on it. A verification URL that is not on
+    /// an enterprise authority's own host is refused before the user is prompted.
+    /// </summary>
+    /// <param name="authority">The authentication authority (github.com or a GHE.com tenant).</param>
+    /// <param name="onAuth">Shows the verification URL and user code.</param>
+    /// <param name="onPrompt">Unused; retained for call-site compatibility with other OAuth flows.</param>
+    /// <param name="onProgress">Optional progress callback while polling.</param>
+    /// <param name="ct">Cancels the flow.</param>
+    public static Task<OAuthCredentials> LoginAsync(
+        CopilotAuthority authority,
+        Func<string, string?, Task> onAuth,
+        Func<string, Task<string>>? onPrompt = null,
+        Action<string>? onProgress = null,
+        CancellationToken ct = default)
+        => LoginAsync(
+            SharedClient, authority, Environment.GetEnvironmentVariable(OAuthBaseUrlOverrideVariable),
+            static (delay, token) => Task.Delay(delay, token), onAuth, onProgress, ct);
+
+    /// <summary>
+    /// Transport- and clock-injectable device flow used by the public overloads and by tests that
+    /// must observe every request without waiting on real poll intervals.
+    /// </summary>
+    internal static async Task<OAuthCredentials> LoginAsync(
+        HttpClient client,
+        CopilotAuthority authority,
+        string? overrideBaseUrl,
+        Func<TimeSpan, CancellationToken, Task> delay,
+        Func<string, string?, Task> onAuth,
+        Action<string>? onProgress,
+        CancellationToken ct)
     {
+        var (deviceCodeUrl, accessTokenUrl) = ResolveOAuthEndpoints(authority, overrideBaseUrl);
+        var deviceCodeEndpoint = CopilotAuthorityEndpoints.DeviceCodeUrl(authority);
+
         // Step 1: Request device code
-        using var codeResponse = await PostFormAsync(DeviceCodeUrl, new Dictionary<string, string>
+        using var codeResponse = await PostFormAsync(client, deviceCodeUrl, new Dictionary<string, string>
         {
             ["client_id"] = ClientId,
             ["scope"] = "read:user"
@@ -70,11 +137,20 @@ public static class CopilotOAuth
         // but the individual fields are still peer-controlled: a well-formed object missing
         // device_code used to slip a null past ! and surface as a NullReferenceException far
         // downstream. Fail here, by field name, with no body text. (#2894)
-        var deviceCode = RequireStringProperty(codeJson, "device_code", DeviceCodeUrl);
-        var userCode = RequireStringProperty(codeJson, "user_code", DeviceCodeUrl);
-        var verificationUri = RequireStringProperty(codeJson, "verification_uri", DeviceCodeUrl);
+        var deviceCode = RequireStringProperty(codeJson, "device_code", deviceCodeEndpoint);
+        var userCode = RequireStringProperty(codeJson, "user_code", deviceCodeEndpoint);
+        var verificationUri = RequireStringProperty(codeJson, "verification_uri", deviceCodeEndpoint);
         var interval = codeJson.TryGetProperty("interval", out var intervalEl) ? intervalEl.GetInt32() : 5;
         var expiresIn = codeJson.TryGetProperty("expires_in", out var expiresEl) ? expiresEl.GetInt32() : 900;
+
+        // The code can only be authorised on the authority that issued it. Never send an enterprise
+        // operator to approve it elsewhere; the message names the authority, never the peer URL or code.
+        if (!CopilotAuthorityEndpoints.IsTrustedVerificationUri(authority, verificationUri))
+        {
+            throw new InvalidOperationException(
+                $"GitHub device authorization for authority '{authority.Value}' returned a verification URL " +
+                "that is not an https URL on that host. Sign-in was stopped before the code was shown.");
+        }
 
         // Step 2: Present auth URL and code to user
         await onAuth(verificationUri, userCode);
@@ -90,10 +166,10 @@ public static class CopilotOAuth
         while (elapsed.Elapsed < expiry)
         {
             ct.ThrowIfCancellationRequested();
-            await Task.Delay(TimeSpan.FromSeconds(pollInterval), ct);
+            await delay(TimeSpan.FromSeconds(pollInterval), ct);
             onProgress?.Invoke("Waiting for authorization...");
 
-            using var tokenResponse = await PostFormAsync(AccessTokenUrl, new Dictionary<string, string>
+            using var tokenResponse = await PostFormAsync(client, accessTokenUrl, new Dictionary<string, string>
             {
                 ["client_id"] = ClientId,
                 ["device_code"] = deviceCode,
@@ -105,8 +181,9 @@ public static class CopilotOAuth
             if (tokenJson.TryGetProperty("access_token", out var accessTokenEl))
             {
                 var accessToken = accessTokenEl.GetString()!;
-                // Return credentials with ExpiresAt = 0 to force Copilot token exchange on first use
-                return new OAuthCredentials(accessToken, "", 0);
+                // Return credentials with ExpiresAt = 0 to force Copilot token exchange on first use.
+                // github.com leaves Authority unset so its credentials are identical to before.
+                return new OAuthCredentials(accessToken, "", 0, null, authority.IsGitHubDotCom ? null : authority);
             }
 
             var error = tokenJson.TryGetProperty("error", out var errorEl) ? errorEl.GetString() : null;
@@ -135,18 +212,26 @@ public static class CopilotOAuth
     }
 
     /// <summary>
-    /// Refresh expired Copilot credentials by re-exchanging the GitHub token.
+    /// Refresh expired Copilot credentials by re-exchanging the GitHub token on the API host of the
+    /// credentials' own authority. The authority is carried into the result so a refresh can never
+    /// detach a GHE.com credential from its tenant.
     /// </summary>
-    public static async Task<OAuthCredentials> RefreshAsync(
+    public static Task<OAuthCredentials> RefreshAsync(
         OAuthCredentials credentials, CancellationToken ct = default)
+        => RefreshAsync(SharedClient, credentials, ct);
+
+    /// <summary>Transport-injectable refresh used by <see cref="RefreshAsync(OAuthCredentials, CancellationToken)"/> and tests.</summary>
+    internal static async Task<OAuthCredentials> RefreshAsync(
+        HttpClient client, OAuthCredentials credentials, CancellationToken ct)
     {
         // Use RefreshToken (GitHub OAuth token) if available, otherwise AccessToken is the GitHub token
         var githubToken = !string.IsNullOrEmpty(credentials.RefreshToken)
             ? credentials.RefreshToken
             : credentials.AccessToken;
 
-        var (copilotToken, expiresAt, apiEndpoint) = await ExchangeForCopilotTokenAsync(githubToken, ct);
-        return new OAuthCredentials(copilotToken, githubToken, expiresAt, apiEndpoint);
+        var (copilotToken, expiresAt, apiEndpoint) = await ExchangeForCopilotTokenAsync(
+            client, credentials.EffectiveAuthority, githubToken, ct);
+        return new OAuthCredentials(copilotToken, githubToken, expiresAt, apiEndpoint, credentials.Authority);
     }
 
     /// <summary>
@@ -181,32 +266,34 @@ public static class CopilotOAuth
         => expiresAt > 0 && expiresAt <= MaxValidExpiresAt;
 
     private static async Task<(string Token, long ExpiresAt, string? ApiEndpoint)> ExchangeForCopilotTokenAsync(
-        string githubToken, CancellationToken ct)
+        HttpClient client, CopilotAuthority authority, string githubToken, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, CopilotTokenUrl);
+        using var request = new HttpRequestMessage(HttpMethod.Get, CopilotAuthorityEndpoints.CopilotTokenUrl(authority));
         request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {githubToken}");
         request.Headers.TryAddWithoutValidation("Accept", "application/json");
         request.Headers.TryAddWithoutValidation("User-Agent", "BotNexus/0.1");
         request.Headers.TryAddWithoutValidation("Editor-Version", "vscode/1.99.0");
         request.Headers.TryAddWithoutValidation("Editor-Plugin-Version", "copilot-chat/0.26.0");
 
-        var response = await SharedClient.SendAsync(request, ct);
+        using var response = await client.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
 
         var json = await ReadJsonAsync(response, ct);
         var token = json.GetProperty("token").GetString()
             ?? throw new InvalidOperationException("Copilot token exchange returned no token.");
 
-        string? apiEndpoint = null;
+        string? advertisedEndpoint = null;
         if (json.TryGetProperty("endpoints", out var endpoints) &&
             endpoints.TryGetProperty("api", out var apiEl))
         {
-            // #2006: the advertised endpoints.api host is peer-controlled. Gate it through the
-            // https-only host allowlist before it is allowed to flow onto LlmModel.BaseUrl and
-            // carry the bearer token. A rejected value drops to null so the caller falls back to
-            // the default individual host rather than routing the token to an attacker-chosen host.
-            apiEndpoint = CopilotEndpointAllowlist.SanitiseApiEndpoint(apiEl.GetString());
+            advertisedEndpoint = apiEl.GetString();
         }
+
+        // #2006: the advertised endpoints.api host is peer-controlled. Gate it through the authority's
+        // trust policy before it may flow onto LlmModel.BaseUrl and carry the bearer token. github.com
+        // keeps the allowlist-or-null behaviour; a GHE.com authority throws on an untrusted value and
+        // never falls back to the public individual host.
+        var apiEndpoint = CopilotAuthorityEndpoints.ResolveAdvertisedApiEndpoint(authority, advertisedEndpoint);
 
         long expiresAt;
         if (json.TryGetProperty("expires_at", out var expiresAtEl) && expiresAtEl.ValueKind == JsonValueKind.Number)
@@ -231,6 +318,49 @@ public static class CopilotOAuth
         }
 
         return (token, expiresAt, apiEndpoint);
+    }
+
+    /// <summary>
+    /// Chooses the device-code and access-token endpoints for <see cref="LoginAsync"/>. A blank
+    /// <paramref name="overrideBaseUrl"/> keeps the production github.com endpoints. A non-blank
+    /// value must be an absolute http(s) loopback URI; anything else throws rather than silently
+    /// falling back, so a misconfigured test never reaches the real endpoint by accident.
+    /// </summary>
+    internal static (string DeviceCodeUrl, string AccessTokenUrl) ResolveOAuthEndpoints(string? overrideBaseUrl)
+        => ResolveOAuthEndpoints(CopilotAuthority.GitHub, overrideBaseUrl);
+
+    /// <summary>
+    /// Chooses the device-code and access-token endpoints for <paramref name="authority"/>. The
+    /// loopback override is a github.com test seam only; combining it with an enterprise authority
+    /// throws so a test can never silently redirect, or appear to exercise, a tenant flow.
+    /// </summary>
+    internal static (string DeviceCodeUrl, string AccessTokenUrl) ResolveOAuthEndpoints(
+        CopilotAuthority authority, string? overrideBaseUrl)
+    {
+        if (!authority.IsGitHubDotCom)
+        {
+            if (!string.IsNullOrWhiteSpace(overrideBaseUrl))
+            {
+                throw new InvalidOperationException(
+                    $"{OAuthBaseUrlOverrideVariable} applies to github.com only and cannot be combined with a GHE.com authority.");
+            }
+
+            return (CopilotAuthorityEndpoints.DeviceCodeUrl(authority), CopilotAuthorityEndpoints.AccessTokenUrl(authority));
+        }
+
+        if (string.IsNullOrWhiteSpace(overrideBaseUrl))
+            return (DeviceCodeUrl, AccessTokenUrl);
+
+        if (!Uri.TryCreate(overrideBaseUrl.Trim(), UriKind.Absolute, out var baseUri)
+            || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps)
+            || !baseUri.IsLoopback)
+        {
+            throw new InvalidOperationException(
+                $"{OAuthBaseUrlOverrideVariable} must be an absolute http(s) loopback URI.");
+        }
+
+        var root = baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        return ($"{root}/login/device/code", $"{root}/login/oauth/access_token");
     }
 
     private static Task<HttpResponseMessage> PostFormAsync(
@@ -276,7 +406,7 @@ public static class CopilotOAuth
             {
                 DeviceCodeUrl => DeviceCodeUrl,
                 AccessTokenUrl => AccessTokenUrl,
-                _ => "the GitHub OAuth endpoint"
+                _ => DescribeAuthorityOAuthEndpoint(url)
             };
             throw new HttpRequestException(
                 $"GitHub OAuth request to {endpoint} failed with HTTP {(int)response.StatusCode}: {code}.",
@@ -301,6 +431,25 @@ public static class CopilotOAuth
             response?.Dispose();
             throw;
         }
+    }
+
+    // Re-derives the URL from a validated GHE.com authority so only production-built endpoint text
+    // reaches diagnostics; anything else keeps the generic label.
+    private static string DescribeAuthorityOAuthEndpoint(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && CopilotAuthority.TryFrom(uri.Host, out var authority)
+            && !authority.IsGitHubDotCom)
+        {
+            var deviceCode = CopilotAuthorityEndpoints.DeviceCodeUrl(authority);
+            if (string.Equals(url, deviceCode, StringComparison.Ordinal))
+                return deviceCode;
+            var accessToken = CopilotAuthorityEndpoints.AccessTokenUrl(authority);
+            if (string.Equals(url, accessToken, StringComparison.Ordinal))
+                return accessToken;
+        }
+
+        return "the GitHub OAuth endpoint";
     }
 
     private static async Task<string> ReadRejectionCodeAsync(HttpContent content, CancellationToken ct)

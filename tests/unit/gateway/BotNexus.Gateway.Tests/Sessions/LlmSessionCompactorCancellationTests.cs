@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Providers.Core;
@@ -12,6 +13,7 @@ using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using BotNexus.Gateway.Tests.TestInfrastructure;
 
 namespace BotNexus.Gateway.Tests.Sessions;
 
@@ -147,7 +149,8 @@ public sealed class LlmSessionCompactorCancellationTests
         return new LlmSessionCompactor(
             new LlmClient(providers, models),
             NullLogger<LlmSessionCompactor>.Instance,
-            authManager: authManager);
+            authManager: authManager,
+            modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
     }
 
     private static LlmStream CancellationAwarePendingStream(
@@ -213,7 +216,7 @@ public sealed class LlmSessionCompactorCancellationTests
         return new GatewayAuthManager(
             new CancellationStaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
             NullLogger<GatewayAuthManager>.Instance,
-            fileSystem);
+            fileSystem, [new CopilotProviderAuthContributor()]);
     }
 }
 

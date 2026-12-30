@@ -133,7 +133,7 @@ public record LlmModel(
     int MaxTokens,                                   // max output tokens
     bool SupportsExtraHighThinking = false,          // supports xhigh thinking level?
     IReadOnlyDictionary<string, string>? Headers = null,  // extra HTTP headers
-    OpenAICompletionsCompat? Compat = null            // compatibility overrides
+    ChatCompletionsCompat? Compat = null            // compatibility overrides
 );
 
 public record ModelCost(

@@ -25,7 +25,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
     }
 
     private ExtensionRepositoryRegistryService CreateService()
-        => new(_configPath, _fileSystem);
+        => new(_configPath, _fileSystem, NoProviderAuthRules.Validator());
 
     [Fact]
     public async Task AddListAndUpdate_StoreOnlyInstallation_PersistThroughSqliteConfigStore()
@@ -36,7 +36,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
         ConfigStoreBootstrap.ReleaseConnections(_storePath);
         File.Exists(_configPath).ShouldBeFalse();
 
-        var writer = ConfigWriterFactory.Create(_configPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator());
         var authority = writer.Backends.Where(backend => backend.WinsOnRead).ShouldHaveSingleItem();
         authority.Name.ShouldBe("sqlite");
         authority.Location.ShouldBe(_storePath);
@@ -65,7 +65,7 @@ public sealed class ExtensionRepositoryRegistryServiceTests : IDisposable
         reloaded.RequestedRef.ShouldBe("stable");
         reloaded.Enabled.ShouldBeTrue();
         reloaded.UpdatesEnabled.ShouldBeFalse();
-        var document = await ConfigWriterFactory.Create(_configPath, _fileSystem).ReadAsync();
+        var document = await ConfigWriterFactory.Create(_configPath, _fileSystem, NoProviderAuthRules.Validator()).ReadAsync();
         JsonNode.DeepEquals(document, ConfigDocumentRehydrator.Rehydrate(stored)).ShouldBeTrue();
         File.Exists(_configPath).ShouldBeFalse();
     }

@@ -32,6 +32,81 @@ public class ModelRegistryTests : IDisposable
         SupportsExtraHighThinking: supportsExtraHighThinking);
 
     [Fact]
+    public void ProviderAlias_ResolvesLookupsToTheCanonicalKey()
+    {
+        var model = MakeModel(provider: "canonical");
+        _registry.Register("canonical", model);
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical" });
+
+        _registry.GetModel("SHORT", model.Id).ShouldBe(model);
+        _registry.GetModels("short").ShouldBe([model]);
+        _registry.ResolveProviderKey("Short").ShouldBe("canonical");
+        _registry.ResolveProviderKey("other").ShouldBe("other");
+    }
+
+    [Fact]
+    public void GetProviderKeys_NamesTheCanonicalKeyAndEveryAlias_FromAnyOfThem()
+    {
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical", ["legacy"] = "canonical" });
+
+        _registry.GetProviderKeys("SHORT").ShouldBe(["canonical", "legacy", "short"]);
+        _registry.GetProviderKeys("canonical").ShouldBe(["canonical", "legacy", "short"]);
+        _registry.GetProviderKeys("other").ShouldBe(["other"]);
+    }
+
+    [Fact]
+    public void RemoveBaseRegistrations_ForgetsOnlyThatProvidersCatalogue_AndKeepsItsPrecedence()
+    {
+        var stale = MakeModel("shared", provider: "first");
+        var other = MakeModel("shared", provider: "second");
+        var owned = MakeModel("owned", provider: "first");
+        _registry.Register("first", stale);
+        _registry.Register("second", other);
+        _registry.ReplaceOwnedRegistrations("operator", [new ModelRegistration("first", owned)]);
+
+        _registry.RemoveBaseRegistrations("FIRST");
+
+        _registry.GetModel("first", "shared").ShouldBeNull();
+        _registry.GetModel("first", "owned").ShouldBe(owned);
+        _registry.FindModel("shared").ShouldBe(other);
+
+        var replacement = MakeModel("shared", provider: "first");
+        _registry.Register("first", replacement);
+        _registry.GetProviders().ShouldBe(["first", "second"]);
+        _registry.FindModel("shared").ShouldBe(replacement);
+    }
+
+    [Fact]
+    public void ProviderAlias_IsNotBuiltIn_AndIsRemovedByClear()
+    {
+        var model = MakeModel(provider: "canonical");
+        _registry.Register("canonical", model);
+
+        _registry.GetModel("short", model.Id).ShouldBeNull();
+
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical" });
+        _registry.Clear();
+        _registry.Register("canonical", model);
+
+        _registry.GetModel("short", model.Id).ShouldBeNull();
+    }
+
+    [Fact]
+    public void ReplaceProviderAliases_DropsAliasesTheReplacementNoLongerClaims()
+    {
+        var model = MakeModel(provider: "canonical");
+        _registry.Register("canonical", model);
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical", ["old"] = "canonical" });
+
+        _registry.ReplaceProviderAliases(new Dictionary<string, string> { ["short"] = "canonical" });
+
+        _registry.GetModel("short", model.Id).ShouldBe(model);
+        _registry.GetModel("old", model.Id).ShouldBeNull();
+        _registry.ReplaceProviderAliases(new Dictionary<string, string>());
+        _registry.ResolveProviderKey("short").ShouldBe("short");
+    }
+
+    [Fact]
     public void GetSupportedThinkingLevels_NonReasoningModel_IsEmpty()
     {
         var model = MakeModel(supportsExtraHighThinking: false) with { Reasoning = false };

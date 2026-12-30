@@ -106,10 +106,10 @@ public sealed class ScopedCompactionCeilingTests
         config.World.CompactionTokenCeiling.ShouldBe(5000);
         foreach (var value in new[] { "0", "-1", "1.5", "2147483648", "\"1000\"" })
         {
-            PlatformConfigLoader.ValidateRawJson("{\"world\":{\"compactionTokenCeiling\":" + value + "}}").ShouldNotBeEmpty();
-            PlatformConfigLoader.ValidateRawJson("{\"agents\":{\"a\":{\"provider\":\"p\",\"model\":\"m\",\"compactionTokenCeiling\":" + value + "}}}").ShouldNotBeEmpty();
+            PlatformConfigLoader.ValidateRawJson("{\"world\":{\"compactionTokenCeiling\":" + value + "}}", DeployedProviderAuth.Validator()).ShouldNotBeEmpty();
+            PlatformConfigLoader.ValidateRawJson("{\"agents\":{\"a\":{\"provider\":\"p\",\"model\":\"m\",\"compactionTokenCeiling\":" + value + "}}}", DeployedProviderAuth.Validator()).ShouldNotBeEmpty();
         }
-        PlatformConfigLoader.ValidateRawJson("{\"world\":{\"compactionTokenCeiling\":null}}").ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson("{\"world\":{\"compactionTokenCeiling\":null}}", DeployedProviderAuth.Validator()).ShouldBeEmpty();
     }
 
     [Fact]

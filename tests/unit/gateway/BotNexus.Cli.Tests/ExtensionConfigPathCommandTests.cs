@@ -29,7 +29,7 @@ public sealed class ExtensionConfigPathCommandTests
             {
                 Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No
             });
-            var commands = new ConfigCommands(new ConfigPathResolver());
+            var commands = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
             var key = "agents.alpha." + property;
             foreach (var raw in new[] { "{\"keep\":17,\"parent\":{}}", "null", "{\"replacement\":true}" })
             {
@@ -72,7 +72,7 @@ public sealed class ExtensionConfigPathCommandTests
                 Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No
             });
             var key = "gateway.extensions.sample." + suffix;
-            (await new ConfigCommands(resolver).ExecuteSetAsync(key, "changed", path, false,
+            (await new ConfigCommands(resolver, CliTestConfiguration.Mutation).ExecuteSetAsync(key, "changed", path, false,
                 CancellationToken.None)).ShouldBe(1, output.ToString());
             resolver.Replaced.ShouldBeTrue();
             output.ToString().ShouldContain(key);
@@ -124,7 +124,7 @@ public sealed class ExtensionConfigPathCommandTests
             {
                 Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No
             });
-            var commands = new ConfigCommands(new ConfigPathResolver());
+            var commands = new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation);
             const string key = "gateway.extensions.sample[0].name";
             (await commands.ExecuteSetAsync(key, "new", path, false, CancellationToken.None)).ShouldBe(0, output.ToString());
             var root = JsonNode.Parse(await File.ReadAllTextAsync(path)).ShouldBeOfType<JsonObject>();

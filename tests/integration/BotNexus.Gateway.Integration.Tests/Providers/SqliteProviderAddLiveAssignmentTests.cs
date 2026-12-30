@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using System.IO.Abstractions;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core.Models;
@@ -181,7 +182,12 @@ public sealed class SqliteProviderAddLiveAssignmentTests
                 Array.Empty<IAgentChangeNotifier>(),
                 new BotNexusHome(fileSystem, homePath),
                 modelRegistry: modelRegistry);
-            var authManager = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+            var authManager = new GatewayAuthManager(
+                options,
+                NullLogger<GatewayAuthManager>.Instance,
+                new AuthFileCredentialCache(fileSystem, NullLogger<AuthFileCredentialCache>.Instance),
+                new ProviderAuthPolicyResolver([new CopilotProviderAuthContributor()]),
+                NullProviderHealthObserver.Instance);
             var healthCheck = new DefaultProviderHealthCheck(
                 modelRegistry,
                 authManager,
@@ -217,7 +223,8 @@ public sealed class SqliteProviderAddLiveAssignmentTests
                 fileSystem,
                 backup: null,
                 writer: sqliteWriter,
-                pristineStore: writerStore);
+                pristineStore: writerStore,
+                providerAuth: NoProviderAuthRules.Validator());
             var backend = supportedWriter.Backends.ShouldHaveSingleItem();
             backend.Name.ShouldBe("sqlite");
             backend.WinsOnRead.ShouldBeTrue();

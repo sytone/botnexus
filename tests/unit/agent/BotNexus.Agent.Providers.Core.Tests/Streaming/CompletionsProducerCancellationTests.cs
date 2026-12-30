@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.Compatibility;
 using System.Net;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Core.Models;
@@ -108,6 +109,7 @@ public class CompletionsProducerCancellationTests
             onPayload();
             return new JsonObject { ["stream"] = true };
         },
+        Compat: new CompatResolver([]),
         DecorateHeaders: (_, _, _, _) => { },
         ThrowForError: (_, error, _) => throw new HttpRequestException(error));
 

@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
@@ -12,6 +13,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Agents;
+using BotNexus.Gateway.Abstractions.Providers;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Conversations;
 using BotNexus.Gateway.Isolation;
@@ -24,6 +26,7 @@ using BotNexus.Tools;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Agent.Core.Configuration;
 using BotNexus.Agent.Core.Loop;
 using Microsoft.Extensions.DependencyInjection;
@@ -215,6 +218,7 @@ public sealed class InProcessIsolationStrategyTests
     [InlineData("missing")]
     [InlineData("throw")]
     [InlineData("cancel")]
+    [InlineData("unadmitted")]
     public async Task DynamicHost_RealAgent_ResolvesBeforeConcreteInference(string scenario)
     {
         var concrete = new LlmModel("gpt-5", "concrete", "github-copilot-responses", "github-copilot",
@@ -235,11 +239,8 @@ public sealed class InProcessIsolationStrategyTests
             {"github-copilot":{"type":"oauth","refresh":"synthetic-refresh","access":"synthetic-access","expires":4102444800000,"endpoint":"https://api.individual.githubcopilot.com"}}
             """));
         var auth = new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
-            NullLogger<GatewayAuthManager>.Instance, fileSystem);
-        typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
-            .ShouldNotBeNull().SetValue(auth, authPath);
-        typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance)
-            .ShouldNotBeNull().SetValue(auth, authPath + ".absent");
+            NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()],
+            NullProviderHealthObserver.Instance, new AuthFilePaths(authPath, authPath + ".absent"));
         var builder = new HostModelContextBuilder();
         CompactionOptions? concreteCompactionOptions = null;
         var compactionCalls = 0;
@@ -272,7 +273,7 @@ public sealed class InProcessIsolationStrategyTests
         using var serviceProvider = services.BuildServiceProvider();
         var strategy = new InProcessIsolationStrategy(new LlmClient(providers, models), auth, builder,
             new StaticAgentToolFactory(), new TestWorkspaceManager(), new DefaultToolRegistry([]), [],
-            new StubMemoryStoreFactory(), new StubAgentMemoryFactory(), serviceProvider,
+            new StubMemoryStoreFactory(), new StubAgentMemoryFactory(), NoProviderServices.Instance, serviceProvider,
             NullLogger<InProcessIsolationStrategy>.Instance);
         var descriptor = CreateDescriptor("synthetic-selection") with
         {
@@ -450,6 +451,8 @@ public sealed class InProcessIsolationStrategyTests
             return Task.FromResult(new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution(
                 scenario == "two-runs" && Resolutions > 1 ? concrete with { Id = "gpt-5.1", ContextWindow = 16384 } : concrete));
         }
+        // The resolver, not the host, owns which concrete wire APIs a selection may route to.
+        public bool AdmitsConcrete(LlmModel model) => scenario != "unadmitted" && model.Api != Api;
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, StreamOptions? options = null)
             => throw new InvalidOperationException("synthetic selection cannot infer");
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context, SimpleStreamOptions? options = null)
@@ -557,7 +560,7 @@ public sealed class InProcessIsolationStrategyTests
         var llmClient = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
         var strategy = new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
@@ -565,6 +568,7 @@ public sealed class InProcessIsolationStrategyTests
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
 
@@ -609,6 +613,25 @@ public sealed class InProcessIsolationStrategyTests
         var tools = GetTools(handle);
         tools.Any(t => string.Equals(t.Name, "contributed_tool", StringComparison.OrdinalIgnoreCase)).ShouldBeTrue();
         contributor.Invocations.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task CreateAsync_GivesToolContributorsTheResolverBindingForTheAgentsProvider()
+    {
+        var resolver = new SingleBindingResolver("web-search-mcp", "test-provider", "https://mcp.example.test/mcp", "bound-token");
+        var contributor = new ProviderServiceCapturingContributor("web-search-mcp");
+        var strategy = CreateStrategyWithRegisteredModel(contributors: [contributor], providerServices: resolver);
+
+        await using var handle = await strategy.CreateAsync(
+            CreateDescriptor(),
+            new AgentExecutionContext { SessionId = BotNexus.Domain.Primitives.SessionId.From("session-provider-service") });
+
+        contributor.Endpoint.ShouldNotBeNull();
+        contributor.Endpoint.Endpoint.ShouldBe("https://mcp.example.test/mcp");
+        (await contributor.Endpoint.GetCredentialAsync(CancellationToken.None)).ShouldBe("bound-token");
+        contributor.Endpoint.Headers.ShouldBe(new Dictionary<string, string> { ["X-Unit-Service"] = "search" });
+        contributor.UnofferedKind.ShouldBeNull();
+        resolver.Requests.ShouldBe([("web-search-mcp", "test-provider"), ("unoffered-kind", "test-provider")]);
     }
 
     [Fact]
@@ -1019,8 +1042,8 @@ public sealed class InProcessIsolationStrategyTests
             .Select(item => item?["call_id"]?.GetValue<string>()).Order().ShouldBe(["a", "b"]);
         responses.Where(item => item?["type"]?.GetValue<string>() == "function_call_output")
             .Select(item => item?["call_id"]?.GetValue<string>()).Order().ShouldBe(["a", "b"]);
-        var completions = BotNexus.Agent.Providers.Core.Streaming.CompletionsMessageConverter.Convert(
-            null, model, providerMessages, new BotNexus.Agent.Providers.Core.Compatibility.OpenAICompletionsCompat());
+        var completions = new BotNexus.Agent.Providers.Core.Streaming.CompletionsMessageConverter([]).Convert(
+            null, model, providerMessages, new BotNexus.Agent.Providers.Core.Compatibility.ChatCompletionsCompat());
         completions.Where(item => item?["role"]?.GetValue<string>() == "tool")
             .Select(item => item?["tool_call_id"]?.GetValue<string>()).Order().ShouldBe(["a", "b"]);
         var anthropic = BotNexus.Agent.Providers.Anthropic.AnthropicMessageConverter.ConvertMessages(
@@ -1711,7 +1734,8 @@ public sealed class InProcessIsolationStrategyTests
         IServiceProvider? serviceProvider = null,
         IContextBuilder? contextBuilder = null,
         IAgentToolFactory? toolFactory = null,
-        ApiProviderRegistry? apiProviders = null)
+        ApiProviderRegistry? apiProviders = null,
+        IProviderServiceResolver? providerServices = null)
     {
         var modelRegistry = new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
@@ -1729,7 +1753,7 @@ public sealed class InProcessIsolationStrategyTests
         var llmClient = new LlmClient(apiProviders ?? new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             contextBuilder ?? new PassthroughContextBuilder(),
             toolFactory ?? new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
@@ -1737,6 +1761,7 @@ public sealed class InProcessIsolationStrategyTests
             contributors ?? Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            providerServices ?? NoProviderServices.Instance,
             serviceProvider ?? new ServiceCollection().BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }
@@ -1909,6 +1934,37 @@ public sealed class InProcessIsolationStrategyTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    private sealed class SingleBindingResolver(string kind, string instance, string endpoint, string credential)
+        : IProviderServiceResolver
+    {
+        public List<(string Kind, string Instance)> Requests { get; } = [];
+
+        public ProviderServiceBinding? Resolve(string serviceKind, string providerInstance)
+        {
+            Requests.Add((serviceKind, providerInstance));
+            return serviceKind == kind && providerInstance == instance
+                ? new ProviderServiceBinding(endpoint, _ => Task.FromResult<string?>(credential))
+                {
+                    Headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["X-Unit-Service"] = "search" }
+                }
+                : null;
+        }
+    }
+
+    private sealed class ProviderServiceCapturingContributor(string kind) : IAgentToolContributor
+    {
+        public ProviderServiceEndpoint? Endpoint { get; private set; }
+
+        public ProviderServiceEndpoint? UnofferedKind { get; private set; }
+
+        public async Task<AgentToolContribution> ContributeAsync(AgentToolContributionContext context, CancellationToken cancellationToken = default)
+        {
+            Endpoint = await context.ResolveProviderServiceAsync(kind, cancellationToken);
+            UnofferedKind = await context.ResolveProviderServiceAsync("unoffered-kind", cancellationToken);
+            return new AgentToolContribution([]);
+        }
+    }
+
     private sealed class TestToolContributor : IAgentToolContributor
     {
         public int Invocations { get; private set; }
@@ -1961,7 +2017,7 @@ public sealed class InProcessIsolationStrategyTests
         var llmClient = new LlmClient(new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
-            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem()),
+            new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new StaticAgentToolFactory(),
             new TestWorkspaceManager(),
@@ -1969,6 +2025,7 @@ public sealed class InProcessIsolationStrategyTests
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             new ServiceCollection().BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }
