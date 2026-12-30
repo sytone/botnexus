@@ -33,11 +33,15 @@ internal static class CopilotFusionSession
             headers[HeaderName] = token;
     }
 
-    // A Fusion-prepared run whose lease has expired must not fall back to an unattributed request.
+    // A Fusion-prepared run must never fall back to an unattributed request: not when its lease has
+    // expired, and not when the binding or run ends between the entry guard and the send (for example
+    // during an asynchronous payload hook), which TryGetLease reports exactly like "no lease".
     private static string? ResolveToken(StreamOptions? options)
     {
-        if (options?.PreparedInvocation is not { } invocation || !invocation.TryGetLease<CopilotFusionLease>(out var lease))
+        if (options?.PreparedInvocation is not { } invocation)
             return null;
+        if (!invocation.TryGetLease<CopilotFusionLease>(out var lease))
+            return invocation.IsLeasedBy<CopilotFusionLease>() ? throw new ProviderPreparationException() : null;
         return lease.TryGetSessionToken(out var token) ? token : throw new ProviderPreparationException();
     }
 }

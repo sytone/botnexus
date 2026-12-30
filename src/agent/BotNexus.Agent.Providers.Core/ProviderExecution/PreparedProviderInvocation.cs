@@ -96,6 +96,13 @@ public sealed class PreparedProviderInvocation : IDisposable
         return lease is not null;
     }
 
+    /// <summary>
+    /// Reports whether this binding was resolved under a lease of the given type, including after the
+    /// binding or its run has ended. A provider whose requests require lease-scoped wire state uses this
+    /// to fail closed when <see cref="TryGetLease{TLease}"/> returns false, instead of sending without it.
+    /// </summary>
+    public bool IsLeasedBy<TLease>() where TLease : class, IProviderExecutionLease => _resolution.Lease is TLease;
+
     private void ValidateIntent(Context context, GenerationOptions generation)
     {
         if (!_run.IsActive || Volatile.Read(ref _disposed) != 0 || context is null || generation is null
