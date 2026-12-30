@@ -49,6 +49,8 @@ Platform configuration hot-reloads, so two reads of `IOptionsMonitor<PlatformCon
 - Recheck currency only at a commit point, where a stale result would be kept, published or paired with another authority's answer. Call `IsCurrent(snapshot, scope)`, and scope the check to what the operation depends on, for example `PlatformConfigScope.ProviderInstance(key)`. An edit to an unrelated section then does not invalidate the operation.
 - Never check currency and then act across a lock release or an `await`. Recheck after the work whose result is kept.
 
+Resolve `IPlatformConfigSnapshotSource` from DI (`AddProviderHost` registers one singleton). Never construct a second `PlatformConfigSnapshotSource`: a snapshot is bound to the source that took it, and another instance rejects it.
+
 `IsCurrent` is a reference and generation compare. It is monotonic: once a snapshot is stale, it stays stale, even if a later reload restores the values.
 
 ## Key architectural rules

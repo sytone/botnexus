@@ -11,7 +11,7 @@ public abstract record PlatformConfigScope
     {
     }
 
-    /// <summary>Any reload, including one that rewrites identical values.</summary>
+    /// <summary>Any reload that publishes a new configuration instance, even one with identical values.</summary>
     public static PlatformConfigScope Whole { get; } = new WholeConfiguration();
 
     /// <summary>

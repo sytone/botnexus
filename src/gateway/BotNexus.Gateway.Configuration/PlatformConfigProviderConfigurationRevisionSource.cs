@@ -1,6 +1,5 @@
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
-using Microsoft.Extensions.Options;
 
 namespace BotNexus.Gateway.Configuration;
 
@@ -14,24 +13,21 @@ namespace BotNexus.Gateway.Configuration;
 /// currency scoped to the asked provider instance, so a reload that rewrites identical values never
 /// invalidates a captured revision and an edit to one instance never invalidates another's.
 /// </remarks>
-public sealed class PlatformConfigProviderConfigurationRevisionSource : IProviderConfigurationRevisionSource, IDisposable
+public sealed class PlatformConfigProviderConfigurationRevisionSource : IProviderConfigurationRevisionSource
 {
-    private readonly PlatformConfigSnapshotSource _snapshots;
+    private readonly IPlatformConfigSnapshotSource _snapshots;
 
     /// <summary>
-    /// Creates a source that reads the live platform configuration once per capture and observes its
-    /// reloads, so a captured revision can tell when the live configuration has moved on.
+    /// Creates a source that takes one configuration snapshot per capture from the shared snapshot
+    /// source, so a captured revision is validated in the same generation space as every other
+    /// consumer's snapshot.
     /// </summary>
-    /// <param name="platformConfig">The platform configuration monitor.</param>
-    public PlatformConfigProviderConfigurationRevisionSource(IOptionsMonitor<PlatformConfig> platformConfig)
+    /// <param name="snapshots">The shared platform configuration snapshot source; not owned.</param>
+    public PlatformConfigProviderConfigurationRevisionSource(IPlatformConfigSnapshotSource snapshots)
     {
-        ArgumentNullException.ThrowIfNull(platformConfig);
-        // Owns its snapshot source until the provider host registers a shared one (#5308).
-        _snapshots = new PlatformConfigSnapshotSource(platformConfig);
+        ArgumentNullException.ThrowIfNull(snapshots);
+        _snapshots = snapshots;
     }
-
-    /// <summary>Stops observing configuration reloads.</summary>
-    public void Dispose() => _snapshots.Dispose();
 
     /// <inheritdoc />
     /// <remarks>Includes disabled instances; each provider decides what a disabled instance means.</remarks>

@@ -109,16 +109,19 @@ public sealed class PlatformConfigSnapshotSourceTests
     }
 
     [Fact]
-    public void IsCurrent_AReloadThatPublishesTheSameInstance_StalesTheWholeConfigurationOnly()
+    public void IsCurrent_AReloadNotificationForTheInstanceAlreadyObserved_StaysCurrent()
     {
-        var config = Providers(("copilot", "key"));
-        var monitor = new ReloadingMonitor(config);
+        var monitor = new ReloadingMonitor(Providers(("copilot", "key")));
         using var source = new PlatformConfigSnapshotSource(monitor);
+        var reloaded = Providers(("copilot", "rotated"));
+
+        // The options monitor publishes the new instance before it notifies listeners.
+        monitor.Publish(reloaded);
         var snapshot = source.Current;
+        monitor.Notify(reloaded);
 
-        monitor.Reload(config);
-
-        source.IsCurrent(snapshot).ShouldBeFalse();
+        snapshot.Config.ShouldBeSameAs(reloaded);
+        source.IsCurrent(snapshot).ShouldBeTrue();
         source.IsCurrent(snapshot, PlatformConfigScope.ProviderInstance("copilot")).ShouldBeTrue();
     }
 
@@ -200,8 +203,12 @@ public sealed class PlatformConfigSnapshotSourceTests
 
         public void Reload(PlatformConfig config)
         {
-            CurrentValue = config;
-            _listener?.Invoke(config, null);
+            Publish(config);
+            Notify(config);
         }
+
+        public void Publish(PlatformConfig config) => CurrentValue = config;
+
+        public void Notify(PlatformConfig config) => _listener?.Invoke(config, null);
     }
 }

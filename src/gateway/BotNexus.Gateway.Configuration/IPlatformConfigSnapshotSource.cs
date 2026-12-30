@@ -26,8 +26,9 @@ public interface IPlatformConfigSnapshotSource
     PlatformConfigSnapshot Current { get; }
 
     /// <summary>
-    /// <c>true</c> while no reload has been observed since <paramref name="snapshot"/> was taken. A reload
-    /// that rewrites identical values still counts; use the scoped overload to ignore it. O(1): a
+    /// <c>true</c> while the live configuration is still the instance <paramref name="snapshot"/> holds. A
+    /// reload that publishes a new instance counts even when its values are identical; use the scoped
+    /// overload to ignore it. A notification for the instance already observed does not count. O(1): a
     /// reference and generation compare.
     /// </summary>
     /// <param name="snapshot">A snapshot this source handed out.</param>

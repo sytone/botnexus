@@ -796,6 +796,8 @@ public static class GatewayServiceCollectionExtensions
             sp.GetService<IProviderHealthObserver>() ?? NullProviderHealthObserver.Instance));
         services.AddProviderContributors().AddProviderModules();
         services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
+        services.TryAddSingleton<PlatformConfigSnapshotSource>();
+        services.TryAddSingleton<IPlatformConfigSnapshotSource>(sp => sp.GetRequiredService<PlatformConfigSnapshotSource>());
         services.TryAddSingleton<IProviderConfigurationRevisionSource, PlatformConfigProviderConfigurationRevisionSource>();
         // Transports and catalogues are composed once at startup; both read this one revision so a
         // reload between them cannot pair a transport with another revision's catalogue.

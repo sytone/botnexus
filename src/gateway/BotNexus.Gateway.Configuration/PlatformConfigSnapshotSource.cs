@@ -108,12 +108,9 @@ public sealed class PlatformConfigSnapshotSource : IPlatformConfigSnapshotSource
         lock (_gate)
         {
             _reloads++;
-            // A notification for the instance already observed is still a reload for whole-configuration
-            // currency; its declarations cannot have changed, so provider generations stay put.
-            if (ReferenceEquals(config, _last))
-                _generation++;
-            else
-                Observe(config);
+            // The monitor publishes the new instance before notifying, so a read may already have
+            // observed it; that instance keeps its generation rather than being numbered twice.
+            Observe(config);
         }
     }
 
