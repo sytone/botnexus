@@ -53,6 +53,10 @@ public sealed class SwallowedExceptionRatchetArchitectureTests : ArchitectureTes
     [InlineData("try { return Run(); } catch { return \"\"; }")]
     [InlineData("try { Run(); } catch { return; }")]
     [InlineData("foreach (var x in xs) { try { Run(x); } catch { continue; } }")]
+    [InlineData("try { return Run(); } catch { return null!; }")]
+    [InlineData("try { return Run(); } catch { return default!; }")]
+    [InlineData("try { return Run(); } catch (Exception) { return (null); }")]
+    [InlineData("try { return Run(); } catch { return (new Result())!; }")]
     public void Detector_FlagsSeededSilentCatchAll(string body) =>
         SwallowedExceptionDetector.Find(Wrap(body)).Count.ShouldBe(1, body);
 
@@ -68,6 +72,16 @@ public sealed class SwallowedExceptionRatchetArchitectureTests : ArchitectureTes
     [InlineData("try { Run(); } catch (Exception ex) { Log(ex); return; }")]
     public void Detector_IgnoresHandledCatches(string body) =>
         SwallowedExceptionDetector.Find(Wrap(body)).ShouldBeEmpty(body);
+
+    /// <summary>A using alias for Exception is still a catch-all; an alias for a narrow type is not.</summary>
+    [Fact]
+    public void Detector_ExpandsUsingAliasesForTheCaughtType()
+    {
+        SwallowedExceptionDetector.Find(QualityRatchet.Parse(
+            "using AnyError = System.Exception; class C { void M() { try { Run(); } catch (AnyError) { } } }")).Count.ShouldBe(1);
+        SwallowedExceptionDetector.Find(QualityRatchet.Parse(
+            "using IoError = System.IO.IOException; class C { void M() { try { Run(); } catch (IoError) { } } }")).ShouldBeEmpty();
+    }
 
     private static Microsoft.CodeAnalysis.SyntaxNode Wrap(string body) =>
         QualityRatchet.Parse($"class C {{ object M() {{ {body} return null; }} }}");

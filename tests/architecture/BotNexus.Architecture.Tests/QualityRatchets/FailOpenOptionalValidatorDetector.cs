@@ -33,7 +33,8 @@ internal static class FailOpenOptionalValidatorDetector
             if (parameter.Parent?.Parent is not { } owner || !IsReachableFromOtherTypes(owner))
                 continue;
 
-            var typeName = SimpleTypeName(parameter.Type);
+            // Classify the type an alias names: "using PathCheck = IPathValidator;" must not hide it.
+            var typeName = SimpleTypeName(UsingAliases.Expand(parameter.Type));
             if (!IsSafetyDependency(typeName))
                 continue;
 

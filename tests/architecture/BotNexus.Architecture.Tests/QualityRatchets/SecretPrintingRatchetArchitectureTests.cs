@@ -35,20 +35,22 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
     private const string SerialisationRule = "Secret-named string members of JSON-serialised types must be [JsonIgnore].";
     private const string Sentinel = "sentinel-secret-7d1f0c";
 
+    private static readonly Lazy<SourceTypeIndex> ProductionIndex = new(() =>
+        new SourceTypeIndex(QualityRatchet.ProductionSources.Select(file => file.Root).ToList()));
+
+    private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlySet<string>>> ProductionMembers = new(() =>
+        SecretPrintingDetector.ExistingMembers(ProductionIndex.Value));
+
     private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Printed = new(() =>
     {
-        var roots = QualityRatchet.ProductionSources.Select(file => file.Root).ToList();
-        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(roots);
-        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
-        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindPrintedSecrets(root, custom, bodyMembers));
+        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(ProductionIndex.Value);
+        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindPrintedSecrets(root, custom, ProductionMembers.Value));
     });
 
     private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RatchetSite>>> Serialised = new(() =>
     {
-        var roots = QualityRatchet.ProductionSources.Select(file => file.Root).ToList();
-        var serialised = SecretPrintingDetector.JsonSerialisedTypes(roots);
-        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
-        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised, bodyMembers));
+        var serialised = SecretPrintingDetector.JsonSerialisedTypes(ProductionIndex.Value, ProductionMembers.Value);
+        return QualityRatchet.ScanProduction(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised, ProductionMembers.Value));
     });
 
     /// <summary>Upward direction for printing: no file may gain a record that prints a secret.</summary>
@@ -106,9 +108,9 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
                 if (!TryPrintWithSentinel(type, property, out var printed))
                     continue;
 
-                var name = $"{RuntimeDisplayName(property.DeclaringType ?? type)}.{property.Name}";
+                var name = $"{RuntimeQualifiedName(property.DeclaringType ?? type)}.{property.Name}";
                 if (printed.Contains(Sentinel, StringComparison.Ordinal) && !sourceFindings.Contains(name))
-                    missed.Add($"{type.Assembly.GetName().Name}: {RuntimeDisplayName(type)} prints {name}");
+                    missed.Add($"{type.Assembly.GetName().Name}: {RuntimeQualifiedName(type)} prints {name}");
             }
         }
 
@@ -138,6 +140,26 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
         var inherited = SecretStringProperties(typeof(DerivedFromRedactedToStringFixture)).ShouldHaveSingleItem();
         TryPrintWithSentinel(typeof(DerivedFromRedactedToStringFixture), inherited, out var derived).ShouldBeTrue();
         derived.ShouldContain(Sentinel, customMessage: "a base ToString override does not redact what a derived record's generated printer prints.");
+    }
+
+    /// <summary>
+    /// The runtime cross-check compares qualified identities: same-named records in different
+    /// namespaces produce distinct source and runtime names, and each side spells them the same.
+    /// </summary>
+    [Fact]
+    public void RuntimeProbe_AndSourceScan_AgreeOnQualifiedRecordNames()
+    {
+        var sourceNames = FindPrinted($$"""
+            namespace {{typeof(Fixtures.A.SameNamedFixture).Namespace}} { public sealed record SameNamedFixture(string ApiKey); }
+            namespace {{typeof(Fixtures.B.SameNamedFixture).Namespace}} { public sealed record SameNamedFixture(string ApiKey); }
+            """).Select(site => site.Detail[..site.Detail.IndexOf(' ', StringComparison.Ordinal)]);
+
+        sourceNames.ShouldBe(
+            [
+                $"{RuntimeQualifiedName(typeof(Fixtures.A.SameNamedFixture))}.ApiKey",
+                $"{RuntimeQualifiedName(typeof(Fixtures.B.SameNamedFixture))}.ApiKey",
+            ],
+            ignoreOrder: true);
     }
 
     /// <summary>Non-vacuity for names: secrets are recognised and metadata about them is not.</summary>
@@ -215,6 +237,30 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
         FindPrinted(
             "namespace N { public partial record R(string ApiKey); }",
             "namespace N { public partial record R { private string ApiKey { get; init; } = ApiKey; } }").ShouldBeEmpty();
+
+        // A local base shadows an imported one of the same name; an unrelated imported sealed
+        // printer cannot exempt the record.
+        FindPrinted(
+            "namespace Safe { public abstract record Base { public sealed override string ToString() => \"Safe\"; } }",
+            "using Safe; namespace App { public abstract record Base; public sealed record Child(string ApiKey) : Base; }")
+            .ShouldHaveSingleItem().Detail.ShouldStartWith("App.Child.ApiKey");
+
+        // Base and Base<T> are different types: one's sealed printer does not cover the other's children.
+        FindPrinted("""
+            public abstract record Base { public sealed override string ToString() => "Base"; }
+            public abstract record Base<T>;
+            public sealed record Child(string ApiKey) : Base<int>;
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Child.ApiKey");
+        FindPrinted("""
+            public sealed class Outer { public sealed record R(string ApiKey) { private bool PrintMembers(System.Text.StringBuilder b) => false; } }
+            public sealed class Outer<T> { public sealed record R(string ApiKey); }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Outer`1.R.ApiKey");
+
+        // A positional parameter matching an inherited property reuses it, so the base's printer decides.
+        FindPrinted("""
+            public abstract record Base(string ApiKey) { protected virtual bool PrintMembers(System.Text.StringBuilder b) => false; }
+            public sealed record Derived(string ApiKey) : Base(ApiKey);
+            """).ShouldBeEmpty();
     }
 
     /// <summary>Non-vacuity for rule 1b: seeded serialised secrets are flagged; ignored or unserialised ones are not.</summary>
@@ -306,7 +352,47 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             """
             using P = N.Payload;
             public static class Use { public static string Write(P payload) => JsonSerializer.Serialize(payload); }
-            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Payload.ApiKey");
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("N.Payload.ApiKey");
+
+        // Interfaces can own polymorphism metadata and be the declared payload type.
+        FindSerialised("""
+            [JsonDerivedType(typeof(Keyed), "keyed")] public interface IAuth { }
+            public sealed class Keyed : IAuth { public string? ApiKey { get; set; } }
+            public static class Use { public static string Write(IAuth auth) => JsonSerializer.Serialize<IAuth>(auth); }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("Keyed.ApiKey");
+
+        // A namespace alias qualifier selects the aliased namespace over a same-named local type.
+        FindSerialised(
+            "namespace N { public sealed class Payload { public string? ApiKey { get; set; } } }",
+            """
+            using Wire = N;
+            namespace App
+            {
+                public sealed class Payload { public int Count { get; set; } }
+                public static class Use { public static Wire::Payload? Read(string s) => JsonSerializer.Deserialize<Wire::Payload>(s); }
+            }
+            """).ShouldHaveSingleItem().Detail.ShouldStartWith("N.Payload.ApiKey");
+
+        // Payload and Payload<T> are different types.
+        FindSerialised("""
+            public sealed class Payload { public string? ApiKey { get; set; } }
+            public sealed class Payload<T> { public T? Value { get; set; } }
+            public static class Use { public static Payload<int>? Read(string s) => JsonSerializer.Deserialize<Payload<int>>(s); }
+            """).ShouldBeEmpty();
+
+        // A positional member redeclared with [JsonIgnore] keeps its type out of the graph.
+        FindSerialised("""
+            public sealed record Root(Credentials Credentials) { [JsonIgnore] public Credentials Credentials { get; init; } = Credentials; }
+            public sealed class Credentials { public string? Password { get; set; } }
+            public static class Use { public static Root? Read(string s) => JsonSerializer.Deserialize<Root>(s); }
+            """).ShouldBeEmpty();
+
+        // A positional parameter reusing an inherited [JsonIgnore] property is not a new member.
+        FindSerialised("""
+            public abstract record Base { [JsonIgnore] public string ApiKey { get; init; } = ""; }
+            public sealed record Derived(string ApiKey) : Base;
+            public static class Use { public static Derived? Read(string s) => JsonSerializer.Deserialize<Derived>(s); }
+            """).ShouldBeEmpty();
 
         // A local declared in a block that has closed does not shadow the field it reuses the name of.
         FindSerialised("""
@@ -332,6 +418,10 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
             """).Count.ShouldBe(1);
 
         FindSerialised("public sealed class C { [JsonIgnore(Condition = JsonIgnoreCondition.Always)] public string? ApiKey { get; set; } }").ShouldBeEmpty();
+
+        // [JsonInclude] makes a non-public member serialised.
+        FindSerialised("public sealed class C { [JsonInclude] internal string? ApiKey { get; set; } }").Count.ShouldBe(1);
+        FindPrinted("public sealed record R { [JsonInclude] internal string? ApiKey { get; set; } }").ShouldBeEmpty();
 
         // On a real field the field: target is the member itself; property: does not reach it.
         FindSerialised("public sealed class C { [JsonPropertyName(\"n\")] public string? Name { get; set; } [field: JsonIgnore] public string? ApiKey; }").ShouldBeEmpty();
@@ -364,18 +454,18 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
     // Each source is a separate file, so partial declarations and usings can be split across files.
     private static IReadOnlyList<RatchetSite> FindPrinted(params string[] sources)
     {
-        var roots = sources.Select(QualityRatchet.Parse).ToList();
-        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(roots);
-        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
-        return roots.SelectMany(root => SecretPrintingDetector.FindPrintedSecrets(root, custom, bodyMembers)).ToList();
+        var index = new SourceTypeIndex(sources.Select(QualityRatchet.Parse).ToList());
+        var custom = SecretPrintingDetector.RecordsWithCustomPrinting(index);
+        var members = SecretPrintingDetector.ExistingMembers(index);
+        return index.Roots.SelectMany(root => SecretPrintingDetector.FindPrintedSecrets(root, custom, members)).ToList();
     }
 
     private static IReadOnlyList<RatchetSite> FindSerialised(params string[] sources)
     {
-        var roots = sources.Select(QualityRatchet.Parse).ToList();
-        var serialised = SecretPrintingDetector.JsonSerialisedTypes(roots);
-        var bodyMembers = SecretPrintingDetector.BodyMembersAcrossPartials(roots);
-        return roots.SelectMany(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised, bodyMembers)).ToList();
+        var index = new SourceTypeIndex(sources.Select(QualityRatchet.Parse).ToList());
+        var members = SecretPrintingDetector.ExistingMembers(index);
+        var serialised = SecretPrintingDetector.JsonSerialisedTypes(index, members);
+        return index.Roots.SelectMany(root => SecretPrintingDetector.FindSerialisedSecrets(root, serialised, members)).ToList();
     }
 
     // Production assemblies only: test assemblies hold deliberate fixtures such as the ones below.
@@ -452,16 +542,12 @@ public sealed class SecretPrintingRatchetArchitectureTests : ArchitectureTest
         }
     }
 
-    private static string RuntimeDisplayName(Type type)
+    // The runtime spelling of SourceTypeIndex.FullName: namespace, containing types and arity
+    // ("N.Outer`1.Inner"), so the cross-check compares the same identity on both sides.
+    private static string RuntimeQualifiedName(Type type)
     {
-        var names = new List<string>();
-        for (var current = type; current is not null; current = current.DeclaringType)
-        {
-            var tick = current.Name.IndexOf('`', StringComparison.Ordinal);
-            names.Insert(0, tick < 0 ? current.Name : current.Name[..tick]);
-        }
-
-        return string.Join('.', names);
+        var definition = type.IsGenericType ? type.GetGenericTypeDefinition() : type;
+        return (definition.FullName ?? definition.Name).Replace('+', '.');
     }
 
     private sealed record LeakyCredentialFixture(string User, string ApiKey);

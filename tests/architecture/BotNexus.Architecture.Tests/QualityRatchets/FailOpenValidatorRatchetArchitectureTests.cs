@@ -46,6 +46,8 @@ public sealed class FailOpenValidatorRatchetArchitectureTests : ArchitectureTest
     [InlineData("public sealed class C { public C(IValidateOptions<GatewayOptions>? options = null) { } }")]
     [InlineData("public sealed class C { public C(Security.Validators.SchemaValidator? schema = default(Security.Validators.SchemaValidator)) { } }")]
     [InlineData("class C { public void Run(AccessPolicy policy = null) { } }")]
+    [InlineData("using PathCheck = BotNexus.Security.IPathValidator; public sealed class C { public C(PathCheck? check = null) { } }")]
+    [InlineData("namespace N { using Check = IPathValidator; public sealed class C { public void Run(Check? check = null) { } } }")]
     public void Detector_FlagsSeededFailOpenParameter(string source) =>
         FailOpenOptionalValidatorDetector.Find(QualityRatchet.Parse(source)).Count.ShouldBe(1, source);
 

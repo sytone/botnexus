@@ -44,9 +44,10 @@ internal static class SwallowedExceptionDetector
         return sites;
     }
 
+    // An alias ("using AnyError = System.Exception;") is classified by the type it names.
     private static bool CatchesEverything(CatchDeclarationSyntax? declaration) =>
         declaration is null
-        || declaration.Type.ToString() is "Exception" or "System.Exception" or "global::System.Exception";
+        || UsingAliases.Expand(declaration.Type).ToString() is "Exception" or "System.Exception" or "global::System.Exception";
 
     private static bool IsSilentExit(StatementSyntax statement) => statement switch
     {
@@ -56,8 +57,12 @@ internal static class SwallowedExceptionDetector
         _ => false,
     };
 
+    // (null), null! and default! are still defaults: parentheses and the null-forgiving operator
+    // change nothing at runtime.
     private static bool IsDefaultValue(ExpressionSyntax value) => value switch
     {
+        ParenthesizedExpressionSyntax parenthesized => IsDefaultValue(parenthesized.Expression),
+        PostfixUnaryExpressionSyntax postfix when postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression) => IsDefaultValue(postfix.Operand),
         LiteralExpressionSyntax literal => literal.Kind() is SyntaxKind.NullLiteralExpression
             or SyntaxKind.DefaultLiteralExpression
             || (literal.IsKind(SyntaxKind.StringLiteralExpression) && literal.Token.ValueText.Length == 0),
