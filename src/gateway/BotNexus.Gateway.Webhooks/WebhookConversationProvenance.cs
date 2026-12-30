@@ -7,7 +7,7 @@ namespace BotNexus.Gateway.Webhooks;
 /// Authoritative provenance stamping and reading for webhook-owned conversations.
 /// <para>
 /// A conversation created by the inbound webhook endpoint is tagged with a stable source
-/// marker and the originating <see cref="WebhookId"/> on its <see cref="Conversation.Metadata"/>.
+/// marker and the originating <see cref="WebhookId"/> through the conversation metadata boundary.
 /// Retention and any other automation identify webhook conversations by this provenance, never
 /// by the human-readable <see cref="Conversation.Title"/> (which is user-editable and therefore
 /// not authoritative).
@@ -36,11 +36,11 @@ public static class WebhookConversationProvenance
     /// </summary>
     /// <param name="metadata">The conversation metadata dictionary to stamp.</param>
     /// <param name="webhookId">The originating webhook registration id.</param>
-    public static void Stamp(IDictionary<string, object?> metadata, WebhookId webhookId)
+    public static void Stamp(Conversation conversation, WebhookId webhookId)
     {
-        ArgumentNullException.ThrowIfNull(metadata);
-        metadata[SourceKey] = SourceWebhook;
-        metadata[WebhookIdKey] = webhookId.Value;
+        ArgumentNullException.ThrowIfNull(conversation);
+        conversation.UpsertMetadata(SourceKey, SourceWebhook);
+        conversation.UpsertMetadata(WebhookIdKey, webhookId.Value);
     }
 
     /// <summary>
@@ -62,18 +62,14 @@ public static class WebhookConversationProvenance
     {
         ArgumentNullException.ThrowIfNull(conversation);
 
-        var metadata = conversation.Metadata;
-        if (metadata is null)
-            return null;
-
-        if (!metadata.TryGetValue(SourceKey, out var source)
+        if (!conversation.TryReadMetadata(SourceKey, out var source)
             || source?.ToString() is not { } sourceText
             || !string.Equals(sourceText, SourceWebhook, StringComparison.Ordinal))
         {
             return null;
         }
 
-        if (!metadata.TryGetValue(WebhookIdKey, out var idValue)
+        if (!conversation.TryReadMetadata(WebhookIdKey, out var idValue)
             || idValue?.ToString() is not { Length: > 0 } idText)
         {
             return null;

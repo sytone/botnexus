@@ -292,11 +292,11 @@ public sealed class AgentExchangeProgressTests
 
         // ...and the back-pointer is what narrows that list to THIS parent exchange.
         var child = forInitiator.Single(c => c.ConversationId == result.ConversationId);
-        child.Metadata.ShouldContainKey("parentConversationId");
-        child.Metadata["parentConversationId"].ShouldBe(parentConversationId.Value);
+        child.TryReadMetadata("parentConversationId", out var parentPointer).ShouldBeTrue();
+        parentPointer.ShouldBe(parentConversationId.Value);
 
         var resolvedFromParent = forInitiator
-            .Where(c => c.Metadata.TryGetValue("parentConversationId", out var p)
+            .Where(c => c.TryReadMetadata("parentConversationId", out var p)
                         && (p as string) == parentConversationId.Value)
             .ToList();
         resolvedFromParent.ShouldHaveSingleItem().ConversationId.ShouldBe(result.ConversationId);
@@ -314,7 +314,7 @@ public sealed class AgentExchangeProgressTests
         var result = await service.ConverseAsync(Request());
 
         var child = await conversationStore.GetAsync(result.ConversationId);
-        child!.Metadata.ShouldNotContainKey("parentConversationId");
+        child!.TryReadMetadata("parentConversationId", out _).ShouldBeFalse();
     }
 
     // ---- helpers ----
