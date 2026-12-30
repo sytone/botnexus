@@ -576,7 +576,8 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
         var monitor = new ReloadingOptionsMonitor(config);
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
         if (liveConfig is not null)
             monitor.Reload(liveConfig);
@@ -604,7 +605,8 @@ public sealed class ProviderCatalogCompositionCharacterisationTests
         ILoggerFactory loggerFactory)
     {
         using var services = new ServiceCollection().AddProviderContributors().BuildServiceProvider();
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var composition = new ProviderModelCatalogComposition(
             services.GetRequiredService<ModelCatalogComposer>(),
             source.Capture(),

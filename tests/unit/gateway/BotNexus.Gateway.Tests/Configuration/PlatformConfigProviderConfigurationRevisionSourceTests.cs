@@ -1,5 +1,9 @@
+using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -13,7 +17,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
         var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         monitor.CurrentValue.Returns(Revision("old-instance", "old-model"), Revision("new-instance", "new-model"));
 
-        var revision = new PlatformConfigProviderConfigurationRevisionSource(monitor).Capture();
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var revision = new PlatformConfigProviderConfigurationRevisionSource(snapshots).Capture();
 
         revision.Instances.ShouldHaveSingleItem().Name.ShouldBe("old-instance");
         revision.ConfiguredModels.GetConfiguredModels("old-instance").Select(m => m.Id).ShouldBe(["old-model"]);
@@ -27,7 +32,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
         var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         monitor.CurrentValue.Returns(new PlatformConfig());
 
-        var revision = new PlatformConfigProviderConfigurationRevisionSource(monitor).Capture();
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var revision = new PlatformConfigProviderConfigurationRevisionSource(snapshots).Capture();
 
         revision.Instances.ShouldBeEmpty();
         revision.ConfiguredModels.GetConfiguredModels("anything").ShouldBeEmpty();
@@ -79,7 +85,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
         var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         monitor.CurrentValue.Returns(Revision("https://old", "old-key"), Revision("https://new", "new-key"));
 
-        var instance = new PlatformConfigProviderConfigurationRevisionSource(monitor).Capture().Authentication.GetAuthenticatedInstances("microsoft-foundry").ShouldHaveSingleItem();
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var instance = new PlatformConfigProviderConfigurationRevisionSource(snapshots).Capture().Authentication.GetAuthenticatedInstances("microsoft-foundry").ShouldHaveSingleItem();
 
         instance.Instance.BaseUrl.ShouldBe("https://old");
         instance.Authentication.ShouldNotBeNull().ApiKey.ShouldBe("old-key");
@@ -90,7 +97,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     public void Liveness_AReloadThatRewritesIdenticalProviders_StaysCurrent()
     {
         var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
 
         monitor.Reload(Copilot(host: null, apiKey: null));
@@ -104,7 +112,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     public void Liveness_AReloadThatChangesAnyProviderValue_IsNoLongerCurrent(string? host, string? apiKey)
     {
         var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
 
         monitor.Reload(Copilot(host, apiKey));
@@ -117,7 +126,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     public void Liveness_AReloadThatALaterReloadReverts_StaysStale()
     {
         var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
 
         monitor.Reload(Copilot("acme.ghe.com", apiKey: null));
@@ -131,7 +141,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     {
         var monitor = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         monitor.CurrentValue.Returns(Copilot(host: null, apiKey: null), Copilot("acme.ghe.com", apiKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
 
         source.Capture().Liveness.IsCurrent("copilot").ShouldBeFalse();
     }
@@ -140,7 +151,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     public void Liveness_AnEditToAnotherInstance_LeavesThisInstanceCurrent()
     {
         var monitor = new ReloadingMonitor(TwoInstances(acmeHost: "acme.ghe.com", otherKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
 
         monitor.Reload(TwoInstances(acmeHost: "acme.ghe.com", otherKey: "rotated"));
@@ -154,7 +166,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     public void Liveness_AnInstanceTheRevisionDoesNotDeclare_StaysCurrentUntilItIsDeclared()
     {
         var monitor = new ReloadingMonitor(TwoInstances(acmeHost: "acme.ghe.com", otherKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
 
         monitor.Reload(TwoInstances(acmeHost: "acme.ghe.com", otherKey: "rotated"));
@@ -170,7 +183,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     public void Liveness_AddingAnInstanceLeavesTheDeclaredOnesCurrent()
     {
         var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
         var revision = source.Capture();
 
         var grown = Copilot(host: null, apiKey: null);
@@ -186,7 +200,8 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
     {
         var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
         monitor.InterleaveNextRead(() => monitor.Reload(Copilot("acme.ghe.com", apiKey: null)));
-        using var source = new PlatformConfigProviderConfigurationRevisionSource(monitor);
+        using var snapshots = new PlatformConfigSnapshotSource(monitor);
+        var source = new PlatformConfigProviderConfigurationRevisionSource(snapshots);
 
         var revision = source.Capture();
         monitor.Reload(Copilot(host: null, apiKey: null));
@@ -209,8 +224,32 @@ public sealed class PlatformConfigProviderConfigurationRevisionSourceTests
         typeof(ConfiguredProviderInstance).GetProperties().ShouldNotContain(p => p.PropertyType == typeof(ConfiguredProviderAuthentication));
     }
 
+    [Fact]
+    public void AddProviderHost_TheRevisionSourceAndADirectConsumerShareOneSnapshotSource()
+    {
+        var monitor = new ReloadingMonitor(Copilot(host: null, apiKey: null));
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IOptionsMonitor<PlatformConfig>>(monitor);
+        services.AddSingleton<IFileSystem>(new MockFileSystem());
+        services.AddProviderHost();
+        using var provider = services.BuildServiceProvider();
+
+        var port = provider.GetRequiredService<IPlatformConfigSnapshotSource>();
+        port.ShouldBeSameAs(provider.GetRequiredService<PlatformConfigSnapshotSource>());
+        var snapshot = port.Current;
+        var revision = provider.GetRequiredService<IProviderConfigurationRevisionSource>().Capture();
+        revision.Liveness.IsCurrent("copilot").ShouldBeTrue();
+        port.IsCurrent(snapshot).ShouldBeTrue("the revision source took its snapshot from the same source and generation");
+
+        monitor.Reload(Copilot("acme.ghe.com", apiKey: null));
+
+        port.IsCurrent(snapshot, PlatformConfigScope.ProviderInstance("copilot")).ShouldBeFalse();
+        revision.Liveness.IsCurrent("copilot").ShouldBeFalse();
+    }
+
     private static IProviderInstanceAuthenticationSource Source(Dictionary<string, ProviderConfig> providers)
-        => new PlatformConfigProviderConfigurationRevisionSource(Monitor(new PlatformConfig { Providers = providers })).Capture().Authentication;
+        => new PlatformConfigProviderConfigurationRevisionSource(new PlatformConfigSnapshotSource(Monitor(new PlatformConfig { Providers = providers }))).Capture().Authentication;
 
     private static PlatformConfig Copilot(string? host, string? apiKey) => new()
     {
