@@ -7,7 +7,6 @@ src/agent/BotNexus.Agent.Core/Diagnostics/DiagnosticNotification.cs|1
 src/agent/BotNexus.Agent.Core/Loop/AgentLoopRunner.cs|2
 src/agent/BotNexus.Agent.Core/Tools/PowerShellPreflight.cs|1
 src/agent/BotNexus.Agent.Providers.Anthropic/AnthropicStreamParser.cs|1
-src/agent/BotNexus.Agent.Providers.Copilot.Cli/CopilotCredentialResolver.cs|1
 src/agent/BotNexus.Agent.Providers.Copilot/AccountUsage/CopilotAccountUsageSource.cs|1
 src/agent/BotNexus.Agent.Providers.Copilot/Headers/CopilotHeaderCapture.cs|1
 src/agent/BotNexus.Agent.Providers.Copilot/Messages/CopilotMessagesStreamParser.cs|1
@@ -33,6 +32,7 @@ src/extensions/BotNexus.Extensions.Mcp/Transport/StdioMcpTransport.cs|5
 src/extensions/BotNexus.Extensions.McpInvoke/McpInvokeTool.cs|2
 src/extensions/BotNexus.Extensions.Qmd/QmdCliBackend.cs|1
 src/gateway/BotNexus.Cli/Commands/Doctor/SubAgentWorkspaceCheck.cs|1
+src/gateway/BotNexus.Cli/Commands/Provider/ProviderSetupWizard.cs|1
 src/gateway/BotNexus.Cli/Commands/ServeCommand.cs|1
 src/gateway/BotNexus.Cli/Commands/SubAgentCommand.cs|1
 src/gateway/BotNexus.Cli/Commands/UpdateCommand.cs|2
