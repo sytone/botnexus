@@ -139,10 +139,6 @@ public sealed class SecureFilePermissionsTests : IDisposable
         AssertOwnerOnlyOnDisk(path);
     }
 
-    /// <summary>
-    /// The owner must retain read AND write access. A "fix" that locks the running gateway out of
-    /// its own config is a worse outage than the exposure it prevents.
-    /// </summary>
     [Fact]
     public void OwnerOnlyFileReplacer_ReplacingABroadlyReadableFile_RemovesTheBroadAccess()
     {
@@ -157,6 +153,10 @@ public sealed class SecureFilePermissionsTests : IDisposable
         AssertOwnerOnlyOnDisk(path);
     }
 
+    /// <summary>
+    /// The owner must retain read AND write access. A "fix" that locks the running gateway out of
+    /// its own config is a worse outage than the exposure it prevents.
+    /// </summary>
     [Fact]
     public void RestrictToOwner_LeavesFileReadableAndWritableByOwner()
     {
