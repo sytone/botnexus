@@ -264,14 +264,14 @@ public static class CompletionsStreamEngine
     /// </remarks>
     public static Usage ParseUsage(this JsonElement usageElement, Usage usage, LlmModel model)
     {
-        var frame = WireUsage.Completions(usageElement, null);
-        var reported = frame.MergeOver(usage.Reported);
-        var promptTokens = frame.Input ?? usage.Input + usage.CacheRead + usage.CacheWrite;
-        var completionTokens = frame.Output ?? usage.Output;
-        var reportedCachedTokens = frame.CacheRead ?? usage.CacheRead;
-        var cacheWriteTokens = frame.CacheWrite ?? usage.CacheWrite;
-        var reasoningTokens = frame.Reasoning ?? 0;
-        var reportedReasoning = frame.Reasoning ?? usage.Reasoning;
+        // Normalize only the merged wire counters: billed reads already exclude writes,
+        // and billed output already includes reasoning.
+        var reported = WireUsage.Completions(usageElement, null).MergeOver(usage.Reported);
+        var promptTokens = reported.Input ?? 0;
+        var completionTokens = reported.Output ?? 0;
+        var reportedCachedTokens = reported.CacheRead ?? 0;
+        var cacheWriteTokens = reported.CacheWrite ?? 0;
+        var reasoningTokens = reported.Reasoning ?? 0;
 
         var cacheReadTokens = cacheWriteTokens > 0
             ? Math.Max(0, reportedCachedTokens - cacheWriteTokens)
@@ -287,7 +287,7 @@ public static class CompletionsStreamEngine
             Output = outputTokens,
             CacheRead = cacheReadTokens,
             CacheWrite = cacheWriteTokens,
-            Reasoning = reportedReasoning,
+            Reasoning = reported.Reasoning,
             TotalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
         };
         updated = updated with { Cost = ModelRegistry.CalculateCost(model, updated) };

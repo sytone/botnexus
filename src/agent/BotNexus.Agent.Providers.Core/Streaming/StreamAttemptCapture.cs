@@ -12,6 +12,16 @@ internal sealed class StreamAttemptCapture
     private ReportedUsage? _latest;
     private IDisposable? _lease;
     private bool _finished;
+    private bool _incomplete;
+
+    // Forwarding parsers share this state but only the destination closes the attempt.
+    internal void MarkIncomplete()
+    {
+        lock (_gate)
+        {
+            if (!_finished) _incomplete = true;
+        }
+    }
 
     internal void Attach(Action<ProviderAttemptOutcome, ReportedUsage?> observer, IDisposable? lease)
     {
@@ -47,6 +57,9 @@ internal sealed class StreamAttemptCapture
         {
             if (_finished) return;
             _finished = !retry;
+            if (_incomplete && outcome == ProviderAttemptOutcome.Succeeded)
+                outcome = ProviderAttemptOutcome.Incomplete;
+            _incomplete = false;
             var usage = reported?.MergeOver(_latest) ?? _latest;
             _latest = null;
             if (_observer is null)

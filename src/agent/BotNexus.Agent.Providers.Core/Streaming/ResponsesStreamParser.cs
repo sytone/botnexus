@@ -148,7 +148,12 @@ public static class ResponsesStreamParser
         {
             ct.ThrowIfCancellationRequested();
             var evt = await readEvent(ct).ConfigureAwait(false);
-            if (evt is null) break;
+            if (evt is null)
+            {
+                // Keep the partial result available without treating EOF as provider success.
+                stream.MarkAttemptIncomplete();
+                break;
+            }
 
             if (string.Equals(evt.Event, "error", StringComparison.Ordinal))
             {
@@ -194,7 +199,8 @@ public static class ResponsesStreamParser
             {
                 var root = doc.RootElement;
 
-                if (evt.Event is not ("response.completed" or "response.done")) CaptureUsage(root);
+                var terminal = evt.Event is "response.completed" or "response.done" or "response.incomplete";
+                if (!terminal) CaptureUsage(root);
                 onParsedEvent?.Invoke(root);
 
                 if (evt.Event is "response.created")
@@ -483,11 +489,13 @@ public static class ResponsesStreamParser
                     continue;
                 }
 
-                if (evt.Event is "response.completed" or "response.done")
+                if (terminal)
                 {
                     var responseEl = root.TryGetProperty("response", out var resp) ? resp : root;
                     responseId = GetString(responseEl, "id") ?? responseId;
-                    stopReason = ResponsesStreamHelpers.MapStopReason(GetString(responseEl, "status"));
+                    var status = evt.Event == "response.incomplete" ? "incomplete" : GetString(responseEl, "status");
+                    if (status == "incomplete") stream.MarkAttemptIncomplete();
+                    stopReason = ResponsesStreamHelpers.MapStopReason(status);
 
                     if (responseEl.TryGetProperty("incomplete_details", out var incompleteDetails) &&
                         incompleteDetails.ValueKind == JsonValueKind.Object &&
