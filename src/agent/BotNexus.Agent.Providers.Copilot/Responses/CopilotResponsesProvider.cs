@@ -262,8 +262,9 @@ public sealed class CopilotResponsesProvider : IApiProvider
         catch (ProviderPreparationException ex)
         {
             activity?.SetTag("botnexus.provider.transport.fallback", "none");
-            ResponsesStreamEngine.EmitError(output, Api, model, ex.Message, partial?.Content);
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            var preparationDiagnostic = ProviderHttpErrorHelper.RedactDiagnosticText(ex.Message, _secretRedactor);
+            ResponsesStreamEngine.EmitError(output, Api, model, preparationDiagnostic, partial?.Content);
+            activity?.SetStatus(ActivityStatusCode.Error, preparationDiagnostic);
         }
         catch (Exception ex) when (TryClassifyAuthFailure(ex) is int authStatus && !semanticOutput)
         {

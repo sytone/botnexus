@@ -204,8 +204,12 @@ public class ProviderLoggingHandlerTests
         var (handler, logs) = CreateHandler(inner: inner);
         var invoker = new HttpMessageInvoker(handler);
 
-        await invoker.SendAsync(MakeRequest(url: url), CancellationToken.None);
+        using var request = MakeRequest(url: url);
+        request.Options.Set(ProviderLoggingHandler.SuppressResponseBody, true);
+        request.Headers.TryAddWithoutValidation("cOpIlOt-SeSsIoN-ToKeN", "private-header");
+        await invoker.SendAsync(request, CancellationToken.None);
 
+        logs.First(l => l.msg.Contains("request")).msg.ShouldNotContain("private-header");
         var responseLog = logs.First(l => l.msg.Contains("response"));
         responseLog.msg.ShouldNotContain("fusion-secret");
         responseLog.msg.ShouldContain("Routing response body suppressed");

@@ -221,6 +221,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         {
             Content = JsonContent.Create(payload)
         };
+        http.Options.Set(BotNexus.Agent.Providers.Core.Logging.ProviderLoggingHandler.SuppressResponseBody, true);
         http.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
         http.Headers.TryAddWithoutValidation("Accept", "application/json");
         http.Headers.TryAddWithoutValidation("Openai-Intent", CopilotClientPolicy.ConversationIntent);
@@ -311,7 +312,11 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         throw new ProviderPreparationException();
     }
 
-    private sealed record FusionPlan(string Token, DateTimeOffset ExpiresAt, string Pattern, IReadOnlyList<(string Role, string ModelId)> Steps);
+    internal sealed record FusionPlan([property: System.Text.Json.Serialization.JsonIgnore] string Token,
+        DateTimeOffset ExpiresAt, string Pattern, IReadOnlyList<(string Role, string ModelId)> Steps)
+    {
+        public override string ToString() => "FusionPlan [REDACTED]";
+    }
 
     private static FusionPlan ParsePlan(string body, string fusionMode)
     {

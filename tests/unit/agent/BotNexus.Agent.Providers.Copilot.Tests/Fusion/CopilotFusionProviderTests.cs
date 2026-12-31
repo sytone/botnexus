@@ -17,6 +17,14 @@ namespace BotNexus.Agent.Providers.Copilot.Tests.Fusion;
 
 public sealed class CopilotFusionProviderTests
 {
+    [Fact]
+    public void FusionPlan_DoesNotPrintOrSerializeSessionToken()
+    {
+        var plan = new CopilotFusionProvider.FusionPlan(SessionToken, Now, "single", [("generation", Concrete.Id)]);
+        plan.ToString().ShouldNotContain(SessionToken);
+        System.Text.Json.JsonSerializer.Serialize(plan).ShouldNotContain(SessionToken);
+    }
+
     private const string BaseUrl = "https://api.individual.githubcopilot.com";
     private const string SessionToken = "synthetic-fusion-session";
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_797_700_000);
@@ -244,6 +252,7 @@ public sealed class CopilotFusionProviderTests
             _ = await operation();
 
         logger.Messages.Count.ShouldBeGreaterThanOrEqualTo(2);
+        logger.Messages.ShouldContain(message => message.Contains("Routing response body suppressed"));
         logger.Messages.ShouldAllBe(message => !message.Contains(SessionToken) && !message.Contains("PRIVATE-RESPONSE"));
     }
 
