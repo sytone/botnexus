@@ -47,7 +47,7 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     private bool Finish(ProviderAttemptOutcome outcome, AssistantMessage? message = null)
     {
         if (Interlocked.Exchange(ref _done, 1) != 0) return false;
-        if (!_forwardOnly) _attempts.Finish(outcome, message?.Usage.Reported);
+        if (!_forwardOnly) _attempts.Finish(outcome, message?.Usage?.Reported);
         return true;
     }
 
@@ -92,7 +92,7 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
                     WarningEvent e => e.Partial,
                     _ => null
                 };
-                CaptureUsage(partial?.Usage.Reported);
+                CaptureUsage(partial?.Usage?.Reported);
                 _channel.Writer.TryWrite(evt);
                 return;
         }
