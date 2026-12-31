@@ -47,6 +47,9 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
     private readonly TimeSpan _baseDelay;
     private readonly Func<double> _randomSource;
 
+    /// <summary>Optional request-specific validation immediately before each send, including retries.</summary>
+    public static HttpRequestOptionsKey<Action> ValidateAttempt { get; } = new("BotNexus.ValidateAttempt");
+
     /// <summary>Default number of retry attempts after the initial request.</summary>
     internal const int DefaultMaxRetries = 3;
 
@@ -101,6 +104,9 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (request.Options.TryGetValue(ValidateAttempt, out var validate))
+                validate();
 
             HttpResponseMessage? response = null;
             try

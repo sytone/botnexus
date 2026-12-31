@@ -325,6 +325,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
             using var document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
+                || (root.TryGetProperty("plan_version", out _) && ReadString(root, "plan_version") != PlanVersion)
                 || ReadString(root, "fusion_mode") != fusionMode
                 || !root.TryGetProperty("session", out var session) || session.ValueKind != JsonValueKind.Object
                 || ReadString(session, "token") is not { } token

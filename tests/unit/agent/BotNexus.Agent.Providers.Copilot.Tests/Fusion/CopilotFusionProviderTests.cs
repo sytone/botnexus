@@ -158,6 +158,8 @@ public sealed class CopilotFusionProviderTests
     [InlineData("multi-step")]
     [InlineData("unknown-role")]
     [InlineData("no-steps")]
+    [InlineData("version-mismatch")]
+    [InlineData("version-null")]
     [InlineData("mode-mismatch")]
     [InlineData("missing-session")]
     [InlineData("expired")]
@@ -171,6 +173,8 @@ public sealed class CopilotFusionProviderTests
             case "multi-step": steps.Add(new JsonObject { ["role"] = "review", ["model_id"] = "mai-code-2-flash" }); break;
             case "unknown-role": steps[0].ShouldBeOfType<JsonObject>()["role"] = "review"; break;
             case "no-steps": steps.Clear(); break;
+            case "version-mismatch": plan["plan_version"] = "3"; break;
+            case "version-null": plan["plan_version"] = null; break;
             case "mode-mismatch": plan["fusion_mode"] = "hydrafusion-max"; break;
             case "missing-session": plan.Remove("session"); break;
             case "expired": plan["session"].ShouldBeOfType<JsonObject>()["expires_at"] = Now.ToUnixTimeSeconds() - 1; break;
@@ -516,6 +520,8 @@ public sealed class CopilotFusionProviderTests
 
         if (fusion && !vision)
         {
+            var changed = resolution.Model with { Input = ["text", "image"] };
+            Should.Throw<ProviderPreparationException>(() => provider.StreamSimple(changed, later, Options(later)));
             Should.Throw<ProviderPreparationException>(() => provider.StreamSimple(resolution.Model, later, Options(later)));
             handler.Sends.ShouldBe(1);
         }
@@ -650,6 +656,26 @@ public sealed class CopilotFusionProviderTests
     }
 
     private static readonly LlmModel AdapterModel = Concrete with { Reasoning = false, ContextWindow = 4096, MaxTokens = 1024 };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcreteAdapter_RetryRequiresLiveFusionLease(bool endLease)
+    {
+        using var lease = new CopilotFusionLease(SessionToken, DateTimeOffset.UtcNow.AddHours(1), TimeProvider.System, "generation");
+        using var wire = new Handler(request =>
+        {
+            request.Headers.GetValues(CopilotFusionSession.HeaderName).Single().ShouldBe(SessionToken);
+            if (endLease) lease.Dispose();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        });
+        using var retry = new BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler(
+            maxRetries: 1, baseDelay: TimeSpan.FromMilliseconds(1)) { InnerHandler = wire };
+        using var http = new HttpClient(retry);
+        var result = await SendThroughAdapterAsync(http, new ProviderModelResolution(AdapterModel, lease));
+        result.StopReason.ShouldBe(StopReason.Error);
+        wire.Count.ShouldBe(endLease ? 1 : 2);
+    }
 
     private static async Task<AssistantMessage> SendThroughAdapterAsync(HttpClient http, ProviderModelResolution resolution,
         Dictionary<string, string>? headers = null, Func<object, LlmModel, Task<object?>>? onPayload = null)

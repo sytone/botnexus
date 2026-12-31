@@ -127,6 +127,7 @@ public sealed class PreparedProviderInvocation : IDisposable
         ValidateIntent(context, generation);
         if (request is null || !ReferenceEquals(request.Invocation, this) || !ReferenceEquals(request.Context, context)
             || !ReferenceEquals(model.PreparedOrigin, _resolution.Model.PreparedOrigin)
+            || model.Input is null || !_resolution.Model.Input.SequenceEqual(model.Input, StringComparer.Ordinal)
             || model.Id != _resolution.Model.Id || model.Api != _resolution.Model.Api || model.Provider != _resolution.Model.Provider
             || model.BaseUrl != _resolution.Model.BaseUrl || model.ContextWindow != _resolution.Model.ContextWindow || model.MaxTokens != _resolution.Model.MaxTokens
             || generation.MaxTokens != request.Generation.MaxTokens || generation.ContextWindow != request.Generation.ContextWindow

@@ -42,6 +42,8 @@ internal static class CopilotFusionSession
         }
         if (Resolve(options) is not { } session)
             return;
+        request.Options.Set(BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler.ValidateAttempt,
+            () => ValidateSession(options));
         request.Headers.TryAddWithoutValidation(HeaderName, session.Token);
         if (session.Role is not null)
             request.Headers.TryAddWithoutValidation(CallRoleHeaderName, session.Role);
