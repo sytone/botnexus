@@ -811,6 +811,13 @@ public static class GatewayServiceCollectionExtensions
         services.AddProviderHttpPipeline();
         services.TryAddSingleton(sp => ComposeApiProviders(sp.GetServices<IApiProviderContributor>()));
         services.TryAddSingleton<ModelRegistry>();
+        // Use the configured session store, never a second SQLite connection authority or
+        // the unrelated in-memory provider rate-limit store. Provider-only hosts omit it.
+        services.TryAddSingleton(sp => new ProviderAttemptWriter(
+            sp.GetService<ISessionStore>() as BotNexus.Gateway.Sessions.IProviderUsageStore,
+            sp.GetService<ILogger<ProviderAttemptWriter>>() ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderAttemptWriter>.Instance));
+        services.TryAddSingleton<Action<BotNexus.Accounting.ProviderAttemptUsage>>(sp =>
+            sp.GetRequiredService<ProviderAttemptWriter>().Observe);
         services.TryAddSingleton<LlmClient>();
         services.TryAddSingleton<WithheldProviderInstances>();
         // Provider-key aliases follow configuration reloads, not just the startup composition.

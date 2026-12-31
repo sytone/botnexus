@@ -1,0 +1,134 @@
+using System.Threading.Channels;
+using BotNexus.Accounting;
+using BotNexus.Domain.Primitives;
+using Microsoft.Extensions.Logging;
+
+namespace BotNexus.Gateway.Sessions;
+
+/// <summary>
+/// One ordered consumer per provider host. Neither a session lock nor a synchronous SQLite
+/// operation can delay the producer. Hosts without a durable session ledger have no worker.
+/// </summary>
+internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
+{
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(5);
+    private readonly ILogger<ProviderAttemptWriter> _logger;
+    private readonly Channel<ProviderAttemptUsage>? _queue;
+    private readonly Task _worker;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<SessionId, int> _losses = [];
+    private readonly int _capacity;
+    private long _lost;
+    private bool _closed;
+
+    internal ProviderAttemptWriter(IProviderUsageStore? store, ILogger<ProviderAttemptWriter> logger, int capacity = 512)
+    {
+        _logger = logger;
+        _capacity = capacity;
+        if (store is null)
+        {
+            _worker = Task.CompletedTask;
+            return;
+        }
+        _queue = Channel.CreateBounded<ProviderAttemptUsage>(new BoundedChannelOptions(capacity)
+        {
+            SingleReader = true,
+            AllowSynchronousContinuations = false,
+            FullMode = BoundedChannelFullMode.Wait
+        });
+        // Do not retain the resolving request's ambient scope for the lifetime of the host.
+        if (ExecutionContext.IsFlowSuppressed()) _worker = Task.Run(() => ConsumeAsync(store, _queue.Reader));
+        else
+        {
+            using var scope = ExecutionContext.SuppressFlow();
+            _worker = Task.Run(() => ConsumeAsync(store, _queue.Reader));
+        }
+    }
+
+    internal long LostCount => Interlocked.Read(ref _lost);
+
+    internal void Observe(ProviderAttemptUsage attempt)
+    {
+        if (_queue is null || attempt.SessionId is not { } owner) return;
+        // Serialize rejection with loss draining. A full queue guarantees a reader wake-up.
+        lock (_gate)
+        {
+            if (_queue.Writer.TryWrite(attempt)) return;
+            if (!_closed) AccumulateLoss(SessionId.From(owner));
+        }
+        NoteLoss();
+    }
+
+    private void AccumulateLoss(SessionId owner)
+    {
+        if (_losses.TryGetValue(owner, out var count))
+            _losses[owner] = count == int.MaxValue ? count : count + 1;
+        else if (_losses.Count < _capacity)
+            _losses.Add(owner, 1);
+    }
+
+    private void NoteLoss()
+    {
+        var count = Interlocked.Increment(ref _lost);
+        // Keep even unpersistable losses visible without logging identifiers or exceptions.
+        if ((count & (count - 1)) == 0)
+            _logger.LogWarning("Provider attempt accounting incomplete: {Count} observations lost", count);
+    }
+
+    private async Task ConsumeAsync(IProviderUsageStore store, ChannelReader<ProviderAttemptUsage> reader)
+    {
+        await foreach (var attempt in reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            if (attempt.SessionId is not { } owner) continue;
+            var stored = false;
+            try
+            {
+                using var deadline = new CancellationTokenSource(WriteTimeout);
+                var result = await store.AppendProviderUsageAsync(attempt, deadline.Token).ConfigureAwait(false);
+                stored = result is ProviderUsageWriteResult.Stored or ProviderUsageWriteResult.Duplicate;
+            }
+            catch (Exception) { /* Keep processing; store exceptions may contain private data. */ }
+            if (!stored)
+            {
+                lock (_gate) AccumulateLoss(SessionId.From(owner));
+                NoteLoss();
+            }
+
+            KeyValuePair<SessionId, int>[] pending;
+            lock (_gate)
+            {
+                if (_losses.Count == 0) continue;
+                pending = _losses.ToArray();
+                _losses.Clear();
+            }
+            foreach (var (session, count) in pending)
+            {
+                try
+                {
+                    using var deadline = new CancellationTokenSource(WriteTimeout);
+                    await store.RecordProviderUsageLossAsync(session, count, deadline.Token).ConfigureAwait(false);
+                }
+                catch (Exception) { /* The host count survives an unavailable ledger. */ }
+            }
+        }
+    }
+
+    /// <summary>Complete admission and give accepted attempts a bounded shutdown drain.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            _queue?.Writer.TryComplete();
+        }
+        try { await _worker.WaitAsync(DrainTimeout).ConfigureAwait(false); }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning("Provider attempt accounting drain timed out; persistence is incomplete");
+        }
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+}
