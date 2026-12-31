@@ -48,6 +48,25 @@ public sealed class LlmSessionCompactorLiveContextTests
     }
 
     [Fact]
+    public async Task CompactAsync_WithLiveContext_ExcludesPreservedTailFromSummaryInstruction()
+    {
+        var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
+        var model = SessionModel(contextWindow: 200_000);
+        var source = new LiveContextSummarySource(
+            new CompactionSummaryInvoker(CreateClient(model, calls), null, NullLogger.Instance),
+            model, LiveContext(), new GenerationOptions { SessionId = SessionIdValue });
+
+        await CreateCompactor(model, calls).CompactAsync(
+            CreateSession(), BaseOptions().WithLiveContext(source), CancellationToken.None);
+
+        var instruction = calls.ShouldHaveSingleItem().Context.Messages[^1]
+            .ShouldBeOfType<UserMessage>().Content.Text.ShouldNotBeNull();
+        instruction.ShouldContain("<retained-from>");
+        instruction.ShouldContain("message 28 ");
+        instruction.ShouldNotContain("message 27 ");
+    }
+
+    [Fact]
     public async Task CompactAsync_WithLiveContext_SendsToolResultsUntruncated()
     {
         var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
