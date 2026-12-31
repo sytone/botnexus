@@ -12,6 +12,44 @@ namespace BotNexus.Agent.Providers.MicrosoftFoundry.Tests;
 
 public class MicrosoftFoundryResponsesProviderTests
 {
+    [Theory]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(512)]
+    public async Task Stream_ReplayedItems_BoundsIdsWithoutChangingToolPairing(int length)
+    {
+        var handler = new RecordingHandler();
+        using var provider = Provider("team-foundry", handler, MicrosoftFoundryAuthentication.ApiKey("key"));
+        var model = Model("deployment", "team-foundry", "https://example.services.ai.azure.com");
+        var suffix = new string('a', length - 3);
+        var signature = $$"""{"type":"reasoning","id":"rs_{{suffix}}","summary":[],"encrypted_content":"opaque"}""";
+        var call = $"call_1|fc_{suffix}";
+        var context = new Context("system",
+        [
+            new UserMessage(new UserMessageContent("hello"), 1),
+            new AssistantMessage(
+                [new ThinkingContent("thinking", signature), new ToolCallContent(call, "lookup", new Dictionary<string, object?>())],
+                model.Api, model.Provider, model.Id, Usage.Empty(), StopReason.ToolUse, null, null, 2),
+            new ToolResultMessage(call, "lookup", [new TextContent("ok")], IsError: false, Timestamp: 3)
+        ]);
+
+        var result = await provider.Stream(model, context).GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        result.StopReason.ShouldNotBe(StopReason.Error);
+        using var body = JsonDocument.Parse(handler.Body.ShouldNotBeNull());
+        var input = body.RootElement.GetProperty("input");
+        input[2].GetProperty("encrypted_content").GetString().ShouldBe("opaque");
+        input[3].GetProperty("call_id").GetString().ShouldBe("call_1");
+        input[4].GetProperty("call_id").GetString().ShouldBe("call_1");
+        foreach (var (index, prefix) in new[] { (2, "rs_"), (3, "fc_") })
+        {
+            var id = input[index].GetProperty("id").GetString().ShouldNotBeNull();
+            id.ShouldStartWith(prefix);
+            id.Length.ShouldBeLessThanOrEqualTo(64);
+            if (length == 64)
+                id.ShouldBe(prefix + suffix);
+        }
+    }
+
     [Fact]
     public async Task Stream_TwoNamedInstances_RouteToIsolatedEndpointAndAuthentication()
     {
