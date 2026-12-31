@@ -964,13 +964,14 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
             if (preparation.Previous is { } previous)
             {
-                ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
                 if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
                     throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var acceptedSnapshot = activeSnapshot?.Current
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var successorExecution = preparation.Execution
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                // Validate the freshly resolved supplier, never the now-stale predecessor.
+                ValidateConcrete(previous.Model, successorExecution, preparation.Run);
                 var successorPrompt = preparation.Context.SystemContext
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var successorSuffix = successorPrompt.StartsWith(acceptedSnapshot.BasePrompt, StringComparison.Ordinal)

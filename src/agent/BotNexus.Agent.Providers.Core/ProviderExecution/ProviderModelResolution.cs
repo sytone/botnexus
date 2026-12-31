@@ -11,12 +11,20 @@ public sealed class ProviderModelResolution
     private ProviderAccountIdentity? _account;
     private bool _ended;
 
-    internal void Claim(ProviderInvocationRun run, ProviderAccountIdentity account)
+    internal bool IsBoundTo(ProviderAccountIdentity account)
+    {
+        lock (_ownershipGate)
+            return !_ended && _account is not null && _account.Matches(account);
+    }
+
+    internal void Claim(ProviderInvocationRun run, ProviderAccountIdentity account, ProviderAccountIdentity? predecessor)
     {
         lock (_ownershipGate)
         {
             if (_ended || (Model.PreparedOrigin is not null && !ReferenceEquals(Model.PreparedOrigin, Origin))
-                || (_owner is not null && (!ReferenceEquals(_owner, run) || _account is null || !_account.Matches(account))))
+                || (_owner is not null && (!ReferenceEquals(_owner, run) || _account is null
+                    || (predecessor is not null && !_account.Matches(predecessor))
+                    || (!_account.Matches(account) && (predecessor is null || !account.IsRefreshOf(_account))))))
                 throw new ProviderPreparationException();
             _owner = run;
             _account = account;

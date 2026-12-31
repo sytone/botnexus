@@ -18,6 +18,8 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Providers;
+using BotNexus.Gateway.Abstractions.Sessions;
+using Moq;
 using BotNexus.Gateway.Api.Logging;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Isolation;
@@ -83,7 +85,11 @@ public sealed partial class InProcessIsolationStrategyTests
         var leaseClock = new ManualTimeProvider(credentials.Clock.GetUtcNow());
         providers.Register(new CopilotFusionProvider(http, models.GetModel, logs.Create<CopilotFusionProvider>(), leaseClock));
         providers.Register(new CopilotCompletionsProvider(http, logs.Create<CopilotCompletionsProvider>()));
-        using var services = new ServiceCollection().AddSingleton<IOptionsMonitor<PlatformConfig>>(credentials).BuildServiceProvider();
+        var audit = new Mock<ISessionStore>();
+        audit.Setup(store => store.AppendEntriesAsync(It.IsAny<SessionId>(), It.IsAny<IReadOnlyList<SessionEntry>>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(new SessionAppendMutationResult(SessionMutationOutcome.Applied, 1));
+        using var services = new ServiceCollection().AddSingleton(audit.Object)
+            .AddSingleton<IOptionsMonitor<PlatformConfig>>(credentials).BuildServiceProvider();
         var strategy = new InProcessIsolationStrategy(new LlmClient(providers, models), credentials.Manager,
             new HostModelContextBuilder(), new StaticAgentToolFactory(), new TestWorkspaceManager(),
             new DefaultToolRegistry([]), [new TestToolContributor()], new StubMemoryStoreFactory(),

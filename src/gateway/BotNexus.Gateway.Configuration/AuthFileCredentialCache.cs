@@ -196,6 +196,8 @@ public sealed class AuthFileCredentialCache
                 entries[name] = _entries.TryGetValue(name, out var cached) && AuthFileFormat.SameContent(cached, entry) ? cached : entry;
             entries[key] = replacement;
             Save(entries);
+            // A failed exchange, lost comparison or failed write must never confer continuity.
+            replacement.RecordPersistedRefresh(expected);
             replacement.AttributionUnavailable = false;
             _entries = entries;
             return true;

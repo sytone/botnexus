@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Authentication;
 
 namespace BotNexus.Gateway.Configuration;
@@ -11,7 +12,11 @@ namespace BotNexus.Gateway.Configuration;
 public sealed class AuthFileEntry
 {
     // Opaque per-snapshot reference: never hand the credential-bearing entry to callers.
-    internal object ExecutionSupplier { get; } = new();
+    private ProviderCredentialSnapshot? _snapshot;
+    internal ProviderCredentialSnapshot ExecutionSnapshot => _snapshot ??= new(Access);
+
+    internal void RecordPersistedRefresh(AuthFileEntry previous)
+        => _snapshot = previous.ExecutionSnapshot.AfterRefresh(Access);
 
     // Process-local provenance only: never persisted, never changes inference selection.
     // Replacement/reload naturally discards it; successful refresh restores attribution.

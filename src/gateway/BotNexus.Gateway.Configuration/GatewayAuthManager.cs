@@ -263,9 +263,7 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             var current = CreateAccountCredential(context, selection) is { } account
                 ? CreateExecutionIdentity(context, selection, account)
                 : null;
-            return current is not null && ReferenceEquals(identity.Supplier, current.Supplier)
-                && identity.Generation == current.Generation && identity.Endpoint == current.Endpoint
-                && identity.AuthenticationMode == current.AuthenticationMode
+            return current is not null && identity.IsCurrent(current)
                 && IsCurrent(context);
         }
     }
@@ -565,7 +563,19 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             || context.Policy.DescribeExecution(entry.ToStoredCredential()) is not { } route)
             return null;
 
-        return new(context.Key, entry.ExecutionSupplier, account.Generation, route.Endpoint, route.AuthenticationMode);
+        return entry.ExecutionSnapshot.Issue(context.Key, account.Generation, route.Endpoint,
+            route.AuthenticationMode, new ExecutionOwnership(context));
+    }
+
+    // Compare the immutable selection captured by the policy resolver, not the mutable options object.
+    private sealed class ExecutionOwnership(ProviderAuthContext context)
+    {
+        private readonly ProviderAuthContext _context = context;
+
+        public override bool Equals(object? obj) => obj is ExecutionOwnership other
+            && _context.HasSameOwnership(other._context);
+
+        public override int GetHashCode() => _context.PolicyInstance.GetHashCode();
     }
 
     private static int? ResolveStreamIdleTimeoutMs(PlatformConfig config, string provider)
@@ -708,7 +718,12 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             // read is caught before anything is persisted. The refreshed key is stored only if the
             // instance is still governed as it was and its current owner binds it.
             CredentialResolution? refused = null;
-            var updated = _store.Replace(authKey, entry, refreshed, () => (refused = Superseded(context, refreshed)) is null);
+            cancellationToken.ThrowIfCancellationRequested();
+            var updated = _store.Replace(authKey, entry, refreshed, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return (refused = Superseded(context, refreshed)) is null;
+            });
 
             if (refused is not null)
                 return refused;

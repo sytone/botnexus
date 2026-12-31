@@ -16,12 +16,13 @@ public sealed class ProviderInvocationRun : IDisposable
     /// <summary>False after admitted run disposal; contains no serialized identity.</summary>
     public bool IsActive { get { lock (_gate) return !_disposed; } }
 
-    internal void Register(PreparedProviderInvocation binding, ProviderModelResolution resolution, ProviderAccountIdentity account)
+    internal void Register(PreparedProviderInvocation binding, ProviderModelResolution resolution,
+        ProviderAccountIdentity account, ProviderAccountIdentity? predecessor)
     {
         lock (_gate)
         {
             if (_disposed) throw new ProviderPreparationException();
-            resolution.Claim(this, account);
+            resolution.Claim(this, account, predecessor);
             _resolutions.Add(resolution);
             _bindings.Add(binding);
         }
