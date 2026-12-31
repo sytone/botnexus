@@ -171,6 +171,73 @@ public sealed class SqliteSessionStoreTests
             .AttemptId.ShouldBe(attempts[3].AttemptId);
     }
 
+    [Fact]
+    public async Task AppendProviderUsageAsync_RetentionPreservesLossAndAttributionAcrossRestart()
+    {
+        using var fixture = new StoreFixture();
+        var conversations = new InMemoryConversationStore();
+        SqliteSessionStore Open() => new(fixture.ConnectionString, NullLogger<SqliteSessionStore>.Instance,
+            conversations, providerUsageCapacity: 2);
+        var store = Open();
+        var id = SessionId.From("child::subagent::worker");
+        var agent = AgentId.From("agent-a");
+        await store.SaveAsync(await store.GetOrCreateAsync(id, agent));
+        var options = new SimpleStreamOptions
+        {
+            SessionId = id.Value, UsagePurpose = ProviderUsagePurpose.Delegated,
+            UsageRunId = "run-1", UsageParentSessionId = "parent"
+        };
+        var attempts = Enumerable.Range(0, 4).Select(i => ProviderAttemptUsage.Create(
+            options with { }, "fixture", "model", ProviderAttemptOutcome.Succeeded,
+            new ReportedUsage(InputIncludesCache: false, Input: i, Output: 0, CacheRead: 1))).ToArray();
+        foreach (var item in attempts)
+            await store.AppendProviderUsageAsync(item);
+        await Open().AppendProviderUsageAsync(attempts[2]);
+
+        var page = await Open().ReadProviderUsageAsync(id, 10);
+        page.Items.ShouldBe(new[] { attempts[3], attempts[2] });
+        page.Items.ShouldAllBe(x => x.ParentSessionId == "parent" && x.RunId == "run-1"
+            && x.Purpose == ProviderUsagePurpose.Delegated);
+        page.Items[0].Reported.ShouldNotBeNull().PromptTokens.ShouldBe(4);
+        page.EvictedCount.ShouldBe(2L);
+        page.IsIncomplete.ShouldBeTrue();
+        page.NextCursor.ShouldBeNull();
+
+        await store.DeleteAsync(id);
+        (await store.AppendProviderUsageAsync(attempts[0])).ShouldBe(ProviderUsageWriteResult.SessionUnavailable);
+        await store.SaveAsync(await store.GetOrCreateAsync(id, agent));
+        var recreated = await Open().ReadProviderUsageAsync(id, 10);
+        recreated.Items.ShouldBeEmpty();
+        recreated.EvictedCount.ShouldBe(0L);
+    }
+
+    [Fact]
+    public async Task AppendProviderUsageAsync_UnsafeIdentifiers_NeverReachStorageOrDiagnostics()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var id = SessionId.From("safe-session");
+        await store.SaveAsync(await store.GetOrCreateAsync(id, AgentId.From("agent-a")));
+        var options = new GenerationOptions
+        {
+            SessionId = id.Value, UsageRunId = "private-secret\nerror", UsageParentSessionId = @"C:\private-file"
+        };
+        var item = ProviderAttemptUsage.Create(options, "https://private-host", "../private-file",
+            ProviderAttemptOutcome.Failed, null);
+        item.ToString().ShouldNotContain("private-");
+        JsonSerializer.Serialize(item).ShouldNotContain("private-");
+        await store.AppendProviderUsageAsync(item);
+        var page = await store.ReadProviderUsageAsync(id, 1);
+        page.Items.ShouldHaveSingleItem().ShouldBe(item);
+        page.IsIncomplete.ShouldBeTrue();
+        var unsafeOwner = ProviderAttemptUsage.Create(options with { SessionId = "../private-session" },
+            "fixture", "model", ProviderAttemptOutcome.Cancelled, null);
+        unsafeOwner.SessionId.ShouldBeNull();
+        (await store.AppendProviderUsageAsync(unsafeOwner)).ShouldBe(ProviderUsageWriteResult.SessionUnavailable);
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(fixture.DatabasePath).ShouldNotBeNull()))
+            System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file)).ShouldNotContain("private-");
+    }
+
     private sealed class UsageProvider : IApiProvider
     {
         public string Api => "usage";
