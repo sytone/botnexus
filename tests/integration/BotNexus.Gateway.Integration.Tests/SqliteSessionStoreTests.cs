@@ -92,10 +92,31 @@ public sealed class SqliteSessionStoreTests
         session.AddEntries([new SessionEntry { Role = "assistant", Content = "private-history" }]);
         await store.SaveAsync(session);
 
-        var page = await fixture.CreateStore().ReadProviderUsageAsync(id, 10);
+        // Reproduce the old schema without changing the session or its conversation ownership.
+        await using (var connection = new SqliteConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                DROP TRIGGER start_session_provider_usage;
+                DROP TRIGGER delete_session_provider_usage;
+                DROP TABLE provider_attempt_usage;
+                DROP TABLE provider_usage_state;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        var reopened = new SqliteSessionStore(fixture.ConnectionString, NullLogger<SqliteSessionStore>.Instance,
+            fixture.Conversations);
+        var page = await reopened.ReadProviderUsageAsync(id, 10);
         page.Items.ShouldBeEmpty();
         page.IsIncomplete.ShouldBeTrue();
         page.NextCursor.ShouldBeNull();
+        var item = ProviderAttemptUsage.Create(new GenerationOptions { SessionId = id.Value }, "fixture", "model",
+            ProviderAttemptOutcome.Succeeded, new ReportedUsage(true, Input: 10, Output: 1));
+        (await reopened.AppendProviderUsageAsync(item)).ShouldBe(ProviderUsageWriteResult.Stored);
+        var mixed = await reopened.ReadProviderUsageAsync(id, 10);
+        mixed.Items.ShouldHaveSingleItem().ShouldBe(item);
+        mixed.IsIncomplete.ShouldBeTrue();
     }
 
     [Fact]
@@ -192,6 +213,7 @@ public sealed class SqliteSessionStoreTests
             new ReportedUsage(InputIncludesCache: false, Input: i, Output: 0, CacheRead: 1))).ToArray();
         foreach (var item in attempts)
             await store.AppendProviderUsageAsync(item);
+        (await Open().AppendProviderUsageAsync(attempts[3])).ShouldBe(ProviderUsageWriteResult.Duplicate);
         await Open().AppendProviderUsageAsync(attempts[2]);
 
         var page = await Open().ReadProviderUsageAsync(id, 10);
@@ -209,6 +231,14 @@ public sealed class SqliteSessionStoreTests
         var recreated = await Open().ReadProviderUsageAsync(id, 10);
         recreated.Items.ShouldBeEmpty();
         recreated.EvictedCount.ShouldBe(0L);
+        await store.AppendProviderUsageAsync(attempts[0]);
+        (await store.ReadProviderUsageAsync(id, 1)).IsIncomplete.ShouldBeFalse();
+        await store.RecordProviderUsageLossAsync(id, 3);
+        var lost = await Open().ReadProviderUsageAsync(id, 1);
+        lost.IsIncomplete.ShouldBeTrue();
+        lost.LostCount.ShouldBe(3L);
+        lost.EvictedCount.ShouldBe(0L);
+        lost.Items.ShouldHaveSingleItem().ShouldBe(attempts[0]);
     }
 
     [Fact]
@@ -236,6 +266,28 @@ public sealed class SqliteSessionStoreTests
         (await store.AppendProviderUsageAsync(unsafeOwner)).ShouldBe(ProviderUsageWriteResult.SessionUnavailable);
         foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(fixture.DatabasePath).ShouldNotBeNull()))
             System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file)).ShouldNotContain("private-");
+    }
+
+    [Fact]
+    public async Task AppendProviderUsageAsync_ScheduledChild_PreservesStructuredOwnerOnly()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var parent = $"cron:job-a:20260501121530:{Guid.NewGuid():N}";
+        var owner = SessionId.ForSubAgent(parent, Guid.NewGuid().ToString("N"));
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent-a")));
+        var options = new GenerationOptions
+        {
+            SessionId = owner.Value, UsageParentSessionId = parent, UsageRunId = "sk-private-secret",
+            UsagePurpose = ProviderUsagePurpose.Delegated
+        };
+        var item = ProviderAttemptUsage.Create(options, "fixture", "model", ProviderAttemptOutcome.Incomplete, null);
+        (await store.AppendProviderUsageAsync(item)).ShouldBe(ProviderUsageWriteResult.Stored);
+        var saved = (await store.ReadProviderUsageAsync(owner, 1)).Items.ShouldHaveSingleItem();
+        saved.SessionId.ShouldBe(owner.Value);
+        saved.ParentSessionId.ShouldBe(parent);
+        saved.RunId.ShouldBeNull();
+        (await store.ReadProviderUsageAsync(SessionId.From(parent), 1)).Items.ShouldBeEmpty();
     }
 
     private sealed class UsageProvider : IApiProvider
@@ -274,8 +326,10 @@ public sealed class SqliteSessionStoreTests
         public string DatabasePath { get; }
         public string ConnectionString { get; }
 
+        public InMemoryConversationStore Conversations { get; } = new();
+
         public SqliteSessionStore CreateStore()
-            => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, new InMemoryConversationStore());
+            => new(ConnectionString, NullLogger<SqliteSessionStore>.Instance, Conversations);
 
         public void Dispose()
         {

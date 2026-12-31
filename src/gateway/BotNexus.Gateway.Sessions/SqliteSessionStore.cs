@@ -170,6 +170,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
     /// in-memory caches. Older entries are evicted by LRU; cold reads fall through to
     /// SQLite. Defaults to <see cref="DefaultSessionCacheCapacity"/>.
     /// </param>
+    /// <param name="providerUsageCapacity">Maximum retained attempts per session, from 1 to 10000.</param>
     public SqliteSessionStore(
         string connectionString,
         ILogger<SqliteSessionStore> logger,
@@ -177,9 +178,13 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
         ISecretRedactor? redactor = null,
         int cacheCapacity = DefaultSessionCacheCapacity,
         StoreMetrics? storeMetrics = null,
-        SqliteWalMaintenance? journalModeMaintenance = null)
+        SqliteWalMaintenance? journalModeMaintenance = null,
+        int providerUsageCapacity = 2048)
         : base(conversationStore)
     {
+        if (providerUsageCapacity is < 1 or > 10000)
+            throw new ArgumentOutOfRangeException(nameof(providerUsageCapacity));
+        _providerUsageCapacity = providerUsageCapacity;
         _connectionString = connectionString;
         _walMaintenance = journalModeMaintenance ?? new SqliteWalMaintenance();
         _logger = logger;
@@ -1735,6 +1740,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
             }
             await EnsureToolInvocationSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
             await EnsureAgentRunSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+            await EnsureProviderUsageSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
 
             // P9-I (#674): the legacy idx_sessions_conversation_agent index referenced
             // the (now-dropped) agent_id column. Migration below drops the old shape
