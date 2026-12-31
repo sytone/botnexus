@@ -4,7 +4,7 @@ using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Streaming;
-using Context = BotNexus.Agent.Providers.Core.Models.Context;
+using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Sessions;
 using Xunit.Abstractions;
@@ -107,7 +107,7 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
             };
             attempts.Clear();
             foreach (var options in new[] { root, root with { UsagePurpose = ProviderUsagePurpose.Compaction }, delegated })
-                await client.CompleteSimpleAsync(model, new Context("private-prompt", []), options);
+                await client.CompleteSimpleAsync(model, new ProviderContext("private-prompt", []), options);
             attempts.Count.ShouldBe(4);
             foreach (var attempt in attempts)
                 (await store.AppendProviderUsageAsync(attempt)).ShouldBe(ProviderUsageWriteResult.Stored);
@@ -144,10 +144,10 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
     {
         public string Api => "replay";
 
-        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null) =>
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null) =>
             Stream(model, context, options);
 
-        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
         {
             var stream = new LlmStream();
             var purpose = options.ShouldNotBeNull().UsagePurpose;
