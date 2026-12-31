@@ -1,7 +1,7 @@
 using BotNexus.Agent.Providers.Core.Models;
 namespace BotNexus.Agent.Providers.Core.ProviderExecution;
 /// <summary>Concrete resolution plus private lease. Leased output is not executable until trusted host binding.</summary>
-public sealed class ProviderModelResolution
+public sealed class ProviderModelResolution : IDisposable
 {
     /// <summary>Concrete immutable model descriptor; leased origin survives record copies.</summary>
     public LlmModel Model { get; private set; }
@@ -30,6 +30,9 @@ public sealed class ProviderModelResolution
             _account = account;
         }
     }
+
+    /// <summary>Releases an unbound lease. After binding, only the owning run can release it.</summary>
+    public void Dispose() => AbandonIfUnowned();
 
     internal void AbandonIfUnowned() => End(null);
 

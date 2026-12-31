@@ -1000,7 +1000,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
             var resolutionContext = new BotNexus.Agent.Providers.Core.Models.Context(preparation.Context.SystemContext, messages,
                 preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
-            var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
+            using var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
                 preparation.Generation, preparation.Execution, ct).ConfigureAwait(false);
             var concrete = resolution.Model;
             ValidateConcrete(concrete, preparation.Execution, preparation.Run);

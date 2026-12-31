@@ -221,14 +221,16 @@ public sealed partial class InProcessIsolationStrategyTests
         public List<OAuthCredentials> Exchanges { get; } = [];
         public AuthFileEntry Stored => AuthFileFormat.Parse(_files.File.ReadAllText(_path))[Instance];
 
-        public SignIn(FusionLogs logs, string scenario, CancellationTokenSource cancellation)
+        public SignIn(FusionLogs logs, string scenario, CancellationTokenSource cancellation,
+            IProviderHealthObserver? observer = null)
         {
             var refresher = new CopilotCredentialRefresher((current, ct) =>
             {
                 Exchanges.Add(current);
                 switch (scenario)
                 {
-                    case "refresh-failure": throw new IOException("exchange unavailable");
+                    case "refresh-failure": throw new IOException("synthetic-private-refresh",
+                        new HttpRequestException("synthetic-private-inner", null, HttpStatusCode.BadGateway));
                     case "lost-save": Write(External); break;
                     case "owner-during-refresh": Provider.Type = "other-provider"; break;
                     case "cancel": cancellation.Cancel(); ct.ThrowIfCancellationRequested(); break;
@@ -244,7 +246,7 @@ public sealed partial class InProcessIsolationStrategyTests
             Write(Original);
             Manager = new GatewayAuthManager(this, logs.Create<GatewayAuthManager>(), _files,
                 [new ClockedContributor(new CopilotProviderAuthContributor(refresher), Clock)],
-                NullProviderHealthObserver.Instance, new AuthFilePaths(_path, _path + ".legacy"));
+                observer ?? NullProviderHealthObserver.Instance, new AuthFilePaths(_path, _path + ".legacy"));
         }
 
         public Task<ProviderExecutionOptions> Resolve() => Manager.CreateExecutionOptionsAsync(Instance);
@@ -303,6 +305,53 @@ public sealed partial class InProcessIsolationStrategyTests
         public IReadOnlyList<string> ValidateConfiguration(string configurationPath) => policy.ValidateConfiguration(configurationPath);
     }
 
+    /// <summary>Refresh diagnostics retain classification and HTTP status without exposing exchange details.</summary>
+    [Fact]
+    public async Task ResolveCredentialAsync_RefreshFails_KeepsPrivateDetailsOutOfLogsAndHealth()
+    {
+        using var logs = new FusionLogs();
+        using var cancellation = new CancellationTokenSource();
+        var observer = new Mock<IProviderHealthObserver>();
+        var signIn = new SignIn(logs, "refresh-failure", cancellation, observer.Object);
+        signIn.EnterRefreshWindow();
+
+        var outcome = await signIn.Manager.ResolveCredentialAsync(Instance);
+
+        outcome.Status.ShouldBe(ProviderCredentialStatus.RefreshFailed);
+        outcome.FailureClass.ShouldBe(nameof(IOException));
+        outcome.StatusCode.ShouldBe(502);
+        outcome.ErrorMessage.ShouldBeNull();
+        observer.Verify(o => o.RecordAsync(Instance, outcome, It.IsAny<CancellationToken>()), Times.Once);
+        logs.AssertRefreshWarning();
+        logs.AssertClean();
+    }
+
+    /// <summary>Cancellation can win after the resolver creates a lease but before the host receives it.</summary>
+    [Fact]
+    public async Task ResolveModelAsync_CancelledOnResolverReturn_ReleasesUnboundLeaseOnce()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var lease = new CountingRefreshLease();
+        var provider = new Mock<IApiProvider>();
+        provider.SetupGet(p => p.Api).Returns("test-dynamic");
+        provider.As<IProviderModelResolver>()
+            .Setup(r => r.ResolveAsync(It.IsAny<ProviderModelResolutionRequest>(), cancellation.Token))
+            .Returns(() =>
+            {
+                var resolution = new ProviderModelResolution(FusionConcrete, lease);
+                cancellation.Cancel();
+                return Task.FromResult(resolution);
+            });
+        var providers = new ApiProviderRegistry();
+        providers.Register(provider.Object);
+        var client = new LlmClient(providers, new ModelRegistry());
+        var context = new BotNexus.Agent.Providers.Core.Models.Context("prompt", [], []);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => client.ResolveModelAsync(
+            FusionConcrete with { Api = "test-dynamic" }, context, new GenerationOptions(), null, cancellation.Token));
+        lease.Disposals.ShouldBe(1);
+    }
+
     [Fact]
     public async Task BindSuccessor_TrustedRefresh_RebindsOnlyCredentialAndReleasesAnchorExactlyOnce()
     {
@@ -324,6 +373,8 @@ public sealed partial class InProcessIsolationStrategyTests
             return ValueTask.CompletedTask;
         }
         using var prior = client.BindPreparedInvocation(resolution, run, context, generation, original, Validate);
+        resolution.Dispose(); // The host preparation scope ends before inference and successor binding.
+        lease.Disposals.ShouldBe(0);
         var stale = prior.CreateRequest(context, generation);
         await prior.ValidateAsync(resolution.Model, context, generation, original, stale, cancellation.Token);
         signIn.EnterRefreshWindow();
@@ -465,6 +516,14 @@ public sealed partial class InProcessIsolationStrategyTests
             using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
             new JsonFormatter(renderMessage: true).Format(logEvent, writer);
             _entries.Enqueue(writer.ToString());
+        }
+
+        public void AssertRefreshWarning()
+        {
+            var warning = _entries.Where(e => e.Contains("Failed refreshing auth credentials", StringComparison.Ordinal))
+                .ShouldHaveSingleItem();
+            warning.ShouldContain(nameof(IOException));
+            warning.ShouldNotContain("\"Exception\":");
         }
 
         public void AssertClean()

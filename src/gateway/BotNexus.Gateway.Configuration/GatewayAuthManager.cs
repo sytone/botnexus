@@ -757,8 +757,9 @@ public sealed class GatewayAuthManager : IProviderEndpointResolver, IProviderCre
             // the account behind a later call. State is bounded by the snapshot's own lifetime.
             lock (_store.SyncRoot)
                 entry.AttributionUnavailable = true;
-            _logger.LogWarning(ex, "Failed refreshing auth credentials for provider '{Provider}'.", authKey);
-            var failure = ProviderCredentialOutcome.Failed(ex.GetType().Name, ExtractStatusCode(ex), ex.Message);
+            var failure = ProviderCredentialOutcome.Failed(ex.GetType().Name, ExtractStatusCode(ex), null);
+            _logger.LogWarning("Failed refreshing auth credentials for provider '{Provider}' ({FailureClass}, HTTP {StatusCode}).",
+                authKey, failure.FailureClass, failure.StatusCode);
             await NotifyHealthObserverAsync(authKey, failure, cancellationToken).ConfigureAwait(false);
             return new(null, null, failure, Context: context);
         }

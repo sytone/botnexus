@@ -347,6 +347,8 @@ public sealed partial class InProcessIsolationStrategyTests
         try { await GetAgent(handle).PromptAsync("current-route-input"); }
         catch (Exception ex) { error = ex; }
         dynamicProvider.Resolutions.ShouldBe(1);
+        if (scenario is "forbidden" or "missing" or "unadmitted")
+            dynamicProvider.RejectedLease.Disposals.ShouldBe(1);
         if (scenario is "positive" or "two-runs" or "snapshot" or "denied-new" or "acceptance" or "compaction")
         {
             if (scenario == "compaction")
@@ -442,6 +444,7 @@ public sealed partial class InProcessIsolationStrategyTests
     {
         public string Api => "test-dynamic";
         public int Resolutions { get; private set; }
+        public CountingRefreshLease RejectedLease { get; } = new();
         public Task<BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution> ResolveAsync(
             BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolutionRequest request, CancellationToken cancellationToken)
         {
@@ -449,7 +452,8 @@ public sealed partial class InProcessIsolationStrategyTests
             if (scenario == "throw" || (scenario == "denied-new" && Resolutions > 1)) throw new InvalidOperationException("synthetic resolver denial");
             if (scenario == "cancel") throw new OperationCanceledException(new CancellationToken(true));
             return Task.FromResult(new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderModelResolution(
-                scenario == "two-runs" && Resolutions > 1 ? concrete with { Id = "gpt-5.1", ContextWindow = 16384 } : concrete));
+                scenario == "two-runs" && Resolutions > 1 ? concrete with { Id = "gpt-5.1", ContextWindow = 16384 } : concrete,
+                scenario is "forbidden" or "missing" or "unadmitted" ? RejectedLease : null));
         }
         // The resolver, not the host, owns which concrete wire APIs a selection may route to.
         public bool AdmitsConcrete(LlmModel model) => scenario != "unadmitted" && model.Api != Api;
