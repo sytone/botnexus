@@ -1261,6 +1261,9 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             {
                 CancellationToken = attemptToken,
                 SessionId = sessionId?.Value,
+                UsagePurpose = BotNexus.Accounting.ProviderUsagePurpose.Compaction,
+                UsageRunId = options.UsageRunId?.Value,
+                UsageParentSessionId = options.UsageParentSessionId?.Value,
                 MaxTokens = Math.Max(1, Math.Min(options.MaxSummaryChars,
                     model.MaxTokens > 0 ? model.MaxTokens : options.MaxSummaryChars))
             };

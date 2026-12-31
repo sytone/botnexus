@@ -19,6 +19,14 @@ public enum CompactionPolicySource
 /// </summary>
 public sealed record CompactionOptions
 {
+    /// <summary>Runtime attribution for proactive compaction; manual compactions have no agent run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public BotNexus.Domain.Primitives.AgentRunId? UsageRunId { get; init; }
+
+    /// <summary>Runtime spawn edge for compaction of a delegated execution, otherwise null.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public BotNexus.Domain.Primitives.SessionId? UsageParentSessionId { get; init; }
+
     /// <summary>Policy authority. Explicit operator configuration wins unless inheritance is selected.</summary>
     [EnumDataType(typeof(CompactionPolicySource))]
     [Display(Name = "Compaction policy source",

@@ -258,6 +258,7 @@ public static class AgentLoopRunner
             return await execute(config with
             {
                 AgentRunId = id,
+                GenerationSettings = config.GenerationSettings with { UsageRunId = id.Value },
                 ProviderExecutionRunState = preparationState,
                 GuardEvidenceObserver = guards =>
                 {
@@ -809,6 +810,7 @@ public static class AgentLoopRunner
             }
             var summaryGeneration = config.GenerationSettings with
             {
+                UsagePurpose = BotNexus.Accounting.ProviderUsagePurpose.Summary,
                 CancellationToken = summaryToken, MaxTokens = Math.Clamp(config.GenerationSettings.MaxTokens ?? 1024, 1, 1024),
                 ToolChoiceMode = ToolChoice.None, Reasoning = null, ThinkingBudgets = null
             };
@@ -837,6 +839,7 @@ public static class AgentLoopRunner
                 : summaryPrepared.Execution;
             var generation = config.GenerationSettings with
             {
+                UsagePurpose = BotNexus.Accounting.ProviderUsagePurpose.Summary,
                 CancellationToken = summaryToken,
                 MaxTokens = Math.Clamp(config.GenerationSettings.MaxTokens ?? 1024, 1, 1024),
                 ToolChoiceMode = ToolChoice.None,
@@ -1220,6 +1223,11 @@ public static class AgentLoopRunner
                 throw new ProviderPreparationException();
             var bounded = prepared.Generation with
             {
+                // Model preparation may rebuild settings, but cannot change the admitted owner.
+                SessionId = generation.SessionId,
+                UsageRunId = generation.UsageRunId,
+                UsageParentSessionId = generation.UsageParentSessionId,
+                UsagePurpose = generation.UsagePurpose,
                 CancellationToken = cancellationToken,
                 MaxTokens = Math.Min(Math.Min(generation.MaxTokens ?? prepared.Model.MaxTokens, prepared.Generation.MaxTokens ?? prepared.Model.MaxTokens), prepared.Model.MaxTokens),
                 ContextWindow = Math.Min(Math.Min(generation.ContextWindow ?? prepared.Model.ContextWindow,

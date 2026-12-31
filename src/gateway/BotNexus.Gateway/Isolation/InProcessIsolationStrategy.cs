@@ -599,6 +599,11 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // DisposeAsync would call Agent.AbortAsync and await the same active run. Instead the
         // coordinator persists without eviction and this callback returns a replacement context for
         // the loop's next provider turn. Null preserves prior behaviour when services are unavailable.
+        // Only the admitted run invokes this handle's compaction callback. Snapshot its
+        // identity before awaiting I/O so retries and fallback models retain that run.
+        BotNexus.Agent.Core.Agent? agent = null;
+        var delegated = descriptor.Kind == AgentKind.SubAgent;
+        var usageParent = delegated ? descriptor.UsageParentSessionId : null;
         Func<CancellationToken, Task<AgentContext?>>? maybeCompactAsync = null;
         BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.TrustedContextCompactionService? trustedCompactAsync = null;
         var compactor = _serviceProvider.GetService<ISessionCompactor>();
@@ -615,6 +620,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // handle's known capacity (or its scoped budget only when inheritance is selected).
             maybeCompactAsync = async cancellationToken =>
             {
+                var usageRun = agent?.State.AgentRunId;
                 var acceptedSnapshot = activeSnapshot?.Current;
                 if (isDynamic && acceptedSnapshot is null)
                     throw new ProactiveCompactionException("Dynamic proactive compaction requires accepted concrete preparation.", retryable: false);
@@ -667,7 +673,11 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                                 : currentOptions.PolicySource == CompactionPolicySource.Conversation
                                     ? contextBudget.EffectiveWorkingBudgetTokens
                                     : contextBudget.ModelContextWindowTokens);
-                        scopedOptions = ScopedCompactionWindow.Apply(currentOptions, scopedContextWindow);
+                        scopedOptions = ScopedCompactionWindow.Apply(currentOptions, scopedContextWindow) with
+                        {
+                            UsageRunId = usageRun is { } run ? BotNexus.Domain.Primitives.AgentRunId.From(run.Value) : null,
+                            UsageParentSessionId = usageParent
+                        };
                         if (compactionCeilingResolver is not null)
                         {
                             var ceiling = await compactionCeilingResolver.ResolveAsync(
@@ -846,6 +856,9 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             ToolResultTransformer: afterToolCall,
             GenerationSettings: new GenerationOptions
             {
+                UsageParentSessionId = usageParent?.Value,
+                UsagePurpose = delegated ? BotNexus.Accounting.ProviderUsagePurpose.Delegated
+                    : BotNexus.Accounting.ProviderUsagePurpose.Foreground,
                 // Parse per-agent cacheRetentionMode string ("none", "short", "long").
                 // Falls back to Short when absent or unrecognised.
                 CacheRetention = Enum.TryParse<BotNexus.Agent.Providers.Core.Models.CacheRetention>(
@@ -1039,7 +1052,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             return new(concrete, preparedContext, bounded, execution, binding) { Publication = publication };
         }
 
-        var agent = new BotNexus.Agent.Core.Agent(options);
+        agent = new BotNexus.Agent.Core.Agent(options);
 
         // PBI3 #1851: attach the hot-path metrics listener so turn/tool/provider instruments
         // actually fire for this agent. The listener subscribes to the agent's event stream and

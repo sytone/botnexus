@@ -39,6 +39,10 @@ public sealed record AgentDescriptor : ICitizen
     /// </remarks>
     public AgentKind Kind { get; init; } = AgentKind.Named;
 
+    /// <summary>Runtime spawn attribution only. Named agents have no parent session.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SessionId? UsageParentSessionId { get; init; }
+
     /// <summary>
     /// Discriminated citizen identity. Always <see cref="CitizenId.Of(AgentId)"/> for an agent —
     /// satisfies <see cref="ICitizen"/> so the descriptor can flow through cross-cutting code
