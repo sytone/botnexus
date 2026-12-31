@@ -13,9 +13,22 @@ internal sealed class CopilotFusionLease(string sessionToken, DateTimeOffset exp
     : IProviderExecutionLease
 {
     private int _disposed;
+    private readonly CancellationTokenSource _ended = new();
+
+    /// <summary>Signals pending transport work when this lifetime ends.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CancellationToken Ended => _ended.Token;
 
     /// <summary>The hydrafusion plan-step role sent with each request, or null for Standard routing.</summary>
     public string? CallRole { get; } = callRole;
+
+    public CancellationTokenSource CreateDeadline()
+    {
+        var remaining = expiresAt - time.GetUtcNow();
+        if (remaining <= TimeSpan.Zero || remaining.TotalMilliseconds > uint.MaxValue - 1)
+            throw new ProviderPreparationException();
+        return new CancellationTokenSource(remaining, time);
+    }
 
     public ValueTask ValidateAsync(ProviderExecutionOptions? execution, CancellationToken cancellationToken)
     {
@@ -32,7 +45,11 @@ internal sealed class CopilotFusionLease(string sessionToken, DateTimeOffset exp
         return token.Length > 0;
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            _ended.Cancel();
+    }
 
     // The token is a bearer-style routing credential; it must never reach logs via ToString.
     public override string ToString() => "Copilot Fusion lease";

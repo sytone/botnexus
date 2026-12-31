@@ -42,6 +42,10 @@ internal static class CopilotFusionSession
         }
         if (Resolve(options) is not { } session)
             return;
+        var binding = options?.PreparedInvocation ?? throw new ProviderPreparationException();
+        var lease = binding.GetLiveLease<CopilotFusionLease>() ?? throw new ProviderPreparationException();
+        request.Options.Set(BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler.AttemptLifetime,
+            new BotNexus.Agent.Providers.Core.Resilience.ProviderAttemptLifetime(binding.Ended, lease.Ended, lease.CreateDeadline));
         request.Options.Set(BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler.ValidateAttempt,
             () => ValidateSession(options));
         request.Headers.TryAddWithoutValidation(HeaderName, session.Token);

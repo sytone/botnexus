@@ -13,6 +13,11 @@ public sealed class PreparedProviderInvocation : IDisposable
     private readonly string? _systemPrompt;
     private readonly string _tools;
     private int _disposed;
+    private readonly CancellationTokenSource _ended = new();
+
+    /// <summary>Signals pending transport work when this lifetime ends.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CancellationToken Ended => _ended.Token;
 
     private PreparedProviderInvocation(ProviderModelResolution resolution, ProviderInvocationRun run,
         Context context, GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator)
@@ -151,7 +156,11 @@ public sealed class PreparedProviderInvocation : IDisposable
             && expected.All(item => actual.TryGetValue(item.Key, out var value) && EqualityComparer<T>.Default.Equals(item.Value, value));
 
     /// <summary>Invalidates only this binding and its requests. The admitted run retains and releases the private resolution lease.</summary>
-    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            _ended.Cancel();
+    }
     /// <inheritdoc/>
     public override string ToString() => "Prepared provider invocation";
 }

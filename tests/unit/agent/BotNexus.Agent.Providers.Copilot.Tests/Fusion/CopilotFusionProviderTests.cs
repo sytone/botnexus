@@ -603,6 +603,68 @@ public sealed class CopilotFusionProviderTests
     }
 
     [Theory]
+    [InlineData("run")]
+    [InlineData("binding")]
+    [InlineData("expiry")]
+    [InlineData("lease")]
+    [InlineData("live")]
+    public async Task Fusion_QueuedTransport_CancelsOnlyEndedLifetime(string end)
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+        using var lease = new CopilotFusionLease(SessionToken, Now.AddMinutes(1), time, "generation");
+        var resolution = new ProviderModelResolution(AdapterModel, lease);
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        using var wire = new QueuedTransport();
+        using var http = new HttpClient(new BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler { InnerHandler = wire });
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/");
+        CopilotFusionSession.Apply(request, new SimpleStreamOptions { PreparedInvocation = invocation });
+        var pending = http.SendAsync(request);
+        var token = await wire.Queued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        token.IsCancellationRequested.ShouldBeFalse();
+        switch (end)
+        {
+            case "run": run.Dispose(); break;
+            case "binding": invocation.Dispose(); break;
+            case "expiry": time.Advance(TimeSpan.FromMinutes(1)); break;
+            case "lease": lease.Dispose(); break;
+        }
+        wire.Release.TrySetResult();
+        if (end == "live")
+        {
+            using var response = await pending;
+            wire.Sends.ShouldBe(1);
+        }
+        else
+        {
+            await Should.ThrowAsync<ProviderPreparationException>(() => pending);
+            token.IsCancellationRequested.ShouldBeTrue();
+            wire.Sends.ShouldBe(0);
+        }
+    }
+
+    private sealed class QueuedTransport : HttpMessageHandler
+    {
+        public TaskCompletionSource<CancellationToken> Queued { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Sends { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Queued.SetResult(cancellationToken);
+            await Release.Task.WaitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            Sends++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ResponsesSse_EndedBindingDuringPayloadCallback_DoesNotSend(bool disposeRun)
