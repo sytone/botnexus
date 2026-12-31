@@ -21,6 +21,7 @@ public sealed class InLoopCompactionFinalSaveTests
         var store = new SqliteSessionStore(connectionString, NullLogger<SqliteSessionStore>.Instance, new InMemoryConversationStore());
         var sessionId = SessionId.From("in-loop-compaction");
         var seed = await store.GetOrCreateAsync(sessionId, AgentId.From("agent"));
+        seed.AddEntry(new SessionEntry { Role = MessageRole.System, Content = "old summary", IsCompactionSummary = true });
         for (var i = 0; i < 6; i++)
             seed.AddEntry(new SessionEntry { Role = i % 2 == 0 ? MessageRole.User : MessageRole.Assistant, Content = $"turn {i} " + new string('x', 400) });
         await store.SaveAsync(seed);
@@ -56,6 +57,21 @@ public sealed class InLoopCompactionFinalSaveTests
         history.Count(e => e.IsCompactionSummary && !e.IsHistory).ShouldBe(1);
         history.ShouldContain(e => e.Content == "final reply" && !e.IsHistory);
         LlmSessionCompactor.EstimateVisibleTokenCount(reloaded.Session).ShouldBeLessThan(compactedTokens + 50);
+
+        // The load path re-projects legacy multi-summary rows, so pin the raw stored flags too.
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT content, is_history FROM session_history WHERE session_id = $s AND (content = 'old summary' OR content LIKE 'turn %')";
+        command.Parameters.AddWithValue("$s", sessionId.Value);
+        var rows = 0;
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows++;
+            reader.GetInt64(1).ShouldBe(1, reader.GetString(0)[..Math.Min(12, reader.GetString(0).Length)]);
+        }
+        rows.ShouldBe(7);
     }
 
     private static CompactionResult Success(GatewaySession session)
