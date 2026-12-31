@@ -311,7 +311,7 @@ public sealed class SqliteSessionStoreTests
         }
     }
 
-    private sealed class StoreFixture : IDisposable
+    internal sealed class StoreFixture : IDisposable
     {
         private readonly string _directoryPath = Path.Combine(
             Path.GetTempPath(), "botnexus-integration-sessions", Guid.NewGuid().ToString("N"));
