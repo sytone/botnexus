@@ -69,8 +69,8 @@ public sealed class ScopedCompactionCoordinatorTests
         flusher.Setup(value => value.ShouldFlush(session.Session, It.IsAny<CompactionOptions>()))
             .Callback<Session, CompactionOptions>((_, options) => checkedOptions = options)
             .Returns(true);
-        flusher.Setup(value => value.FlushAsync(session.AgentId, session.Session, It.IsAny<CompactionOptions>(), cancellation.Token))
-            .Callback<AgentId, Session, CompactionOptions, CancellationToken>((_, _, options, _) =>
+        flusher.Setup(value => value.FlushAsync(session.AgentId, session, It.IsAny<CompactionOptions>(), cancellation.Token))
+            .Callback<AgentId, GatewaySession, CompactionOptions, CancellationToken>((_, _, options, _) =>
             {
                 flushedOptions = options;
                 monitor.SetupGet(value => value.CurrentValue).Returns(global with { ContextWindowTokens = 999_000 });
@@ -95,7 +95,7 @@ public sealed class ScopedCompactionCoordinatorTests
             checkedOptions.ShouldBeSameAs(supplyScopedOptions ? scoped : global);
         scoped.PreservedTurns.ShouldBe(3);
         global.PreservedTurns.ShouldBe(3);
-        flusher.Verify(value => value.FlushAsync(session.AgentId, session.Session, It.IsAny<CompactionOptions>(), cancellation.Token), Times.Once);
+        flusher.Verify(value => value.FlushAsync(session.AgentId, session, It.IsAny<CompactionOptions>(), cancellation.Token), Times.Once);
         compactor.Verify(value => value.CompactAsync(session, It.IsAny<CompactionOptions>(), cancellation.Token), Times.Once);
     }
 
@@ -157,6 +157,41 @@ public sealed class ScopedCompactionCoordinatorTests
         provider.Verify(value => value.StreamSimple(It.IsAny<LlmModel>(), It.IsAny<ProviderContext>(), It.IsAny<SimpleStreamOptions?>()), Times.Exactly(2));
     }
 
+    [Fact]
+    public async Task CompactAsync_DoesNotSummariseUntilTheMemoryFlushTurnCompletes()
+    {
+        // #5317: the flush must run before compaction, not be queued behind it.
+        var session = NewSession();
+        session.SessionType = SessionType.UserAgent;
+        var turn = new TaskCompletionSource<AgentResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handle = new Mock<IAgentHandle>();
+        handle.SetupGet(value => value.IsRunning).Returns(false);
+        handle.Setup(value => value.PromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => flushStarted.TrySetResult())
+            .Returns(turn.Task);
+        var flushSupervisor = new Mock<IAgentSupervisor>();
+        flushSupervisor.Setup(value => value.GetHandle(session.AgentId, session.SessionId)).Returns(handle.Object);
+        var flusher = new PreCompactionMemoryFlusher(flushSupervisor.Object, NullLogger<PreCompactionMemoryFlusher>.Instance);
+        var compactor = new Mock<ISessionCompactor>();
+        compactor.Setup(value => value.CompactAsync(session, It.IsAny<CompactionOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CompactionResult.Skipped(0, 0, skipReason: CompactionSkipReason.EmptyHistory));
+        var monitor = new Mock<IOptionsMonitor<CompactionOptions>>();
+        monitor.SetupGet(value => value.CurrentValue)
+            .Returns(new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } });
+        var coordinator = CreateCoordinator(compactor.Object, monitor.Object, flusher);
+
+        var compaction = coordinator.CompactAsync(session.AgentId, session, CancellationToken.None);
+        await flushStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        compactor.Verify(value => value.CompactAsync(It.IsAny<GatewaySession>(), It.IsAny<CompactionOptions>(), It.IsAny<CancellationToken>()), Times.Never);
+        compaction.IsCompleted.ShouldBeFalse();
+
+        turn.SetResult(new AgentResponse { Content = "saved" });
+        await compaction.WaitAsync(TimeSpan.FromSeconds(10));
+
+        compactor.Verify(value => value.CompactAsync(session, It.IsAny<CompactionOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
     private static GatewaySession NewSession() => new()
     {
         SessionId = SessionId.From(Guid.NewGuid().ToString("N")), AgentId = AgentId.From("scoped-agent")

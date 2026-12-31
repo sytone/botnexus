@@ -102,15 +102,17 @@ public sealed class PreCompactionMemoryFlusherTests
         // stamp the cycle) until the flush turn has actually run - not merely been queued.
         var session = BuildInteractiveSession();
         var turn = new TaskCompletionSource<AgentResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handleMock = new Mock<IAgentHandle>();
         handleMock.SetupGet(h => h.IsRunning).Returns(false);
         handleMock.Setup(h => h.PromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => started.TrySetResult())
             .Returns(turn.Task);
         var flusher = CreateFlusher(handleMock.Object);
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
 
-        var flush = flusher.FlushAsync(TestAgent, session, options);
-        await Task.Delay(50);
+        var flush = flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         flush.IsCompleted.ShouldBeFalse();
         session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
@@ -120,6 +122,8 @@ public sealed class PreCompactionMemoryFlusherTests
         await flush;
 
         Convert.ToInt32(session.Metadata[MemoryFlushOptions.MetadataKey]).ShouldBe(1);
+        session.History.Select(e => e.Role).ShouldBe([MessageRole.User, MessageRole.Assistant]);
+        session.History[^1].Content.ShouldBe("saved");
     }
 
     [Fact]
@@ -135,7 +139,7 @@ public sealed class PreCompactionMemoryFlusherTests
         var flusher = CreateFlusher(handleMock.Object);
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
 
-        await flusher.FlushAsync(TestAgent, session, options);
+        await flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
 
         session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
         handleMock.Verify(h => h.SteerDeferrableAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -157,7 +161,7 @@ public sealed class PreCompactionMemoryFlusherTests
         var flusher = CreateFlusher(handleMock.Object);
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true, TimeoutSeconds = 1 } };
 
-        await flusher.FlushAsync(TestAgent, session, options).WaitAsync(TimeSpan.FromSeconds(10));
+        await flusher.FlushAsync(TestAgent, new GatewaySession(session), options).WaitAsync(TimeSpan.FromSeconds(10));
 
         session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
     }
@@ -169,7 +173,7 @@ public sealed class PreCompactionMemoryFlusherTests
         var flusher = CreateFlusher();
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
 
-        var act = async () => await flusher.FlushAsync(TestAgent, session, options);
+        var act = async () => await flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
         await act.ShouldNotThrowAsync();
         session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
     }
@@ -185,7 +189,7 @@ public sealed class PreCompactionMemoryFlusherTests
         var flusher = CreateFlusher(handleMock.Object);
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
 
-        var act = async () => await flusher.FlushAsync(TestAgent, session, options);
+        var act = async () => await flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
         await act.ShouldNotThrowAsync();
         session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
     }
