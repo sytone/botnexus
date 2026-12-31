@@ -40,7 +40,7 @@ public static class GitHubModelsProvider
     /// Compatibility overrides for GitHub Models: no <c>store</c>, no <c>developer</c> role,
     /// no reasoning effort (free-tier models).
     /// </summary>
-    public static readonly OpenAICompletionsCompat Compat = new()
+    public static readonly ChatCompletionsCompat Compat = new()
     {
         SupportsStore = false,
         SupportsDeveloperRole = false,

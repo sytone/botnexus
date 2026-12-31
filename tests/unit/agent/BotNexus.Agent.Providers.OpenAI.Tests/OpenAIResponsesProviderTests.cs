@@ -203,11 +203,13 @@ public class OpenAIResponsesProviderTests
     }
 
     [Fact]
-    public async Task Stream_CopilotHeadersCanBeOverriddenByOptionsHeaders()
+    public async Task Stream_ContributedHeadersCanBeOverriddenByOptionsHeaders()
     {
         var handler = new RecordingHandler();
         var provider = new OpenAIResponsesProvider(
-            new HttpClient(handler), NullLogger<OpenAIResponsesProvider>.Instance);
+            new HttpClient(handler),
+            NullLogger<OpenAIResponsesProvider>.Instance,
+            headerContributors: [new FakeRequestHeaderContributor("Openai-Intent", "conversation-agent")]);
 
         var model = TestHelpers.MakeModel(
             id: "gpt-4o",

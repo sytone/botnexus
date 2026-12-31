@@ -26,6 +26,7 @@ internal class UpdateCommand
     internal const int DirtyWorkingTreeExitCode = 3;
 
     private readonly IGatewayProcessManager _processManager;
+    private readonly CliConfigMutation _configMutation;
     private readonly IFileSystem _fileSystem;
     private ReleaseTargetRequest? _releaseRequest;
     private bool _gatewayBuildFailed;
@@ -43,9 +44,10 @@ internal class UpdateCommand
     /// </summary>
     internal DirtyTreeMode DirtyTreeHandling { get; set; } = DirtyTreeMode.Abort;
 
-    public UpdateCommand(IGatewayProcessManager processManager, IFileSystem? fileSystem = null)
+    public UpdateCommand(IGatewayProcessManager processManager, CliConfigMutation configMutation, IFileSystem? fileSystem = null)
     {
         _processManager = processManager;
+        _configMutation = configMutation;
         _fileSystem = fileSystem ?? new FileSystem();
     }
 
@@ -684,7 +686,7 @@ internal class UpdateCommand
         // Reconcile registered repositories and deployment through the shared failure-isolated pipeline.
         // Repository failures are reported but remain non-fatal so the gateway can restart with
         // the last-known-good deployment.
-        await ServeCommand.ReconcileLifecycleAsync(repoRoot, home, verbose, cancellationToken, "update");
+        await ServeCommand.ReconcileLifecycleAsync(repoRoot, home, _configMutation.ProviderAuth, verbose, cancellationToken, "update");
         return 0;
     }
 
@@ -1384,11 +1386,12 @@ internal class UpdateCommand
     /// </summary>
     internal static bool IsPortAvailable(int port) => ServeCommand.IsPortAvailable(port);
 
-    private static async Task<bool> HasEnabledExtensionRepositoriesAsync(string home, CancellationToken cancellationToken)
+    private async Task<bool> HasEnabledExtensionRepositoriesAsync(string home, CancellationToken cancellationToken)
     {
         var registry = new ExtensionRepositoryRegistryService(
             Path.Combine(home, "config.json"),
-            new System.IO.Abstractions.FileSystem());
+            new System.IO.Abstractions.FileSystem(),
+            _configMutation.ProviderAuth);
         return (await registry.ListAsync(cancellationToken)).Any(item => item.Enabled);
     }
 

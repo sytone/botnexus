@@ -150,6 +150,8 @@ public sealed class GatewayStopWiringTests
         var target = new Option<string?>("--target");
         var command = new GatewayCommand(
             processManager,
+            new InitCommand(CliTestConfiguration.Mutation),
+            CliTestConfiguration.Mutation,
             serviceManagerFactory ?? OsServiceManagerFactory.Create).Build(verbose, target);
         command.AddGlobalOption(verbose);
         command.AddGlobalOption(target);

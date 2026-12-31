@@ -66,9 +66,11 @@
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\Configs\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\Auth\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures\ProviderCatalog\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\..\BotNexus.Testing\SqlitePoolCleanup.cs" Link="Shared\SqlitePoolCleanup.cs" />
+    <Compile Include="..\..\agent\BotNexus.Agent.Providers.Copilot.Tests\Fakes\FakeCopilotAuthorityServer.cs" Link="Fakes\FakeCopilotAuthorityServer.cs" />
     <Compile Include="..\..\..\BotNexus.Testing\InMemorySqliteDatabase.cs" Link="Shared\InMemorySqliteDatabase.cs" />
     <Using Include="BotNexus.Testing" />
     <PackageReference Include="Microsoft.Data.Sqlite" />

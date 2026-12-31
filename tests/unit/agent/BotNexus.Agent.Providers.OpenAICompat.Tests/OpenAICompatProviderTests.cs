@@ -131,7 +131,7 @@ public class OpenAICompatProviderTests
         ], null);
 
         var body = method!.Invoke(
-            null, [model, context, null, new OpenAICompletionsCompat()]) as JsonObject;
+            null, [model, context, null, new ChatCompletionsCompat()]) as JsonObject;
         var messages = body!["messages"]!.AsArray();
 
         messages[0]!["tool_calls"]![0]!["id"]!.GetValue<string>().ShouldBe("toolu01CB");
@@ -160,7 +160,7 @@ public class OpenAICompatProviderTests
         ], null);
 
         var body = method!.Invoke(
-            null, [model, context, null, new OpenAICompletionsCompat()]) as JsonObject;
+            null, [model, context, null, new ChatCompletionsCompat()]) as JsonObject;
         var messages = body!["messages"]!.AsArray();
 
         messages[0]!["tool_calls"]![0]!["id"]!.GetValue<string>().ShouldBe(originalId);
@@ -222,7 +222,7 @@ public class OpenAICompatProviderTests
 
         var body = method!.Invoke(
             null,
-            [model, context, null, new OpenAICompletionsCompat()]) as JsonObject;
+            [model, context, null, new ChatCompletionsCompat()]) as JsonObject;
 
         body.ShouldNotBeNull();
         body!["tools"].ShouldNotBeNull();

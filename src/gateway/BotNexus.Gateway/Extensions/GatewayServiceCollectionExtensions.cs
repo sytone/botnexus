@@ -1,3 +1,9 @@
+using BotNexus.Gateway.Models;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.ProviderServices;
+using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Composition;
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using System.Text.Json;
 using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -154,10 +160,12 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISecretProvider, SqliteSecretProvider>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISecretProvider, KeyringSecretProvider>());
         services.TryAddSingleton<ISecretResolver, SecretResolver>();
-        // #2855: the OPTIONAL embeddings capability registry. Always registered and normally
-        // empty - composition populates it only for providers that opted in, and an empty
-        // registry resolves every key to absent, which is the lexical-only default.
-        services.TryAddSingleton<EmbeddingProviderRegistry>();
+        // #2855: the OPTIONAL embeddings capability registry. Always registered; it holds the
+        // configured embeddings endpoint when one is complete, and an empty registry resolves
+        // every key to absent, which is the lexical-only default.
+        services.TryAddSingleton(serviceProvider => ComposeEmbeddingProviders(
+            serviceProvider.GetService<IOptions<MemoryEmbeddingsConfig>>()?.Value,
+            serviceProvider.GetServices<IEmbeddingProviderFactory>()));
         services.TryAddSingleton<IMemoryEmbeddingService>(serviceProvider =>
             MemoryEmbeddingComposition.Build(
                 serviceProvider.GetService<IOptions<MemoryEmbeddingsConfig>>()?.Value,
@@ -188,6 +196,8 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, ConversationSearchContributor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISearchContributor, SessionSearchContributor>());
          services.AddSingleton(BotNexus.Gateway.Context.ContextSectionRegistry.Shared);
+         // Provider packages declare single-family instances; prompt building consults them for vanity model ids.
+         services.TryAddSingleton<BotNexus.Gateway.Context.ProviderModelFamilyHints>();
          services.AddSingleton<IContextBuilder, WorkspaceContextBuilder>();
          services.AddSingleton<IAgentRegistry, DefaultAgentRegistry>();
          // #3569: the backstop workspace sweep must consult a lifecycle authority before deleting.
@@ -407,7 +417,10 @@ public static class GatewayServiceCollectionExtensions
                 sp.GetService<ISecurityEventSink>(),
                 sp.GetService<ILogger<ExecApprovalManager>>()));
 
-        // Built-in isolation strategies
+        // Built-in isolation strategies. The in-process strategy depends on the provider host
+        // (auth manager, provider contributors and the provider service resolver), so it is
+        // composed here with it; AddPlatformConfiguration adds it again idempotently.
+        services.AddProviderHost();
         services.AddSingleton<IIsolationStrategy, InProcessIsolationStrategy>();
         services.AddSingleton<IIsolationStrategy, SandboxIsolationStrategy>();
         services.AddSingleton<IIsolationStrategy, ContainerIsolationStrategy>();
@@ -552,9 +565,20 @@ public static class GatewayServiceCollectionExtensions
     /// into Gateway service registration.
     /// </summary>
     /// <param name="services">Service collection.</param>
+    /// <param name="providerAuth">
+    /// The process's provider-owned configuration rules, built once by the composition root. The same
+    /// instance guards the configuration source, every writer and options validation, and its resolver
+    /// serves the credential manager, so the process applies one set of provider rules everywhere.
+    /// </param>
     /// <param name="configPath">Optional explicit path to platform config.</param>
-    public static IServiceCollection AddPlatformConfiguration(this IServiceCollection services, string? configPath = null, IConfiguration? configuration = null)
+    /// <param name="configuration">The host's configuration pipeline; when null the same pipeline is built here.</param>
+    public static IServiceCollection AddPlatformConfiguration(
+        this IServiceCollection services,
+        ProviderAuthConfigurationValidator providerAuth,
+        string? configPath = null,
+        IConfiguration? configuration = null)
     {
+        ArgumentNullException.ThrowIfNull(providerAuth);
         var fileSystem = new FileSystem();
         var resolvedConfigPath = string.IsNullOrWhiteSpace(configPath)
             ? PlatformConfigLoader.GetDefaultConfigPath(fileSystem)
@@ -562,7 +586,7 @@ public static class GatewayServiceCollectionExtensions
         var configDirectory = Path.GetDirectoryName(resolvedConfigPath) ?? PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem);
 
         PlatformConfigLoader.EnsureConfigDirectory(configDirectory, fileSystem);
-        var config = LoadConfigForRegistration(configuration, resolvedConfigPath, fileSystem);
+        var config = LoadConfigForRegistration(configuration, resolvedConfigPath, fileSystem, providerAuth);
 
         // #3504: ONE registration path. Previously an `IConfiguration`-present branch bound from the
         // pipeline while an else-branch hand-loaded the file on every options access - two ways to
@@ -570,7 +594,7 @@ public static class GatewayServiceCollectionExtensions
         // last-known-good. When no configuration was threaded in we now build the same pipeline
         // instead of reading the file, so every host binds identically.
         configuration ??= new ConfigurationBuilder()
-            .AddPlatformConfiguration(resolvedConfigPath)
+            .AddPlatformConfiguration(resolvedConfigPath, providerAuth: providerAuth)
             .Build();
 
         // Bind PlatformConfig from the IConfiguration root. IOptionsMonitor hot-reload comes free
@@ -585,6 +609,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<PlatformConfig>>(sp =>
             new PlatformConfigOptionsValidator(
                 sp.GetService<ILogger<PlatformConfigOptionsValidator>>()));
+        // #5287: provider-owned configuration rules (for example a provider's host binding) are
+        // validated by the provider package that owns the instance, never by the gateway.
+        services.AddSingleton(providerAuth);
+        services.AddSingleton<IValidateOptions<PlatformConfig>>(providerAuth);
+        services.Replace(ServiceDescriptor.Singleton(providerAuth.Policies));
 
         // #3281: the world event bus and the provider-health observer are registered together
         // because neither is useful alone. The bus had no publisher and no registration at all -
@@ -601,7 +630,7 @@ public static class GatewayServiceCollectionExtensions
                 serviceProvider.GetRequiredService<ILogger<WorldEventProviderHealthObserver>>(),
                 serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System));
 
-        services.TryAddSingleton<GatewayAuthManager>();
+        services.AddProviderHost();
 
         // #3015: singleton by design. The whole point of the exhaustion lane is that the condition
         // is REMEMBERED between turns -- a per-scope registry would forget it immediately and
@@ -647,7 +676,8 @@ public static class GatewayServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton(serviceProvider =>
             CreatePlatformConfigWriter(
                 resolvedConfigPath,
-                serviceProvider.GetRequiredService<IFileSystem>())));
+                serviceProvider.GetRequiredService<IFileSystem>(),
+                serviceProvider.GetRequiredService<ProviderAuthConfigurationValidator>())));
 
         // #2834: the world identity is resolved EXACTLY ONCE, here, against the same resolved config
         // path the writer uses. Both the injected value and the bootstrap write below consume this
@@ -721,6 +751,7 @@ public static class GatewayServiceCollectionExtensions
         services.AddHostedService(serviceProvider => PlatformAgentReconciliationService.Create(
             serviceProvider.GetRequiredService<BotNexusHome>(),
             serviceProvider.GetRequiredService<IFileSystem>(),
+            serviceProvider.GetRequiredService<ProviderAuthConfigurationValidator>(),
             serviceProvider.GetRequiredService<ILogger<PlatformAgentReconciliationService>>()));
 
         // Reconcile config-defined model registrations before agent descriptors consume the live
@@ -738,6 +769,112 @@ public static class GatewayServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Hosts the provider-neutral contracts (#5286): provider packages contribute catalogues and
+    /// services, and the gateway discovers them rather than naming each provider. The ports those
+    /// contracts read are bound to the gateway's single configuration and credential authorities,
+    /// so a provider never sees a second copy of either.
+    /// </summary>
+    /// <remarks>
+    /// Requires <see cref="IOptionsMonitor{TOptions}"/> of <see cref="PlatformConfig"/>, logging and
+    /// <see cref="IFileSystem"/>, which <see cref="AddPlatformConfiguration"/> supplies.
+    /// </remarks>
+    public static IServiceCollection AddProviderHost(this IServiceCollection services)
+    {
+        // The credential store and policy resolver are process singletons. AddPlatformConfiguration
+        // replaces the resolver with the configuration validator's, so writes and credentials are
+        // judged by one set of contributors.
+        services.TryAddSingleton<AuthFileCredentialCache>();
+        services.TryAddSingleton<ProviderAuthPolicyResolver>();
+        // The observer is optional: AddPlatformConfiguration registers the world-event observer, and
+        // a host without it reports refresh outcomes nowhere.
+        services.TryAddSingleton(sp => new GatewayAuthManager(
+            sp.GetRequiredService<IOptionsMonitor<PlatformConfig>>(),
+            sp.GetRequiredService<ILogger<GatewayAuthManager>>(),
+            sp.GetRequiredService<AuthFileCredentialCache>(),
+            sp.GetRequiredService<ProviderAuthPolicyResolver>(),
+            sp.GetService<IProviderHealthObserver>() ?? NullProviderHealthObserver.Instance));
+        services.AddProviderContributors().AddProviderModules();
+        services.TryAddSingleton<IProviderInstanceSource, PlatformConfigProviderInstanceSource>();
+        services.TryAddSingleton<PlatformConfigSnapshotSource>();
+        services.TryAddSingleton<IPlatformConfigSnapshotSource>(sp => sp.GetRequiredService<PlatformConfigSnapshotSource>());
+        services.TryAddSingleton<IProviderConfigurationRevisionSource, PlatformConfigProviderConfigurationRevisionSource>();
+        // Transports and catalogues are composed once at startup; both read this one revision so a
+        // reload between them cannot pair a transport with another revision's catalogue.
+        services.TryAddSingleton(sp => sp.GetRequiredService<IProviderConfigurationRevisionSource>().Capture());
+        services.TryAddSingleton<IProviderEndpointResolver>(sp => sp.GetRequiredService<GatewayAuthManager>());
+        services.TryAddSingleton<IProviderCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
+        services.TryAddSingleton<IProviderAccountCredentialSource>(sp => sp.GetRequiredService<GatewayAuthManager>());
+        services.TryAddSingleton<IProviderServiceResolver, ProviderServiceResolver>();
+        // Discovery and every transport use the host's provider clients so the host owns handler
+        // lifetimes and the provider handler pipeline.
+        services.AddProviderHttpPipeline();
+        services.TryAddSingleton(sp => ComposeApiProviders(sp.GetServices<IApiProviderContributor>()));
+        services.TryAddSingleton<ModelRegistry>();
+        services.TryAddSingleton<LlmClient>();
+        services.TryAddSingleton<WithheldProviderInstances>();
+        // Provider-key aliases follow configuration reloads, not just the startup composition.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ProviderAliasRegistryReconciler>());
+        services.TryAddSingleton<ProviderModelCatalogComposition>();
+        // Auxiliary model selection applies provider-declared tenant boundaries (#4789).
+        services.TryAddSingleton<AuxiliaryModelBoundary>();
+        services.AddHostedService<ProviderDiagnosticsLoggingService>();
+        services.AddHostedService<ProviderCatalogStartupService>();
+        return services;
+    }
+
+    // Every transport is registered once, here, before anything reads the registry: the config
+    // reconciler validates operator-chosen APIs against it and the LlmClient dispatches through it.
+    // Two contributors claiming one API is a packaging defect, so composition fails loudly rather
+    // than letting registration order pick a winner.
+    private static ApiProviderRegistry ComposeApiProviders(IEnumerable<IApiProviderContributor> contributors)
+    {
+        var registry = new ApiProviderRegistry();
+        var owners = new Dictionary<string, Type>(StringComparer.Ordinal);
+        foreach (var contributor in contributors)
+        {
+            foreach (var provider in contributor.CreateApiProviders())
+            {
+                if (owners.TryGetValue(provider.Api, out var owner))
+                    throw new InvalidOperationException(
+                        $"API '{provider.Api}' is contributed by both {owner.FullName} and {contributor.GetType().FullName}.");
+                owners.Add(provider.Api, contributor.GetType());
+                registry.Register(provider);
+            }
+        }
+
+        return registry;
+    }
+
+    // #2855: the OPTIONAL embeddings capability for the configured backend. Embeddings and chat are
+    // different endpoints, so this is a separate registry from the API providers. When the section
+    // is absent, disabled or names a protocol no provider package speaks, nothing is registered,
+    // every lookup misses, and memory retrieval stays lexical-only. Two factories claiming one
+    // protocol is a packaging defect, so it fails composition whatever the configuration says,
+    // exactly as a duplicate chat API does in ComposeApiProviders.
+    private static EmbeddingProviderRegistry ComposeEmbeddingProviders(
+        MemoryEmbeddingsConfig? config,
+        IEnumerable<IEmbeddingProviderFactory> factories)
+    {
+        var byApi = new Dictionary<string, IEmbeddingProviderFactory>(StringComparer.Ordinal);
+        foreach (var candidate in factories)
+        {
+            if (byApi.TryGetValue(candidate.Api, out var owner))
+                throw new InvalidOperationException(
+                    $"Embeddings protocol '{candidate.Api}' is contributed by both {owner.GetType().FullName} and {candidate.GetType().FullName}.");
+            byApi.Add(candidate.Api, candidate);
+        }
+
+        var registry = new EmbeddingProviderRegistry();
+        if (config is not { Provider: { } provider, BaseUrl: { } baseUrl, Model: { } model } || !config.IsComplete())
+            return registry;
+
+        if (byApi.GetValueOrDefault(MemoryEmbeddingsConfig.ProviderApi) is { } factory)
+            registry.Register(factory.Create(new EmbeddingEndpoint(provider, baseUrl, model, config.Dimensions, config.ApiKey)));
+
+        return registry;
+    }
+
     private static string ResolveConfiguredPath(string configDirectory, string configuredPath)
         => Path.IsPathRooted(configuredPath)
             ? Path.GetFullPath(configuredPath)
@@ -753,13 +890,14 @@ public static class GatewayServiceCollectionExtensions
         target.Cron = source.Cron;
     }
 
-    private static PlatformConfig LoadConfigForRegistration(IConfiguration? configuration, string resolvedConfigPath, IFileSystem fileSystem)
+    private static PlatformConfig LoadConfigForRegistration(
+        IConfiguration? configuration, string resolvedConfigPath, IFileSystem fileSystem, ProviderAuthConfigurationValidator providerAuth)
     {
         // #3504: no hand-rolled load. When no IConfiguration was threaded in (tests, CLI-only
         // usage) build the same provider pipeline the gateway uses rather than reading the file
         // directly - so the store is visible and last-known-good applies in every host.
         configuration ??= new ConfigurationBuilder()
-            .AddPlatformConfiguration(resolvedConfigPath)
+            .AddPlatformConfiguration(resolvedConfigPath, providerAuth: providerAuth)
             .Build();
 
         var config = new PlatformConfig();
@@ -808,11 +946,14 @@ public static class GatewayServiceCollectionExtensions
     /// copies of "which writers does this path need" is precisely how the gateway and the CLI would
     /// drift into disagreeing about where a write lands.
     /// </remarks>
-    private static PlatformConfigWriter CreatePlatformConfigWriter(string configPath, IFileSystem fileSystem)
+    private static PlatformConfigWriter CreatePlatformConfigWriter(
+        string configPath,
+        IFileSystem fileSystem,
+        ProviderAuthConfigurationValidator providerAuth)
     {
         var directory = Path.GetDirectoryName(configPath) ?? PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem);
         var backup = new ConfigBackupService(Path.Combine(directory, "backups"), fileSystem);
-        return BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, fileSystem, backup);
+        return BotNexus.Gateway.Configuration.Writers.ConfigWriterFactory.Create(configPath, fileSystem, providerAuth, backup);
     }
 
     /// <summary>

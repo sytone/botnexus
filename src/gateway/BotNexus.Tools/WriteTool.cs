@@ -128,6 +128,7 @@ public sealed class WriteTool : IAgentTool
         CancellationToken cancellationToken = default,
         AgentToolUpdateCallback? onUpdate = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var rawPath = arguments["path"]?.ToString()
                       ?? throw new ArgumentException("Missing required argument: path.");
         var content = arguments["content"]?.ToString()
@@ -145,6 +146,7 @@ public sealed class WriteTool : IAgentTool
         var parent = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrWhiteSpace(parent))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _fileSystem.Directory.CreateDirectory(parent);
         }
 
@@ -168,7 +170,7 @@ public sealed class WriteTool : IAgentTool
                 : $"Wrote '{relativePath}' ({byteCount} bytes).";
 
             return new AgentToolResult([new AgentToolContent(AgentToolContentType.Text, message)]);
-        }).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

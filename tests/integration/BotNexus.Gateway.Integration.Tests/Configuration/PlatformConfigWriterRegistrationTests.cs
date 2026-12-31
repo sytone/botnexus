@@ -48,7 +48,7 @@ public sealed class PlatformConfigWriterRegistrationTests : IDisposable
     /// this test catches got in.
     /// </remarks>
     private PlatformConfigWriter BuildWriterFromContainer()
-        => ConfigWriterFactory.Create(_configPath, new FileSystem());
+        => ConfigWriterFactory.Create(_configPath, new FileSystem(), NoProviderAuthRules.Validator());
 
     /// <summary>
     /// With a store present, a write through the container-built writer lands in BOTH backends.

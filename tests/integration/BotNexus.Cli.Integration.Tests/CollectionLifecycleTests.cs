@@ -54,7 +54,7 @@ public sealed class CollectionLifecycleTests
         // Use the same source composition as the gateway/CLI, including its provider-owned
         // change detector. Do not call Reload or CheckForChangesAsync to drive notifications.
         using var root = (ConfigurationRoot)new ConfigurationBuilder()
-            .AddPlatformConfiguration(home.ConfigPath).Build();
+            .AddPlatformConfiguration(home.ConfigPath, CliTestConfiguration.Mutation.ProviderAuth).Build();
         var services = new ServiceCollection();
         services.Configure<PlatformConfig>(root);
         services.AddSingleton<IPostConfigureOptions<PlatformConfig>>(

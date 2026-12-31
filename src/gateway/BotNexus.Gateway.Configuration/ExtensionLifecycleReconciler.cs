@@ -80,11 +80,16 @@ public sealed class ExtensionLifecycleReconciler
     }
 
     /// <summary>Creates the production pipeline shared by CLI and gateway API hosts.</summary>
-    public static ExtensionLifecycleReconciler CreateDefault(string home, string repoRoot, bool verbose = false, Action<string>? report = null)
+    public static ExtensionLifecycleReconciler CreateDefault(
+        string home,
+        string repoRoot,
+        ProviderAuthConfigurationValidator providerAuth,
+        bool verbose = false,
+        Action<string>? report = null)
     {
         home = Path.GetFullPath(home);
         repoRoot = ResolveRepositoryRoot(repoRoot);
-        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new System.IO.Abstractions.FileSystem());
+        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new System.IO.Abstractions.FileSystem(), providerAuth);
         var cloneReconciler = new ExtensionRepositoryCloneReconciler(home, registry);
         var buildService = new ExtensionProjectBuildService(
             new DotNetExtensionProjectBuildRunner(verbose),
@@ -107,7 +112,15 @@ public sealed class ExtensionLifecycleReconciler
                 .Where(project => File.Exists(Path.Combine(Path.GetDirectoryName(project)!, "botnexus-extension.json"))),
             async (_, project, staging, ct) =>
             {
-                var result = await buildService.BuildAsync(project, staging, repoRoot, ct).ConfigureAwait(false);
+                ExtensionProjectBuildResult result;
+                try
+                {
+                    result = await buildService.BuildAsync(project, staging, repoRoot, ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException ex)
+                {
+                    return ExtensionBuildOutcome.Failed("build-timeout", ex.Message);
+                }
                 return result.ExitCode == 0
                     ? ExtensionBuildOutcome.Success()
                     : ExtensionBuildOutcome.Failed("build-failed", $"dotnet build exited with code {result.ExitCode} for '{project}'.");

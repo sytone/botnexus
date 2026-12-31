@@ -1,6 +1,10 @@
 using System.Reflection;
+using BotNexus.Agent.Providers.Anthropic;
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.OpenAI;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BotNexus.Gateway.Context.Tests;
 
@@ -32,6 +36,12 @@ namespace BotNexus.Gateway.Context.Tests;
 public sealed class ContextVariantConformanceTests
 {
     private static ContextVariantRegistry Production => ContextVariantRegistry.Shared;
+
+    // The provider-declared family fallback, exactly as prompt construction resolves it, so a
+    // Copilot-served id such as grok-code-fast-1 exercises the copilot overlay it gets in production.
+    private static readonly ProviderModelFamilyHints FamilyHints = new(
+        [new AnthropicModelFamilyHint(), new CopilotModelFamilyHint(), new OpenAIModelFamilyHint()],
+        NullLogger<ProviderModelFamilyHints>.Instance);
 
     /// <summary>
     /// The section ids frozen by production discovery, not a second reflection walk or a
@@ -209,7 +219,7 @@ public sealed class ContextVariantConformanceTests
         violations.ShouldContain(v => v.Contains("identical", StringComparison.Ordinal));
     }
 
-    // ---- the acceptance test: total resolution over BuiltInModels ----
+    // ---- the acceptance test: total resolution over the shipped built-in catalogues ----
 
     [Fact]
     public void EveryBuiltInModel_ResolvesACompleteNonEmptyInstructionSet()
@@ -221,7 +231,7 @@ public sealed class ContextVariantConformanceTests
 
         foreach (var (provider, model) in models)
         {
-            var family = ModelFamilyDetector.GetModelFamily(model.Id, provider);
+            var family = ModelFamilyDetector.GetModelFamily(model.Id, FamilyHints.For(provider));
 
             foreach (var sectionId in Production.SectionIds)
             {
@@ -241,7 +251,7 @@ public sealed class ContextVariantConformanceTests
     {
         foreach (var (provider, model) in AllBuiltInModels())
         {
-            var family = ModelFamilyDetector.GetModelFamily(model.Id, provider);
+            var family = ModelFamilyDetector.GetModelFamily(model.Id, FamilyHints.For(provider));
 
             foreach (var sectionId in Production.SectionIds)
             {
@@ -263,7 +273,7 @@ public sealed class ContextVariantConformanceTests
 
         var anyModelGetsFamilySpecificGuidance = AllBuiltInModels().Any(entry =>
             !Production
-                .Resolve(ModelGuidanceSection.Id, ModelFamilyDetector.GetModelFamily(entry.Model.Id, entry.Provider), entry.Model.Id)
+                .Resolve(ModelGuidanceSection.Id, ModelFamilyDetector.GetModelFamily(entry.Model.Id, FamilyHints.For(entry.Provider)), entry.Model.Id)
                 .SequenceEqual(defaultLines));
 
         anyModelGetsFamilySpecificGuidance.ShouldBeTrue(
@@ -459,7 +469,9 @@ public sealed class ContextVariantConformanceTests
     private static IReadOnlyList<(string Provider, LlmModel Model)> AllBuiltInModels()
     {
         var registry = new ModelRegistry();
-        new BuiltInModels().RegisterAll(registry);
+        CopilotModelCatalog.RegisterInstance(registry, CopilotProviderInstances.Canonical);
+        AnthropicModelCatalog.Register(registry);
+        OpenAIModelCatalog.Register(registry);
 
         return
         [

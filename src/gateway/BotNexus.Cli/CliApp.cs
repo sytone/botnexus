@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text;
 using BotNexus.Cli.Commands;
+using BotNexus.Cli.Commands.Provider;
 using BotNexus.Cli.Services;
 using BotNexus.Gateway.Abstractions.Configuration;
 using BotNexus.Gateway.Configuration;
@@ -153,7 +154,9 @@ internal static class CliApp
             .AddSingleton<IHealthChecker, HttpHealthChecker>()
             .AddSingleton<IGatewayProcessManager, GatewayProcessManager>()
             .AddSingleton<IConfigPathResolver, ConfigPathResolver>()
+            .AddCliConfiguration()
             .AddSingleton<ValidateCommand>()
+            .AddSingleton<DoctorConfigCommand>()
             .AddSingleton<DoctorCommand>()
             .AddSingleton<InitCommand>()
             .AddSingleton<AgentCommands>()
@@ -167,7 +170,7 @@ internal static class CliApp
             .AddSingleton<PromptCommands>()
             .AddSingleton<ServeCommand>()
             .AddSingleton<UpdateCommand>()
-            .AddSingleton<ProviderCommand>()
+            .AddProviderCli()
             .AddSingleton<CronCommands>()
             .AddSingleton<PluginCommands>()
             .AddSingleton<SatelliteCommand>()

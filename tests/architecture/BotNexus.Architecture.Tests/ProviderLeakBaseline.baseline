@@ -1,0 +1,30 @@
+# Provider-leak ratchet baseline (epic #5291), read by ProviderLeakRatchetArchitectureTests.
+# Format: <repo-relative path>|<count of non-comment concrete-provider references>, sorted ordinally.
+# Project files count each <ProjectReference> to a concrete provider package (host deviation, #5289).
+# SHRINK-ONLY: never add a file or raise a count. Move provider-specific code into its provider
+# package behind a contract discovered from DI, then lower or delete the entry in the same change.
+src/agent/BotNexus.Agent.Providers.Core/Compatibility/ChatCompletionsCompat.cs|1
+src/agent/BotNexus.Agent.Providers.Core/EnvironmentApiKeys.cs|15
+src/agent/BotNexus.Agent.Providers.Core/Registry/DynamicModelCapabilities.cs|1
+src/agent/BotNexus.Agent.Providers.Core/Registry/ModelCapabilityHeuristics.cs|3
+src/extensions/BotNexus.Extensions.Plugins/Lifecycle/ClaudeMarketplaceSelection.cs|6
+src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginComponentPolicy.cs|1
+src/extensions/BotNexus.Extensions.Plugins/Lifecycle/PluginImportAdapter.cs|1
+src/extensions/BotNexus.Extensions.WebTools/WebToolsContributor.cs|1
+src/gateway/BotNexus.Cli/Commands/AgentCommands.cs|3
+src/gateway/BotNexus.Cli/Commands/PluginCommands.cs|1
+src/gateway/BotNexus.Cli/Commands/ProviderCommand.cs|9
+src/gateway/BotNexus.Gateway.Api/BotNexus.Gateway.Api.csproj|7
+src/gateway/BotNexus.Gateway.Configuration/ConfigDefinedModelRegistryReconciler.cs|5
+src/gateway/BotNexus.Gateway.Configuration/FreshInstallAgentDefaults.cs|1
+src/gateway/BotNexus.Gateway.Configuration/MemoryEmbeddingsConfig.cs|3
+src/gateway/BotNexus.Gateway.Configuration/PlatformConfig.cs|15
+src/gateway/BotNexus.Gateway.Configuration/PlatformConfigValidator.cs|5
+src/gateway/BotNexus.Gateway.Context/ModelFamilyDetector.cs|8
+src/gateway/BotNexus.Gateway.Context/Sections/ModelGuidanceSection.cs|2
+src/gateway/BotNexus.Gateway.Contracts/Sessions/CompactionOptions.cs|2
+src/gateway/BotNexus.Gateway.Sessions/TranscriptSecretRedactor.cs|2
+src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj|1
+src/gateway/BotNexus.Gateway/Security/SecretRedactor.cs|6
+src/gateway/BotNexus.Gateway/Tools/CreateAgentTool.cs|3
+src/gateway/BotNexus.Gateway/Tools/UpdateAgentTool.cs|3

@@ -9,6 +9,43 @@ namespace BotNexus.Agent.Providers.Copilot.Tests;
 
 public class CopilotOAuthTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ResolveOAuthEndpoints_WithoutOverride_UsesGitHub(string? overrideBaseUrl)
+    {
+        var (deviceCodeUrl, accessTokenUrl) = CopilotOAuth.ResolveOAuthEndpoints(overrideBaseUrl);
+
+        deviceCodeUrl.ShouldBe("https://github.com/login/device/code");
+        accessTokenUrl.ShouldBe("https://github.com/login/oauth/access_token");
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5123", "http://127.0.0.1:5123")]
+    [InlineData("http://localhost:5123/", "http://localhost:5123")]
+    [InlineData("http://[::1]:5123/fake/", "http://[::1]:5123/fake")]
+    public void ResolveOAuthEndpoints_LoopbackOverride_RedirectsBothEndpoints(string overrideBaseUrl, string root)
+    {
+        var (deviceCodeUrl, accessTokenUrl) = CopilotOAuth.ResolveOAuthEndpoints(overrideBaseUrl);
+
+        deviceCodeUrl.ShouldBe($"{root}/login/device/code");
+        accessTokenUrl.ShouldBe($"{root}/login/oauth/access_token");
+    }
+
+    [Theory]
+    [InlineData("https://evil.example.com")]
+    [InlineData("http://10.0.0.5:5123")]
+    [InlineData("ftp://127.0.0.1")]
+    [InlineData("not a uri")]
+    public void ResolveOAuthEndpoints_NonLoopbackOverride_Throws(string overrideBaseUrl)
+    {
+        var error = Should.Throw<InvalidOperationException>(() => CopilotOAuth.ResolveOAuthEndpoints(overrideBaseUrl));
+
+        error.Message.ShouldContain(CopilotOAuth.OAuthBaseUrlOverrideVariable);
+        error.Message.ShouldNotContain(overrideBaseUrl);
+    }
+
     [Fact]
     public void OAuthCredentials_CanBeCreatedWithValidProperties()
     {

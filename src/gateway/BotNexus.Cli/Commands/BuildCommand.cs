@@ -4,7 +4,7 @@ using Spectre.Console;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class BuildCommand
+internal sealed class BuildCommand(CliConfigMutation configMutation)
 {
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
     {
@@ -33,7 +33,7 @@ internal sealed class BuildCommand
             if (exitCode == 0)
             {
                 var home = CliPaths.ResolveTarget(context.ParseResult.GetValueForOption(targetOption));
-                var result = await ExtensionLifecycleReconciler.CreateDefault(home, repoRoot, verbose).ReconcileAsync(cancellationToken: context.GetCancellationToken(), purpose: ExtensionLifecyclePurpose.RepositoryMaintenance);
+                var result = await ExtensionLifecycleReconciler.CreateDefault(home, repoRoot, configMutation.ProviderAuth, verbose).ReconcileAsync(cancellationToken: context.GetCancellationToken(), purpose: ExtensionLifecyclePurpose.RepositoryMaintenance);
                 ExtensionRepositoryCommand.Report(result, "build");
             }
             context.ExitCode = exitCode;

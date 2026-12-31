@@ -13,6 +13,11 @@ namespace BotNexus.Cron.Tests;
 /// </summary>
 public sealed class CronUncooperativeActionIsolationTests
 {
+    // Liveness deadline, not a latency budget. The regressions these tests guard against block the
+    // tick or run forever (the uncooperative action is only released at the end of each test), so
+    // any finite deadline still catches them. The previous 2-5 s values tripped on CPU-contended CI
+    // runners where a healthy tick with several SQLite writes simply had not been scheduled yet.
+    private static readonly TimeSpan LivenessDeadline = TimeSpan.FromSeconds(30);
     [Fact]
     public async Task TimedOutUncooperativeAction_DoesNotBlockTickOrUnrelatedDueJobs()
     {
@@ -24,7 +29,7 @@ public sealed class CronUncooperativeActionIsolationTests
         await SeedDueJobAsync(store, "noop", unrelated.ActionType);
         var scheduler = CreateScheduler(store.Store, [stuck, unrelated]);
 
-        await InvokeProcessTickAsync(scheduler).WaitAsync(TimeSpan.FromSeconds(5));
+        await InvokeProcessTickAsync(scheduler).WaitAsync(LivenessDeadline);
 
         stuck.ExecutionCount.ShouldBe(1);
         unrelated.ExecutionCount.ShouldBe(2, "both unrelated due jobs must execute after the stuck run times out");
@@ -45,11 +50,11 @@ public sealed class CronUncooperativeActionIsolationTests
         await SeedDueJobAsync(store, "unrelated", unrelated.ActionType);
         var scheduler = CreateScheduler(store.Store, [stuck, unrelated]);
 
-        await InvokeProcessTickAsync(scheduler).WaitAsync(TimeSpan.FromSeconds(5));
+        await InvokeProcessTickAsync(scheduler).WaitAsync(LivenessDeadline);
         await store.Store.SetNextRunAtAsync(JobId.From("stuck"), DateTimeOffset.UtcNow.AddMinutes(-1));
         await store.Store.SetNextRunAtAsync(JobId.From("unrelated"), DateTimeOffset.UtcNow.AddMinutes(-1));
 
-        await InvokeProcessTickAsync(scheduler).WaitAsync(TimeSpan.FromSeconds(2));
+        await InvokeProcessTickAsync(scheduler).WaitAsync(LivenessDeadline);
 
         stuck.ExecutionCount.ShouldBe(1, "the quarantined action must not overlap itself");
         unrelated.ExecutionCount.ShouldBe(2, "a later scheduler tick must remain live for unrelated jobs");
@@ -71,8 +76,8 @@ public sealed class CronUncooperativeActionIsolationTests
         await SeedDueJobAsync(store, "stuck", stuck.ActionType, timeoutSeconds: 1);
         var scheduler = CreateScheduler(store.Store, [stuck]);
 
-        var first = await scheduler.RunNowAsync(JobId.From("stuck")).WaitAsync(TimeSpan.FromSeconds(5));
-        var repeat = await scheduler.RunNowAsync(JobId.From("stuck")).WaitAsync(TimeSpan.FromSeconds(2));
+        var first = await scheduler.RunNowAsync(JobId.From("stuck")).WaitAsync(LivenessDeadline);
+        var repeat = await scheduler.RunNowAsync(JobId.From("stuck")).WaitAsync(LivenessDeadline);
 
         first.Status.ShouldBe(CronRunStatus.TimedOut);
         repeat.Status.ShouldBe(CronRunStatus.Skipped);
@@ -93,11 +98,11 @@ public sealed class CronUncooperativeActionIsolationTests
         var scheduler = CreateScheduler(store.Store, [stuck]);
 
         var first = scheduler.RunNowAsync(JobId.From("stuck"));
-        await stuck.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await stuck.Started.Task.WaitAsync(LivenessDeadline);
         var repeat = scheduler.RunNowAsync(JobId.From("stuck"));
 
-        (await first.WaitAsync(TimeSpan.FromSeconds(5))).Status.ShouldBe(CronRunStatus.TimedOut);
-        (await repeat.WaitAsync(TimeSpan.FromSeconds(2))).Status.ShouldBe(CronRunStatus.Skipped);
+        (await first.WaitAsync(LivenessDeadline)).Status.ShouldBe(CronRunStatus.TimedOut);
+        (await repeat.WaitAsync(LivenessDeadline)).Status.ShouldBe(CronRunStatus.Skipped);
         stuck.ExecutionCount.ShouldBe(1, "a trigger queued before quarantine publication must not start later");
 
         stuck.Release();
@@ -115,13 +120,13 @@ public sealed class CronUncooperativeActionIsolationTests
         await SeedDueJobAsync(store, "stuck", stuck.ActionType, timeoutSeconds: 1);
         var scheduler = CreateScheduler(store.Store, [stuck], services.GetRequiredService<IServiceScopeFactory>());
 
-        var run = await scheduler.RunNowAsync(JobId.From("stuck")).WaitAsync(TimeSpan.FromSeconds(5));
+        var run = await scheduler.RunNowAsync(JobId.From("stuck")).WaitAsync(LivenessDeadline);
 
         run.Status.ShouldBe(CronRunStatus.TimedOut);
         disposal.IsDisposed.ShouldBeFalse("the abandoned action can still use services from its execution scope");
 
         stuck.Release();
-        await disposal.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await disposal.Disposed.Task.WaitAsync(LivenessDeadline);
         disposal.IsDisposed.ShouldBeTrue();
     }
 

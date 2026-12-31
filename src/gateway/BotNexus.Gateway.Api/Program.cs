@@ -8,28 +8,12 @@ using BotNexus.Gateway.Abstractions.Channels;
 using BotNexus.Gateway.Abstractions.Isolation;
 using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Extensions;
-using BotNexus.Agent.Providers.Core.Logging;
 using BotNexus.Gateway.Abstractions.Security;
 using Microsoft.Extensions.Logging;
-using BotNexus.Agent.Providers.Core.Resilience;
-using BotNexus.Agent.Providers.Anthropic;
-using BotNexus.Agent.Providers.Copilot.Headers;
-using BotNexus.Agent.Providers.Copilot.Messages;
-using BotNexus.Agent.Providers.Copilot.Responses;
-using BotNexus.Agent.Providers.Copilot.Completions;
-using BotNexus.Agent.Providers.Copilot.Fusion;
 using BotNexus.Agent.Providers.Core;
-using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
 using Microsoft.Extensions.Options;
-using BotNexus.Agent.Providers.OpenAI;
-using BotNexus.Agent.Providers.OpenAICompat;
-using BotNexus.Agent.Providers.Core.Embeddings;
-using BotNexus.Agent.Providers.Copilot;
-using BotNexus.Agent.Providers.Copilot.Discovery;
-using BotNexus.Agent.Providers.GitHubModels;
-using BotNexus.Agent.Providers.IntegrationMock;
 using BotNexus.Gateway.Models;
 using BotNexus.Cron;
 using BotNexus.Cron.Extensions;
@@ -56,7 +40,6 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args
 });
-builder.Services.AddSingleton<CopilotHeaderQuotaStore>();
 
 // Enable running as an OS service (no-op when running interactively)
 builder.Host.UseSystemd();
@@ -78,7 +61,14 @@ var resolvedConfigPath = string.IsNullOrWhiteSpace(platformConfigPath)
     ? PlatformConfigLoader.GetDefaultConfigPath(new System.IO.Abstractions.FileSystem())
     : Path.GetFullPath(platformConfigPath);
 
-await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(),
+// The provider-owned configuration rules are composed once, here, from the provider packages deployed
+// with the gateway: the configuration source, every writer, options validation and the credential
+// manager all receive this instance (or its resolver), so one process never judges a provider binding
+// by two different rule sets.
+var providerAuth = new ProviderAuthConfigurationValidator(new ProviderAuthPolicyResolver(
+    ProviderContributorServiceCollectionExtensions.CreateDeployedContracts<BotNexus.Agent.Providers.Core.Authentication.IProviderAuthContributor>()));
+
+await CoreSkillsUpgrade.ApplyAsync(resolvedConfigPath, new System.IO.Abstractions.FileSystem(), providerAuth,
     (exception, path) => Log.Warning(exception, "Ignoring invalid extension manifest during skills upgrade: {ManifestPath}", path));
 
 // Add config.json to the IConfiguration pipeline so IOptionsMonitor<T> gets reload and extension
@@ -102,7 +92,8 @@ if (IsValidJsonFile(resolvedConfigPath))
             resolvedConfigPath,
             optional: true,
             reloadOnChange: true,
-            onLoadFailure: (message, ex) => Log.Error(ex, "{Message}", message));
+            onLoadFailure: (message, ex) => Log.Error(ex, "{Message}", message),
+            providerAuth: providerAuth);
     }
     catch (Exception ex)
     {
@@ -213,11 +204,12 @@ builder.Services.AddBotNexusGateway(builder.Configuration);
 builder.Services.AddDiagnosticsHardening();
 builder.Services.AddProviderHealthCheck();
 builder.Services.AddBotNexusCron();
-builder.Services.AddPlatformConfiguration(resolvedConfigPath, builder.Configuration);
-builder.Services.AddSingleton(new ExtensionRepositoryRegistryService(resolvedConfigPath, new System.IO.Abstractions.FileSystem()));
+builder.Services.AddPlatformConfiguration(providerAuth, resolvedConfigPath, builder.Configuration);
+builder.Services.AddSingleton(new ExtensionRepositoryRegistryService(resolvedConfigPath, new System.IO.Abstractions.FileSystem(), providerAuth));
 builder.Services.AddSingleton(sp => ExtensionLifecycleReconciler.CreateDefault(
     Path.GetDirectoryName(resolvedConfigPath)!,
-    builder.Environment.ContentRootPath));
+    builder.Environment.ContentRootPath,
+    providerAuth));
 builder.Services.Configure<CronOptions>(options =>
 {
     options.PromptTemplates = startupPlatformConfig.PromptTemplates?
@@ -360,185 +352,9 @@ builder.Services.AddSwaggerGen(options =>
     if (File.Exists(xmlPath))
         options.IncludeXmlComments(xmlPath, includeControllerXmlComments: true);
 });
-builder.Services.AddSingleton<ApiProviderRegistry>();
-builder.Services.AddSingleton<ModelRegistry>();
-builder.Services.AddSingleton<BuiltInModels>();
-
-// Provider usage: rate-limit headroom captured off every provider response, plus the observed
-// burn derived from it. Singleton because the whole point is a live rolling view held across
-// requests; nothing here is persisted (see ProviderUsageStore for why).
-builder.Services.AddSingleton<IProviderUsageStore, ProviderUsageStore>();
-builder.Services.AddTransient<ProviderRateLimitHandler>(sp => new ProviderRateLimitHandler(
-    sp.GetRequiredService<IProviderUsageStore>(),
-    sp.GetRequiredService<ILogger<ProviderRateLimitHandler>>()));
-
-builder.Services.AddHttpClient();
-builder.Services.AddTransient<ProviderExceptionalDiagnosticsHandler>();
-builder.Services.AddTransient<ProviderLoggingHandler>(sp =>
-{
-    // Always wire the gateway's shared SecretRedactor into the handler so that any API key or
-    // token that leaks into a request/response body (not just the well-known auth headers) is
-    // scrubbed before it is written to the logs. Redaction is applied unconditionally whenever
-    // the handler logs; the config flag below only controls whether the handler logs at all.
-    var redactor = sp.GetService<ISecretRedactor>();
-    // #3282: the flag is captured as a PREDICATE over the live options monitor, not as a bool.
-    // Reading it here would freeze the operator's choice at DI-construction time, which is exactly
-    // the restart requirement this indirection removes.
-    var configMonitor = sp.GetService<IOptionsMonitor<PlatformConfig>>();
-    return new ProviderLoggingHandler(
-        sp.GetRequiredService<ILogger<ProviderLoggingHandler>>(),
-        redactor is null ? null : redactor.Redact,
-        () => configMonitor?.CurrentValue?.Gateway?.EnableProviderRequestLogging == true);
-});
-builder.Services.AddHttpClient("BotNexus", client =>
-{
-    client.Timeout = TimeSpan.FromMinutes(10);
-})
-.AddHttpMessageHandler<ProviderExceptionalDiagnosticsHandler>()
-.AddHttpMessageHandler(sp =>
-    // Retry transient provider transport failures (notably HTTP 421 Misdirected Request from
-    // Copilot endpoints) inside the terminal exceptional-diagnostics handler, so exhausted retries
-    // produce one payload-free event before they are converted into exceptions/empty responses.
-    // Benefits every provider that flows through
-    // the shared provider HttpClient, including the session compaction summary call.
-    new TransientHttpRetryHandler(
-        sp.GetService<ILoggerFactory>()?.CreateLogger<TransientHttpRetryHandler>()))
-.AddHttpMessageHandler(sp =>
-{
-    // #3282: attached UNCONDITIONALLY. IHttpClientFactory caches this pipeline for the named
-    // client's handler lifetime, so any branch taken here is permanent until restart. The handler
-    // itself re-reads the config flag and the Debug level on every request, which is what makes
-    // `botnexus config set gateway.enableProviderRequestLogging true` take effect on a live gateway.
-    return sp.GetRequiredService<ProviderLoggingHandler>();
-})
-.AddHttpMessageHandler(sp =>
-    // Innermost of the provider handlers, deliberately: the retry handler invokes this inner
-    // pipeline once per HTTP wire attempt, so usage records every response, including intermediate
-    // retriable failures. Transport exceptions have no response and are therefore not observed.
-    sp.GetRequiredService<ProviderRateLimitHandler>());
-builder.Services.AddSingleton<HttpClient>(sp =>
-{
-    var factory = sp.GetRequiredService<IHttpClientFactory>();
-    return factory.CreateClient("BotNexus");
-});
-builder.Services.AddSingleton<LlmClient>(serviceProvider =>
-{
-    var apiProviders = serviceProvider.GetRequiredService<ApiProviderRegistry>();
-    var models = serviceProvider.GetRequiredService<ModelRegistry>();
-    var httpClient = serviceProvider.GetRequiredService<HttpClient>();
-    var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
-
-    // #2485: static provider message converters have no injected logger; give them the ambient
-    // factory so dropped image content parts are warned about instead of vanishing silently.
-    ProviderDiagnostics.LoggerFactory = loggerFactory;
-
-    // #2881: the SAME shared SecretRedactor already wired into ProviderLoggingHandler above is
-    // handed to every provider, so a credential a provider echoes back in a 401/403 body is
-    // scrubbed on the EXCEPTION path too, not just the logging path. Without this, the raw body is
-    // interpolated into an exception message that Agent.cs persists as the session-visible
-    // ErrorMessage and renders to the user. Resolved with GetService: the redactor is optional at
-    // this seam and a null one degrades to a no-op rather than dropping diagnostics.
-    var providerSecretRedactor = serviceProvider.GetService<ISecretRedactor>();
-
-    apiProviders.Register(new AnthropicProvider(httpClient, providerSecretRedactor));
-    var copilotHeaderSink = serviceProvider.GetRequiredService<CopilotHeaderQuotaStore>();
-    apiProviders.Register(new CopilotMessagesProvider(httpClient, providerSecretRedactor, copilotHeaderSink));
-    apiProviders.Register(new OpenAICompletionsProvider(httpClient, loggerFactory.CreateLogger<OpenAICompletionsProvider>(), providerSecretRedactor));
-    apiProviders.Register(new OpenAIResponsesProvider(httpClient, loggerFactory.CreateLogger<OpenAIResponsesProvider>(), providerSecretRedactor));
-
-    apiProviders.Register(new CopilotCompletionsProvider(httpClient, loggerFactory.CreateLogger<CopilotCompletionsProvider>(), providerSecretRedactor, copilotHeaderSink));
-    apiProviders.Register(new CopilotResponsesProvider(httpClient, loggerFactory.CreateLogger<CopilotResponsesProvider>(), providerSecretRedactor, copilotHeaderSink));
-    // #5179: Fusion (Standard, High, Max) resolves per run to a concrete model already registered by discovery.
-    apiProviders.Register(new CopilotFusionProvider(httpClient, models.GetModel, loggerFactory.CreateLogger<CopilotFusionProvider>()));
-    apiProviders.Register(new OpenAICompatProvider(httpClient));
-    apiProviders.Register(new IntegrationMockProvider());
-
-    var platformConfig = serviceProvider.GetRequiredService<IOptionsMonitor<PlatformConfig>>().CurrentValue;
-    MicrosoftFoundryProviderComposition.Register(
-        platformConfig,
-        apiProviders,
-        models,
-        loggerFactory,
-        providerSecretRedactor);
-
-    // #2855: register the OPTIONAL embeddings capability for the configured backend. This is a
-    // separate registry from apiProviders on purpose - embeddings and chat are different
-    // endpoints, and every provider above serves only the latter. When the section is absent or
-    // disabled nothing is registered, every lookup misses, and memory retrieval stays
-    // lexical-only exactly as it is today.
-    var embeddingsConfig = serviceProvider.GetService<IOptions<MemoryEmbeddingsConfig>>()?.Value;
-    if (embeddingsConfig?.IsComplete() == true)
-    {
-        serviceProvider.GetRequiredService<EmbeddingProviderRegistry>().Register(
-            new OpenAICompatEmbeddingProvider(
-                httpClient,
-                embeddingsConfig.Provider!,
-                embeddingsConfig.BaseUrl!,
-                [new EmbeddingModelDescriptor(embeddingsConfig.Model!, embeddingsConfig.Dimensions)],
-                embeddingsConfig.ApiKey,
-                providerSecretRedactor));
-    }
-
-    // #1639: resolve the per-provider API endpoint (enterprise vs individual GitHub Copilot
-    // host from auth.json) up-front and hand it to RegisterAll so every Copilot model is born
-    // with the CORRECT BaseUrl. No downstream consumer patches model.BaseUrl anymore.
-    var authManager = serviceProvider.GetRequiredService<GatewayAuthManager>();
-
-    var builtInModels = serviceProvider.GetRequiredService<BuiltInModels>();
-    builtInModels.RegisterAll(models, authManager.GetApiEndpoint);
-    new IntegrationMockModels().RegisterAll(models);
-    GitHubModelsProvider.RegisterModels(models);
-
-    var copilotInstances = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "github-copilot" };
-    if (platformConfig.Providers is not null)
-    {
-        foreach (var (providerName, providerConfig) in platformConfig.Providers)
-        {
-            if (providerConfig.Enabled &&
-                string.Equals(providerConfig.Type, "github-copilot", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(providerName, "github-copilot", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(providerName, "copilot", StringComparison.OrdinalIgnoreCase))
-            {
-                builtInModels.RegisterCopilotInstance(models, providerName, authManager.GetApiEndpoint);
-                copilotInstances.Add(providerName);
-            }
-        }
-    }
-
-    // Dynamic model discovery: overlay live API models independently for every configured Copilot
-    // instance. Discovery is best-effort — failures retain that instance's built-in catalogue.
-    var discoveryClient = new CopilotDiscoveryClient(httpClient);
-    var copilotDiscoveries = copilotInstances.Select(providerInstance =>
-        (IModelDiscoveryProvider)new CopilotModelDiscoveryProvider(
-            discoveryClient,
-            async ct =>
-            {
-                var apiKey = await authManager.GetApiKeyAsync(providerInstance, ct);
-                var endpoint = authManager.GetApiEndpoint(providerInstance);
-                return (apiKey, endpoint);
-            },
-            loggerFactory.CreateLogger<CopilotModelDiscoveryProvider>(),
-            providerInstance));
-
-    // The Anthropic-direct list was hardcoded in BuiltInModels, so a retired model id stayed
-    // selectable in the portal until someone traced a 404 that surfaced only as an empty run.
-    // Overlay the account's real models exactly as the Copilot path above already does.
-    var anthropicDiscovery = new AnthropicModelDiscoveryProvider(
-        httpClient,
-        ct => authManager.GetApiKeyAsync("anthropic", ct),
-        loggerFactory.CreateLogger<AnthropicModelDiscoveryProvider>());
-
-    var discoveryService = new ModelDiscoveryService(
-        models,
-        copilotDiscoveries.Append(anthropicDiscovery),
-        loggerFactory.CreateLogger<ModelDiscoveryService>());
-    discoveryService.DiscoverAndRegisterAsync().GetAwaiter().GetResult();
-
-    // Config-defined providers are projected by ConfigDefinedModelRegistryReconciler. It owns one
-    // atomic overlay and watches IOptionsMonitor, so startup and later reloads use the same path.
-
-    return new LlmClient(apiProviders, models);
-});
+// Provider transports, the provider HTTP pipeline, the model registry and its startup catalogue
+// composition are owned by AddProviderHost (#5289): every provider package contributes through
+// discovered contracts, so this host names none of them.
 
 // Boot-time extension load report (#2220): capture the raw load results so a failing
 // extension is not merely a bootstrap warning that leaves /health green. The report is

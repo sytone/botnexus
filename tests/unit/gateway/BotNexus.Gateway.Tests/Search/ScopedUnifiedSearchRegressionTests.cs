@@ -455,6 +455,7 @@ public sealed class ScopedUnifiedSearchRegressionTests
             var fileSystem = Substitute.For<IFileSystem>();
             fileSystem.File.Returns(files);
             fileSystem.Directory.Returns(mock.Directory);
+            fileSystem.DirectoryInfo.Returns(mock.DirectoryInfo);
             fileSystem.Path.Returns(mock.Path);
             fileSystem.FileInfo.Returns(mock.FileInfo);
 

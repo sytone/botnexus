@@ -16,7 +16,7 @@ public sealed class AnthropicModelDiscoveryTests
     private const string SonnetId = "claude-sonnet-4-5-20250929";
 
     [Fact]
-    public async Task DiscoverModels_NoCredential_ReturnsNullSoBuiltInModelsSurvive()
+    public async Task DiscoverModels_NoCredential_ReturnsNullSoBuiltInCatalogueSurvives()
     {
         var provider = MakeProvider(new StubHandler(_ => Json(PageJson(SonnetId))), apiKey: null);
 
@@ -281,7 +281,7 @@ public sealed class AnthropicModelDiscoveryTests
     {
         // 1M is opt-in per request, not the default. Registering the advertised maximum would make
         // the beta tier look like the default and inflate every budget derived from ContextWindow.
-        // BuiltInModels encodes the same distinction for Sonnet 4.5.
+        // AnthropicModelCatalog encodes the same distinction for Sonnet 4.5.
         var info = Info(SonnetId, maxInputTokens: 1_000_000);
 
         var model = AnthropicModelDiscoveryProvider.MapToLlmModel(info);

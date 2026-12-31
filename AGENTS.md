@@ -119,6 +119,8 @@ All planning items (features, bugs, improvements, refactors) are tracked as **Gi
    - User interactions (clicks, input)
    - Edge cases (loading, error, empty lists)
 
+10. **Keep tests fast.** Measure touched projects' per-test TRX durations before and after, and report them in the PR; see [Test time and efficiency](tests/AGENTS.md#test-time-and-efficiency).
+
 ### Test Warnings
 
 **Fix all compiler warnings in tests, including nullable and async warnings.** Do not use `#nullable disable`, `#pragma warning disable`, or null-forgiving operators (`!`) to silence warnings — fix the underlying code:
@@ -217,6 +219,64 @@ Common properties and package versions are centralized — **do not duplicate th
 
 ## Code Practices
 
+### Design Quality
+
+**Design quality outranks a minimal diff.** Write object-oriented code with clean abstractions, and apply SOLID deliberately rather than by habit:
+
+- **Single responsibility.** A class has one reason to change. Split controllers, managers and `Program.cs` composition that accumulate unrelated concerns, rather than adding one more branch.
+- **Open/closed.** Adding a variant - a provider, channel, tool or extension - must not require edits across unrelated files. If a new variant means touching a gateway service, a controller, the CLI and the Portal, the abstraction is missing. Add the contract, do not add the branch.
+- **Liskov substitution.** Implementations honour their contract fully. Do not type-check for a concrete implementation, and do not throw `NotSupportedException` for members the contract promises.
+- **Interface segregation.** Keep contracts small and role-shaped. Do not add a capability that only one implementation has to a shared interface or context object; give it its own contract.
+- **Dependency inversion.** Core and gateway code depend on abstractions resolved from DI, never on a concrete package. Avoid static registries, service locators and hard-coded lists of known implementations.
+
+**Keep variant-specific code in its own package.** Provider-, channel- and extension-specific logic belongs in the package that owns that variant. Gateway, API, controllers, CLI and Portal consume contracts and stay ignorant of which implementations are registered. A `switch` or `if` on a provider id, channel name or concrete type outside its owning package is a design defect. Some existing host-side registration still requires such edits; provider registration in `Program.cs` is tracked by epic #5291. Follow those mechanisms until they are replaced, keep each to a single registration call, and never add new ones.
+
+**No shotgun coding.** When a change needs the same kind of edit in many files, stop and introduce the abstraction that makes it a single edit. Do not repeat the pattern.
+
+**Do not assume existing code is correct.** Existing code contains deviations from these rules, so it is not a template. When code in a change's scope violates them, fix it properly rather than wrapping or copying it. When it is out of scope, file an issue rather than extending the deviation.
+
+**Review for design, not just behaviour.** Green tests do not prove good structure. Reviewers block on missing abstractions, leaked implementation details, god classes, duplicated logic and compatibility shims as readily as on bugs.
+
+### Correctness and Security Rules
+
+These five defect classes account for most review findings on BotNexus PRs. Get them right while writing, so review confirms the work instead of discovering these problems for the first time. Each rule needs a test that would fail without it.
+
+1. **Secrets never reach output.** Tokens, API keys, refresh tokens and passwords must not appear in `ToString()`, logs, exception messages, CLI output or serialised JSON.
+   - A `record` holding a secret overrides `PrintMembers` or `ToString`; the compiler-generated one prints every property.
+   - Mark a secret property on any serialisable type `[JsonIgnore]`, unless the type is the persistence DTO for that secret.
+   - Redact by key with case-insensitive matching (`apiKey`, `ApiKey` and `APIKEY` are the same key), and redact `auth:` references in verbose output.
+2. **Bind credentials and endpoints to their owner.** Before using or overwriting a credential, an endpoint or a host, resolve which provider and instance owns it.
+   - Never reuse one owner's credential for another provider, instance, alias or tenant.
+   - Compare hosts and authorities exactly after normalisation, never by prefix or suffix.
+   - A conflict between claimants fails closed. Never let registration order pick a winner.
+3. **One configuration snapshot per operation.** Configuration hot-reloads, so reading `IOptionsMonitor<T>.CurrentValue` twice can return two different configurations.
+   - Take one snapshot at the start of the operation and pass it down.
+   - Recheck that it is current only at the commit point, with a cheap reference or generation comparison.
+   - Never check a condition, release a lock (or await I/O), and then act on that check. Hold the lock across the act, or re-validate after acquiring it.
+   - Do not add a per-component staleness mechanism. Use the shared one.
+4. **Treat external text as untrusted in output.** Before user-, config- or network-supplied text (names, URLs, paths, device-flow URIs, error bodies) goes into Spectre markup, terminal output, HTML or a copy-paste shell hint:
+   - escape it for that sink (`Markup.Escape`), and strip ANSI escape and control characters;
+   - quote shell hints literally, because `$` and backticks expand in Bash and PowerShell.
+5. **Fail closed and visibly.**
+   - Never use an empty `catch`, or a `catch` that returns a default as if nothing failed. A corrupt store must surface as an error, not as "nothing configured".
+   - A safety dependency (validator, policy, guard) is a required parameter, never `X? x = null`, so skipping it has to be explicit.
+   - A lock timeout, cancellation or partial write is reported as a failure, never as success.
+   - Retries are bounded and only retry transient failures; a permissions error is not transient.
+
+**Self-review before the first push.** Before opening or updating a PR, review your own diff against these five rules and the Design Quality rules above, ideally with a code-review agent, and fix what you find. Every review round costs a full CI run, so a finding fixed locally is far cheaper than one fixed after review. The architecture ratchets in `tests/architecture/BotNexus.Architecture.Tests/` enforce parts of these rules mechanically; run them locally before pushing.
+
+**Keep PRs reviewable.** Aim for under about 1,500 changed lines. Split larger work into independently mergeable PRs, or into a stacked PR (see [Branch & PR Conventions](#branch--pr-conventions)). Each pushed fix to a large PR triggers a new review pass over new code, so oversized PRs collect findings round after round instead of converging.
+
+**Batch review fixes and test runs.** Every push to a PR that changes code triggers a full CI run and a fresh review pass; pushes that touch only Markdown are excluded by `ci-build-test.yml`'s `paths-ignore`. Local and `local-container` test runs cost time too, especially for large projects such as `BotNexus.Cli.Tests` or the BlazorClient tests. Treat each test run, in every environment, as a deliberate checkpoint rather than a reflex after each edit.
+- Collect every open finding first: all review threads, failing checks and your own self-review.
+- When a fix touches shared code, check the rest of the code for the same defect class in that batch, rather than waiting for the reviewer to find each instance.
+- Fix them together, build once, then test once for the batch with the narrowest [scope](docs/development/running-tests.md#choose-a-scope-and-environment) that covers it:
+  - `focused` with a filter while iterating on one unit test;
+  - `impacted` in `local-container` once before pushing the batch.
+
+  Do not run a large project or a broad scope per commit or per finding, and do not re-run a suite whose inputs have not changed since it last passed.
+- Push once per batch. Never push to address a single comment while others are still open, and do not push again while CI is still running unless you are fixing that run's failure. The remote CI run is the gate; a local run before the push is there to avoid a failed CI round trip, not to duplicate CI.
+
 ### Strongly Typed IDs and Value Objects
 
 **A domain concept that has rules gets a type, not a `string`.** BotNexus uses [Vogen](https://github.com/SteveDunn/Vogen) source-generated value objects in `BotNexus.Domain.Primitives` for identifiers and constrained values. The canonical set is `AgentId`, `ConversationId`, `SessionId`, `UserId`, `RunId`, `JobId`, `ToolId`, `ToolName`, `WorkingDir`, `ConversationTitle`, and their siblings in that namespace.
@@ -270,6 +330,11 @@ var configDir = "C:\\Users\\test\\.botnexus";
 var tempDir = "/tmp/botnexus-tests";
 var path = workspace + "\\" + filename;
 ```
+
+### Child Processes and Filesystem Walks
+
+- **Never write a child process's stdin to completion before draining its stdout and stderr.** Start both reads first, then write; a reply that fills the pipe buffer otherwise deadlocks both processes. Bound every process exchange with a deadline plus the caller's `CancellationToken`, and kill the process tree when either fires.
+- **Recursive filesystem walks prune during descent and stay lazy.** Use `WorkspaceTreeWalker` (`BotNexus.Tools.Utils`), which skips dot-directories, `node_modules`, `__pycache__` and `__pypackages__` before listing them, honours a max depth, observes cancellation, and lets callers stop at their result cap. Do not enumerate a whole tree and filter or sort it afterwards. Security validation that must see hidden and dependency trees is the deliberate exception.
 
 ### Shell Command Tests
 

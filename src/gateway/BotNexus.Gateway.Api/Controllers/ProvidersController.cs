@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Core.AccountUsage;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Configuration;
@@ -15,18 +16,29 @@ public sealed class ProvidersController : ControllerBase
     private readonly IProviderHealthCheck? _healthCheck;
     private readonly IOptionsMonitor<PlatformConfig>? _platformConfig;
     private readonly ConfigDefinedModelRegistryReconciler? _configModelReconciler;
+    private readonly IReadOnlyList<IProviderAccountUsageSource> _usageSources;
 
     /// <inheritdoc cref="ProvidersController"/>
+    /// <param name="modelFilter">The providers visible to callers.</param>
+    /// <param name="healthCheck">Checks a provider's credentials and catalogue.</param>
+    /// <param name="platformConfig">The configured provider instances and their types.</param>
+    /// <param name="configModelReconciler">Reports config revisions the registry rejected.</param>
+    /// <param name="usageSources">
+    /// The providers' instance contracts; an unconfigured instance key one of them serves (such as a
+    /// provider's legacy alias) reports that provider's type.
+    /// </param>
     public ProvidersController(
         IModelFilter modelFilter,
         IProviderHealthCheck? healthCheck = null,
         IOptionsMonitor<PlatformConfig>? platformConfig = null,
-        ConfigDefinedModelRegistryReconciler? configModelReconciler = null)
+        ConfigDefinedModelRegistryReconciler? configModelReconciler = null,
+        IEnumerable<IProviderAccountUsageSource>? usageSources = null)
     {
         _modelFilter = modelFilter ?? throw new ArgumentNullException(nameof(modelFilter));
         _healthCheck = healthCheck;
         _platformConfig = platformConfig;
         _configModelReconciler = configModelReconciler;
+        _usageSources = usageSources?.ToList() ?? [];
     }
 
     /// <summary>
@@ -41,14 +53,15 @@ public sealed class ProvidersController : ControllerBase
                 Name: provider,
                 ProviderId: provider,
                 Id: provider,
-                Type: ResolveProviderType(provider, configuredProviders)))
+                Type: ResolveProviderType(provider, configuredProviders, _usageSources)))
             .ToList();
         return Ok(providers);
     }
 
     private static string ResolveProviderType(
         string providerInstance,
-        IReadOnlyDictionary<string, ProviderConfig>? configuredProviders)
+        IReadOnlyDictionary<string, ProviderConfig>? configuredProviders,
+        IReadOnlyList<IProviderAccountUsageSource> usageSources)
     {
         if (configuredProviders is not null &&
             configuredProviders.TryGetValue(providerInstance, out var providerConfig) &&
@@ -57,16 +70,14 @@ public sealed class ProvidersController : ControllerBase
             return providerConfig.Type;
         }
 
-        return string.Equals(providerInstance, "copilot", StringComparison.OrdinalIgnoreCase)
-            ? "github-copilot"
-            : providerInstance;
+        return usageSources.FirstOrDefault(source => source.Serves(providerInstance))?.ProviderType ?? providerInstance;
     }
 
     /// <summary>
     /// Check health of a specific provider. Validates credential availability
     /// and model registration.
     /// </summary>
-    /// <param name="id">Provider identifier (e.g. "copilot", "anthropic", "openai").</param>
+    /// <param name="id">Provider instance identifier (e.g. "anthropic", "openai").</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Health status with latency, model count, and credential state.</returns>
     [HttpGet("{id}/health")]

@@ -759,13 +759,13 @@ public static LambdaContextSection Create() =>
 
 ## Model Family Detection
 
-`ModelFamilyDetector.GetModelFamily(modelId, providerId)` identifies the model family from a model identifier string, falling back to the provider identity when the id alone does not resolve. Used by `ModelGuidanceSection` to select per-family prompt defaults.
+`ModelFamilyDetector.GetModelFamily(modelId, providerFamily)` identifies the model family from a model identifier string, falling back to the family the active provider declares when the id alone does not resolve. Used by `ModelGuidanceSection` to select per-family prompt defaults.
 
 Recognized families: `claude`, `gpt`, `gemini`, `copilot`, `deepseek`, `qwen`, `llama`.
 
-Detection is case-insensitive and matches on common prefixes and substrings. The model id is consulted first and always wins when it resolves. When it does not, a provider that serves exactly one family (`anthropic`, `openai`, `azure-openai-responses`, `google`, `deepseek`, `github-copilot` and its transport ids) resolves the family instead — otherwise a model served under a vanity id carrying no family substring would silently lose its guidance. Providers serving several vendors (for example `openrouter` or `huggingface`) prove nothing about the family and are deliberately absent. Unrecognized models return `"unknown"` and receive no model-specific guidance.
+Detection is case-insensitive and matches on common prefixes and substrings. The model id is consulted first and always wins when it resolves. When it does not, the family declared by a provider that serves exactly one family resolves it instead — otherwise a model served under a vanity id carrying no family substring would silently lose its guidance. Each provider package declares that family through an `IProviderModelFamilyHint` (for example the Anthropic package maps `anthropic` to `claude`), and `ProviderModelFamilyHints` in `BotNexus.Gateway.Context` consults the registered hints, so the gateway names no provider. Providers serving several vendors (for example `openrouter` or `huggingface`) prove nothing about the family and declare none. Unrecognized models return `"unknown"` and receive no model-specific guidance.
 
-`SystemContextBuilder` passes the model id and provider id through `ContextResolutionContext.Extensions` under `ModelGuidanceSection.ModelIdExtensionKey` (`modelId`) and `ModelGuidanceSection.ProviderIdExtensionKey` (`providerId`).
+`SystemContextBuilder` passes the model id and the provider's declared family through `ContextResolutionContext.Extensions` under `ModelGuidanceSection.ModelIdExtensionKey` (`modelId`) and `ModelGuidanceSection.ProviderFamilyExtensionKey` (`providerFamily`). `WorkspaceContextBuilder` resolves the family once per build and also uses it for instruction-file variant selection.
 
 ## Extension Prompt Contributions
 

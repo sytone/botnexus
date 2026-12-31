@@ -31,7 +31,7 @@ public sealed class ConfigStoreReconcileCommandTests : IDisposable
         var root = new RootCommand();
         root.AddGlobalOption(verbose);
         root.AddGlobalOption(target);
-        root.AddCommand(new ConfigCommands(new ConfigPathResolver()).Build(verbose, target));
+        root.AddCommand(new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).Build(verbose, target));
         var arguments = new List<string> { "config", "store", "reconcile", "--target", _home, "--verbose" };
         if (apply)
             arguments.Add("--apply");

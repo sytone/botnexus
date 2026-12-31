@@ -45,7 +45,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
         var errors = await SetUnrelatedAsync(writer);
         errors.ShouldBeEmpty();
 
-        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         await ReconcileAsync(restarted, logger);
         var actual = await restarted.ReadAsync();
         actual["agents"].ShouldBeOfType<JsonObject>().ContainsKey(GuideId).ShouldBeFalse();
@@ -77,7 +77,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
 
         await ReconcileAsync(writer, logger);
         var afterInsert = await File.ReadAllBytesAsync(ConfigPath);
-        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         await ReconcileAsync(restarted, logger);
         (await File.ReadAllBytesAsync(ConfigPath)).ShouldBe(afterInsert);
         var guide = ((await restarted.ReadAsync())["agents"]?[GuideId]).ShouldBeOfType<JsonObject>();
@@ -85,7 +85,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
         guide["model"]?.GetValue<string>().ShouldBe("gpt-4.1");
         guide["enabled"]?.GetValue<bool>().ShouldBeTrue("preserve established valid-entry behavior");
         (await SetUnrelatedAsync(restarted)).ShouldBeEmpty();
-        var actual = await ConfigWriterFactory.Create(ConfigPath, _fileSystem).ReadAsync();
+        var actual = await ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator()).ReadAsync();
         JsonNode.DeepEquals(JsonNode.Parse(await File.ReadAllTextAsync(ConfigPath)), actual).ShouldBeTrue();
     }
 
@@ -156,7 +156,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
         expectedDocument["agents"]?[GuideId]?["provider"] = "github-copilot";
         expectedDocument["agents"]?[GuideId]?["model"] = "gpt-4.1";
         JsonNode.DeepEquals(await ReadAuthoritativeAsync(sqlite), expectedDocument).ShouldBeTrue();
-        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         AssertBackends(restarted, sqlite);
         await ReconcileAsync(restarted, logger);
         JsonNode.DeepEquals(await ReadAuthoritativeAsync(sqlite), expectedDocument).ShouldBeTrue();
@@ -168,7 +168,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
         JsonNode.DeepEquals(recovered, expected).ShouldBeTrue("all custom fields and the opt-out must survive explicit recovery");
         (await SetUnrelatedAsync(restarted)).ShouldBeEmpty();
         expectedDocument["gateway"]?["walCheckpointIntervalMinutes"] = 6;
-        var finalRestart = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var finalRestart = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         AssertBackends(finalRestart, sqlite);
         JsonNode.DeepEquals(await ReadAuthoritativeAsync(sqlite), expectedDocument).ShouldBeTrue();
         JsonNode.DeepEquals(await finalRestart.ReadAsync(), expectedDocument).ShouldBeTrue();
@@ -200,7 +200,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
         warning.ShouldContain("Do not edit the generated JSON projection");
         logger.Messages.ShouldNotContain(message => message.Contains("PATCH", StringComparison.Ordinal));
         (await File.ReadAllBytesAsync(ConfigPath)).ShouldBe(before);
-        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var restarted = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         var actual = await restarted.ReadAsync();
         actual["agents"].ShouldBeOfType<JsonObject>().ContainsKey(GuideId).ShouldBeTrue();
         JsonNode.DeepEquals(actual["agents"]?[GuideId], JsonNode.Parse(json)).ShouldBeTrue();
@@ -241,7 +241,7 @@ public sealed class DeferredBundledAgentTests : IDisposable
         await File.WriteAllTextAsync(ConfigPath, root.ToJsonString());
         if (sqlite)
             await ConfigStoreBootstrap.PopulateAsync(StorePath, root);
-        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem);
+        var writer = ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator());
         AssertBackends(writer, sqlite);
         JsonNode.DeepEquals(await ReadAuthoritativeAsync(sqlite), root).ShouldBeTrue();
         JsonNode.DeepEquals(await writer.ReadAsync(), root).ShouldBeTrue();

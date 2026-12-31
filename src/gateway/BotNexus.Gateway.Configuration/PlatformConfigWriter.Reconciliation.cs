@@ -45,10 +45,17 @@ public sealed partial class PlatformConfigWriter
     /// permissions or migration state. SQL wins shared leaf
     /// conflicts; compatibility-only fields and explicit nulls survive. Unsafe shapes fail closed.
     /// </summary>
+    /// <param name="configPath">Absolute compatibility-file path that locates both backends in the BotNexus home.</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules the union must also satisfy; pass the same validator the applying
+    /// writer uses so a union the gateway would refuse is never persisted to either backend.
+    /// </param>
+    /// <param name="ct">Cancellation for the backend reads.</param>
     public static async Task<ConfigReconciliationPreview> PreviewReconciliationAsync(
-        string configPath, CancellationToken ct = default)
+        string configPath, ProviderAuthConfigurationValidator providerAuth, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
+        ArgumentNullException.ThrowIfNull(providerAuth);
         var path = Path.GetFullPath(configPath);
         var (sqlState, sql) = await ConfigStoreParityDiagnostic.ReadSqlAsync(path, ct, requireCurrentCanonicalStore: true);
         var (compatibilityState, compatibility) = await ConfigStoreParityDiagnostic.ReadCompatibilityAsync(path, ct);
@@ -64,8 +71,8 @@ public sealed partial class PlatformConfigWriter
                 return new(path, "Reconciliation refused: incompatible object, leaf or array shapes.");
             if (!IsLossless(candidate) || !ConfigStoreParityDiagnostic.IsEligibleReconciliationOutput(candidate, ct))
                 return new(path, "Reconciliation refused: the union cannot round-trip losslessly.");
-            if (ValidateMutation(sql, candidate, true, null, null).Count > 0
-                || (compatibility is not null && ValidateMutation(compatibility, candidate, true, null, null).Count > 0))
+            if (ValidateMutation(sql, candidate, true, null, null, providerAuth).Count > 0
+                || (compatibility is not null && ValidateMutation(compatibility, candidate, true, null, null, providerAuth).Count > 0))
                 return new(path, "Reconciliation refused: complete candidate validation or a destructive-section guard failed.");
             return new(path, "Reconciliation preview is safe; no configuration was changed.", sql, compatibility,
                 candidate, ComputeRevision(sql), compatibility is null ? null : ComputeRevision(compatibility));

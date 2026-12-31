@@ -131,8 +131,8 @@ public sealed class PlatformConfigLoaderParseOnceTests
         fs.AddDirectory(backupsDir);
         fs.AddFile(backupPath, new MockFileData(LegacyConfigJson));
 
-        var primary = PlatformConfigLoader.Load(configPath, validateOnLoad: false, fileSystem: fs);
-        var recovered = PlatformConfigLoader.TryRecoverFromBackup(configPath, out _, fs);
+        var primary = PlatformConfigLoader.Load(configPath, validateWith: null, fileSystem: fs);
+        var recovered = PlatformConfigLoader.TryRecoverFromBackup(configPath, DeployedProviderAuth.Validator(), out _, fs);
 
         recovered.ShouldNotBeNull();
 
@@ -165,7 +165,7 @@ public sealed class PlatformConfigLoaderParseOnceTests
         var configPath = "/home/user/.botnexus/config.json";
         fs.AddFile(configPath, new MockFileData(LegacyConfigJson));
 
-        var config = PlatformConfigLoader.Load(configPath, validateOnLoad: false, fileSystem: fs);
+        var config = PlatformConfigLoader.Load(configPath, validateWith: null, fileSystem: fs);
 
         config.Gateway?.ListenUrl.ShouldBe("http://localhost:5005");
         config.Gateway?.LogLevel.ShouldBe("Debug");

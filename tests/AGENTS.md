@@ -161,3 +161,11 @@ and environment to use.
 - When elapsed time is behavior, inject `TimeProvider`. Use `ManualTimeProvider` for clock reads; timer and delay behavior requires a scheduler-aware fake or an injected delay delegate.
 - Do not add finite `Task.Delay` or `Thread.Sleep` calls to coordinate test execution, and do not create project-local `WaitUntilAsync`, `WaitForAsync`, `EventuallyAsync`, or `PollUntilAsync` loops.
 - Infinite delays that model work until cancellation are valid sentinels.
+
+### Test Time and Efficiency
+
+- Measure per-test durations from TRX (`--logger trx`) for every test project you touch, before and after the change. Do not let them regress without a stated reason.
+- Prefer in-memory fakes over physical resources and wall-clock waits: `MockFileSystem` for file trees (build large trees there, not on disk), `InMemorySqliteDatabase`, and a fake `TimeProvider`.
+- A test that needs a real process, repository, file or socket belongs in the matching `tests/integration/<Project>.Integration.Tests` project.
+- When you touch a slow or duplicated test, speed it up or merge it without weakening coverage.
+- Report the before/after timing evidence in the PR's Tests or Validation section.

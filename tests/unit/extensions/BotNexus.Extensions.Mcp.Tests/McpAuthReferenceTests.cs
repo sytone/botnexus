@@ -38,7 +38,6 @@ public sealed class McpAuthReferenceTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             Path.GetTempPath(),
             new AllowAllPathValidator(),
-            null,
             getApiKey ?? ((_, _) => Task.FromResult<string?>(null)));
 
     private sealed class AllowAllPathValidator : IPathValidator

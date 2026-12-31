@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Copilot.Telemetry;
 using BotNexus.Agent.Providers.Core;
@@ -30,13 +31,26 @@ namespace BotNexus.Agent.Providers.Copilot.Completions;
 /// Optional secret redactor applied to a non-2xx error body before it is interpolated into an
 /// exception message that the agent loop persists as the session-visible <c>ErrorMessage</c> (#2881).
 /// </param>
+/// <param name="headerSink">Optional observer of Copilot response headers.</param>
+/// <param name="compatDefaults">
+/// Provider-declared Chat Completions endpoint quirks; none leaves every endpoint on the plain
+/// Chat Completions baseline.
+/// </param>
+/// <param name="toolCallIdLimits">
+/// Provider-declared tool-call id length limits; none leaves carried-over ids at their length.
+/// </param>
 public sealed class CopilotCompletionsProvider(
     HttpClient httpClient,
     ILogger<CopilotCompletionsProvider> logger,
     ISecretRedactor? secretRedactor = null,
-    ICopilotHeaderSink? headerSink = null) : IApiProvider
+    ICopilotHeaderSink? headerSink = null,
+    IEnumerable<IChatCompletionsCompatDefaults>? compatDefaults = null,
+    IEnumerable<IToolCallIdLengthLimit>? toolCallIdLimits = null) : IApiProvider
 {
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+    private readonly CompatResolver _compat = new(compatDefaults ?? []);
+    private readonly Func<string?, LlmModel, IReadOnlyList<Message>, ChatCompletionsCompat, JsonArray> _convertMessages =
+        new CompletionsMessageConverter(toolCallIdLimits ?? []).Convert;
 
     public string Api => "github-copilot-completions";
 
@@ -54,15 +68,18 @@ public sealed class CopilotCompletionsProvider(
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
+        CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
         Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
-        return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options)), _httpClient, logger, model, context, options);
+        options = CopilotCredentialPolicy.WithoutAmbientFallback(model, options);
+        return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options), _compat, _convertMessages), _httpClient, logger, model, context, options);
     }
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
-        var credential = ProviderCredentialResolver.Resolve(model.Provider, options?.ApiKey, logger);
+        CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
+        var credential = CopilotCredentialPolicy.Resolve(model, options?.ApiKey, logger);
         var apiKey = credential.Value;
 
         var completionsOptions = new CopilotCompletionsOptions
@@ -88,18 +105,23 @@ public sealed class CopilotCompletionsProvider(
         };
 
         if (options?.Reasoning is not null && model.Reasoning)
-            completionsOptions.ReasoningEffort = CompletionsStreamEngine.MapThinkingLevel(options.Reasoning.Value, CompatResolver.Resolve(model));
+            completionsOptions.ReasoningEffort = CompletionsStreamEngine.MapThinkingLevel(options.Reasoning.Value, _compat.Resolve(model));
 
         return Stream(model, context, completionsOptions);
     }
 
-    private static CompletionsTransportProfile BuildProfile(ISecretRedactor? secretRedactor, CopilotHeaderCapture capture) => new(
+    private static CompletionsTransportProfile BuildProfile(
+        ISecretRedactor? secretRedactor,
+        CopilotHeaderCapture capture,
+        CompatResolver compat,
+        Func<string?, LlmModel, IReadOnlyList<Message>, ChatCompletionsCompat, JsonArray> convertMessages) => new(
         Api: "github-copilot-completions",
         ActivityName: "provider.copilot-completions.stream",
-        BuildPayload: static (model, systemContext, messages, tools, opts, compat) =>
+        BuildPayload: (model, systemContext, messages, tools, opts, resolvedCompat) =>
             CopilotCompletionsRequestBuilder.Build(
-                model, systemContext, messages, tools, opts, compat,
-                CompletionsMessageConverter.Convert, CompletionsStreamEngine.ConvertTools),
+                model, systemContext, messages, tools, opts, resolvedCompat,
+                convertMessages, CompletionsStreamEngine.ConvertTools),
+        Compat: compat,
         DecorateHeaders: static (request, _, messages, opts) =>
         {
             // Copilot transport always applies the dynamic vision/intent headers —

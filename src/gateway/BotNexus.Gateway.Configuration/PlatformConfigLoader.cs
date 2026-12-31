@@ -32,9 +32,16 @@ public static class PlatformConfigLoader
         => Path.Combine(GetDefaultConfigDirectory(fileSystem), "config.json");
 
     /// <summary>Loads config from disk and optionally validates it.</summary>
+    /// <param name="configPath">The file to read; <see langword="null"/> reads the default path.</param>
+    /// <param name="validateWith">
+    /// The provider-owned rules to validate with, alongside the schema and cross-field rules.
+    /// <see langword="null"/> loads without validating at all, so a validated load can never skip the
+    /// provider rules.
+    /// </param>
+    /// <param name="fileSystem">Optional file-system abstraction (for testing).</param>
     public static PlatformConfig Load(
-        string? configPath = null,
-        bool validateOnLoad = true,
+        string? configPath,
+        ProviderAuthConfigurationValidator? validateWith,
         IFileSystem? fileSystem = null)
     {
         var fs = fileSystem ?? new FileSystem();
@@ -50,14 +57,22 @@ public static class PlatformConfigLoader
             rawJson = reader.ReadToEnd();
         }
 
-        return FinishLoad(rawJson, path, validateOnLoad);
+        return FinishLoad(rawJson, path, validateWith);
     }
 
     /// <summary>Loads config from disk and optionally validates it.</summary>
+    /// <param name="configPath">The file to read; <see langword="null"/> reads the default path.</param>
+    /// <param name="validateWith">
+    /// The provider-owned rules to validate with, alongside the schema and cross-field rules.
+    /// <see langword="null"/> loads without validating at all, so a validated load can never skip the
+    /// provider rules.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="fileSystem">Optional file-system abstraction (for testing).</param>
     public static async Task<PlatformConfig> LoadAsync(
-        string? configPath = null,
+        string? configPath,
+        ProviderAuthConfigurationValidator? validateWith,
         CancellationToken cancellationToken = default,
-        bool validateOnLoad = true,
         IFileSystem? fileSystem = null)
     {
         var fs = fileSystem ?? new FileSystem();
@@ -73,7 +88,7 @@ public static class PlatformConfigLoader
             rawJson = await reader.ReadToEndAsync(cancellationToken);
         }
 
-        return FinishLoad(rawJson, path, validateOnLoad);
+        return FinishLoad(rawJson, path, validateWith);
     }
 
     /// <summary>
@@ -86,7 +101,7 @@ public static class PlatformConfigLoader
     /// here removes the sync/async divergence hazard: a change to the load pipeline (a new validation
     /// step, a migration reorder) now applies to both paths automatically.
     /// </remarks>
-    private static PlatformConfig FinishLoad(string rawJson, string path, bool validateOnLoad)
+    private static PlatformConfig FinishLoad(string rawJson, string path, ProviderAuthConfigurationValidator? validateWith)
     {
         PlatformConfig config;
         try
@@ -101,14 +116,13 @@ public static class PlatformConfigLoader
                 [$"Invalid JSON in '{path}'. {ex.Message}"]);
         }
 
-        if (!validateOnLoad)
+        if (validateWith is null)
         {
             EmitVersionWarning(config);
             return config;
         }
 
-        var errors = new List<string>(PlatformConfigSchema.ValidateObject(config));
-        errors.AddRange(PlatformConfigValidator.Validate(config));
+        var errors = CollectErrors(config, validateWith);
         if (errors.Count > 0)
             throw new OptionsValidationException(nameof(PlatformConfig), typeof(PlatformConfig), errors);
 
@@ -187,8 +201,20 @@ public static class PlatformConfigLoader
     /// validators, so a candidate that passes here is guaranteed to reload successfully.
     /// </remarks>
     /// <param name="rawJson">The candidate document's full JSON text.</param>
+    /// <param name="providerAuth">
+    /// Provider-owned authentication rules to apply as well. Required, because a validation verdict
+    /// that silently omits them reports a binding the gateway refuses as valid.
+    /// </param>
     /// <returns>One message per problem; empty when the candidate is safe to persist.</returns>
-    public static IReadOnlyList<string> ValidateRawJson(string rawJson)
+    public static IReadOnlyList<string> ValidateRawJson(string rawJson, ProviderAuthConfigurationValidator providerAuth)
+    {
+        ArgumentNullException.ThrowIfNull(providerAuth);
+        return ValidateRawJsonCore(rawJson, providerAuth);
+    }
+
+    // The writer's internal convenience constructors carry no provider rules; every public entry
+    // point requires them.
+    internal static IReadOnlyList<string> ValidateRawJsonCore(string rawJson, ProviderAuthConfigurationValidator? providerAuth)
     {
         ArgumentNullException.ThrowIfNull(rawJson);
 
@@ -202,8 +228,17 @@ public static class PlatformConfigLoader
             return [$"Invalid JSON. {ex.Message}"];
         }
 
+        return CollectErrors(config, providerAuth);
+    }
+
+    // The one rule set every validating path applies, so a load, a candidate document and a recovered
+    // backup are judged alike.
+    private static List<string> CollectErrors(PlatformConfig config, ProviderAuthConfigurationValidator? providerAuth)
+    {
         var errors = new List<string>(PlatformConfigSchema.ValidateObject(config));
         errors.AddRange(PlatformConfigValidator.Validate(config));
+        if (providerAuth is not null)
+            errors.AddRange(providerAuth.CollectErrors(config));
         return errors;
     }
 
@@ -319,14 +354,20 @@ public static class PlatformConfigLoader
     /// the sibling <c>backups/</c> directory, validate it, and return the recovered config.
     /// </summary>
     /// <param name="configPath">Path to the primary config file (used to locate the backups directory).</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a backup must also satisfy, so a backup binding a host the gateway
+    /// refuses is never recovered.
+    /// </param>
     /// <param name="recoveredPath">When recovery succeeds, set to the path of the backup that was restored.</param>
     /// <param name="fileSystem">Optional file-system abstraction (for testing).</param>
     /// <returns>The recovered <see cref="PlatformConfig"/>, or <c>null</c> if no valid backup exists.</returns>
     public static PlatformConfig? TryRecoverFromBackup(
         string configPath,
+        ProviderAuthConfigurationValidator providerAuth,
         out string? recoveredPath,
         IFileSystem? fileSystem = null)
     {
+        ArgumentNullException.ThrowIfNull(providerAuth);
         recoveredPath = null;
         var fs = fileSystem ?? new FileSystem();
 
@@ -359,9 +400,7 @@ public static class PlatformConfigLoader
                 if (IsConfigSuspicious(config, rawJson))
                     continue;
 
-                var errors = new List<string>(PlatformConfigSchema.ValidateObject(config));
-                errors.AddRange(PlatformConfigValidator.Validate(config));
-                if (errors.Count > 0)
+                if (CollectErrors(config, providerAuth).Count > 0)
                     continue;
 
                 recoveredPath = backup;

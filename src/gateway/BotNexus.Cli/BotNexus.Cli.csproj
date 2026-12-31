@@ -33,6 +33,10 @@
   <ItemGroup>
     <ProjectReference Include="..\BotNexus.Gateway\BotNexus.Gateway.csproj" />
     <ProjectReference Include="..\BotNexus.Cron\BotNexus.Cron.csproj" />
+    <!-- Every provider-owned CLI package ships with the CLI. Each one brings its provider runtime,
+         so catalogue contributors (#5286) and CLI contributors (#5288) are discovered without the
+         CLI naming any provider: a new provider adds its own .Cli package and nothing here changes. -->
+    <ProjectReference Include="..\..\agent\BotNexus.Agent.Providers.*.Cli\*.csproj" />
   </ItemGroup>
 
   <!--

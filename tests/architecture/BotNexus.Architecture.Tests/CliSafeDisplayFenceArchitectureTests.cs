@@ -49,6 +49,15 @@ public sealed class CliSafeDisplayFenceArchitectureTests : ArchitectureTest
     /// <summary>Root of the CLI project this fence governs.</summary>
     private const string CliRoot = "src/gateway/BotNexus.Cli";
 
+    /// <summary>
+    /// Provider-owned CLI packages (#5288) render <c>botnexus provider</c> output too, so they are
+    /// governed by the same ban. They cannot reach <c>CliText</c>; the host hands them
+    /// <c>IProviderCliDisplay.Safe</c>, which is implemented with <c>CliText.SafeDisplay</c>.
+    /// </summary>
+    private const string ProviderCliPackagePattern = "BotNexus.Agent.Providers.*.Cli";
+
+    private const string ProviderPackagesRoot = "src/agent";
+
     /// <summary>The one file permitted to spell out strip-then-escape.</summary>
     private const string HelperSource = CliRoot + "/CliText.cs";
 
@@ -75,6 +84,9 @@ public sealed class CliSafeDisplayFenceArchitectureTests : ArchitectureTest
 
     private static readonly Regex SafeDisplayUse =
         new(@"\bCliText\s*\.\s*SafeDisplay\s*\(", RegexOptions.Compiled);
+
+    private static readonly Regex ProviderDisplaySafeUse =
+        new(@"\b_?display\s*\.\s*Safe\s*\(", RegexOptions.Compiled);
 
 
     [Fact]
@@ -194,6 +206,31 @@ public sealed class CliSafeDisplayFenceArchitectureTests : ArchitectureTest
     }
 
     /// <summary>
+    /// The provider-package half of the positive fence: the moved diagnostics render stored and
+    /// remote values (model ids, error bodies, replies) through the host's safe-display port.
+    /// </summary>
+    [Fact]
+    public void ProviderCliRenderSites_RenderThroughTheSafeDisplayPort()
+    {
+        string[] providerRenderSites =
+        [
+            ProviderPackagesRoot + "/BotNexus.Agent.Providers.Copilot.Cli/CopilotDiagnostics.cs",
+            ProviderPackagesRoot + "/BotNexus.Agent.Providers.Ollama.Cli/OllamaDiagnostics.cs",
+        ];
+
+        foreach (var relative in providerRenderSites)
+        {
+            var path = ResolvePath(relative);
+            File.Exists(path).ShouldBeTrue(
+                $"Expected provider CLI source not found: {path}. If it was renamed, update this list.");
+
+            ProviderDisplaySafeUse.IsMatch(File.ReadAllText(path)).ShouldBeTrue(
+                $"'{relative}' renders remote, untrusted values but never calls " +
+                "IProviderCliDisplay.Safe, so its output is no longer sanitised. See #3208.");
+        }
+    }
+
+    /// <summary>
     /// Guards the scan itself: if the CLI source tree moves or empties, every offender query
     /// returns nothing and the fence would pass while enforcing nothing.
     /// </summary>
@@ -205,11 +242,38 @@ public sealed class CliSafeDisplayFenceArchitectureTests : ArchitectureTest
             "empty, so every assertion above would pass without inspecting anything. Check " +
             $"that '{CliRoot}' still exists relative to the repo root.");
 
+    /// <summary>
+    /// Guards the provider half of the scan: if the provider CLI packages move, the ban would
+    /// silently stop covering <c>botnexus provider</c> output.
+    /// </summary>
+    [Fact]
+    public void Fence_ScansTheProviderCliPackages()
+        => EnumerateProviderCliRoots().Count().ShouldBeGreaterThan(
+            1,
+            "Vacuity guard: no provider CLI packages matched " +
+            $"'{ProviderPackagesRoot}/{ProviderCliPackagePattern}', so their render sites are unscanned.");
+
     private IEnumerable<string> EnumerateCliSources()
     {
         var cliRoot = Path.Combine(Repository.Root, CliRoot.Replace('/', Path.DirectorySeparatorChar));
         Directory.Exists(cliRoot).ShouldBeTrue($"CLI source root not found: {cliRoot}");
-        return Directory.EnumerateFiles(cliRoot, "*.cs", SearchOption.AllDirectories);
+        return EnumerateProviderCliRoots()
+            .Prepend(cliRoot)
+            .SelectMany(root => Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+            .Where(file => !IsBuildOutput(file));
+    }
+
+    private IEnumerable<string> EnumerateProviderCliRoots()
+    {
+        var providersRoot = ResolvePath(ProviderPackagesRoot);
+        return Directory.EnumerateDirectories(providersRoot, ProviderCliPackagePattern, SearchOption.TopDirectoryOnly);
+    }
+
+    private static bool IsBuildOutput(string path)
+    {
+        var separator = Path.DirectorySeparatorChar;
+        return path.Contains($"{separator}obj{separator}", StringComparison.Ordinal)
+            || path.Contains($"{separator}bin{separator}", StringComparison.Ordinal);
     }
 
     private string ToRepoRelative(string absolutePath) =>

@@ -47,7 +47,7 @@ src/gateway/BotNexus.Gateway/BotNexus.Gateway.csproj
 - Projects under `tests/` must use a known first-level category: `unit`, `architecture`, `integration`, `e2e`, `browser`, or `scenarios`.
 - `RootLevelTestExemptions` is empty and closed. Cross-cutting projects must not be added directly under `tests/`.
 
-The `.Tests` suffix rule above applies to **source mirrors**. Under `tests/integration/`, the folder and project file use `<Name>.Integration.Tests`, for example `BotNexus.Provider.Integration.Tests/BotNexus.Provider.Integration.Tests.csproj`. `tests/scenarios/BotNexus.Scenarios.Harness` is a reusable class library, not a runnable test project. The layout fence does not prove that every test in a category exercises the boundary described here.
+The `.Tests` suffix rule above applies to **source mirrors**. Under `tests/integration/`, the folder and project file use `<Name>.Integration.Tests`, for example `BotNexus.Gateway.Integration.Tests/BotNexus.Gateway.Integration.Tests.csproj`. `tests/scenarios/BotNexus.Scenarios.Harness` is a reusable class library, not a runnable test project. The layout fence does not prove that every test in a category exercises the boundary described here.
 
 ## Build discovery and safe validation
 

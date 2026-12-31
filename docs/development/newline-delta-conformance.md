@@ -32,9 +32,9 @@ Fixture files below are under `tests/unit/agent/`. Production paths are under
 | Concrete fixture file | Provider constructed | Parser path exercised |
 | --- | --- | --- |
 | `BotNexus.Agent.Providers.Anthropic.Tests/AnthropicProviderConformanceTests.cs` | `AnthropicProvider` | `BotNexus.Agent.Providers.Anthropic/AnthropicStreamParser.cs` |
-| `BotNexus.Agent.Providers.OpenAI.Tests/OpenAIProviderConformanceTests.cs` | `OpenAICompletionsProvider` | `CompletionsStreamEngine` calls `OpenAIStreamProcessor.ParseOpenAiCompletionsAsync` in `BotNexus.Agent.Providers.Core/Streaming/` |
-| `BotNexus.Agent.Providers.Copilot.Tests/CopilotProviderConformanceTests.cs` | `OpenAICompletionsProvider`, with a `github-copilot` model | The same `CompletionsStreamEngine` / `OpenAIStreamProcessor.ParseOpenAiCompletionsAsync` path, not the Copilot Messages parser |
-| `BotNexus.Agent.Providers.OpenAICompat.Tests/OpenAICompatProviderConformanceTests.cs` | `OpenAICompatProvider` | `BotNexus.Agent.Providers.Core/Streaming/OpenAIStreamProcessor.cs`, via `ParseCompatAsync` |
+| `BotNexus.Agent.Providers.OpenAI.Tests/OpenAIProviderConformanceTests.cs` | `OpenAICompletionsProvider` | `CompletionsStreamEngine` calls `CompletionsStreamProcessor.ParseCompletionsAsync` in `BotNexus.Agent.Providers.Core/Streaming/` |
+| `BotNexus.Agent.Providers.Copilot.Tests/CopilotProviderConformanceTests.cs` | `OpenAICompletionsProvider`, with a `github-copilot` model | The same `CompletionsStreamEngine` / `CompletionsStreamProcessor.ParseCompletionsAsync` path, not the Copilot Messages parser |
+| `BotNexus.Agent.Providers.OpenAICompat.Tests/OpenAICompatProviderConformanceTests.cs` | `OpenAICompatProvider` | `BotNexus.Agent.Providers.Core/Streaming/CompletionsStreamProcessor.cs`, via `ParseCompatAsync` |
 
 ### Wire payload verification
 
@@ -82,7 +82,7 @@ Remote core run `20260906063149-6051e8e6` applied three mutations together:
 
 | Emit path | Temporary mutation | Observed newline test failures |
 | --- | --- | --- |
-| `ParseOpenAiCompletionsAsync` | Replace `text.Length > 0` with `!string.IsNullOrWhiteSpace(text)` | OpenAI and Copilot fixtures |
+| `ParseCompletionsAsync` | Replace `text.Length > 0` with `!string.IsNullOrWhiteSpace(text)` | OpenAI and Copilot fixtures |
 | `ParseCompatAsync` | Replace `text.Length > 0` with `!string.IsNullOrWhiteSpace(text)` | OpenAICompat fixture |
 | Anthropic text-delta case | Add `if (text.Length > 0 && string.IsNullOrWhiteSpace(text)) break;` | Anthropic fixture |
 

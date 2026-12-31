@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using BotNexus.Agent.Core.Tools;
+using BotNexus.Agent.Providers.Core.ProviderServices;
 using BotNexus.Domain.Primitives;
 using BotNexus.Extensions.WebTools.Search;
 using BotNexus.Gateway.Abstractions.Agents;
@@ -11,9 +12,9 @@ using BotNexus.Gateway.Configuration;
 namespace BotNexus.Extensions.WebTools.Tests;
 
 /// <summary>
-/// Verifies that <see cref="WebToolsContributor"/> consumes the resolved Copilot MCP endpoint
-/// seam (<see cref="AgentToolContributionContext.CopilotMcpEndpoint"/>) rather than re-deriving
-/// it from a raw provider-endpoint override (#1797).
+/// Verifies that <see cref="WebToolsContributor"/> consumes the provider's web-search MCP service
+/// binding (<see cref="AgentToolContributionContext.ResolveProviderServiceAsync"/>) rather than
+/// re-deriving the endpoint from a raw provider-endpoint override (#1797, #5286).
 /// </summary>
 [Trait("Category", "Unit")]
 public class WebToolsContributorTests
@@ -97,7 +98,6 @@ public class WebToolsContributorTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             Path.GetTempPath(),
             new AllowAllPathValidator(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
 
         var contribution = await new WebToolsContributor().ContributeAsync(context);
@@ -110,7 +110,7 @@ public class WebToolsContributorTests
     }
 
     [Fact]
-    public async Task ContributeAsync_CopilotProvider_FlowsResolvedEnterpriseEndpointToWebSearchTool()
+    public async Task ContributeAsync_ProviderHostedSearch_FlowsResolvedEnterpriseEndpointToWebSearchTool()
     {
         const string enterpriseEndpoint = "https://api.enterprise.githubcopilot.com/mcp";
         var context = BuildContext(searchProvider: "copilot", copilotMcpEndpoint: enterpriseEndpoint);
@@ -118,11 +118,83 @@ public class WebToolsContributorTests
         var contribution = await new WebToolsContributor().ContributeAsync(context);
 
         var searchTool = contribution.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem();
-        GetCopilotEndpoint(searchTool).ShouldBe(enterpriseEndpoint);
+        GetProviderSearch(searchTool).ShouldNotBeNull().Endpoint.ShouldBe(enterpriseEndpoint);
     }
 
     [Fact]
-    public async Task ContributeAsync_CopilotProvider_FlowsIndividualFallbackEndpointToWebSearchTool()
+    public async Task ContributeAsync_ProviderHostedSearch_UsesTheEndpointBoundTokenResolver()
+    {
+        Func<CancellationToken, Task<string?>> bound = _ => Task.FromResult<string?>("bound-token");
+        var context = BuildContext(searchProvider: "copilot")
+            with
+            {
+                ResolveProviderServiceAsync = (_, _) => Task.FromResult<ProviderServiceEndpoint?>(
+                    new ProviderServiceEndpoint("https://copilot-api.acme.ghe.com/mcp", bound))
+            };
+
+        var contribution = await new WebToolsContributor().ContributeAsync(context);
+
+        var searchTool = contribution.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem();
+        GetProviderSearch(searchTool).ShouldNotBeNull().GetCredentialAsync.ShouldBeSameAs(bound);
+    }
+
+    [Theory]
+    [InlineData("provider")]
+    [InlineData("copilot")]
+    [InlineData("PROVIDER")]
+    public async Task ContributeAsync_ProviderHostedSearch_AsksForTheWebSearchMcpService(string searchProvider)
+    {
+        var requested = new List<string>();
+        var context = BuildContext(searchProvider) with
+        {
+            ResolveProviderServiceAsync = (kind, _) =>
+            {
+                requested.Add(kind);
+                return Task.FromResult<ProviderServiceEndpoint?>(null);
+            }
+        };
+
+        await new WebToolsContributor().ContributeAsync(context);
+
+        requested.ShouldBe([ProviderServiceKinds.WebSearchMcp]);
+    }
+
+    [Fact]
+    public async Task ContributeAsync_ProviderHostedSearch_WithoutABinding_SendsNoCredential()
+    {
+        var providerKeyRequested = false;
+        var context = BuildContext(searchProvider: "copilot") with
+        {
+            GetProviderApiKeyAsync = (_, _) =>
+            {
+                providerKeyRequested = true;
+                return Task.FromResult<string?>("provider-key");
+            }
+        };
+
+        var contribution = await new WebToolsContributor().ContributeAsync(context);
+
+        var searchTool = contribution.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem();
+        GetProviderSearch(searchTool).ShouldBeNull();
+        var args = await searchTool.PrepareArgumentsAsync(new Dictionary<string, object?> { ["query"] = "news" });
+        var result = await searchTool.ExecuteAsync("call-1", args);
+        result.Content[0].Value.ShouldContain("does not offer web search");
+        providerKeyRequested.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ContributeAsync_ProviderHostedSearch_SearchClientRefusesRedirects()
+    {
+        var copilot = await new WebToolsContributor().ContributeAsync(
+            BuildContext(searchProvider: "copilot", copilotMcpEndpoint: "https://copilot-api.acme.ghe.com/mcp"));
+        var brave = await new WebToolsContributor().ContributeAsync(BuildContext(searchProvider: "brave", apiKey: "key"));
+
+        copilot.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem().OwnedHandler.ShouldNotBeNull().AllowAutoRedirect.ShouldBeFalse();
+        brave.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem().OwnedHandler.ShouldNotBeNull().AllowAutoRedirect.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ContributeAsync_ProviderHostedSearch_FlowsIndividualFallbackEndpointToWebSearchTool()
     {
         const string individualEndpoint = "https://api.githubcopilot.com/mcp";
         var context = BuildContext(searchProvider: "copilot", copilotMcpEndpoint: individualEndpoint);
@@ -130,21 +202,30 @@ public class WebToolsContributorTests
         var contribution = await new WebToolsContributor().ContributeAsync(context);
 
         var searchTool = contribution.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem();
-        GetCopilotEndpoint(searchTool).ShouldBe(individualEndpoint);
+        GetProviderSearch(searchTool).ShouldNotBeNull().Endpoint.ShouldBe(individualEndpoint);
     }
 
     [Fact]
-    public async Task ContributeAsync_NonCopilotProvider_DoesNotStampCopilotEndpoint()
+    public async Task ContributeAsync_KeyedSearchEngine_DoesNotResolveProviderSearch()
     {
+        var resolved = false;
         var context = BuildContext(
             searchProvider: "brave",
             apiKey: "token",
-            copilotMcpEndpoint: "https://api.enterprise.githubcopilot.com/mcp");
+            copilotMcpEndpoint: "https://api.enterprise.githubcopilot.com/mcp") with
+        {
+            ResolveProviderServiceAsync = (_, _) =>
+            {
+                resolved = true;
+                return Task.FromResult<ProviderServiceEndpoint?>(null);
+            }
+        };
 
         var contribution = await new WebToolsContributor().ContributeAsync(context);
 
         var searchTool = contribution.Tools.OfType<WebSearchTool>().ShouldHaveSingleItem();
-        GetCopilotEndpoint(searchTool).ShouldBeNull();
+        GetProviderSearch(searchTool).ShouldBeNull();
+        resolved.ShouldBeFalse();
     }
 
     // -----------------------------------------------------------------------------------------
@@ -204,7 +285,6 @@ public class WebToolsContributorTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             Path.GetTempPath(),
             new AllowAllPathValidator(),
-            null,
             (_, _) => Task.FromResult<string?>(null));
 
     private static WebFetchConfig GetFetchConfig(WebFetchTool tool)
@@ -237,11 +317,11 @@ public class WebToolsContributorTests
         public string RedactForExternalDelivery(string input) => input;
     }
 
-    private static string? GetCopilotEndpoint(WebSearchTool tool)
-    {
-        var field = typeof(WebSearchTool).GetField("_copilotApiEndpoint", BindingFlags.Instance | BindingFlags.NonPublic);
-        return (string?)field!.GetValue(tool);
-    }
+    private static ProviderServiceEndpoint? GetProviderSearch(WebSearchTool tool)
+        => (ProviderServiceEndpoint?)typeof(WebSearchTool)
+            .GetField("_providerSearch", BindingFlags.Instance | BindingFlags.NonPublic)
+            .ShouldNotBeNull()
+            .GetValue(tool);
 
     private static AgentToolContributionContext BuildContext(
         string searchProvider,
@@ -271,8 +351,13 @@ public class WebToolsContributorTests
             new AgentExecutionContext { SessionId = SessionId.Create() },
             Path.Combine(Path.GetTempPath(), "webtools-contributor-tests"),
             new AllowAllPathValidator(),
-            copilotMcpEndpoint,
-            (_, _) => Task.FromResult<string?>("copilot-token"));
+            (_, _) => Task.FromResult<string?>("copilot-token"))
+        {
+            ResolveProviderServiceAsync = (kind, _) => Task.FromResult<ProviderServiceEndpoint?>(
+                copilotMcpEndpoint is not null && kind == ProviderServiceKinds.WebSearchMcp
+                    ? new ProviderServiceEndpoint(copilotMcpEndpoint, _ => Task.FromResult<string?>("bound-token"))
+                    : null)
+        };
     }
 
     private sealed class AllowAllPathValidator : IPathValidator

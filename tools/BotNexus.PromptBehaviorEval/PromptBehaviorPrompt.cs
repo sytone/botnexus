@@ -44,12 +44,12 @@ public static class PromptBehaviorPrompt
         ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
 
-        var (guidanceModel, guidanceProvider) = rung switch
+        var (guidanceModel, guidanceFamily) = rung switch
         {
-            PromptGuidanceRung.Claude => ("claude-sonnet-4-5", "anthropic"),
-            PromptGuidanceRung.Gpt => ("gpt-5", "openai"),
-            PromptGuidanceRung.Gemini => ("gemini-2.5-pro", "google"),
-            _ => ("behavior-eval-unknown", "behavior-eval-unknown"),
+            PromptGuidanceRung.Claude => ("claude-sonnet-4-5", ModelFamilyDetector.Claude),
+            PromptGuidanceRung.Gpt => ("gpt-5", ModelFamilyDetector.Gpt),
+            PromptGuidanceRung.Gemini => ("gemini-2.5-pro", ModelFamilyDetector.Gemini),
+            _ => ("behavior-eval-unknown", (string?)null),
         };
         var context = new ContextResolutionContext
         {
@@ -57,7 +57,7 @@ public static class PromptBehaviorPrompt
             Extensions = new Dictionary<string, object?>
             {
                 [ModelGuidanceSection.ModelIdExtensionKey] = guidanceModel,
-                [ModelGuidanceSection.ProviderIdExtensionKey] = guidanceProvider,
+                [ModelGuidanceSection.ProviderFamilyExtensionKey] = guidanceFamily,
             },
         };
         var lines = new ContextPipeline()

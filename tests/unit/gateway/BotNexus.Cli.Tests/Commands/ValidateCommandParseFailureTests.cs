@@ -34,7 +34,7 @@ public sealed class ValidateCommandParseFailureTests : IDisposable
     {
         await File.WriteAllTextAsync(ConfigPath, contents);
 
-        var exitCode = await new ValidateCommand().ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(1);
     }
@@ -49,7 +49,7 @@ public sealed class ValidateCommandParseFailureTests : IDisposable
             }
             """);
 
-        var exitCode = await new ValidateCommand().ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
     }
@@ -66,7 +66,7 @@ public sealed class ValidateCommandParseFailureTests : IDisposable
             }
             """);
 
-        var exitCode = await new ValidateCommand().ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
     }
@@ -74,8 +74,26 @@ public sealed class ValidateCommandParseFailureTests : IDisposable
     [Fact]
     public async Task ExecuteAsync_MissingFile_StillReportsNotFound()
     {
-        var exitCode = await new ValidateCommand().ExecuteAsync(
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteAsync(
             Path.Combine(_directory, "absent.json"), verbose: false, CancellationToken.None);
+
+        exitCode.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("copilot-x", "github-copilot", "acme.ghe.com.evil")]
+    [InlineData("copilot-x", "github-copilot", "https://acme.ghe.com:8443")]
+    [InlineData("openai", "openai", "acme.ghe.com")]
+    public async Task ExecuteAsync_HostTheProviderRefuses_Fails(string instance, string type, string host)
+    {
+        await File.WriteAllTextAsync(ConfigPath, $$"""
+            {
+              "version": 1,
+              "providers": { "{{instance}}": { "type": "{{type}}", "host": "{{host}}" } }
+            }
+            """);
+
+        var exitCode = await new ValidateCommand(CliTestConfiguration.Mutation).ExecuteAsync(ConfigPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(1);
     }

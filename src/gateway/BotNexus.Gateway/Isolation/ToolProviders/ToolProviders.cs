@@ -392,7 +392,7 @@ internal sealed class FileWatcherToolProvider(IOptions<FileWatcherToolOptions>? 
 /// ask what model it is has no way to honour the <c>model-awareness</c> instruction that tells it to
 /// classify a base-instruction-file edit (#2436).
 /// </summary>
-internal sealed class ModelProfileToolProvider : IToolProvider
+internal sealed class ModelProfileToolProvider(BotNexus.Gateway.Context.ProviderModelFamilyHints? providerFamilyHints) : IToolProvider
 {
     /// <inheritdoc />
     public bool ShouldInclude(ToolProviderContext context) => true;
@@ -406,7 +406,8 @@ internal sealed class ModelProfileToolProvider : IToolProvider
                 context.ResolvedModelId,
                 context.Descriptor.ApiProvider,
                 context.Capabilities,
-                context.WorkspacePath)
+                context.WorkspacePath,
+                providerFamilyHints: providerFamilyHints)
         ];
         return Task.FromResult(tools);
     }

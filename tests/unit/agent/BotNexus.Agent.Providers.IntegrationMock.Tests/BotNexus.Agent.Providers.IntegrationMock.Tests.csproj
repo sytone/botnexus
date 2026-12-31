@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\src\agent\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
     <ProjectReference Include="..\..\..\..\src\agent\BotNexus.Agent.Providers.IntegrationMock\BotNexus.Agent.Providers.IntegrationMock.csproj" />
+    <ProjectReference Include="..\BotNexus.Providers.Conformance.Tests\BotNexus.Providers.Conformance.Tests.csproj" />
   </ItemGroup>
 
   <ItemGroup>

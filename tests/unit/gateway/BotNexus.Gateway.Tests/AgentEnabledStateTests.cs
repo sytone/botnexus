@@ -321,6 +321,7 @@ public sealed class AgentEnabledStateTests
             BaseUrl: "https://example.invalid", Reasoning: false, Input: ["text"],
             Cost: new BotNexus.Agent.Providers.Core.Models.ModelCost(0m, 0m, 0m, 0m),
             ContextWindow: 128_000, MaxTokens: 16_000));
+        models.ReplaceProviderAliases(new BotNexus.Agent.Providers.Copilot.CopilotModelCatalogContributor().GetProviderAliases([]));
         return models;
     }
 

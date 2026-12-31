@@ -8,7 +8,7 @@ public class CompatDetectorTests
     [Fact]
     public void DefaultCompat_HasStandardDefaults()
     {
-        var compat = new OpenAICompletionsCompat();
+        var compat = new ChatCompletionsCompat();
 
         compat.SupportsStore.ShouldBeTrue();
         compat.SupportsDeveloperRole.ShouldBeTrue();
@@ -23,7 +23,7 @@ public class CompatDetectorTests
     [Fact]
     public void CerebrasCompat_NonStandard_NoStoreNoDeveloperRole()
     {
-        var compat = new OpenAICompletionsCompat
+        var compat = new ChatCompletionsCompat
         {
             SupportsStore = false,
             SupportsDeveloperRole = false,
@@ -42,7 +42,7 @@ public class CompatDetectorTests
     [Fact]
     public void XaiCompat_NoReasoningEffort()
     {
-        var compat = new OpenAICompletionsCompat
+        var compat = new ChatCompletionsCompat
         {
             SupportsReasoningEffort = false
         };
@@ -54,7 +54,7 @@ public class CompatDetectorTests
     [Fact]
     public void ZaiCompat_ThinkingFormat()
     {
-        var compat = new OpenAICompletionsCompat
+        var compat = new ChatCompletionsCompat
         {
             ThinkingFormat = "zai"
         };
@@ -65,7 +65,7 @@ public class CompatDetectorTests
     [Fact]
     public void ModelWithExplicitCompat_OverridesDefaults()
     {
-        var customCompat = new OpenAICompletionsCompat
+        var customCompat = new ChatCompletionsCompat
         {
             SupportsStore = false,
             RequiresThinkingAsText = true,
@@ -84,7 +84,7 @@ public class CompatDetectorTests
     [Fact]
     public void ReasoningEffortMap_CanBeCustomized()
     {
-        var compat = new OpenAICompletionsCompat
+        var compat = new ChatCompletionsCompat
         {
             ReasoningEffortMap = new Dictionary<ThinkingLevel, string>
             {

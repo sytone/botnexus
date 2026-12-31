@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Agent.Core.Tools;
 using BotNexus.Agent.Providers.Core;
@@ -249,7 +250,7 @@ public sealed class EffectiveRuntimeContextTests
             new GatewayAuthManager(
                 new FixedOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                new FileSystem()),
+                new FileSystem(), [new CopilotProviderAuthContributor()]),
             contextBuilder,
             new NoToolsFactory(),
             new FixedWorkspaceManager(workspacePath),
@@ -257,6 +258,7 @@ public sealed class EffectiveRuntimeContextTests
             Array.Empty<IAgentToolContributor>(),
             new NoOpMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            NoProviderServices.Instance,
             provider,
             NullLogger<InProcessIsolationStrategy>.Instance);
 

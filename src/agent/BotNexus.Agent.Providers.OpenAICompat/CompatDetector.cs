@@ -9,7 +9,7 @@ namespace BotNexus.Agent.Providers.OpenAICompat;
 /// </summary>
 public static class CompatDetector
 {
-    public static OpenAICompletionsCompat Detect(LlmModel model)
+    public static ChatCompletionsCompat Detect(LlmModel model)
     {
         // If the model already has explicit compat settings, use those
         if (model.Compat is not null)
@@ -24,7 +24,7 @@ public static class CompatDetector
         if (provider == "ollama" || baseUrl.Contains("localhost:11434") || baseUrl.Contains("127.0.0.1:11434"))
         {
             var supportsTools = OllamaCapabilityChecker.SupportsToolsSync(model.BaseUrl, model.Id);
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsTools = supportsTools,
                 SupportsStore = false,
@@ -40,7 +40,7 @@ public static class CompatDetector
         // vLLM: typically localhost:8000
         if (provider == "vllm" || baseUrl.Contains("localhost:8000"))
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -52,7 +52,7 @@ public static class CompatDetector
         // LM Studio: localhost:1234
         if (provider == "lmstudio" || provider == "lm-studio" || baseUrl.Contains("localhost:1234"))
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -65,7 +65,7 @@ public static class CompatDetector
         // SGLang
         if (provider == "sglang")
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -77,7 +77,7 @@ public static class CompatDetector
         // Cerebras
         if (provider == "cerebras" || baseUrl.Contains("cerebras.ai"))
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -88,7 +88,7 @@ public static class CompatDetector
         // xAI (Grok)
         if (provider == "xai" || baseUrl.Contains("api.x.ai"))
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -99,7 +99,7 @@ public static class CompatDetector
         // DeepSeek
         if (provider == "deepseek" || baseUrl.Contains("deepseek.com"))
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -110,7 +110,7 @@ public static class CompatDetector
         // Groq — mostly standard
         if (provider == "groq" || baseUrl.Contains("groq.com"))
         {
-            return new OpenAICompletionsCompat
+            return new ChatCompletionsCompat
             {
                 SupportsStore = false,
                 SupportsDeveloperRole = false,
@@ -118,7 +118,7 @@ public static class CompatDetector
         }
 
         // Default: conservative compat for unknown servers
-        return new OpenAICompletionsCompat
+        return new ChatCompletionsCompat
         {
             SupportsStore = false,
             SupportsDeveloperRole = false,

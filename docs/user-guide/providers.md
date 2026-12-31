@@ -14,7 +14,7 @@ This guide explains the setup route in the current source. A saved setting or a 
 | OpenAI | An API key and access to the model you want | [OpenAI guide](../providers/openai.md) |
 | Anthropic | An API key and access to the model you want | [Anthropic guide](../providers/anthropic.md) |
 | Ollama | A running Ollama server with a model installed | [Ollama guide](../providers/ollama.md) |
-| GitHub Models | The credentials and model access described by its own guide; this is not Copilot | [GitHub Models guide](../providers/github-models.md) |
+| GitHub Models (retired) | GitHub retired the service on July 30, 2026, so this connection no longer works; use Microsoft Foundry instead | [GitHub Models guide](../providers/github-models.md) |
 | Microsoft Foundry | A Foundry inference endpoint, deployment name, and either Azure identity access or an API key | [Microsoft Foundry configuration](#configure-microsoft-foundry) |
 | An OpenAI-compatible server | The server address, credentials if required, and exact model ID | [Compatible-server guide](../providers/openai-compatible.md) |
 
@@ -202,4 +202,4 @@ To stop using a provider, select a different configured provider/model for affec
 - [Configuration](configuration.md) for settings and storage details.
 - [Troubleshooting](troubleshooting.md) for broader failures.
 
-For maintainers, the setup and listing commands are implemented by `ProviderCommand.Build` and `ExecuteSetupAsync`; Copilot diagnostics by `CopilotProviderSubcommand.Build`; home selection by `CliPaths.ResolveTarget` in `src/gateway/BotNexus.Cli/`. This guide was checked against those source paths, not through a live provider login.
+For maintainers, the setup and listing commands are implemented by `ProviderCommand.Build` and `ExecuteSetupAsync`; provider-specific subcommands and setup flows by the provider CLI packages under `src/agent/BotNexus.Agent.Providers.*.Cli/` (Copilot diagnostics in `CopilotProviderCliContributor`); home selection by `CliPaths.ResolveTarget` in `src/gateway/BotNexus.Cli/`. This guide was checked against those source paths, not through a live provider login.

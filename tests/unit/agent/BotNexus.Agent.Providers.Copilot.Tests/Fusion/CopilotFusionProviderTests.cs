@@ -131,6 +131,22 @@ public sealed class CopilotFusionProviderTests
     }
 
     [Theory]
+    [InlineData("\"steps\":", "\"steps\":[],")]
+    [InlineData("\"role\":", "\"role\":\"review\",")]
+    [InlineData("\"token\":", "\"token\":\"ambiguous\",")]
+    [InlineData("\"plan_version\":\"2\"", "\"plan_version\":\"3\",")]
+    public async Task ResolveAsync_DuplicatePlanField_RejectsAmbiguousResponse(string field, string prefix)
+    {
+        var body = Plan("hydrafusion").Replace(field, prefix + field, StringComparison.Ordinal);
+        using var handler = new Handler(_ => Task.FromResult(Ok(body)));
+        using var http = new HttpClient(handler);
+        var error = await Should.ThrowAsync<ProviderPreparationException>(() => CreateProvider(http).ResolveAsync(
+            Request(new Context("system", [new UserMessage("hello", 1)]), High), CancellationToken.None));
+        error.ToString().ShouldNotContain(SessionToken);
+        handler.Count.ShouldBe(1);
+    }
+
+    [Theory]
     [InlineData("multi-step")]
     [InlineData("unknown-role")]
     [InlineData("no-steps")]
@@ -231,6 +247,19 @@ public sealed class CopilotFusionProviderTests
         logger.Messages.ShouldAllBe(message => !message.Contains(SessionToken) && !message.Contains("PRIVATE-RESPONSE"));
     }
 
+    [Theory]
+    [InlineData("github-copilot-responses", true)]
+    [InlineData("github-copilot-messages", true)]
+    [InlineData("github-copilot-completions", true)]
+    [InlineData(CopilotFusionProvider.FusionApi, false)]
+    [InlineData("openai-responses", false)]
+    public void AdmitsConcrete_AcceptsOnlyCopilotWireApis(string api, bool admitted)
+    {
+        using var http = new HttpClient();
+
+        CreateProvider(http).AdmitsConcrete(Concrete with { Api = api }).ShouldBe(admitted);
+    }
+
     [Fact]
     public async Task ResolveAsync_PostsAutoLikeTheCopilotAppAndReturnsRegisteredConcrete()
     {
@@ -309,12 +338,27 @@ public sealed class CopilotFusionProviderTests
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]
-    [InlineData(HttpStatusCode.InternalServerError)]
-    public async Task ResolveAsync_HttpFailure_DeniesWithoutBody(HttpStatusCode status)
+    public async Task ResolveAsync_HttpPolicyFailure_DeniesWithoutBody(HttpStatusCode status)
     {
         using var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent("PRIVATE-MARKER") }));
         using var http = new HttpClient(handler);
         var error = await Should.ThrowAsync<ProviderPreparationException>(() =>
+            CreateProvider(http).ResolveAsync(Request(new Context("system", [new UserMessage("hello", 1)])), CancellationToken.None));
+        error.ToString().ShouldNotContain("PRIVATE-MARKER");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task ResolveAsync_TransientHttpFailure_IsRetryableWithoutBody(HttpStatusCode status)
+    {
+        using var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent("PRIVATE-MARKER") }));
+        using var http = new HttpClient(handler);
+        var error = await Should.ThrowAsync<ProviderTransientPreparationException>(() =>
             CreateProvider(http).ResolveAsync(Request(new Context("system", [new UserMessage("hello", 1)])), CancellationToken.None));
         error.ToString().ShouldNotContain("PRIVATE-MARKER");
     }

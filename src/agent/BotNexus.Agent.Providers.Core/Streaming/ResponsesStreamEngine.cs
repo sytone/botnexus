@@ -144,7 +144,7 @@ public static class ResponsesStreamEngine
                 request.Headers.TryAddWithoutValidation(key, value);
         }
 
-        // Header decoration differs per transport (OpenAI conditional vs Copilot always-on). The
+        // Header decoration differs per transport (shared contributors vs provider-owned). The
         // original providers pass the untransformed context.Messages for vision detection here.
         profile.DecorateHeaders(request, model, context.Messages, options);
 

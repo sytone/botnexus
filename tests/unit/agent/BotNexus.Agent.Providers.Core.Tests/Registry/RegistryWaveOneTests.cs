@@ -86,17 +86,6 @@ public sealed class RegistryWaveOneTests
     }
 
     [Fact]
-    public void ModelRegistry_RegisterBuiltIns_RegistersCopilotModels()
-    {
-        var registry = new ModelRegistry();
-
-        new BuiltInModels().RegisterAll(registry);
-        var model = registry.GetModel("github-copilot", "claude-sonnet-4.6");
-
-        model.ShouldNotBeNull();
-    }
-
-    [Fact]
     public void ModelRegistry_TwoInstances_DoNotShareState()
     {
         var first = new ModelRegistry();

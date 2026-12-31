@@ -64,10 +64,27 @@ public interface IExtensionProjectBuildRunner
     Task<int> RunAsync(ExtensionProjectBuildInvocation invocation, CancellationToken cancellationToken);
 }
 
-public sealed class DotNetExtensionProjectBuildRunner(bool verbose) : IExtensionProjectBuildRunner
+/// <summary>
+/// Builds an out-of-tree extension project with the real <c>dotnet build</c>. Build servers are
+/// disabled and the whole run, including draining the inherited output pipes, is bounded by
+/// <paramref name="timeout"/> so a lingering MSBuild node or compiler server cannot hold the
+/// reconciler (or a test host) open indefinitely.
+/// </summary>
+public sealed class DotNetExtensionProjectBuildRunner(bool verbose, TimeSpan? timeout = null) : IExtensionProjectBuildRunner
 {
+    /// <summary>
+    /// Deadline for one extension build. Generous enough for a cold restore and compile on a
+    /// contended host; it exists to turn a wedged build into a failure rather than a hang.
+    /// </summary>
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Runs the build and returns its exit code. Throws <see cref="TimeoutException"/> after the
+    /// process tree is killed when the deadline elapses before the build exits and closes its output.
+    /// </summary>
     public async Task<int> RunAsync(ExtensionProjectBuildInvocation invocation, CancellationToken cancellationToken)
     {
+        var deadline = timeout ?? DefaultTimeout;
         var startInfo = new System.Diagnostics.ProcessStartInfo("dotnet")
         {
             WorkingDirectory = invocation.BotNexusRepoRoot,
@@ -78,7 +95,7 @@ public sealed class DotNetExtensionProjectBuildRunner(bool verbose) : IExtension
         };
         foreach (var argument in new[]
         {
-            "build", invocation.ProjectPath, "-c", "Release", "--nologo", "--tl:off",
+            "build", invocation.ProjectPath, "-c", "Release", "--nologo", "--tl:off", "--disable-build-servers",
             $"/p:BotNexusRepoRoot={invocation.BotNexusRepoRoot}",
             $"/p:OutputPath={invocation.StagingDirectory}{Path.DirectorySeparatorChar}",
             "/p:AppendTargetFrameworkToOutputPath=false",
@@ -87,9 +104,32 @@ public sealed class DotNetExtensionProjectBuildRunner(bool verbose) : IExtension
 
         using var process = System.Diagnostics.Process.Start(startInfo)
             ?? throw new InvalidOperationException("Could not start extension build process.");
-        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(deadline);
+        var output = process.StandardOutput.ReadToEndAsync(bounded.Token);
+        var error = process.StandardError.ReadToEndAsync(bounded.Token);
+        try
+        {
+            // Root exit alone is not completion: a descendant can still hold the inherited pipes.
+            await Task.WhenAll(process.WaitForExitAsync(bounded.Token), output, error)
+                .WaitAsync(bounded.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (bounded.IsCancellationRequested)
+        {
+            // Once the root has exited, Kill(entireProcessTree) can no longer reach a reparented
+            // descendant that still holds the pipes, so do not claim cleanup in that case.
+            var rootExited = process.HasExited;
+            if (!rootExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { rootExited = true; } // Exited after the check.
+            }
+            if (cancellationToken.IsCancellationRequested)
+                throw;
+            throw new TimeoutException(rootExited
+                ? $"Extension build of '{invocation.ProjectPath}' exited but its output did not close within {deadline}; a descendant process may still be running."
+                : $"Extension build of '{invocation.ProjectPath}' did not complete within {deadline}; its process tree was killed.");
+        }
         var text = (await output.ConfigureAwait(false)) + (await error.ConfigureAwait(false));
         if (verbose || process.ExitCode != 0) Console.Write(text);
         return process.ExitCode;

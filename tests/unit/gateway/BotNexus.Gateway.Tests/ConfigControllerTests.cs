@@ -23,6 +23,7 @@ public sealed class ConfigControllerTests
             missingPath,
             new TestOptionsMonitor<PlatformConfig>(new PlatformConfig()),
             EmptyConfiguration,
+            DeployedProviderAuth.Validator(),
             CancellationToken.None);
 
         var ok = result.Result.ShouldBeOfType<OkObjectResult>();
@@ -47,6 +48,7 @@ public sealed class ConfigControllerTests
                 path,
                 new TestOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 EmptyConfiguration,
+                DeployedProviderAuth.Validator(),
                 CancellationToken.None);
 
             var ok = result.Result.ShouldBeOfType<OkObjectResult>();
@@ -83,7 +85,7 @@ public sealed class ConfigControllerTests
             .Build();
         try
         {
-            var result = await controller.Validate(null, options, configuration, CancellationToken.None);
+            var result = await controller.Validate(null, options, configuration, DeployedProviderAuth.Validator(), CancellationToken.None);
 
             var ok = result.Result.ShouldBeOfType<OkObjectResult>();
             var payload = ok.Value.ShouldBeOfType<ConfigValidationResponse>();
@@ -124,7 +126,7 @@ public sealed class ConfigControllerTests
                 })
                 .Build();
 
-            var result = await controller.Validate(explicitPath, options, configuration, CancellationToken.None);
+            var result = await controller.Validate(explicitPath, options, configuration, DeployedProviderAuth.Validator(), CancellationToken.None);
 
             var ok = result.Result.ShouldBeOfType<OkObjectResult>();
             var payload = ok.Value.ShouldBeOfType<ConfigValidationResponse>();
@@ -153,12 +155,76 @@ public sealed class ConfigControllerTests
                 path,
                 new TestOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 EmptyConfiguration,
+                DeployedProviderAuth.Validator(),
                 CancellationToken.None);
 
             var ok = result.Result.ShouldBeOfType<OkObjectResult>();
             var payload = ok.Value.ShouldBeOfType<ConfigValidationResponse>();
             payload.IsValid.ShouldBeFalse();
             payload.Errors.ShouldContain(error => error.Contains("Invalid JSON in config file", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("copilot-x", "github-copilot", "acme.ghe.com.evil")]
+    [InlineData("copilot-x", "github-copilot", "http://acme.ghe.com")]
+    [InlineData("openai", "openai", "acme.ghe.com")]
+    public async Task Validate_WhenExplicitPathBindsAHostTheProviderRefuses_ReportsTheHost(string instance, string type, string host)
+    {
+        var controller = new ConfigController();
+        var root = Path.Combine(Path.GetTempPath(), "botnexus-config-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "config.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, $$$"""{"providers":{"{{{instance}}}":{"type":"{{{type}}}","host":"{{{host}}}" } } }""");
+
+            var result = await controller.Validate(
+                path,
+                new TestOptionsMonitor<PlatformConfig>(new PlatformConfig()),
+                EmptyConfiguration,
+                DeployedProviderAuth.Validator(),
+                CancellationToken.None);
+
+            var payload = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ConfigValidationResponse>();
+            payload.IsValid.ShouldBeFalse();
+            payload.Errors.ShouldContain(e => e.Contains($"providers.{instance}.host", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Validate_WhenCurrentOptionsBindAHostTheProviderRefuses_ReportsTheHost()
+    {
+        var controller = new ConfigController();
+        var root = Path.Combine(Path.GetTempPath(), "botnexus-config-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var configPath = Path.Combine(root, "config.json");
+        await File.WriteAllTextAsync(configPath, "{}");
+        var options = new TestOptionsMonitor<PlatformConfig>(new PlatformConfig
+        {
+            Providers = new Dictionary<string, ProviderConfig>
+            {
+                ["copilot-x"] = new() { Type = "github-copilot", Host = "evilghe.com" }
+            }
+        });
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["BotNexus:ConfigPath"] = configPath })
+            .Build();
+        try
+        {
+            var result = await controller.Validate(null, options, configuration, DeployedProviderAuth.Validator(), CancellationToken.None);
+
+            var payload = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ConfigValidationResponse>();
+            payload.IsValid.ShouldBeFalse();
+            payload.Errors.ShouldContain(e => e.Contains("providers.copilot-x.host", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {

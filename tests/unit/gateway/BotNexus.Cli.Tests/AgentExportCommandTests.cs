@@ -46,7 +46,7 @@ public sealed class AgentExportCommandTests : IDisposable
     {
         var outputPath = Path.Combine(_rootPath, "assistant.agent.json");
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteExportAsync("assistant", _configPath, outputPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(0);
@@ -73,7 +73,7 @@ public sealed class AgentExportCommandTests : IDisposable
     {
         var outputPath = Path.Combine(_rootPath, "assistant.agent.json");
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         await commands.ExecuteExportAsync("assistant", _configPath, outputPath, verbose: false, CancellationToken.None);
 
         var template = AgentTemplate.FromJson(await File.ReadAllTextAsync(outputPath))!;
@@ -86,7 +86,7 @@ public sealed class AgentExportCommandTests : IDisposable
     {
         var outputPath = Path.Combine(_rootPath, "missing.agent.json");
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteExportAsync("does-not-exist", _configPath, outputPath, verbose: false, CancellationToken.None);
 
         exitCode.ShouldBe(1);
@@ -98,7 +98,7 @@ public sealed class AgentExportCommandTests : IDisposable
     {
         var outputPath = Path.Combine(_rootPath, "assistant.agent.json");
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         await commands.ExecuteExportAsync("assistant", _configPath, outputPath, verbose: false, CancellationToken.None);
 
         var json = await File.ReadAllTextAsync(outputPath);

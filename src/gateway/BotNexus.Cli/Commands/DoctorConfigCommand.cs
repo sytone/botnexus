@@ -10,7 +10,7 @@ namespace BotNexus.Cli.Commands;
 /// Compares the existing config.json against registered <see cref="IConfigCheck"/> implementations,
 /// reports gaps, and optionally applies fixes via <see cref="PlatformConfigWriter"/>.
 /// </summary>
-internal sealed class DoctorConfigCommand
+internal sealed class DoctorConfigCommand(CliConfigMutation configMutation)
 {
     /// <summary>All registered checks, evaluated in order. Internal so the aggregate doctor suite
     /// (ConfigHealthCheck) can reuse the exact same set for its read-only assessment.
@@ -95,7 +95,7 @@ internal sealed class DoctorConfigCommand
         ConfigDocument document;
         try
         {
-            document = await CliConfigMutation.ReadAsync(configPath, cancellationToken);
+            document = await configMutation.ReadAsync(configPath, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
         {
@@ -214,7 +214,7 @@ internal sealed class DoctorConfigCommand
                 return 1;
             }
 
-            var previewErrors = PlatformConfigLoader.ValidateRawJson(preview.ToJsonString());
+            var previewErrors = configMutation.Validate(preview.ToJsonString());
             if (previewErrors.Count > 0)
             {
                 AnsiConsole.MarkupLine("[red]Config validation failed; the existing config was not modified:[/]");
@@ -229,7 +229,7 @@ internal sealed class DoctorConfigCommand
         // output can never reach either backend.
         if (!dryRun && appliedCount > 0)
         {
-            var writer = CliConfigMutation.CreateWriter(configPath);
+            var writer = configMutation.CreateWriter(configPath);
             var errors = await writer.MutateDocumentValidatedAsync(
                 persisted =>
                 {

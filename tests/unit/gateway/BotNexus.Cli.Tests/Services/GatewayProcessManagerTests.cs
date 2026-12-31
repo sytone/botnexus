@@ -440,7 +440,12 @@ public sealed class GatewayProcessManagerTests : IDisposable
 
         try
         {
+            // Drain the redirected stdout while waiting: `dotnet --info` writes more than the
+            // 4 KiB Windows anonymous-pipe buffer on hosts with several SDKs, and an undrained pipe
+            // blocks the child in its write so WaitForExitAsync never completes.
+            var drained = process.StandardOutput.ReadToEndAsync();
             await process.WaitForExitAsync();
+            _ = await drained;
 
             await WriteIdentityPidFileAsync(process);
 

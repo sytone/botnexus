@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
@@ -35,14 +34,24 @@ public sealed class ProviderRateLimitHandler : DelegatingHandler
     private const int MaxRequestScanBytes = 64 * 1024;
 
     private readonly IProviderUsageStore _store;
+    private readonly ProviderHostResolver _hosts;
+    private readonly RateLimitHeaderReader _headers;
     private readonly ILogger<ProviderRateLimitHandler> _logger;
 
     /// <summary>Creates the handler.</summary>
     /// <param name="store">Where snapshots and samples are recorded.</param>
+    /// <param name="hosts">Attributes each request to a provider from its host.</param>
+    /// <param name="headers">Reads the provider's rate-limit headers.</param>
     /// <param name="logger">Logger; used only at Debug.</param>
-    public ProviderRateLimitHandler(IProviderUsageStore store, ILogger<ProviderRateLimitHandler> logger)
+    public ProviderRateLimitHandler(
+        IProviderUsageStore store,
+        ProviderHostResolver hosts,
+        RateLimitHeaderReader headers,
+        ILogger<ProviderRateLimitHandler> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        _hosts = hosts ?? throw new ArgumentNullException(nameof(hosts));
+        _headers = headers ?? throw new ArgumentNullException(nameof(headers));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -55,10 +64,10 @@ public sealed class ProviderRateLimitHandler : DelegatingHandler
 
         try
         {
-            var provider = ResolveProvider(request.RequestUri);
+            var provider = _hosts.ResolveProvider(request.RequestUri);
             if (provider is not null)
             {
-                var snapshot = Parse(provider, response, DateTimeOffset.UtcNow);
+                var snapshot = _headers.Parse(provider, response, DateTimeOffset.UtcNow);
                 var failed = !response.IsSuccessStatusCode;
 
                 // Request and failure counts do not depend on optional model or rate-limit data.
@@ -74,157 +83,6 @@ public sealed class ProviderRateLimitHandler : DelegatingHandler
         }
 
         return response;
-    }
-
-    /// <summary>
-    /// Maps a request host onto a canonical provider id.
-    /// </summary>
-    /// <param name="uri">The request URI.</param>
-    /// <returns>The provider id, or null when the host is not a known model provider.</returns>
-    /// <remarks>
-    /// Host-based rather than configuration-based on purpose: the handler sits below the provider
-    /// abstraction and has no provider identity passed to it, and the host is the one thing that is
-    /// always true about where a call actually went.
-    /// </remarks>
-    public static string? ResolveProvider(Uri? uri)
-    {
-        var host = uri?.Host;
-        if (string.IsNullOrWhiteSpace(host))
-            return null;
-
-        if (IsDomainOrSubdomain(host, "anthropic.com")) return "anthropic";
-        if (IsDomainOrSubdomain(host, "openai.com")) return "openai";
-        if (IsDomainOrSubdomain(host, "githubcopilot.com")) return "github-copilot";
-        if (IsDomainOrSubdomain(host, "models.github.ai")) return "github-models";
-        if (IsDomainOrSubdomain(host, "inference.ai.azure.com")) return "github-models";
-        return null;
-    }
-
-    private static bool IsDomainOrSubdomain(string host, string domain) =>
-        host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
-        host.EndsWith($".{domain}", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Parses rate-limit headers into a snapshot, handling both reported dialects.
-    /// </summary>
-    /// <remarks>
-    /// Anthropic prefixes <c>anthropic-ratelimit-</c> and states resets as RFC 3339 instants.
-    /// OpenAI prefixes <c>x-ratelimit-</c> and states them as Go-style durations ("6m0s", "1s"),
-    /// which is why the reset parser accepts both rather than assuming a timestamp.
-    /// </remarks>
-    /// <param name="provider">Canonical provider id.</param>
-    /// <param name="response">The response whose headers to read.</param>
-    /// <param name="nowUtc">Reference instant for duration-style resets.</param>
-    /// <returns>A snapshot; every field null when the provider reported nothing.</returns>
-    public static ProviderRateLimitSnapshot Parse(string provider, HttpResponseMessage response, DateTimeOffset nowUtc)
-    {
-        ArgumentNullException.ThrowIfNull(response);
-
-        long? Num(params string[] names)
-        {
-            foreach (var n in names)
-            {
-                if (response.Headers.TryGetValues(n, out var vals))
-                {
-                    var raw = vals.FirstOrDefault();
-                    if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
-                        return v;
-                }
-            }
-            return null;
-        }
-
-        DateTimeOffset? Reset(params string[] names)
-        {
-            foreach (var n in names)
-            {
-                if (response.Headers.TryGetValues(n, out var vals))
-                {
-                    var raw = vals.FirstOrDefault();
-                    var parsed = ParseReset(raw, nowUtc);
-                    if (parsed is not null) return parsed;
-                }
-            }
-            return null;
-        }
-
-        return new ProviderRateLimitSnapshot(
-            Provider: provider,
-            RequestsLimit: Num("anthropic-ratelimit-requests-limit", "x-ratelimit-limit-requests"),
-            RequestsRemaining: Num("anthropic-ratelimit-requests-remaining", "x-ratelimit-remaining-requests"),
-            RequestsResetUtc: Reset("anthropic-ratelimit-requests-reset", "x-ratelimit-reset-requests"),
-            InputTokensLimit: Num("anthropic-ratelimit-input-tokens-limit"),
-            InputTokensRemaining: Num("anthropic-ratelimit-input-tokens-remaining"),
-            InputTokensResetUtc: Reset("anthropic-ratelimit-input-tokens-reset"),
-            OutputTokensLimit: Num("anthropic-ratelimit-output-tokens-limit"),
-            OutputTokensRemaining: Num("anthropic-ratelimit-output-tokens-remaining"),
-            OutputTokensResetUtc: Reset("anthropic-ratelimit-output-tokens-reset"),
-            TokensLimit: Num("anthropic-ratelimit-tokens-limit", "x-ratelimit-limit-tokens"),
-            TokensRemaining: Num("anthropic-ratelimit-tokens-remaining", "x-ratelimit-remaining-tokens"),
-            TokensResetUtc: Reset("anthropic-ratelimit-tokens-reset", "x-ratelimit-reset-tokens"),
-            ObservedAtUtc: nowUtc);
-    }
-
-    /// <summary>
-    /// Parses a reset value that may be an instant or a duration.
-    /// </summary>
-    /// <param name="raw">Raw header value.</param>
-    /// <param name="nowUtc">Reference instant, for the duration form.</param>
-    /// <returns>The absolute reset instant, or null.</returns>
-    internal static DateTimeOffset? ParseReset(string? raw, DateTimeOffset nowUtc)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        raw = raw.Trim();
-
-        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture,
-                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var instant))
-            return instant;
-
-        // Go-style duration: "1s", "6m0s", "1h2m3s", "150ms". Every component must
-        // carry a supported unit; accepting only the recognized prefix would turn malformed
-        // provider evidence into a plausible but incorrect reset instant.
-        try
-        {
-            var total = TimeSpan.Zero;
-            var seen = false;
-            var i = 0;
-            while (i < raw.Length)
-            {
-                var start = i;
-                while (i < raw.Length && (char.IsDigit(raw[i]) || raw[i] == '.')) i++;
-                if (i == start) return null;
-                if (!double.TryParse(raw[start..i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ||
-                    !double.IsFinite(value) || value < 0)
-                {
-                    return null;
-                }
-
-                var unitStart = i;
-                while (i < raw.Length && !char.IsDigit(raw[i]) && raw[i] != '.') i++;
-                var unit = raw[unitStart..i];
-
-                var component = unit switch
-                {
-                    "ms" => TimeSpan.FromMilliseconds(value),
-                    "s" => TimeSpan.FromSeconds(value),
-                    "m" => TimeSpan.FromMinutes(value),
-                    "h" => TimeSpan.FromHours(value),
-                    _ => (TimeSpan?)null,
-                };
-                if (component is null) return null;
-
-                total += component.Value;
-                seen = true;
-            }
-
-            return seen ? nowUtc + total : null;
-        }
-        catch (OverflowException)
-        {
-            return null;
-        }
     }
 
     /// <summary>

@@ -16,7 +16,7 @@ public sealed class LegacyGatewayExtensionsMigrationTests : IDisposable
         var path = Path.Combine(_directory, "config.json");
         File.WriteAllText(path, LegacyJson);
 
-        var config = PlatformConfigLoader.Load(path, validateOnLoad: false);
+        var config = PlatformConfigLoader.Load(path, validateWith: null);
 
         config.Gateway!.ExtensionLoader!.Path.ShouldBe("legacy/extensions");
         config.Gateway.ExtensionLoader.Enabled.ShouldBeFalse();
@@ -57,7 +57,7 @@ public sealed class LegacyGatewayExtensionsMigrationTests : IDisposable
         File.WriteAllText(path, LegacyJson);
 
         var configuration = new ConfigurationBuilder()
-            .AddResilientJsonFile(path, optional: false, reloadOnChange: false)
+            .AddResilientJsonFile(path, providerAuth: NoProviderAuthRules.Validator(), optional: false, reloadOnChange: false)
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["gateway:extensionLoader:path"] = "overlay/extensions",
@@ -83,7 +83,7 @@ public sealed class LegacyGatewayExtensionsMigrationTests : IDisposable
         var path = Path.Combine(_directory, "startup-config.json");
         File.WriteAllText(path, LegacyJson);
         var configuration = new ConfigurationBuilder()
-            .AddResilientJsonFile(path, optional: false, reloadOnChange: false)
+            .AddResilientJsonFile(path, providerAuth: NoProviderAuthRules.Validator(), optional: false, reloadOnChange: false)
             .Build();
         var config = new PlatformConfig();
         configuration.Bind(config);
@@ -133,7 +133,7 @@ public sealed class LegacyGatewayExtensionsMigrationTests : IDisposable
         string path,
         string expectedShape)
     {
-        var errors = PlatformConfigLoader.ValidateRawJson(json);
+        var errors = PlatformConfigLoader.ValidateRawJson(json, NoProviderAuthRules.Validator());
 
         errors.ShouldContain(error => error.Contains(path, StringComparison.Ordinal)
             && error.Contains(expectedShape, StringComparison.Ordinal));

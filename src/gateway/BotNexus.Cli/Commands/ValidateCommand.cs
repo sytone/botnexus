@@ -6,7 +6,7 @@ using Spectre.Console;
 
 namespace BotNexus.Cli.Commands;
 
-internal sealed class ValidateCommand
+internal sealed class ValidateCommand(CliConfigMutation configMutation)
 {
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
     {
@@ -106,7 +106,7 @@ internal sealed class ValidateCommand
             return 1;
         }
 
-        var errors = PlatformConfigLoader.Validate(config);
+        var errors = PlatformConfigLoader.Validate(config).Concat(configMutation.ProviderAuth.CollectErrors(config)).ToList();
         var warnings = PlatformConfigLoader.ValidateWarnings(config);
         if (verbose)
         {

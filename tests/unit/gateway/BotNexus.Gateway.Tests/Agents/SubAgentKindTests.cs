@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Memory.Embeddings;
 using BotNexus.Domain.Primitives;
 using BotNexus.Domain.World;
@@ -382,7 +383,7 @@ public sealed class SubAgentKindTests
             new GatewayAuthManager(
                 new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()),
                 NullLogger<GatewayAuthManager>.Instance,
-                new FileSystem()),
+                new FileSystem(), [new CopilotProviderAuthContributor()]),
             new PassthroughContextBuilder(),
             new EmptyToolFactory(),
             new TestWorkspaceManager(),
@@ -390,6 +391,7 @@ public sealed class SubAgentKindTests
             Array.Empty<IAgentToolContributor>(),
             new StubMemoryStoreFactory(),
             new StubAgentMemoryFactory(),
+            BotNexus.Gateway.Tests.TestInfrastructure.NoProviderServices.Instance,
             services.BuildServiceProvider(),
             NullLogger<InProcessIsolationStrategy>.Instance);
     }

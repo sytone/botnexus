@@ -3,89 +3,53 @@ using BotNexus.Agent.Providers.Core.Models;
 namespace BotNexus.Agent.Providers.Core.Compatibility;
 
 /// <summary>
-/// Resolves <see cref="OpenAICompletionsCompat"/> settings for an OpenAI-compatible
-/// Chat Completions model.
+/// Resolves the effective <see cref="ChatCompletionsCompat"/> for a model the shared Chat Completions
+/// transports are about to call: the endpoint defaults a provider package declares through
+/// <see cref="IChatCompletionsCompatDefaults"/>, then the wire-format rules that follow from the model
+/// id alone, then any explicit <see cref="LlmModel.Compat"/> settings.
 /// </summary>
 /// <remarks>
-/// This logic was previously duplicated verbatim inside both
-/// <c>OpenAICompletionsProvider</c> and <c>CopilotCompletionsProvider</c>. Centralising it
-/// here is an Open/Closed win: a new vendor quirk becomes a single edit in
-/// <see cref="CompatProfiles"/> instead of two hand-applied copies that can silently drift.
-/// Behaviour is intentionally identical to the former per-provider <c>GetCompat</c>; the
-/// Copilot/OpenAI parity tests assert the two providers still emit byte-identical request
-/// bodies after this extraction.
+/// Built once per transport from the registered contributors, so resolving costs no DI lookup. The
+/// OpenAI and Copilot Completions providers share one resolver shape, which keeps their request
+/// bodies byte-identical (guarded by the Copilot/OpenAI parity tests).
 /// </remarks>
-public static class CompatResolver
+public sealed class CompatResolver
 {
+    private readonly IChatCompletionsCompatDefaults[] _endpointDefaults;
+    private readonly ChatCompletionsCompat _baseline = new();
+
     /// <summary>
-    /// Per-vendor compatibility profiles keyed by the detected vendor token.
-    /// Each action mutates a fresh <see cref="CompatFlags"/> in place.
+    /// Creates a resolver over the endpoint defaults the host registered; an empty set resolves every
+    /// model to the plain Chat Completions baseline plus its explicit settings.
     /// </summary>
-    private static readonly IReadOnlyDictionary<string, Action<CompatFlags>> CompatProfiles = new Dictionary<string, Action<CompatFlags>>
+    /// <param name="endpointDefaults">Every registered <see cref="IChatCompletionsCompatDefaults"/>.</param>
+    public CompatResolver(IEnumerable<IChatCompletionsCompatDefaults> endpointDefaults)
     {
-        ["cerebras"] = flags =>
-        {
-            flags.SupportsStore = false;
-            flags.SupportsStoreParam = false;
-            flags.SupportsDeveloperRole = false;
-            flags.SupportsMetadata = false;
-        },
-        ["xai"] = flags =>
-        {
-            flags.SupportsStore = false;
-            flags.SupportsStoreParam = false;
-            flags.SupportsDeveloperRole = false;
-            flags.SupportsMetadata = false;
-            flags.SupportsReasoningEffort = false;
-        },
-        ["zai"] = flags =>
-        {
-            flags.SupportsStore = false;
-            flags.SupportsStoreParam = false;
-            flags.SupportsDeveloperRole = false;
-            flags.SupportsMetadata = false;
-            flags.SupportsReasoningEffort = false;
-            flags.ThinkingFormat = "zai";
-        },
-        ["deepseek"] = flags =>
-        {
-            flags.SupportsStore = false;
-            flags.SupportsStoreParam = false;
-            flags.SupportsDeveloperRole = false;
-            flags.SupportsMetadata = false;
-        },
-        ["chutes"] = flags =>
-        {
-            flags.SupportsStore = false;
-            flags.SupportsStoreParam = false;
-            flags.SupportsDeveloperRole = false;
-            flags.SupportsMetadata = false;
-            flags.MaxTokensField = "max_tokens";
-        },
-        ["groq"] = flags =>
-        {
-            flags.SupportsStore = false;
-            flags.SupportsStoreParam = false;
-            flags.SupportsDeveloperRole = false;
-            flags.SupportsMetadata = false;
-        },
-        ["openrouter"] = flags => flags.ThinkingFormat = "openrouter"
-    };
+        ArgumentNullException.ThrowIfNull(endpointDefaults);
+        _endpointDefaults = endpointDefaults.ToArray();
+    }
 
     /// <summary>
     /// Resolves the effective compatibility settings for <paramref name="model"/>, layering
-    /// any explicit <see cref="LlmModel.Compat"/> overrides on top of the auto-detected vendor
+    /// any explicit <see cref="LlmModel.Compat"/> overrides on top of the detected endpoint
     /// profile (overrides win where set; otherwise the detected value is used).
     /// </summary>
     /// <param name="model">The model whose compatibility profile should be resolved.</param>
-    /// <returns>The merged <see cref="OpenAICompletionsCompat"/> to apply when building requests.</returns>
-    public static OpenAICompletionsCompat Resolve(LlmModel model)
+    /// <returns>The merged <see cref="ChatCompletionsCompat"/> to apply when building requests.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Two registered <see cref="IChatCompletionsCompatDefaults"/> both recognise the model's endpoint.
+    /// </exception>
+    public ChatCompletionsCompat Resolve(LlmModel model)
     {
+        ArgumentNullException.ThrowIfNull(model);
         var detected = Detect(model);
         var configured = model.Compat;
         if (configured is null)
             return detected;
 
+        // MaxTokensField and ThinkingFormat are non-nullable, so an explicit Compat always carries
+        // them (its own initialiser defaults when the config left them unset) and they replace the
+        // detected values outright.
         return detected with
         {
             SupportsStoreParam = configured.SupportsStoreParam ?? detected.SupportsStoreParam,
@@ -109,84 +73,37 @@ public static class CompatResolver
         };
     }
 
-    private static OpenAICompletionsCompat Detect(LlmModel model)
+    private ChatCompletionsCompat Detect(LlmModel model)
     {
-        var provider = model.Provider.ToLowerInvariant();
-        var baseUrl = model.BaseUrl.ToLowerInvariant();
-        var flags = new CompatFlags();
-
-        var matches = new Dictionary<string, bool>
+        ChatCompletionsCompat? endpoint = null;
+        IChatCompletionsCompatDefaults? owner = null;
+        foreach (var contributor in _endpointDefaults)
         {
-            ["cerebras"] = provider == "cerebras" || baseUrl.Contains("cerebras.ai"),
-            ["xai"] = provider == "xai" || baseUrl.Contains("api.x.ai"),
-            ["zai"] = provider == "zai" || baseUrl.Contains("api.z.ai"),
-            ["deepseek"] = provider == "deepseek" || baseUrl.Contains("deepseek.com"),
-            ["chutes"] = baseUrl.Contains("chutes.ai"),
-            ["groq"] = provider == "groq" || baseUrl.Contains("groq.com"),
-            ["openrouter"] = provider == "openrouter" || baseUrl.Contains("openrouter.ai")
-        };
+            var defaults = contributor.DefaultsFor(model, _baseline);
+            if (defaults is null)
+                continue;
 
-        foreach (var (key, isMatch) in matches)
-        {
-            if (!isMatch) continue;
-            CompatProfiles[key](flags);
-        }
-
-        if (matches["groq"] && string.Equals(model.Id, "qwen/qwen3-32b", StringComparison.Ordinal))
-        {
-            flags.ReasoningEffortMap = new Dictionary<ThinkingLevel, string>
+            // Registration order must never decide which package's quirks reach the wire.
+            if (owner is not null)
             {
-                [ThinkingLevel.Minimal] = "default",
-                [ThinkingLevel.Low] = "default",
-                [ThinkingLevel.Medium] = "default",
-                [ThinkingLevel.High] = "default",
-                [ThinkingLevel.ExtraHigh] = "default",
-                [ThinkingLevel.Max] = "default"
-            };
+                throw new InvalidOperationException(
+                    $"Model '{model.Id}' on provider '{model.Provider}' ({model.BaseUrl}) is claimed by both "
+                    + $"{owner.GetType().FullName} and {contributor.GetType().FullName}; exactly one "
+                    + $"{nameof(IChatCompletionsCompatDefaults)} may recognise an endpoint.");
+            }
+
+            owner = contributor;
+            endpoint = defaults;
         }
 
+        endpoint ??= _baseline;
+
+        // Qwen chat-template models need their own thinking format whichever endpoint serves them.
         if (model.Id.Contains("qwen-chat-template", StringComparison.OrdinalIgnoreCase))
-            flags.ThinkingFormat = "qwen-chat-template";
-        else if (model.Id.StartsWith("qwen/", StringComparison.OrdinalIgnoreCase))
-            flags.ThinkingFormat = "qwen";
+            return endpoint with { ThinkingFormat = "qwen-chat-template" };
+        if (model.Id.StartsWith("qwen/", StringComparison.OrdinalIgnoreCase))
+            return endpoint with { ThinkingFormat = "qwen" };
 
-        return new OpenAICompletionsCompat
-        {
-            SupportsStoreParam = flags.SupportsStoreParam,
-            SupportsStore = flags.SupportsStore,
-            SupportsDeveloperRole = flags.SupportsDeveloperRole,
-            SupportsTemperature = flags.SupportsTemperature,
-            SupportsMetadata = flags.SupportsMetadata,
-            SupportsReasoningEffort = flags.SupportsReasoningEffort,
-            ReasoningEffortMap = flags.ReasoningEffortMap,
-            SupportsUsageInStreaming = true,
-            MaxTokensField = flags.MaxTokensField,
-            RequiresToolResultName = false,
-            RequiresAssistantAfterToolResult = false,
-            RequiresThinkingAsText = false,
-            ThinkingFormat = flags.ThinkingFormat,
-            OpenRouterRouting = new(),
-            VercelGatewayRouting = new(),
-            ZaiToolStream = false,
-            SupportsStrictMode = true
-        };
-    }
-
-    /// <summary>
-    /// Mutable accumulator used while applying vendor profiles. Defaults match the OpenAI
-    /// baseline; profiles toggle individual flags before the immutable
-    /// <see cref="OpenAICompletionsCompat"/> result is produced.
-    /// </summary>
-    private sealed class CompatFlags
-    {
-        public bool SupportsStoreParam { get; set; } = true;
-        public bool SupportsStore { get; set; } = true;
-        public bool SupportsDeveloperRole { get; set; } = true;
-        public bool SupportsTemperature { get; set; } = true;
-        public bool SupportsMetadata { get; set; } = true;
-        public bool SupportsReasoningEffort { get; set; } = true;
-        public string MaxTokensField { get; set; } = "max_completion_tokens";
-        public string ThinkingFormat { get; set; } = "openai";
-        public Dictionary<ThinkingLevel, string>? ReasoningEffortMap { get; set; }
+        return endpoint;
     }
 }

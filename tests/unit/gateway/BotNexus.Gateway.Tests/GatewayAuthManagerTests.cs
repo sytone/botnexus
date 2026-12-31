@@ -1,4 +1,4 @@
-using System.Reflection;
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Gateway.Abstractions.Providers;
@@ -390,8 +390,7 @@ public sealed class GatewayAuthManagerTests : IDisposable
                     }
                 }
             },
-            healthObserver: observer,
-            refreshEntry: (_, _) => throw new HttpRequestException("refresh failed"));
+            healthObserver: observer);
 
         var apiKey = await manager.GetApiKeyAsync("openai");
 
@@ -496,8 +495,7 @@ public sealed class GatewayAuthManagerTests : IDisposable
                         ApiKey = "auth:declared-entry"
                     }
                 }
-            },
-            refreshEntry: (_, token) => Task.FromCanceled<GatewayAuthManager.AuthEntry>(token));
+            });
 
         await Should.ThrowAsync<OperationCanceledException>(async () =>
             await manager.GetApiKeyAsync("openai", cancellation.Token));
@@ -622,7 +620,7 @@ public sealed class GatewayAuthManagerTests : IDisposable
     }
 
     [Fact]
-    public void GetCopilotMcpEndpoint_WhenEnterpriseEndpointConfigured_DerivesEnterpriseMcpHost()
+    public void CopilotMcpBinding_WhenEnterpriseEndpointConfigured_DerivesEnterpriseMcpHost()
     {
         _fileSystem.File.WriteAllText(_authFilePath, """
                                         {
@@ -639,12 +637,12 @@ public sealed class GatewayAuthManagerTests : IDisposable
         var manager = CreateManager(new PlatformConfig());
 
         // The enterprise chat host must flow through to a ready-to-use MCP endpoint (#1797).
-        manager.GetCopilotMcpEndpoint("github-copilot")
+        CopilotMcpBinding(manager).Endpoint
             .ShouldBe("https://api.enterprise.githubcopilot.com/mcp");
     }
 
     [Fact]
-    public void GetCopilotMcpEndpoint_WhenEndpointAlreadyHasMcpPath_DoesNotDoubleAppend()
+    public void CopilotMcpBinding_WhenEndpointAlreadyHasMcpPath_DoesNotDoubleAppend()
     {
         _fileSystem.File.WriteAllText(_authFilePath, """
                                         {
@@ -660,19 +658,31 @@ public sealed class GatewayAuthManagerTests : IDisposable
 
         var manager = CreateManager(new PlatformConfig());
 
-        manager.GetCopilotMcpEndpoint("github-copilot")
+        CopilotMcpBinding(manager).Endpoint
             .ShouldBe("https://api.enterprise.githubcopilot.com/mcp");
     }
 
     [Fact]
-    public void GetCopilotMcpEndpoint_WhenNoEndpointConfigured_ReturnsIndividualFallbackHost()
+    public void CopilotMcpBinding_WhenNoEndpointConfigured_ReturnsIndividualFallbackHost()
     {
         var manager = CreateManager(new PlatformConfig());
 
         // No override => individual/fallback host, unchanged from prior behaviour (#1797).
-        manager.GetCopilotMcpEndpoint("github-copilot")
+        CopilotMcpBinding(manager).Endpoint
             .ShouldBe("https://api.githubcopilot.com/mcp");
     }
+
+    // The MCP endpoint is derived by the Copilot provider package and resolved through the
+    // provider-neutral service resolver, exactly as agent tool construction does (#5286).
+    private static BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceBinding CopilotMcpBinding(GatewayAuthManager manager)
+        => new BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceResolver(
+                [new BotNexus.Agent.Providers.Copilot.CopilotProviderServiceContributor()],
+                new PlatformConfigProviderInstanceSource(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig())),
+                manager,
+                manager,
+                NullLogger<BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceResolver>.Instance)
+            .Resolve(BotNexus.Agent.Providers.Core.ProviderServices.ProviderServiceKinds.WebSearchMcp, "github-copilot")
+            .ShouldNotBeNull();
 
     // ---- #3673: out-of-process credential rotation must be observed without a restart ----
 
@@ -894,31 +904,16 @@ public sealed class GatewayAuthManagerTests : IDisposable
         PlatformConfig platformConfig,
         bool usePrimaryAuthPath = true,
         IProviderHealthObserver? healthObserver = null,
-        Func<GatewayAuthManager.AuthEntry, CancellationToken, Task<GatewayAuthManager.AuthEntry>>? refreshEntry = null,
         IFileSystem? fileSystem = null)
-    {
-        var monitor = new StaticOptionsMonitor<PlatformConfig>(platformConfig);
-        var effectiveFileSystem = fileSystem ?? _fileSystem;
-        var manager = refreshEntry is null
-            ? new GatewayAuthManager(
-                monitor,
-                NullLogger<GatewayAuthManager>.Instance,
-                effectiveFileSystem,
-                healthObserver ?? NullProviderHealthObserver.Instance)
-            : new GatewayAuthManager(
-                monitor,
-                NullLogger<GatewayAuthManager>.Instance,
-                effectiveFileSystem,
-                healthObserver ?? NullProviderHealthObserver.Instance,
-                refreshEntry);
-        var authPathField = typeof(GatewayAuthManager).GetField("_authFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        var legacyAuthPathField = typeof(GatewayAuthManager).GetField("_legacyAuthFilePath", BindingFlags.NonPublic | BindingFlags.Instance);
-        authPathField.ShouldNotBeNull();
-        legacyAuthPathField.ShouldNotBeNull();
-        authPathField!.SetValue(manager, usePrimaryAuthPath ? _authFilePath : Path.Combine(_rootPath, "missing-auth.json"));
-        legacyAuthPathField!.SetValue(manager, _legacyAuthFilePath);
-        return manager;
-    }
+        => new(
+            new StaticOptionsMonitor<PlatformConfig>(platformConfig),
+            NullLogger<GatewayAuthManager>.Instance,
+            fileSystem ?? _fileSystem,
+            [new CopilotProviderAuthContributor()],
+            healthObserver ?? NullProviderHealthObserver.Instance,
+            new AuthFilePaths(
+                usePrimaryAuthPath ? _authFilePath : Path.Combine(_rootPath, "missing-auth.json"),
+                _legacyAuthFilePath));
 
     private sealed class CapturingObserver : IProviderHealthObserver
     {

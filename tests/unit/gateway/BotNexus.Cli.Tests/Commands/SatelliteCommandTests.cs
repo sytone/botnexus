@@ -289,7 +289,7 @@ public sealed class SatelliteCommandTests : IDisposable
         var root = new RootCommand();
         root.AddGlobalOption(verboseOption);
         root.AddGlobalOption(targetOption);
-        var satCmd = new SatelliteCommand();
+        var satCmd = new SatelliteCommand(CliTestConfiguration.Mutation);
         root.AddCommand(satCmd.Build(verboseOption, targetOption));
         return root;
     }

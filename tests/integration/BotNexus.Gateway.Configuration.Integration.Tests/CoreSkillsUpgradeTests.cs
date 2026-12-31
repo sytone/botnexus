@@ -31,7 +31,7 @@ public sealed class CoreSkillsUpgradeTests
                 """).ShouldBeOfType<JsonObject>());
             if (projection is not null)
                 await File.WriteAllTextAsync(path, projection);
-            var writer = ConfigWriterFactory.Create(path, fs);
+            var writer = ConfigWriterFactory.Create(path, fs, NoProviderAuthRules.Validator());
 
             await CoreSkillsMigration.UpgradeAsync(writer);
             var first = (await writer.ReadDocumentAsync()).ToJsonString();

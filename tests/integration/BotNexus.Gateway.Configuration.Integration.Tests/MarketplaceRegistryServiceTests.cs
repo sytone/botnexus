@@ -12,7 +12,7 @@ public sealed class MarketplaceRegistryServiceTests : IDisposable
     private readonly IFileSystem _fileSystem = new FileSystem();
     private string ConfigPath => Path.Combine(_directory, "config.json");
     private string StorePath => ConfigStoreBootstrap.ResolveStorePath(ConfigPath, _fileSystem);
-    private MarketplaceRegistryService Registry() => new(ConfigPath, _fileSystem);
+    private MarketplaceRegistryService Registry() => new(ConfigWriterFactory.Create(ConfigPath, _fileSystem, NoProviderAuthRules.Validator()));
     private static MarketplaceId Id(string id) => MarketplaceId.From(id);
 
     [Theory]

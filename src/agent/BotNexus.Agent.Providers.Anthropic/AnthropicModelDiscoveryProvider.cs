@@ -12,7 +12,7 @@ namespace BotNexus.Agent.Providers.Anthropic;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Before this existed, <c>BuiltInModels.RegisterAnthropicModels</c> was the only source of
+/// Before this existed, <see cref="AnthropicModelCatalog"/> was the only source of
 /// Anthropic-direct models. A hardcoded list goes stale silently and in the worst way: a retired id
 /// stays selectable in the portal, the messages request 404s, and the run surfaces as an empty
 /// completion rather than an error. Discovery removes the class of failure instead of chasing it.
@@ -60,7 +60,7 @@ public sealed class AnthropicModelDiscoveryProvider : IModelDiscoveryProvider
 
     /// <summary>
     /// Discovered models carry no pricing: the endpoint does not report cost, and every entry in
-    /// <c>BuiltInModels</c> already registers zero cost. Inventing a figure here would put a wrong
+    /// <see cref="AnthropicModelCatalog"/> already registers zero cost. Inventing a figure here would put a wrong
     /// number in front of a user, which is worse than reporting none.
     /// </summary>
     private static readonly ModelCost FreeCost = new(0, 0, 0, 0);
@@ -237,7 +237,7 @@ public sealed class AnthropicModelDiscoveryProvider : IModelDiscoveryProvider
 
         // ContextWindow is the DEFAULT tier, not the maximum the model can be pushed to. Anthropic
         // reports 1M for the long-context models, but 1M is opt-in: it is selected per request and
-        // costs a beta header. BuiltInModels encodes the same distinction (Sonnet 4.5 is registered
+        // costs a beta header. AnthropicModelCatalog encodes the same distinction (Sonnet 4.5 is registered
         // at 200K with SupportsExtendedContextWindow, despite the API reporting 1M), and
         // ModelRegistry.GetSupportedContextSizes offers the extended tier separately. Registering
         // the advertised maximum here would make the beta tier look like the default and inflate

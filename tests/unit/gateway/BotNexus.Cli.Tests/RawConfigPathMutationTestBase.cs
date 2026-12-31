@@ -124,7 +124,7 @@ public abstract class RawConfigPathMutationTestBase : IDisposable
         root["agents"]!["defaults"]!["model"]!.GetValue<string>().ShouldBe("gpt-4.1");
 
         // Fresh reload must succeed and be error-free.
-        var reloaded = PlatformConfigLoader.Load(ConfigPath, validateOnLoad: false);
+        var reloaded = PlatformConfigLoader.Load(ConfigPath, validateWith: null);
         PlatformConfigLoader.Validate(reloaded).ShouldBeEmpty();
     }
 }

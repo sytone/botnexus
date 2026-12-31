@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using System.Net;
 using System.Text.Json;
@@ -43,12 +46,12 @@ public sealed partial class CopilotQuotaControllerTests
         options.CurrentValue.Returns(config);
         var refreshCalls = 0;
         var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fs,
-            BotNexus.Gateway.Abstractions.Providers.NullProviderHealthObserver.Instance,
-            (_, _) => { refreshCalls++; throw new InvalidOperationException("Synthetic auth must never refresh"); });
+            [new CopilotProviderAuthContributor(new CopilotCredentialRefresher(
+                (_, _) => { refreshCalls++; throw new InvalidOperationException("Synthetic auth must never refresh"); }))]);
         var http = new RecordingHandler(_ => throw new InvalidOperationException("No HTTP inference, fallback, or discovery is allowed"));
         using var client = new HttpClient(http);
-        var account = new CopilotQuotaService(auth, new CopilotDiscoveryClient(client), NullLogger<CopilotQuotaService>.Instance);
-        var details = new ProviderUsageDetailsService(auth, account, fixture.Headers, fixture.Cron, options);
+        var account = CopilotAccountUsageTesting.Create(auth, new CopilotDiscoveryClient(client), NullLogger<CopilotAccountUsageSource>.Instance, headers: fixture.Headers, config: options);
+        var details = CopilotAccountUsageTesting.Details(account, fixture.Cron);
 
         Task<AssistantMessage> Start(string instance, ProviderExecutionOptions execution, AccountWebSocket socket)
         {

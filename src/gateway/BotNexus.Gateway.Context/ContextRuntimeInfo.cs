@@ -26,6 +26,12 @@ public sealed record ContextRuntimeInfo
     /// </summary>
     public string? Provider { get; init; }
     /// <summary>
+    /// Gets the model family the active provider exclusively serves, resolved from the provider
+    /// packages by <see cref="ProviderModelFamilyHints"/>, or null when the provider serves several
+    /// families. Used only as the family fallback for vanity model ids (#3104).
+    /// </summary>
+    public string? ProviderModelFamily { get; init; }
+    /// <summary>
     /// Gets or sets the model.
     /// </summary>
     public string? Model { get; init; }

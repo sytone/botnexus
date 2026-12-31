@@ -24,6 +24,47 @@ public sealed class ConfigDocumentTests
     private const string ListenUrlPath = "gateway.listenUrl";
     private const string SummarizationModelPath = "gateway.compaction.summarizationModel";
 
+    // ── Display-only entry rendering ───────────────────────────────────────────────────
+
+    [Fact]
+    public void DescribeRedactedEntry_MasksSecretFields_AndLeavesTheDocumentIntact()
+    {
+        // Verbose CLI receipts print a saved entry; the API key an operator just typed must not
+        // reach the terminal, while the document itself keeps the real value.
+        var config = ConfigDocument.Empty();
+        config.TrySet("providers.acme.apiKey", "sk-live-secret-123", out _).ShouldBeTrue();
+        config.TrySet("providers.acme.baseUrl", "https://acme.example/v1", out _).ShouldBeTrue();
+
+        var shown = config.DescribeRedactedEntry("providers", "acme");
+
+        shown.ShouldNotBeNull();
+        shown.ShouldNotContain("sk-live-secret-123");
+        shown.ShouldContain($"\"apiKey\": \"{ConfigSecretMerge.Placeholder}\"");
+        shown.ShouldContain("https://acme.example/v1");
+        config.TryGetString("providers.acme.apiKey", out var stored).ShouldBeTrue();
+        stored.ShouldBe("sk-live-secret-123");
+        config.DescribeRedactedEntry("providers", "absent").ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("ApiKey")]
+    [InlineData("APIKEY")]
+    public void DescribeRedactedEntry_MasksASecretWhateverItsSpelling(string spelling)
+    {
+        // Configuration binds case-insensitively and patches keep an existing spelling, so a
+        // hand-written ApiKey is just as much a credential as apiKey.
+        var config = ConfigDocument.Parse(
+            """{"providers":{"acme":{"SPELLING":"sk-live-secret-123","baseUrl":"https://acme.example/v1"}}}"""
+                .Replace("SPELLING", spelling, StringComparison.Ordinal));
+
+        var shown = config.DescribeRedactedEntry("providers", "acme");
+
+        shown.ShouldNotBeNull();
+        shown.ShouldNotContain("sk-live-secret-123");
+        shown.ShouldContain($"\"{spelling}\": \"{ConfigSecretMerge.Placeholder}\"");
+        shown.ShouldContain("https://acme.example/v1");
+    }
+
     // ── AC3: unrecognised paths fail explicitly ────────────────────────────────────────
 
     [Theory]

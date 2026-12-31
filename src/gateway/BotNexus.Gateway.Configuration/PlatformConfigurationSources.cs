@@ -35,20 +35,11 @@ public static class PlatformConfigurationSources
     private const string GeneratedProjectionFileName = "config.json";
 
     /// <summary>
-    /// Builds the effective configuration rooted at a BotNexus home.
+    /// Resolves where the generated projection lives inside <paramref name="homePath"/>. Kept
+    /// internal so the projection filename stays a detail of this assembly's composition and
+    /// writer factories rather than becoming a caller-held configuration identity.
     /// </summary>
-    /// <remarks>
-    /// This is the ordinary runtime composition boundary. Backend names are resolved here rather
-    /// than accepted from callers, so generated projections cannot become configuration identity.
-    /// </remarks>
-    public static IOptionsMonitor<PlatformConfig> BuildMonitorForHome(
-        string homePath,
-        Action<string, Exception?>? onLoadFailure = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-
-        return BuildMonitor(Path.Combine(homePath, GeneratedProjectionFileName), onLoadFailure);
-    }
+    internal static string ProjectionPathForHome(string homePath) => Path.Combine(homePath, GeneratedProjectionFileName);
 
     /// <summary>
     /// Adds the platform configuration sources for <paramref name="configPath"/>, in precedence
@@ -66,19 +57,33 @@ public static class PlatformConfigurationSources
     /// commands under test do - must pass it, or the probe hits the real disk while everything else
     /// reads the mock, and the resulting configuration is neither.
     /// </param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a reloaded configuration file must also satisfy before it replaces the
+    /// last-known-good configuration. Required so a read-only composition that applies none says so
+    /// with an explicit <c>null</c>.
+    /// </param>
     public static IConfigurationBuilder AddPlatformConfiguration(
         this IConfigurationBuilder builder,
         string configPath,
+        ProviderAuthConfigurationValidator? providerAuth,
         Action<string, Exception?>? onLoadFailure = null,
         IFileSystem? fileSystem = null)
-        => AddPlatformConfigurationCore(builder, configPath, onLoadFailure, fileSystem, reloadOnChange: true);
+    {
+        AddPlatformConfigurationCore(builder, configPath, onLoadFailure, onLoadFailure, fileSystem, reloadOnChange: true, providerAuth);
+        return builder;
+    }
 
-    private static IConfigurationBuilder AddPlatformConfigurationCore(
+    // The projection and the store report load failures separately so a strict read can tell an
+    // unreadable authority from a stale or corrupt compatibility projection. Returns whether the
+    // store was registered.
+    private static bool AddPlatformConfigurationCore(
         IConfigurationBuilder builder,
         string configPath,
-        Action<string, Exception?>? onLoadFailure,
+        Action<string, Exception?>? onProjectionLoadFailure,
+        Action<string, Exception?>? onStoreLoadFailure,
         IFileSystem? fileSystem,
-        bool reloadOnChange)
+        bool reloadOnChange,
+        ProviderAuthConfigurationValidator? providerAuth)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
@@ -87,9 +92,10 @@ public static class PlatformConfigurationSources
 
         builder.AddResilientJsonFile(
             configPath,
+            providerAuth,
             optional: true,
             reloadOnChange: reloadOnChange,
-            onLoadFailure: onLoadFailure);
+            onLoadFailure: onProjectionLoadFailure);
 
         // #3514: registered whenever the store FILE exists, and the file is created by an explicit
         // operator action (`botnexus config store enable`) rather than by a startup side effect.
@@ -106,21 +112,60 @@ public static class PlatformConfigurationSources
             {
                 builder.AddSqliteConfigStore(
                     new SqliteConfigStore($"Data Source={storePath}"),
-                    onLoadFailure);
+                    onStoreLoadFailure);
+                return true;
             }
         }
 
-        return builder;
+        return false;
     }
 
     /// <summary>
     /// Reads a one-shot configuration snapshot rooted at a BotNexus home, releasing its providers
     /// before returning. Use this for short-lived CLI reads that do not observe reloads.
     /// </summary>
+    /// <remarks>
+    /// Unlike the reloadable pipeline, a one-shot read has no previous values to retain, so an
+    /// unreadable authority would otherwise bind as an empty configuration and be reported as
+    /// "nothing configured". The store is the authority when it exists; a projection that fails to
+    /// load beside it is ignored because the store already wins every key it holds. Without a store
+    /// the projection is the only source, so its failure is the authority's failure.
+    /// </remarks>
+    /// <exception cref="PlatformConfigUnreadableException">The authoritative source could not be read.</exception>
     public static PlatformConfig BuildSnapshotForHome(string homePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(homePath);
-        return BuildSnapshot(Path.Combine(homePath, GeneratedProjectionFileName));
+
+        Exception? projectionFailure = null;
+        Exception? storeFailure = null;
+        var builder = new ConfigurationBuilder();
+        var storeRegistered = AddPlatformConfigurationCore(
+            builder,
+            ProjectionPathForHome(homePath),
+            // A report without an exception is a readable projection that failed semantic
+            // validation; its parsed document is retained and is what an operator lists while
+            // repairing it, so only a failure to read the projection makes it unreadable.
+            (message, ex) =>
+            {
+                if (ex is not null)
+                    projectionFailure ??= new PlatformConfigUnreadableException(message, ex);
+            },
+            (message, ex) => storeFailure ??= new PlatformConfigUnreadableException(message, ex),
+            fileSystem: null,
+            reloadOnChange: false,
+            // A one-shot read reports what is configured, including a binding the gateway would
+            // refuse, so an operator can see and repair it; writers and the gateway enforce the rules.
+            providerAuth: null);
+        var configuration = builder.Build();
+
+        var failure = storeRegistered ? storeFailure : projectionFailure;
+        if (failure is not null)
+        {
+            ((IDisposable)configuration).Dispose();
+            throw failure;
+        }
+
+        return BuildSnapshot(configuration, ProjectionPathForHome(homePath));
     }
 
     /// <summary>
@@ -129,7 +174,7 @@ public static class PlatformConfigurationSources
     public static PlatformConfig BuildSnapshot(string configPath)
     {
         var builder = new ConfigurationBuilder();
-        AddPlatformConfigurationCore(builder, configPath, null, null, reloadOnChange: false);
+        AddPlatformConfigurationCore(builder, configPath, null, null, null, reloadOnChange: false, providerAuth: null);
         return BuildSnapshot(builder.Build(), configPath);
     }
 
@@ -152,12 +197,19 @@ public static class PlatformConfigurationSources
     /// last-known-good - is performed by the framework and by the sources added above.
     /// </para>
     /// </remarks>
+    /// <param name="configPath">Absolute path to the generated configuration projection.</param>
+    /// <param name="providerAuth">
+    /// The provider-owned rules a reloaded file must also satisfy before it replaces the last-known-good
+    /// configuration. Required so a composition that applies none says so with an explicit <c>null</c>.
+    /// </param>
+    /// <param name="onLoadFailure">Invoked with a reason when a source rejects a load and keeps its previous values.</param>
     public static IOptionsMonitor<PlatformConfig> BuildMonitor(
         string configPath,
+        ProviderAuthConfigurationValidator? providerAuth,
         Action<string, Exception?>? onLoadFailure = null)
     {
         var configuration = new ConfigurationBuilder()
-            .AddPlatformConfiguration(configPath, onLoadFailure)
+            .AddPlatformConfiguration(configPath, providerAuth, onLoadFailure)
             .Build();
 
         return BuildMonitor(configuration, configPath);

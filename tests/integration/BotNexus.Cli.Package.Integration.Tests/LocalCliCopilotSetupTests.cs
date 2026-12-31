@@ -1,4 +1,3 @@
-using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Shouldly;
 using Xunit;
@@ -12,9 +11,9 @@ namespace BotNexus.Integration.Cli.Tests;
 /// <c>botnexus provider setup --provider github-copilot --target &lt;tmp&gt;</c>
 /// reaches the auth handoff and surfaces the verification URL + user code to stdout.
 ///
-/// Hits the real <c>https://github.com/login/device/code</c> endpoint (no auth required;
-/// codes expire on their own). Skipped automatically when the test host has no network
-/// access to github.com.
+/// The CLI is pointed at <see cref="FakeGitHubOAuthServer"/> through
+/// <c>BOTNEXUS_COPILOT_OAUTH_BASE_URL</c>, so the test never depends on github.com being
+/// reachable or accepting the request.
 ///
 /// The non-interactive <c>--provider</c> flag is the seam that makes this test possible
 /// — it lets us bypass the interactive provider-selection Spectre.Console prompt that
@@ -52,11 +51,11 @@ public sealed class LocalCliCopilotSetupTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ProviderSetup_GithubCopilot_EmitsDeviceCodePrompt_ThenAborts()
     {
         AssertFixture();
-        Skip.IfNot(await CanReachGitHubAsync(), "GitHub device-code endpoint unreachable from this host.");
+        await using var github = new FakeGitHubOAuthServer();
 
         var watch = await ProcessRunner.RunUntilOutputMatchAsync(
             _fixture.CliExecutablePath,
@@ -65,7 +64,11 @@ public sealed class LocalCliCopilotSetupTests : IAsyncLifetime
                 output.Contains("github.com/login/device", StringComparison.OrdinalIgnoreCase)
                 && UserCodePattern.IsMatch(output),
             timeout: SetupTimeout,
-            environment: new Dictionary<string, string?> { ["BOTNEXUS_HOME"] = null });
+            environment: new Dictionary<string, string?>
+            {
+                ["BOTNEXUS_HOME"] = null,
+                ["BOTNEXUS_COPILOT_OAUTH_BASE_URL"] = github.BaseUrl
+            });
 
         watch.Matched.ShouldBeTrue(
             $"Did not see GitHub device-code prompt within {SetupTimeout}." + Environment.NewLine +
@@ -73,10 +76,10 @@ public sealed class LocalCliCopilotSetupTests : IAsyncLifetime
                 "provider setup --provider github-copilot", watch.ExitCode, watch.Output, string.Empty,
                 _fixture.ToolPath, _fixture.InstalledFiles));
 
-        // Sanity: extract the code and verify the verification URI is well-formed.
-        var match = UserCodePattern.Match(watch.Output);
-        match.Success.ShouldBeTrue();
-        watch.Output.ShouldContain("github.com/login/device");
+        // The prompt must carry the fake's code and URI, proving the CLI never reached github.com.
+        watch.Output.ShouldContain(FakeGitHubOAuthServer.UserCode);
+        watch.Output.ShouldContain(FakeGitHubOAuthServer.VerificationUri);
+        github.DeviceCodeRequests.ShouldBeGreaterThan(0);
 
         // We aborted before OAuth could complete, so no auth.json should have been written.
         var authPath = Path.Combine(_home, "auth.json");
@@ -103,21 +106,6 @@ public sealed class LocalCliCopilotSetupTests : IAsyncLifetime
                 result.ExitCode, result.StdOut, result.StdErr, _fixture.ToolPath, _fixture.InstalledFiles));
         result.Combined.ShouldContain("provider add",
             customMessage: "Error message should point the user at `provider add` for non-known providers.");
-    }
-
-    private static async Task<bool> CanReachGitHubAsync()
-    {
-        try
-        {
-            using var client = new TcpClient();
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            await client.ConnectAsync("github.com", 443, cts.Token);
-            return client.Connected;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     private void AssertFixture()

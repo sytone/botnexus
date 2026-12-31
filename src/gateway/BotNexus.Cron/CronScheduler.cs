@@ -1273,6 +1273,13 @@ public sealed class CronScheduler(
         _activeRuns[run.Id.Value] = activeRun;
         var runCt = runCts.Token;
 
+        // runCts is linked to ct, but a token runs its callbacks newest-first: an await registered on
+        // ct AFTER this link (the store calls below) can resume on another thread before the linked
+        // source is flagged. Testing runCt alone then misreads an operator cancel as an action error,
+        // whose write on the cancelled ct throws and strands the run row in Running. Either token
+        // being cancelled means this run was cancelled.
+        bool RunCancellationRequested() => runCt.IsCancellationRequested || ct.IsCancellationRequested;
+
         // Serialize same-job runs in this process so the "create conversation -> CAS stamp"
         // window is single-threaded; concurrent triggers for OTHER jobs run unimpeded.
         var jobLock = _jobLocks.GetOrAdd(job.Id.Value, _ => new SemaphoreSlim(1, 1));
@@ -1283,7 +1290,7 @@ public sealed class CronScheduler(
             // would sit there and then execute the action of a job that no longer exists.
             await jobLock.WaitAsync(runCt).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (runCt.IsCancellationRequested)
+        catch (OperationCanceledException) when (RunCancellationRequested())
         {
             if (activeRun.OperatorCancelled)
             {
@@ -1379,7 +1386,7 @@ public sealed class CronScheduler(
                         return run with { Status = CronRunStatus.NoWork, CompletedAt = _timeProvider.GetUtcNow() };
                     }
                 }
-                catch (OperationCanceledException) when (runCt.IsCancellationRequested)
+                catch (OperationCanceledException) when (RunCancellationRequested())
                 {
                     var status = activeRun.OperatorCancelled ? CronRunStatus.Aborted : CronRunStatus.Error;
                     var reason = activeRun.OperatorCancelled ? OperatorAbortReason : ResolveHostAbortReason();
@@ -1546,7 +1553,7 @@ public sealed class CronScheduler(
 
                 return run with { Status = terminalStatus, CompletedAt = DateTimeOffset.UtcNow, Error = terminalError, SessionId = context.SessionId };
             }
-            catch (OperationCanceledException) when (runCt.IsCancellationRequested)
+            catch (OperationCanceledException) when (RunCancellationRequested())
             {
                 // #3160: an operator deleted or disabled the job while this run was executing. That
                 // is a DELIBERATE terminal outcome, not a failure: it is recorded as `aborted` (a
@@ -1598,7 +1605,7 @@ public sealed class CronScheduler(
                 }
             }
         }
-        catch (Exception ex) when (!runCt.IsCancellationRequested)
+        catch (Exception ex) when (!RunCancellationRequested())
         {
             // #3209: the FULL exception - type name, stack trace, build-machine source paths -
             // stays here, in the structured log, which is the right home for it: a developer with

@@ -134,7 +134,7 @@ public sealed class ExtensionRepositoryCloneReconcilerTests : IDisposable
     private async Task<(ExtensionRepositoryRegistryService Registry, ExtensionRepositoryCloneReconciler Reconciler, ExtensionRepositoryRegistrationInfo Registration)> CreateReconciler(string source, string requestedRef)
     {
         var home = Directory.CreateDirectory(Path.Combine(_root, "home")).FullName;
-        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem());
+        var registry = new ExtensionRepositoryRegistryService(Path.Combine(home, "config.json"), new FileSystem(), CliTestConfiguration.Mutation.ProviderAuth);
         await registry.AddAsync("community", "https://fixture.invalid/repository.git", requestedRef);
         var stored = (await registry.ListAsync()).Single();
         var registration = stored with { RepositoryUrl = new Uri(source).AbsoluteUri };

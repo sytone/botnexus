@@ -76,7 +76,7 @@ public sealed class AgentImportCommandTests : IDisposable
 
     private static async Task<AgentDefinitionConfig?> LoadAgentAsync(string configPath, string id)
     {
-        var config = await PlatformConfigLoader.LoadAsync(configPath, CancellationToken.None, validateOnLoad: false);
+        var config = await PlatformConfigLoader.LoadAsync(configPath, validateWith: null, cancellationToken: CancellationToken.None);
         if (config.Agents is null)
             return null;
         return config.Agents.TryGetValue(id, out var agent) ? agent : null;
@@ -87,7 +87,7 @@ public sealed class AgentImportCommandTests : IDisposable
     {
         var templatePath = WriteTemplate();
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             templatePath, _configPath, idOverride: "assistant", sets: [], overwrite: false, verbose: false, CancellationToken.None);
 
@@ -109,7 +109,7 @@ public sealed class AgentImportCommandTests : IDisposable
     {
         var templatePath = WriteTemplate();
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             templatePath, _configPath, idOverride: null,
             sets: ["id=copybot", "displayName=Copy Bot", "model=gpt-5", "contextWindow=64000"],
@@ -130,7 +130,7 @@ public sealed class AgentImportCommandTests : IDisposable
     {
         var templatePath = WriteTemplate();
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         await commands.ExecuteImportAsync(
             templatePath, _configPath, idOverride: "assistant", sets: [], overwrite: false, verbose: false, CancellationToken.None);
 
@@ -149,7 +149,7 @@ public sealed class AgentImportCommandTests : IDisposable
     [InlineData("systemPrompt")]
     public async Task Import_ContextOverrideAcceptsCanonicalAndLegacyKeys(string key)
     {
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             WriteTemplate(), _configPath, idOverride: "assistant",
             sets: [$"{key}=Replacement context."], overwrite: false, verbose: false, CancellationToken.None);
@@ -165,7 +165,7 @@ public sealed class AgentImportCommandTests : IDisposable
         File.WriteAllText(_configPath, ConfigWithExisting);
         var templatePath = WriteTemplate();
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             templatePath, _configPath, idOverride: "assistant", sets: [], overwrite: false, verbose: false, CancellationToken.None);
 
@@ -182,7 +182,7 @@ public sealed class AgentImportCommandTests : IDisposable
         File.WriteAllText(_configPath, ConfigWithExisting);
         var templatePath = WriteTemplate();
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             templatePath, _configPath, idOverride: "assistant", sets: [], overwrite: true, verbose: false, CancellationToken.None);
 
@@ -195,7 +195,7 @@ public sealed class AgentImportCommandTests : IDisposable
     [Fact]
     public async Task Import_MissingTemplateFile_ReturnsOne()
     {
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             Path.Combine(_rootPath, "nope.agent.json"), _configPath, idOverride: "x", sets: [], overwrite: false, verbose: false, CancellationToken.None);
 
@@ -208,7 +208,7 @@ public sealed class AgentImportCommandTests : IDisposable
         var badPath = Path.Combine(_rootPath, "bad.agent.json");
         File.WriteAllText(badPath, "{ not valid json ");
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             badPath, _configPath, idOverride: "x", sets: [], overwrite: false, verbose: false, CancellationToken.None);
 
@@ -223,7 +223,7 @@ public sealed class AgentImportCommandTests : IDisposable
         var badPath = Path.Combine(_rootPath, "broken.agent.json");
         File.WriteAllText(badPath, template.ToJson());
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             badPath, _configPath, idOverride: "broken", sets: [], overwrite: false, verbose: false, CancellationToken.None);
 
@@ -235,7 +235,7 @@ public sealed class AgentImportCommandTests : IDisposable
     {
         var templatePath = WriteTemplate("mybot.agent.json");
 
-        var commands = new AgentCommands();
+        var commands = new AgentCommands(CliTestConfiguration.Mutation);
         var exitCode = await commands.ExecuteImportAsync(
             templatePath, _configPath, idOverride: null, sets: [], overwrite: false, verbose: false, CancellationToken.None);
 

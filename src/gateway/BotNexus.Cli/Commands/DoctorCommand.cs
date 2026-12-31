@@ -18,7 +18,7 @@ namespace BotNexus.Cli.Commands;
 /// non-interactive terminal, never deletes without that explicit flag. New checks are added only to
 /// <see cref="DoctorCheckRegistry"/>, so the aggregate suite can never silently omit one.
 /// </summary>
-internal sealed class DoctorCommand
+internal sealed class DoctorCommand(DoctorConfigCommand configCommand)
 {
     public Command Build(Option<bool> verboseOption, Option<string?> targetOption)
     {
@@ -90,7 +90,7 @@ internal sealed class DoctorCommand
         });
 
         command.AddCommand(locationsCommand);
-        command.AddCommand(new DoctorConfigCommand().Build(verboseOption, targetOption));
+        command.AddCommand(configCommand.Build(verboseOption, targetOption));
         return command;
     }
 

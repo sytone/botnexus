@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.RequestHeaders;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core.Utilities;
 using BotNexus.Gateway.Abstractions.Security;
@@ -17,7 +18,7 @@ namespace BotNexus.Agent.Providers.OpenAI;
 /// supplies only the OpenAI transport deltas via a <see cref="ResponsesTransportProfile"/> — its
 /// project-internal <see cref="OpenAIResponsesRequestBuilder"/> and the shared
 /// <see cref="ResponsesStreamParser"/> (parameterized with OpenAI's service-tier resolver),
-/// conditional Copilot-header decoration (applied only for github-copilot-routed models), and a plain
+/// header decoration by every registered <see cref="IProviderRequestHeaderContributor"/>, and a plain
 /// <see cref="HttpRequestException"/> error projection. The request loop, message/tool conversion, and
 /// emit shapes are shared with the Copilot Responses provider.
 /// </para>
@@ -28,11 +29,18 @@ namespace BotNexus.Agent.Providers.OpenAI;
 /// Optional secret redactor applied to a non-2xx error body before it is interpolated into an
 /// exception message that the agent loop persists as the session-visible <c>ErrorMessage</c> (#2881).
 /// </param>
+/// <param name="headerContributors">
+/// Provider-declared request headers for models another package owns but this wire format carries.
+/// </param>
 public sealed class OpenAIResponsesProvider(
     HttpClient httpClient,
     ILogger<OpenAIResponsesProvider> logger,
-    ISecretRedactor? secretRedactor = null) : IApiProvider
+    ISecretRedactor? secretRedactor = null,
+    IEnumerable<IProviderRequestHeaderContributor>? headerContributors = null) : IApiProvider
 {
+    private readonly ResponsesTransportProfile _profile =
+        OpenAIResponsesTransport.CreateProfile(logger, secretRedactor: secretRedactor, headerContributors: headerContributors?.ToArray());
+
     public string Api => "openai-responses";
 
     /// <summary>
@@ -45,7 +53,7 @@ public sealed class OpenAIResponsesProvider(
         SystemContextPlacement: SystemContextPlacement.FirstMessage);
 
     public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null)
-        => ResponsesStreamEngine.StreamAsync(BuildProfile(logger, secretRedactor), httpClient, logger, model, context, options);
+        => ResponsesStreamEngine.StreamAsync(_profile, httpClient, logger, model, context, options);
 
     public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null)
     {
@@ -73,9 +81,6 @@ public sealed class OpenAIResponsesProvider(
 
         return Stream(model, context, responsesOptions);
     }
-
-    private static ResponsesTransportProfile BuildProfile(ILogger logger, ISecretRedactor? secretRedactor) =>
-        OpenAIResponsesTransport.CreateProfile(logger, secretRedactor: secretRedactor);
 
     private static string MapThinkingLevel(ThinkingLevel level) => level switch
     {

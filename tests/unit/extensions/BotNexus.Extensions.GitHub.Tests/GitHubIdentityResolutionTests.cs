@@ -287,6 +287,5 @@ public sealed class GitHubIdentityResolutionTests
             new AgentExecutionContext { SessionId = SessionId.From("session-2733") },
             WorkspacePath: Path.GetTempPath(),
             PathValidator: null!,
-            CopilotMcpEndpoint: null,
             GetProviderApiKeyAsync: (_, _) => Task.FromResult<string?>(null));
 }

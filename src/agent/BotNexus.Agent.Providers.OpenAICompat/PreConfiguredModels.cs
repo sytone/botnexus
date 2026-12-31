@@ -19,7 +19,7 @@ public static class PreConfiguredModels
         Cost: new ModelCost(0, 0, 0, 0),
         ContextWindow: contextWindow,
         MaxTokens: maxTokens,
-        Compat: new OpenAICompletionsCompat
+        Compat: new ChatCompletionsCompat
         {
             SupportsDeveloperRole = false,
             SupportsReasoningEffort = false,
@@ -46,7 +46,7 @@ public static class PreConfiguredModels
         Cost: new ModelCost(0, 0, 0, 0),
         ContextWindow: contextWindow,
         MaxTokens: maxTokens,
-        Compat: new OpenAICompletionsCompat
+        Compat: new ChatCompletionsCompat
         {
             SupportsDeveloperRole = false,
             SupportsReasoningEffort = false,
@@ -70,7 +70,7 @@ public static class PreConfiguredModels
         Cost: new ModelCost(0, 0, 0, 0),
         ContextWindow: contextWindow,
         MaxTokens: maxTokens,
-        Compat: new OpenAICompletionsCompat
+        Compat: new ChatCompletionsCompat
         {
             SupportsDeveloperRole = false,
             SupportsReasoningEffort = false,
@@ -95,7 +95,7 @@ public static class PreConfiguredModels
         Cost: new ModelCost(0, 0, 0, 0),
         ContextWindow: contextWindow,
         MaxTokens: maxTokens,
-        Compat: new OpenAICompletionsCompat
+        Compat: new ChatCompletionsCompat
         {
             SupportsDeveloperRole = false,
             SupportsReasoningEffort = false,

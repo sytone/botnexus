@@ -96,7 +96,7 @@ public class ContentFilterStopReasonParityTests
         var stream = new LlmStream();
         var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
 
-        await new OpenAIStreamProcessor().ParseOpenAiCompletionsAsync(
+        await new CompletionsStreamProcessor().ParseCompletionsAsync(
             stream,
             reader,
             CompletionsModel(),

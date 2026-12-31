@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using System.IO.Abstractions.TestingHelpers;
+using BotNexus.Gateway.Tests.TestInfrastructure;
 
 namespace BotNexus.Gateway.Tests;
 
@@ -538,7 +540,7 @@ public sealed class ConversationAutoTitleServiceTests
     // -----------------------------------------------------------------------
 
     // A copilot-shaped model registered ALREADY carrying the enterprise BaseUrl, exactly as
-    // BuiltInModels/discovery would produce it on an enterprise account after #1639.
+    // the Copilot catalogue/discovery would produce it on an enterprise account after #1639.
     private const string EnterpriseEndpoint = "https://api.enterprise.githubcopilot.com";
     private const string IndividualEndpoint = "https://api.individual.githubcopilot.com";
 
@@ -611,7 +613,7 @@ public sealed class ConversationAutoTitleServiceTests
 
         // A real GatewayAuthManager backed by an auth.json OAuth entry for github-copilot.
         var authManager = CreateAuthManagerWithCopilotToken("copilot-oauth-access-token");
-        var svc = new ConversationAutoTitleService(store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: authManager);
+        var svc = new ConversationAutoTitleService(store.Object, llmClient, NullLogger.Instance, notifier: null, authManager: authManager, modelBoundary: UnboundAuxiliaryModelBoundary.Instance);
 
         var result = await svc.GenerateAndSaveAsync(
             ConvId, AgentId, "What do cats eat?", "Cats eat...", null, 30, CancellationToken.None);
@@ -669,7 +671,7 @@ public sealed class ConversationAutoTitleServiceTests
             """);
 
         var monitor = new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig());
-        return new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        return new GatewayAuthManager(monitor, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
     }
 
     // -----------------------------------------------------------------------

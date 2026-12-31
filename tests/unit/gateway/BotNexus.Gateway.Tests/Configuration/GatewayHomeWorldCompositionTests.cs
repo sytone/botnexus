@@ -81,7 +81,7 @@ public sealed class GatewayHomeWorldCompositionTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBotNexusGateway();
-        services.AddPlatformConfiguration(configPath);
+        services.AddPlatformConfiguration(DeployedProviderAuth.Validator(), configPath);
         return services;
     }
 

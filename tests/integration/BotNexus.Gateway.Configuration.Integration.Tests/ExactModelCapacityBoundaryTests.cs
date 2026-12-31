@@ -22,7 +22,7 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
         File.WriteAllText(path, ExactModelCapacityFixture.Document("""{"stale":{"contextWindow":900000}}"""));
         var storePath = ConfigStoreBootstrap.ResolveStorePath(path, new FileSystem());
         await ConfigStoreBootstrap.PopulateAsync(storePath, JsonNode.Parse(ExactModelCapacityFixture.Document(ExactModelCapacityFixture.Map)).ShouldBeOfType<JsonObject>());
-        ExactModelCapacityFixture.AssertExact(PlatformConfigurationSources.BuildMonitor(path).CurrentValue);
+        ExactModelCapacityFixture.AssertExact(PlatformConfigurationSources.BuildMonitor(path, providerAuth: null).CurrentValue);
     }
 
     [Fact]
@@ -33,7 +33,7 @@ public sealed class ExactModelCapacityBoundaryTests : IDisposable
         var storePath = ConfigStoreBootstrap.ResolveStorePath(path, new FileSystem());
         await ConfigStoreBootstrap.PopulateAsync(storePath,
             JsonNode.Parse("""{"providers":{"custom":{"chat":{"defaultModel":"other"}}}}""").ShouldBeOfType<JsonObject>());
-        var config = PlatformConfigurationSources.BuildMonitor(path).CurrentValue;
+        var config = PlatformConfigurationSources.BuildMonitor(path, providerAuth: null).CurrentValue;
         ExactModelCapacityFixture.AssertExact(config);
         config.Providers.ShouldNotBeNull()["custom"].Chat.ShouldNotBeNull().DefaultModel.ShouldBe("other");
     }

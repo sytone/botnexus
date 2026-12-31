@@ -17,7 +17,7 @@ public sealed class BackgroundProcessInteropTests : IDisposable
 
     private AgentToolContributionContext Context(params string[] tools) => new(
         new AgentDescriptor { AgentId = AgentId.From(_owner), DisplayName = _owner, ModelId = "test", ApiProvider = "test", ToolIds = tools },
-        new AgentExecutionContext { SessionId = SessionId.Create() }, Path.GetTempPath(), new AllowPaths(), null,
+        new AgentExecutionContext { SessionId = SessionId.Create() }, Path.GetTempPath(), new AllowPaths(),
         (_, _) => Task.FromResult<string?>(null));
 
     private async Task<int> Launch(string script, string? input = null, CancellationToken cancellationToken = default)

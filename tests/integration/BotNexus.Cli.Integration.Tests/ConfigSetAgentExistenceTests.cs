@@ -57,7 +57,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
 
     private async Task<(string Document, string Revision, byte[] Projection)> SnapshotAsync()
     {
-        var writer = CliConfigMutation.CreateWriter(_path);
+        var writer = CliTestConfiguration.Mutation.CreateWriter(_path);
         var document = await writer.ReadDocumentAsync();
         var (_, revision) = await writer.ReadPlatformConfigWithRevisionAsync();
         return (document.ToJsonString(), revision, await File.ReadAllBytesAsync(_path));
@@ -97,7 +97,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
         await EnableStoreAsync(sqlite);
         var before = await SnapshotAsync();
         var resolver = new ObservingResolver();
-        (await new ConfigCommands(resolver).ExecuteSetAsync(path, value, _path, false, CancellationToken.None)).ShouldBe(1);
+        (await new ConfigCommands(resolver, CliTestConfiguration.Mutation).ExecuteSetAsync(path, value, _path, false, CancellationToken.None)).ShouldBe(1);
         resolver.SetCalls.ShouldBe(0);
         _output.ToString().ShouldContain(path);
         _output.ToString().ShouldContain(path.Contains("assistant-typo", StringComparison.Ordinal) ? "assistant-typo" : "ghost");
@@ -124,7 +124,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
     {
         await EnableStoreAsync(sqlite);
         var before = await SnapshotAsync();
-        (await new ConfigCommands(new ConfigPathResolver()).ExecuteSetAsync(path, value, _path, false, CancellationToken.None)).ShouldBe(1);
+        (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteSetAsync(path, value, _path, false, CancellationToken.None)).ShouldBe(1);
         await AssertUnchangedAsync(before);
     }
 
@@ -150,8 +150,8 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
     {
         await EnableStoreAsync(sqlite);
         var before = await SnapshotAsync();
-        (await new ConfigCommands(new ConfigPathResolver()).ExecuteSetAsync(path, value, _path, false, CancellationToken.None)).ShouldBe(0);
-        var document = await CliConfigMutation.ReadAsync(_path, CancellationToken.None);
+        (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteSetAsync(path, value, _path, false, CancellationToken.None)).ShouldBe(0);
+        var document = await CliTestConfiguration.Mutation.ReadAsync(_path, CancellationToken.None);
         document.Exists(path).ShouldBeTrue();
         document.TryGetString("providers.copilot.apiKey", out var secret).ShouldBeTrue();
         secret.ShouldBe("seed-secret");
@@ -173,7 +173,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
             ? JsonNode.Parse("{\"enabled\":true,\"intervalMinutes\":30,\"ackMaxChars\":300}")
             : value == "high" ? JsonValue.Create(value) : JsonNode.Parse(value);
         JsonNode.DeepEquals(root, expected).ShouldBeTrue();
-        PlatformConfigLoader.ValidateRawJson(document.ToJsonString()).ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson(document.ToJsonString(), CliTestConfiguration.Mutation.ProviderAuth).ShouldBeEmpty();
     }
 
     [Theory]
@@ -187,13 +187,13 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
     {
         await EnableStoreAsync(sqlite);
         using var resolver = new PausingResolver();
-        var pending = Task.Run(() => new ConfigCommands(resolver).ExecuteSetAsync(path, value, _path, false, CancellationToken.None));
+        var pending = Task.Run(() => new ConfigCommands(resolver, CliTestConfiguration.Mutation).ExecuteSetAsync(path, value, _path, false, CancellationToken.None));
         try
         {
             await resolver.Coerced.Task.WaitAsync(TimeSpan.FromSeconds(10));
             // The CLI has already loaded and coerced the old typed snapshot. Commit the removal
             // through the real canonical writer before allowing the CLI's locked callback to run.
-            (await CliConfigMutation.CreateWriter(_path).MutateDocumentValidatedAsync(document =>
+            (await CliTestConfiguration.Mutation.CreateWriter(_path).MutateDocumentValidatedAsync(document =>
             {
                 return document.TryRemoveEntry("agents", "assistant", out var error) ? null : error;
             }, "test-concurrent-removal", CancellationToken.None)).ShouldBeEmpty();
@@ -205,7 +205,7 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
             _output.ToString().ShouldContain("agents list");
             _output.ToString().ShouldContain("agents add");
             await AssertUnchangedAsync(removed);
-            (await CliConfigMutation.ReadAsync(_path, CancellationToken.None)).FindEntryKey("agents", "assistant").ShouldBeNull();
+            (await CliTestConfiguration.Mutation.ReadAsync(_path, CancellationToken.None)).FindEntryKey("agents", "assistant").ShouldBeNull();
         }
         finally
         {
@@ -221,14 +221,14 @@ public sealed class ConfigSetAgentExistenceTests : IDisposable
     {
         await EnableStoreAsync(sqlite);
         const string value = "{\"assistant\":{\"provider\":\"copilot\",\"model\":\"gpt-4.1\"},\"defaults\":{\"thinking\":\"high\"}}";
-        (await new ConfigCommands(new ConfigPathResolver()).ExecuteSetAsync("agents", value, _path, false, CancellationToken.None)).ShouldBe(0);
-        var document = await CliConfigMutation.ReadAsync(_path, CancellationToken.None);
+        (await new ConfigCommands(new ConfigPathResolver(), CliTestConfiguration.Mutation).ExecuteSetAsync("agents", value, _path, false, CancellationToken.None)).ShouldBe(0);
+        var document = await CliTestConfiguration.Mutation.ReadAsync(_path, CancellationToken.None);
         document.GetEntryKeys("agents").Order().ShouldBe(new[] { "assistant", "defaults" });
         document.TryGetString("agents.defaults.thinking", out var thinking).ShouldBeTrue();
         thinking.ShouldBe("high");
         document.TryGetString("providers.copilot.apiKey", out var secret).ShouldBeTrue();
         secret.ShouldBe("seed-secret");
-        PlatformConfigLoader.ValidateRawJson(document.ToJsonString()).ShouldBeEmpty();
+        PlatformConfigLoader.ValidateRawJson(document.ToJsonString(), CliTestConfiguration.Mutation.ProviderAuth).ShouldBeEmpty();
     }
 
     private class ObservingResolver : IConfigPathResolver

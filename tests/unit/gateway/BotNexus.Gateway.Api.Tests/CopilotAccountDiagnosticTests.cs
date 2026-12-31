@@ -1,3 +1,6 @@
+using BotNexus.Agent.Providers.Copilot.AccountUsage;
+using BotNexus.Agent.Providers.Core.AccountUsage;
+using BotNexus.Gateway.Api.Services;
 using System.Net;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Copilot.Discovery;
@@ -31,7 +34,7 @@ public sealed partial class CopilotQuotaControllerTests
         {
             var read = await fixture.Account.ReadAsync(instance);
             var refreshed = (await AuthorizedController(fixture.Account).RefreshQuota(CancellationToken.None, instance, true))
-                .ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<CopilotQuotaState>();
+                .ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProviderAccountQuotaState>();
             foreach (var state in new[] { read, refreshed })
             {
                 state.AttemptState.ShouldBe("unavailable");
@@ -54,8 +57,8 @@ public sealed partial class CopilotQuotaControllerTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var client = new HttpClient(new RecordingHandler((_, _) => { entered.SetResult(); return release.Task; }));
-        var account = new CopilotQuotaService(fixture.Auth, new CopilotDiscoveryClient(client), NullLogger<CopilotQuotaService>.Instance, fixture.Clock);
-        var details = new ProviderUsageDetailsService(fixture.Auth, account, fixture.Headers, fixture.Cron, fixture.Options, fixture.Clock);
+        var account = CopilotAccountUsageTesting.Create(fixture.Auth, new CopilotDiscoveryClient(client), NullLogger<CopilotAccountUsageSource>.Instance, fixture.Clock, headers: fixture.Headers, config: fixture.Options);
+        var details = CopilotAccountUsageTesting.Details(account, fixture.Cron, fixture.Clock);
         var pending = account.RefreshAsync();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var loading = await account.ReadAsync();
@@ -95,9 +98,9 @@ public sealed partial class CopilotQuotaControllerTests
             "percent_remaining":0,"overage_count":0,"overage_permitted":false,"unlimited":false}}}
             """) });
         using var client = new HttpClient(handler);
-        var account = new CopilotQuotaService(fixture.Auth, new CopilotDiscoveryClient(client), NullLogger<CopilotQuotaService>.Instance, fixture.Clock);
-        var details = new ProviderUsageDetailsService(fixture.Auth, account, fixture.Headers, fixture.Cron, fixture.Options, fixture.Clock);
-        var success = (await AuthorizedController(account).RefreshQuota(CancellationToken.None)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<CopilotQuotaState>();
+        var account = CopilotAccountUsageTesting.Create(fixture.Auth, new CopilotDiscoveryClient(client), NullLogger<CopilotAccountUsageSource>.Instance, fixture.Clock, headers: fixture.Headers, config: fixture.Options);
+        var details = CopilotAccountUsageTesting.Details(account, fixture.Cron, fixture.Clock);
+        var success = (await AuthorizedController(account).RefreshQuota(CancellationToken.None)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProviderAccountQuotaState>();
         success.AttemptState.ShouldBe("success");
         Diagnostic(success, "Reason").ShouldBe("success");
         var projected = (await details.ReadAsync()).Account;
@@ -105,7 +108,7 @@ public sealed partial class CopilotQuotaControllerTests
         projected.IsPartial.ShouldBeFalse();
         projected.Snapshots.ShouldHaveSingleItem().Remaining.ShouldBe(0m);
         fixture.RemoveCredential();
-        var rejected = (await AuthorizedController(account).RefreshQuota(CancellationToken.None, force: true)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<CopilotQuotaState>();
+        var rejected = (await AuthorizedController(account).RefreshQuota(CancellationToken.None, force: true)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProviderAccountQuotaState>();
         rejected.AttemptState.ShouldBe("unavailable");
         rejected.LastSuccessAtUtc.ShouldBeNull();
         rejected.Snapshots.ShouldBeEmpty();
@@ -121,8 +124,8 @@ public sealed partial class CopilotQuotaControllerTests
         var fail = true;
         var handler = new RecordingHandler(_ => fail ? throw new HttpRequestException("private-endpoint-secret credential-details-secret") :
             new(HttpStatusCode.OK) { Content = new StringContent("{\"login\":\"profile-details-secret\",\"quota_snapshots\":{\"chat\":{\"quota_remaining\":2.5}}}") });
-        var account = new CopilotQuotaService(fixture.Auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotQuotaService>.Instance, fixture.Clock);
-        var details = new ProviderUsageDetailsService(fixture.Auth, account, fixture.Headers, fixture.Cron, fixture.Options, fixture.Clock);
+        var account = CopilotAccountUsageTesting.Create(fixture.Auth, new CopilotDiscoveryClient(new HttpClient(handler)), NullLogger<CopilotAccountUsageSource>.Instance, fixture.Clock, headers: fixture.Headers, config: fixture.Options);
+        var details = CopilotAccountUsageTesting.Details(account, fixture.Cron, fixture.Clock);
         var error = await account.RefreshAsync();
         error.AttemptState.ShouldBe("error");
         Diagnostic(error, "Reason").ShouldBe("upstream-error");

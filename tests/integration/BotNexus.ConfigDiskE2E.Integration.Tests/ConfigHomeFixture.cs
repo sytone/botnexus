@@ -49,7 +49,7 @@ public sealed class ConfigHomeFixture : IDisposable
             File.WriteAllText(ConfigPath, seedJson);
 
         BackupService = new ConfigBackupService(BackupsPath, FileSystem);
-        Writer = new PlatformConfigWriter(ConfigPath, FileSystem, BackupService);
+        Writer = new PlatformConfigWriter(ConfigPath, FileSystem, BackupService, writer: null, pristineStore: null, providerAuth: NoProviderAuthRules.Validator());
     }
 
     /// <summary>The real (non-mocked) filesystem the production types write through.</summary>
@@ -103,6 +103,7 @@ public sealed class ConfigHomeFixture : IDisposable
         var configuration = new ConfigurationBuilder()
             .AddResilientJsonFile(
                 ConfigPath,
+                providerAuth: NoProviderAuthRules.Validator(),
                 optional: true,
                 reloadOnChange: true,
                 onLoadFailure: (message, _) => _loadFailures.Add(message))

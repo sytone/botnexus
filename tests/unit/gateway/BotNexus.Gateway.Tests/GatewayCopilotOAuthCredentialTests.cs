@@ -1,3 +1,4 @@
+using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -11,7 +12,7 @@ namespace BotNexus.Gateway.Tests;
 public sealed class GatewayCopilotOAuthCredentialTests
 {
     [Fact]
-    public async Task GetCopilotOAuthTokenAsync_ReturnsRefreshOAuthTokenInsteadOfSessionAccessToken()
+    public async Task GetAccountOAuthTokenAsync_ReturnsRefreshOAuthTokenInsteadOfSessionAccessToken()
     {
         var fileSystem = new MockFileSystem();
         var authPath = Path.Combine(PlatformConfigLoader.GetDefaultConfigDirectory(fileSystem), "auth.json");
@@ -29,23 +30,23 @@ public sealed class GatewayCopilotOAuthCredentialTests
             """);
         var options = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig());
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
 
-        var token = await auth.GetCopilotOAuthTokenAsync();
+        var token = await auth.GetAccountOAuthTokenAsync("github-copilot");
 
         token.ShouldBe("ghu_github_oauth_token");
         (await auth.GetApiKeyAsync("copilot")).ShouldBe("tid_copilot_session_token");
     }
 
     [Fact]
-    public async Task GetCopilotOAuthTokenAsync_ReturnsNullWhenCopilotAuthEntryDoesNotExist()
+    public async Task GetAccountOAuthTokenAsync_ReturnsNullWhenCopilotAuthEntryDoesNotExist()
     {
         var fileSystem = new MockFileSystem();
         var options = Substitute.For<IOptionsMonitor<PlatformConfig>>();
         options.CurrentValue.Returns(new PlatformConfig());
-        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem);
+        var auth = new GatewayAuthManager(options, NullLogger<GatewayAuthManager>.Instance, fileSystem, [new CopilotProviderAuthContributor()]);
 
-        var token = await auth.GetCopilotOAuthTokenAsync();
+        var token = await auth.GetAccountOAuthTokenAsync("github-copilot");
 
         token.ShouldBeNull();
     }

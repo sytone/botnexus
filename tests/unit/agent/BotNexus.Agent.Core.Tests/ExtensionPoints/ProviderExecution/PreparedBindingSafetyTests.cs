@@ -236,6 +236,7 @@ public sealed class PreparedBindingSafetyTests
         public string Api => "no-lease-resolver";
         public Task<ProviderModelResolution> ResolveAsync(ProviderModelResolutionRequest request, CancellationToken cancellationToken)
             => Task.FromResult(new ProviderModelResolution(request.SelectedModel with { Api = "static-concrete" }));
+        public bool AdmitsConcrete(LlmModel concrete) => concrete.Api != Api;
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null) => TestStreamFactory.CreateTextResponse("bad");
         public BotNexus.Agent.Providers.Core.Streaming.LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null) => Stream(model, context, options);
     }

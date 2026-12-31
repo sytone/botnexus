@@ -1156,6 +1156,33 @@ public static class AgentLoopRunner
         AgentLoopConfig config, AgentContext context, GenerationOptions generation, CancellationToken cancellationToken,
         TrustedContextTransition? transition = null)
     {
+        const int maxAttempts = 4;
+        var backoffMs = 500;
+        ProviderTransientPreparationException? exhausted = null;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            try
+            {
+                return await PrepareExecutionCoreAsync(config, context, generation, cancellationToken, transition).ConfigureAwait(false);
+            }
+            catch (ProviderTransientPreparationException exception)
+            {
+                exhausted = exception;
+                if (attempt >= maxAttempts - 1)
+                    break;
+                await Task.Delay(backoffMs, cancellationToken).ConfigureAwait(false);
+                backoffMs *= 2;
+            }
+        }
+        if (exhausted is not null)
+            throw exhausted;
+        throw new ProviderPreparationException();
+    }
+
+    private static async Task<(AgentLoopConfig Config, AgentContext Context, GenerationOptions Generation, ProviderExecutionOptions? Execution)> PrepareExecutionCoreAsync(
+        AgentLoopConfig config, AgentContext context, GenerationOptions generation, CancellationToken cancellationToken,
+        TrustedContextTransition? transition = null)
+    {
         if (config.ProviderExecutionPreparer is null)
         {
             if (transition is not null)

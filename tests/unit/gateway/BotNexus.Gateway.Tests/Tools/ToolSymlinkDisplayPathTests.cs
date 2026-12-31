@@ -65,6 +65,17 @@ public sealed class ToolSymlinkDisplayPathTests : IDisposable
         output.ShouldContain("not permitted for read");
     }
 
+    [Fact]
+    public async Task GlobTool_WhenWorkspaceContainsNonCyclicDirectoryLink_StillWalksThroughIt()
+    {
+        CreateLinkedFixture();
+        var tool = new GlobTool(_workspace, new DefaultPathValidator(policy: null, _workspace));
+
+        var output = await RunAsync(tool, new Dictionary<string, object?> { ["pattern"] = "**/*.txt" });
+
+        output.Split(Environment.NewLine).ShouldBe(["link/hit.txt", "real/hit.txt"]);
+    }
+
     // ---------------- WriteTool ----------------
 
     [Fact]

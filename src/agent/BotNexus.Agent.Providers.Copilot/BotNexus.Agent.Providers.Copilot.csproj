@@ -7,10 +7,15 @@
   <ItemGroup>
     <InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Tests" />
     <InternalsVisibleTo Include="BotNexus.Gateway.Api.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Gateway.Tests" />
+    <InternalsVisibleTo Include="BotNexus.Agent.Providers.Copilot.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\BotNexus.Agent.Providers.Core\BotNexus.Agent.Providers.Core.csproj" />
+    <PackageReference Include="Vogen" />
+    <!-- CopilotProviderModule registers the redirect-refusing account API client. -->
+    <PackageReference Include="Microsoft.Extensions.Http" />
   </ItemGroup>
 
 </Project>
