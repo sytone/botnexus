@@ -1,6 +1,9 @@
 using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
 using Azure.Identity;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
@@ -177,15 +180,44 @@ public sealed class MicrosoftFoundryResponsesProvider : IApiProvider, IProviderH
         AllowAutoRedirect = false
     };
 
-    private ResponsesTransportProfile BuildProfile(Instance instance) => OpenAIResponsesTransport.CreateProfile(
-        _logger,
-        api: Api,
-        activityName: "provider.microsoft-foundry-responses.stream",
-        errorProviderName: "Microsoft Foundry",
-        secretRedactor: _secretRedactor,
-        buildRequestUri: instance.BuildRequestUri,
-        authenticateRequest: instance.AuthenticationResolver.ApplyAsync,
-        resolveApiKey: false);
+    private ResponsesTransportProfile BuildProfile(Instance instance)
+    {
+        var profile = OpenAIResponsesTransport.CreateProfile(
+            _logger,
+            api: Api,
+            activityName: "provider.microsoft-foundry-responses.stream",
+            errorProviderName: "Microsoft Foundry",
+            secretRedactor: _secretRedactor,
+            buildRequestUri: instance.BuildRequestUri,
+            authenticateRequest: instance.AuthenticationResolver.ApplyAsync,
+            resolveApiKey: false);
+
+        return profile with
+        {
+            BuildPayload = (model, system, messages, tools, options) =>
+            {
+                var payload = profile.BuildPayload(model, system, messages, tools, options);
+                if (payload["input"] is JsonArray input)
+                    BoundReplayIds(input);
+                return payload;
+            }
+        };
+    }
+
+    private static void BoundReplayIds(JsonArray input)
+    {
+        // Foundry limits item IDs to 64 characters. Hash the entire ID, not just the
+        // shared prefix, and leave call_id and the stored transcript untouched.
+        foreach (var item in input.OfType<JsonObject>())
+        {
+            if (item["id"] is not JsonValue value || !value.TryGetValue<string>(out var id) || id.Length <= 64)
+                continue;
+
+            var prefix = item["type"]?.ToString() == "function_call" ? "fc_" : "rs_";
+            var digest = SHA256.HashData(Encoding.UTF8.GetBytes(id));
+            item["id"] = prefix + Convert.ToHexStringLower(digest.AsSpan(0, 30));
+        }
+    }
 
     private Instance ResolveInstance(LlmModel model)
     {
