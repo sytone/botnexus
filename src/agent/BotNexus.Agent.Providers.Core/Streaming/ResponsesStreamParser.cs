@@ -138,6 +138,12 @@ public static class ResponsesStreamParser
                 stream.CaptureUsage(WireUsage.Responses(nested));
         }
 
+        void EmitFailure(string detail)
+        {
+            var message = ProviderHttpErrorHelper.RedactDiagnosticText(detail, secretRedactor);
+            emitError(stream, model, message.Length > 512 ? message[..512] : message, contentBlocks);
+        }
+
         void EnsureStart()
         {
             if (started) return;
@@ -156,30 +162,20 @@ public static class ResponsesStreamParser
                 break;
             }
 
-            if (string.Equals(evt.Event, "error", StringComparison.Ordinal))
-            {
-                string detail;
-                try
-                {
-                    using var errorDocument = JsonDocument.Parse(evt.Data);
-                    CaptureUsage(errorDocument.RootElement);
-                    detail = errorDocument.RootElement.GetErrorMessage();
-                }
-                catch (JsonException)
-                {
-                    // Some endpoints send plain-text error data. Preserve the existing redacted,
-                    // bounded diagnostic rather than discarding the only failure signal.
-                    detail = evt.Data;
-                }
-                detail = ProviderHttpErrorHelper.RedactDiagnosticText(detail, secretRedactor);
-                emitError(stream, model, detail.Length > 512 ? detail[..512] : detail, contentBlocks);
-                return;
-            }
-
             JsonDocument? doc;
             try
             {
                 doc = JsonDocument.Parse(evt.Data);
+            }
+            catch (JsonException) when (evt.Event is "error" or "response.failed")
+            {
+                // The event name is authoritative even when the peer returns plain text.
+                EmitFailure(string.IsNullOrWhiteSpace(evt.Data) ? "Unknown error" : evt.Data);
+                return;
+            }
+            catch (JsonException) when (evt.Event == "response.cancelled")
+            {
+                throw new OperationCanceledException("Provider cancelled the response.", ct);
             }
             catch (JsonException)
             {
@@ -200,27 +196,28 @@ public static class ResponsesStreamParser
             {
                 var root = doc.RootElement;
 
-                var terminal = evt.Event is "response.completed" or "response.done" or "response.incomplete";
-                var failed = evt.Event == "response.failed" || GetString(root, "type") is "error" or "response.failed" ||
-                    (TryGetObjectProperty(root, "error", out var error) && error.ValueKind != JsonValueKind.Null);
+                var type = GetString(root, "type");
+                var eventName = string.IsNullOrEmpty(evt.Event) || evt.Event == "message" ? type : evt.Event;
+                var terminal = eventName is "response.completed" or "response.done" or "response.incomplete";
+                // Never let a conflicting completion mask an explicit provider error.
+                var failed = eventName is "error" or "response.failed" || type is "error" or "response.failed" ||
+                    HasError(root) || (TryGetObjectProperty(root, "response", out var nestedResponse) && HasError(nestedResponse));
                 if (!terminal || failed) CaptureUsage(root);
                 onParsedEvent?.Invoke(root);
                 if (failed)
                 {
-                    var message = ProviderHttpErrorHelper.RedactDiagnosticText(
-                        root.GetErrorMessage(), secretRedactor);
-                    emitError(stream, model, message.Length > 512 ? message[..512] : message, contentBlocks);
+                    EmitFailure(root.GetErrorMessage());
                     return;
                 }
 
-                if (evt.Event is "response.created")
+                if (eventName is "response.created")
                 {
                     if (root.TryGetProperty("response", out var responseEl))
                         responseId = GetString(responseEl, "id") ?? responseId;
                     continue;
                 }
 
-                if (evt.Event is "response.output_item.added")
+                if (eventName is "response.output_item.added")
                 {
                     EnsureStart();
                     if (!root.TryGetProperty("item", out var item)) continue;
@@ -276,7 +273,7 @@ public static class ResponsesStreamParser
                     continue;
                 }
 
-                if (evt.Event is "response.reasoning_summary_text.delta")
+                if (eventName is "response.reasoning_summary_text.delta")
                 {
                     EnsureStart();
                     var itemId = GetString(root, "item_id");
@@ -291,7 +288,7 @@ public static class ResponsesStreamParser
                     continue;
                 }
 
-                if (evt.Event is "response.reasoning_summary_part.done")
+                if (eventName is "response.reasoning_summary_part.done")
                 {
                     var itemId = GetString(root, "item_id");
                     if (itemId is null || !thinkingStates.TryGetValue(itemId, out var state)) continue;
@@ -302,14 +299,14 @@ public static class ResponsesStreamParser
                     continue;
                 }
 
-                if (evt.Event is "response.output_text.delta" or "response.refusal.delta")
+                if (eventName is "response.output_text.delta" or "response.refusal.delta")
                 {
                     EnsureStart();
                     // Refusal is tracked per text item, not just per response: the block this
                     // item's content is rebuilt into must stay a RefusalContent for every
                     // subsequent delta, otherwise the second fragment would silently demote the
                     // block back to ordinary prose (#3295).
-                    var isRefusal = evt.Event is "response.refusal.delta";
+                    var isRefusal = eventName is "response.refusal.delta";
                     if (isRefusal)
                     {
                         sawRefusal = true;
@@ -347,7 +344,7 @@ public static class ResponsesStreamParser
                     continue;
                 }
 
-                if (evt.Event is "response.function_call_arguments.delta")
+                if (eventName is "response.function_call_arguments.delta")
                 {
                     EnsureStart();
                     var stateKey = GetString(root, "call_id") ?? GetString(root, "item_id");
@@ -365,7 +362,7 @@ public static class ResponsesStreamParser
                     continue;
                 }
 
-                if (evt.Event is "response.function_call_arguments.done")
+                if (eventName is "response.function_call_arguments.done")
                 {
                     var stateKey = GetString(root, "call_id") ?? GetString(root, "item_id");
                     var finalArgs = GetString(root, "arguments") ?? "";
@@ -392,7 +389,7 @@ public static class ResponsesStreamParser
                 // accumulated is a free per-response checksum that we previously discarded (#2443):
                 // it is what turns a silent assembly defect into a named, self-reporting event
                 // instead of a multi-issue archaeology dig across transports.
-                if (evt.Event is "response.output_text.done")
+                if (eventName is "response.output_text.done")
                 {
                     var itemId = GetString(root, "item_id");
                     var finalText = GetString(root, "text");
@@ -424,7 +421,7 @@ public static class ResponsesStreamParser
 
                     continue;
                 }
-                if (evt.Event is "response.output_item.done")
+                if (eventName is "response.output_item.done")
                 {
                     if (!root.TryGetProperty("item", out var item)) continue;
                     var itemType = GetString(item, "type");
@@ -501,13 +498,17 @@ public static class ResponsesStreamParser
 
                 if (terminal)
                 {
-                    var responseEl = root.TryGetProperty("response", out var resp) ? resp : root;
+                    var responseEl = TryGetObjectProperty(root, "response", out var resp) && resp.ValueKind == JsonValueKind.Object
+                        ? resp : root;
                     responseId = GetString(responseEl, "id") ?? responseId;
-                    var status = evt.Event == "response.incomplete" ? "incomplete" : GetString(responseEl, "status");
-                    if (status == "incomplete") stream.MarkAttemptIncomplete();
+                    var status = GetString(responseEl, "status") ?? GetString(root, "status");
+                    if (eventName == "response.incomplete" && status is not ("failed" or "cancelled"))
+                        status = "incomplete";
+                    if (status is "incomplete" or "queued" or "in_progress") stream.MarkAttemptIncomplete();
                     stopReason = ResponsesStreamHelpers.MapStopReason(status);
 
-                    if (responseEl.TryGetProperty("incomplete_details", out var incompleteDetails) &&
+                    if (stopReason is not (StopReason.Error or StopReason.Aborted) &&
+                        TryGetObjectProperty(responseEl, "incomplete_details", out var incompleteDetails) &&
                         incompleteDetails.ValueKind == JsonValueKind.Object &&
                         string.Equals(GetString(incompleteDetails, "reason"), "content_filter", StringComparison.OrdinalIgnoreCase))
                     {
@@ -518,8 +519,14 @@ public static class ResponsesStreamParser
                         stopReason = StopReason.Refusal;
                     }
 
-                    if (responseEl.TryGetProperty("usage", out var usageEl) &&
-                        usageEl.ValueKind == JsonValueKind.Object)
+                    var hasUsage = TryGetObjectProperty(responseEl, "usage", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object;
+                    if (resp.ValueKind == JsonValueKind.Object && TryGetObjectProperty(root, "usage", out var outerUsage)
+                        && outerUsage.ValueKind == JsonValueKind.Object)
+                    {
+                        if (hasUsage) stream.CaptureUsage(WireUsage.Responses(outerUsage));
+                        else (hasUsage, usageEl) = (true, outerUsage);
+                    }
+                    if (hasUsage)
                     {
                         usage = usageEl.ParseUsage(model);
                         stream.CaptureUsage(usage.Reported);
@@ -549,7 +556,7 @@ public static class ResponsesStreamParser
                     break;
                 }
 
-                if (evt.Event is "response.cancelled")
+                if (eventName is "response.cancelled")
                     throw new OperationCanceledException("Provider cancelled the response.", ct);
             }
         }
@@ -593,7 +600,8 @@ public static class ResponsesStreamParser
             }
         }
 
-        if (data.Length == 0 || data.ToString() == "[DONE]") return null;
+        if (eventType is not ("response.failed" or "error" or "response.cancelled") &&
+            (data.Length == 0 || data.ToString() == "[DONE]")) return null;
         return new SseEvent(eventType ?? "message", data.ToString());
     }
 
@@ -695,6 +703,9 @@ public static class ResponsesStreamParser
             return value.GetString();
         return null;
     }
+
+    private static bool HasError(JsonElement element)
+        => TryGetObjectProperty(element, "error", out var error) && error.ValueKind != JsonValueKind.Null;
 
     private static bool HasNonEmptyString(JsonElement element, string propertyName)
         => !string.IsNullOrEmpty(GetString(element, propertyName));
