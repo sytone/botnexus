@@ -108,5 +108,7 @@ public static class AgentDescriptorConfigMapping
         nameof(AgentDescriptor.ConversationRetention),
         nameof(AgentDescriptor.DefaultExtensionConfig),
         nameof(AgentDescriptor.DefaultSkills),
+        // Spawn attribution belongs to a single execution, never to saved agent settings.
+        nameof(AgentDescriptor.UsageParentSessionId),
     };
 }
