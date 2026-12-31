@@ -2863,6 +2863,9 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
         string? AgentRunId,
         bool IsIncomplete);
 
+    // is_history only ever moves 0 -> 1. A run's aggregate can be older than a compaction that
+    // another instance of the same session persisted mid-run; its full reconcile must
+    // not re-expose the rows (or the superseded summary) that compaction folded.
     private static async Task<int> UpdateHistoryRowAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -2883,7 +2886,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                 tool_args = $toolArgs,
                 tool_is_error = $toolIsError,
                 is_crash_sentinel = $isCrashSentinel,
-                is_history = $isHistory,
+                is_history = MAX(is_history, $isHistory),
                 trigger_type = $triggerType,
                 thinking_content = $thinkingContent,
                 message_kind = $messageKind,
@@ -2909,7 +2912,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                       (SELECT arguments_json FROM tool_invocations WHERE id=tool_invocation_id AND session_id=$sessionId) END IS NOT $toolArgs OR
                   tool_is_error IS NOT $toolIsError OR
                   is_crash_sentinel IS NOT $isCrashSentinel OR
-                  is_history IS NOT $isHistory OR
+                  is_history IS NOT MAX(is_history, $isHistory) OR
                   trigger_type IS NOT $triggerType OR
                   thinking_content IS NOT $thinkingContent OR
                   message_kind IS NOT $messageKind OR
