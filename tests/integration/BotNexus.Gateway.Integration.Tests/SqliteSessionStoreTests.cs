@@ -60,14 +60,16 @@ public sealed class SqliteSessionStoreTests
             false, ["text"], new ModelCost(0, 0, 0, 0), 4096, 1024);
         var context = new BotNexus.Agent.Providers.Core.Models.Context("fixture", []);
         var options = new SimpleStreamOptions { SessionId = owner.Value };
+        var terminal = await new UsageProvider().StreamSimple(model, context, options).GetResultAsync();
+        source.CaptureUsage(new ReportedUsage(true, Input: 10, Output: 0));
         source.BeginRetry();
         client.StreamSimple(model, context, options).ShouldBeSameAs(source);
-        if (!late) source.EndWithoutResult("terminal");
+        if (!late) source.End(terminal);
         await writer.DisposeAsync();
         if (late)
         {
             (await fixture.CreateStore().ReadProviderUsageAsync(owner, 10)).IsIncomplete.ShouldBeTrue();
-            source.EndWithoutResult("terminal");
+            source.End(terminal);
         }
         Should.Throw<ObjectDisposedException>(() => client.StreamSimple(model, context, options));
         var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
