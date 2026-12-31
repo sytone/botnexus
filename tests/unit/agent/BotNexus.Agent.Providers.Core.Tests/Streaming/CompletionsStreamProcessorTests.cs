@@ -35,6 +35,67 @@ public class CompletionsStreamProcessorTests
     }
 
     [Theory]
+    [InlineData("compat", false)]
+    [InlineData("compat", true)]
+    [InlineData("standard", false)]
+    [InlineData("standard", true)]
+    [InlineData("standard-named", true)]
+    [InlineData("compat-named", false)]
+    [InlineData("standard-typed", false)]
+    [InlineData("compat-typed", true)]
+    [InlineData("responses", false)]
+    [InlineData("responses", true)]
+    [InlineData("responses-typed", true)]
+    [InlineData("responses-failed", false)]
+    [InlineData("responses-named", true)]
+    public async Task CompleteAsync_ExplicitStreamError_FailsOnceWithMergedUsage(string parser, bool done)
+    {
+        var stream = new LlmStream();
+        var registry = new ApiProviderRegistry();
+        registry.Register(new ParserProvider(stream));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var pending = client.CompleteAsync(Model, new Context(null, []));
+        var responses = parser.StartsWith("responses", StringComparison.Ordinal);
+        var prior = responses
+            ? "event: response.in_progress\n" + """data: {"response":{"usage":{"input_tokens":8}}}"""
+            : """data: {"choices":[],"usage":{"prompt_tokens":8}}""";
+        var error = parser switch
+        {
+            "standard-named" or "compat-named" => "event: error\n" + """data: {"message":"private-marker","usage":{"completion_tokens":2}}""",
+            "standard-typed" or "compat-typed" => """data: {"type":"error","message":"private-marker","usage":{"completion_tokens":2}}""",
+            "responses-typed" => """data: {"type":"error","message":"private-marker","usage":{"output_tokens":2}}""",
+            "responses-failed" => """data: {"type":"response.failed","response":{"error":{"message":"private-marker"},"usage":{"output_tokens":2}}}""",
+            "responses-named" => "event: error\n" + """data: {"response":null,"message":"private-marker","usage":{"output_tokens":2}}""",
+            "responses" => """data: {"error":{"message":"private-marker"},"usage":{"output_tokens":2}}""",
+            _ => """data: {"error":{"message":"private-marker"},"usage":{"completion_tokens":2}}"""
+        };
+        var sse = prior + "\n\n" + error + "\n\n" + (done ? "data: [DONE]\n\n" : "");
+        using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
+        var processor = new CompletionsStreamProcessor();
+        if (responses)
+            await ResponsesStreamParser.ParseAsync(stream, reader, Model, null, Model.Api,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                (s, m, message, content) => ResponsesStreamEngine.EmitError(s, m.Api, m, message, content),
+                null, null, CancellationToken.None);
+        else if (parser.StartsWith("compat", StringComparison.Ordinal))
+            await processor.ParseCompatAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                (reason, _) => CompletionsStreamEngine.MapStopReason(reason), CancellationToken.None);
+        else
+            await processor.ParseCompletionsAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                CompletionsStreamEngine.MapStopReason, (raw, _) => raw,
+                (s, m, message, content) => CompletionsStreamEngine.EmitError(s, m.Api, m, message, content),
+                null, CancellationToken.None);
+
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+        JsonSerializer.Serialize(attempt).ShouldNotContain("private-marker");
+        result.StopReason.ShouldBe(StopReason.Error);
+    }
+
+    [Theory]
     [InlineData(false, false, ProviderAttemptOutcome.Incomplete)]
     [InlineData(true, false, ProviderAttemptOutcome.Incomplete)]
     [InlineData(false, true, ProviderAttemptOutcome.Succeeded)]
