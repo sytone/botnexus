@@ -248,6 +248,8 @@ internal static class CopilotMessagesStreamParser
                 break;
 
             case "error":
+                if (data.TryGetProperty("usage", out var errorUsage))
+                    stream.CaptureUsage(WireUsage.Messages(errorUsage, updatedUsage).Reported);
                 var errorMsg = data.TryGetProperty("error", out var err)
                     ? err.TryGetProperty("message", out var m) ? m.GetString() : "Unknown error"
                     : "Unknown error";

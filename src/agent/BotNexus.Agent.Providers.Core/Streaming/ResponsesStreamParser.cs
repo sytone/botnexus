@@ -531,6 +531,9 @@ public static class ResponsesStreamParser
                     break;
                 }
 
+                if (evt.Event is "response.cancelled")
+                    throw new OperationCanceledException("Provider cancelled the response.", ct);
+
                 if (evt.Event is "response.failed")
                 {
                     var message = ProviderHttpErrorHelper.RedactDiagnosticText(

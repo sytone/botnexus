@@ -216,7 +216,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
                             var type = document.RootElement.TryGetProperty("type", out var typeElement)
                                 ? typeElement.GetString() ?? "message"
                                 : "message";
-                            receivedTerminalEvent = type is "response.completed" or "response.done" or "response.failed" or "error";
+                            receivedTerminalEvent = type is "response.completed" or "response.done" or "response.failed" or "response.cancelled" or "error";
                             return new ResponsesEvent(type, json);
                         },
                         model, options, Api, _logger,
