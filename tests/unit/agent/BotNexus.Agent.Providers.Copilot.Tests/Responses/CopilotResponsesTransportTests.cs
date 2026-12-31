@@ -19,6 +19,26 @@ namespace BotNexus.Agent.Providers.Copilot.Tests.Responses;
 
 public sealed class CopilotResponsesTransportTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompleteAsync_FailedResponse_PreservesUsageEvenWithoutContent(bool websocket)
+    {
+        string[] frames = ["""{"type":"response.failed","response":{"error":{"message":"rejected"},"usage":{"input_tokens":8,"output_tokens":0}}}"""];
+        var socket = new StubWebSocketTransport(messages: frames);
+        using var http = new HttpClient(new RecordingHandler(_ => SseResponse(frames)));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(MapModel(["/responses", "ws:/responses"]), BuildContext(), websocket ? Options() : SseOptions())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 0));
+    }
+
     [Fact]
     public async Task CompleteAsync_WebSocketClose_SeparatesFallbackAndFinalUsage()
     {
