@@ -128,6 +128,15 @@ public static class ResponsesStreamParser
             ResponseId: responseId,
             Timestamp: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
+        void CaptureUsage(JsonElement root)
+        {
+            if (root.ValueKind != JsonValueKind.Object) return;
+            var envelope = root.TryGetProperty("response", out var response) ? response : root;
+            if (envelope.ValueKind == JsonValueKind.Object && envelope.TryGetProperty("usage", out var counters)
+                && counters.ValueKind == JsonValueKind.Object)
+                stream.CaptureUsage(WireUsage.Responses(counters));
+        }
+
         void EnsureStart()
         {
             if (started) return;
@@ -147,6 +156,7 @@ public static class ResponsesStreamParser
                 try
                 {
                     using var errorDocument = JsonDocument.Parse(evt.Data);
+                    CaptureUsage(errorDocument.RootElement);
                     detail = errorDocument.RootElement.GetErrorMessage();
                 }
                 catch (JsonException)
@@ -184,6 +194,7 @@ public static class ResponsesStreamParser
             {
                 var root = doc.RootElement;
 
+                if (evt.Event is not ("response.completed" or "response.done")) CaptureUsage(root);
                 onParsedEvent?.Invoke(root);
 
                 if (evt.Event is "response.created")
@@ -493,6 +504,7 @@ public static class ResponsesStreamParser
                         usageEl.ValueKind == JsonValueKind.Object)
                     {
                         usage = usageEl.ParseUsage(model);
+                        stream.CaptureUsage(usage.Reported);
                         var configuredTier = resolveConfiguredServiceTier?.Invoke(options);
                         var responseTier = GetString(responseEl, "service_tier");
                         usage = ApplyServiceTierPricing(usage, responseTier ?? configuredTier);

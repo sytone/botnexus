@@ -64,11 +64,19 @@ public static class ResponsesStreamEngine
         TaskScheduler producerScheduler)
     {
         var stream = new LlmStream();
+        _ = ProduceAsync(profile, httpClient, logger, stream, model, context, options, producerScheduler);
+        return stream;
+    }
+
+    /// <summary>Run a fallback transport on the original stream so retries and terminal state have one owner.</summary>
+    public static Task ProduceAsync(ResponsesTransportProfile profile, HttpClient httpClient, ILogger logger,
+        LlmStream stream, LlmModel model, Context context, StreamOptions? options, TaskScheduler? producerScheduler = null)
+    {
         var ct = options?.CancellationToken ?? CancellationToken.None;
 
         // The producer owns terminal completion even when cancellation precedes dispatch.
         // Only request work is cancelable; scheduling must not bypass the abort handler.
-        _ = Task.Factory.StartNew(async () =>
+        return Task.Factory.StartNew(async () =>
         {
             using var activity = ProviderDiagnostics.Source.StartActivity(profile.ActivityName, ActivityKind.Client);
             activity?.SetTag("botnexus.provider.name", model.Provider);
@@ -92,9 +100,7 @@ public static class ResponsesStreamEngine
                 EmitError(stream, profile.Api, model, ex.Message);
                 activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             }
-        }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, producerScheduler).Unwrap();
-
-        return stream;
+        }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, producerScheduler ?? TaskScheduler.Default).Unwrap();
     }
 
     private static async Task StreamCoreAsync(
@@ -157,6 +163,7 @@ public static class ResponsesStreamEngine
         if (profile.AuthenticateRequest is not null)
             await profile.AuthenticateRequest(request, ct).ConfigureAwait(false);
 
+        stream.TrackRequest(request);
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         profile.OnResponseHeaders?.Invoke(response);
         if (!response.IsSuccessStatusCode)

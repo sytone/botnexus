@@ -170,6 +170,7 @@ public static class CompletionsStreamEngine
 
         logger.LogDebug("Streaming {Model} from {Url}", model.Id, url);
 
+        stream.TrackRequest(request);
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         profile.OnResponseHeaders?.Invoke(response);
 
@@ -263,43 +264,14 @@ public static class CompletionsStreamEngine
     /// </remarks>
     public static Usage ParseUsage(this JsonElement usageElement, Usage usage, LlmModel model)
     {
-        var promptTokens = usage.Input + usage.CacheRead + usage.CacheWrite;
-        var completionTokens = usage.Output;
-        var reportedCachedTokens = usage.CacheRead;
-        var cacheWriteTokens = usage.CacheWrite;
-        var reasoningTokens = 0;
-
-        // Carried forward across chunks: a later usage element that omits the breakdown must not
-        // erase a reasoning count an earlier one reported. Stays null until something reports it.
-        var reportedReasoning = usage.Reasoning;
-
-        if (usageElement.TryGetProperty("prompt_tokens", out var pt))
-            promptTokens = pt.GetInt32();
-
-        if (usageElement.TryGetProperty("completion_tokens", out var ct))
-            completionTokens = ct.GetInt32();
-
-        if (usageElement.TryGetProperty("prompt_tokens_details", out var ptDetails) &&
-            ptDetails.TryGetProperty("cached_tokens", out var cached))
-        {
-            reportedCachedTokens = cached.GetInt32();
-        }
-
-        if (usageElement.TryGetProperty("prompt_tokens_details", out ptDetails) &&
-            ptDetails.TryGetProperty("cache_write_tokens", out var cacheWrite))
-        {
-            cacheWriteTokens = cacheWrite.GetInt32();
-        }
-
-        if (usageElement.TryGetProperty("completion_tokens_details", out var completionDetails) &&
-            completionDetails.TryGetProperty("reasoning_tokens", out var reasoning))
-        {
-            reasoningTokens = reasoning.GetInt32();
-
-            // #3297: attribute the reported count separately. Only assigned when the wire actually
-            // carried the field, so absent stays null rather than becoming a measured zero.
-            reportedReasoning = reasoningTokens;
-        }
+        var frame = WireUsage.Completions(usageElement, null);
+        var reported = frame.MergeOver(usage.Reported);
+        var promptTokens = frame.Input ?? usage.Input + usage.CacheRead + usage.CacheWrite;
+        var completionTokens = frame.Output ?? usage.Output;
+        var reportedCachedTokens = frame.CacheRead ?? usage.CacheRead;
+        var cacheWriteTokens = frame.CacheWrite ?? usage.CacheWrite;
+        var reasoningTokens = frame.Reasoning ?? 0;
+        var reportedReasoning = frame.Reasoning ?? usage.Reasoning;
 
         var cacheReadTokens = cacheWriteTokens > 0
             ? Math.Max(0, reportedCachedTokens - cacheWriteTokens)
@@ -310,6 +282,7 @@ public static class CompletionsStreamEngine
 
         var updated = usage with
         {
+            Reported = reported,
             Input = inputTokens,
             Output = outputTokens,
             CacheRead = cacheReadTokens,

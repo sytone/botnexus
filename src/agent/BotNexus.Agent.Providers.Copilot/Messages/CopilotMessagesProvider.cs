@@ -252,6 +252,8 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 using var httpRequest = BuildHttpRequest(
                     requestBody, baseUrl, apiKey, copilotOpts, model, context, hasImages, headerOptions);
                 Fusion.CopilotFusionSession.Apply(httpRequest, options);
+                if (attempt > 0) stream.BeginRetry();
+                stream.TrackRequest(httpRequest);
                 response = await _httpClient.SendAsync(
                     httpRequest, HttpCompletionOption.ResponseHeadersRead, effectiveCt);
 

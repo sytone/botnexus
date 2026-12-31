@@ -243,6 +243,7 @@ public sealed partial class AnthropicProvider(
             : null;
         var effectiveCt = linkedCts?.Token ?? ct;
 
+        stream.TrackRequest(httpRequest);
         using var response = await _httpClient.SendAsync(
             httpRequest, HttpCompletionOption.ResponseHeadersRead, effectiveCt);
 

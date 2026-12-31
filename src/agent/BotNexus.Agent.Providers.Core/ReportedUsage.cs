@@ -13,6 +13,18 @@ public sealed record ReportedUsage(
     int? Reasoning = null,
     int? TotalTokens = null)
 {
+    /// <summary>Overlay a cumulative snapshot, never summing repeated samples or mixing conventions.</summary>
+    internal ReportedUsage MergeOver(ReportedUsage? prior) =>
+        prior is null || prior.InputIncludesCache != InputIncludesCache || ReferenceEquals(prior, this) ? this : this with
+        {
+            Input = Input ?? prior.Input,
+            Output = Output ?? prior.Output,
+            CacheRead = CacheRead ?? prior.CacheRead,
+            CacheWrite = CacheWrite ?? prior.CacheWrite,
+            Reasoning = Reasoning ?? prior.Reasoning,
+            TotalTokens = TotalTokens ?? prior.TotalTokens
+        };
+
     /// <summary>Known prompt tokens, adding disjoint cache buckets only. Overflow is unknown.</summary>
     public int? PromptTokens
     {

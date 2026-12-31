@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using System.Threading.Channels;
 using BotNexus.Agent.Providers.Core.Models;
 
@@ -18,7 +19,37 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
         });
 
     private readonly TaskCompletionSource<AssistantMessage> _resultTcs = new();
-    private bool _done;
+    private int _done;
+    private readonly StreamAttemptCapture _attempts = new();
+    private readonly bool _forwardOnly;
+    internal static readonly HttpRequestOptionsKey<Action> RetryNotification = new("BotNexus.InferenceRetry");
+
+    public LlmStream() { }
+
+    /// <summary>A parser forwarding events to another stream shares its counters, not terminal ownership.</summary>
+    public LlmStream(LlmStream destination)
+    {
+        _attempts = destination._attempts;
+        _forwardOnly = true;
+    }
+
+    internal void ObserveAttempts(Action<ProviderAttemptOutcome, ReportedUsage?> observer) => _attempts.Attach(observer);
+
+    /// <summary>Retain a wire snapshot even when this frame emits no content event.</summary>
+    public void CaptureUsage(ReportedUsage? reported) => _attempts.Capture(reported);
+
+    /// <summary>Associate only inference requests with the transport retry notification. Never sent on the wire.</summary>
+    public void TrackRequest(HttpRequestMessage request) => request.Options.Set(RetryNotification, BeginRetry);
+
+    /// <summary>Close the prior attempt only when dispatching its replacement, not during backoff.</summary>
+    public void BeginRetry() => _attempts.Finish(ProviderAttemptOutcome.Failed, retry: true);
+
+    private bool Finish(ProviderAttemptOutcome outcome, AssistantMessage? message = null)
+    {
+        if (Interlocked.Exchange(ref _done, 1) != 0) return false;
+        if (!_forwardOnly) _attempts.Finish(outcome, message?.Usage.Reported);
+        return true;
+    }
 
     /// <summary>
     /// Push an event into the stream. Providers call this to emit events.
@@ -33,25 +64,41 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     /// </remarks>
     public void Push(AssistantMessageEvent evt)
     {
-        if (_done)
-            return;
+        if (Volatile.Read(ref _done) != 0) return;
 
         switch (evt)
         {
             case DoneEvent done:
+                if (!Finish(StreamAttemptCapture.Outcome(done.Reason), done.Message)) return;
                 _resultTcs.TrySetResult(done.Message);
-                _done = true;
                 break;
             case ErrorEvent error:
+                if (!Finish(error.Reason == StopReason.Aborted ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed, error.Error)) return;
                 _resultTcs.TrySetResult(error.Error);
-                _done = true;
                 break;
+            default:
+                var partial = evt switch
+                {
+                    StartEvent e => e.Partial,
+                    TextStartEvent e => e.Partial,
+                    TextDeltaEvent e => e.Partial,
+                    TextEndEvent e => e.Partial,
+                    ThinkingStartEvent e => e.Partial,
+                    ThinkingDeltaEvent e => e.Partial,
+                    ThinkingEndEvent e => e.Partial,
+                    ToolCallStartEvent e => e.Partial,
+                    ToolCallDeltaEvent e => e.Partial,
+                    ToolCallEndEvent e => e.Partial,
+                    WarningEvent e => e.Partial,
+                    _ => null
+                };
+                CaptureUsage(partial?.Usage.Reported);
+                _channel.Writer.TryWrite(evt);
+                return;
         }
 
         _channel.Writer.TryWrite(evt);
-
-        if (_done)
-            _channel.Writer.TryComplete();
+        _channel.Writer.TryComplete();
     }
 
     /// <summary>
@@ -71,7 +118,7 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     {
         ArgumentNullException.ThrowIfNull(result);
 
-        _done = true;
+        if (!Finish(StreamAttemptCapture.Outcome(result.StopReason), result)) return;
         _resultTcs.TrySetResult(result);
 
         _channel.Writer.TryComplete();
@@ -92,7 +139,7 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
-        _done = true;
+        if (!Finish(ProviderAttemptOutcome.Incomplete)) return;
         _resultTcs.TrySetException(new LlmStreamIncompleteException(reason));
 
         _channel.Writer.TryComplete();
@@ -151,7 +198,7 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     /// </remarks>
     public void EndCancelled(CancellationToken cancellationToken)
     {
-        _done = true;
+        if (!Finish(ProviderAttemptOutcome.Cancelled)) return;
         _resultTcs.TrySetCanceled(cancellationToken);
 
         _channel.Writer.TryComplete();
@@ -181,7 +228,7 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     public void EndFaulted(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        _done = true;
+        if (!Finish(ProviderAttemptOutcome.Failed)) return;
         if (_resultTcs.TrySetException(exception))
         {
             _ = _resultTcs.Task.ContinueWith(

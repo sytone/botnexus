@@ -108,6 +108,7 @@ internal static class AnthropicStreamParser
                     ref responseId,
                     ref stopReason,
                     out usage);
+                stream.CaptureUsage(usage.Reported);
             }
 
             currentEvent = null;
@@ -152,7 +153,7 @@ internal static class AnthropicStreamParser
                     if (msg.TryGetProperty("id", out var id))
                         responseId = id.GetString();
                     if (msg.TryGetProperty("usage", out var msgUsage))
-                        updatedUsage = UpdateUsage(updatedUsage, msgUsage);
+                        updatedUsage = WireUsage.Messages(msgUsage, updatedUsage);
                 }
                 stream.Push(new StartEvent(
                     buildMessage(model, contentBlocks, updatedUsage, StopReason.Stop, null, responseId)));
@@ -182,7 +183,7 @@ internal static class AnthropicStreamParser
                     stopReason = mapStopReason(sr.GetString());
                 }
                 if (data.TryGetProperty("usage", out var deltaUsage))
-                    updatedUsage = UpdateUsage(updatedUsage, deltaUsage);
+                    updatedUsage = WireUsage.Messages(deltaUsage, updatedUsage);
                 break;
 
             case "message_stop":
@@ -388,19 +389,5 @@ internal static class AnthropicStreamParser
                 stream.Push(new ToolCallEndEvent(index, toolCall, toolPartial));
                 break;
         }
-    }
-
-    private static Usage UpdateUsage(Usage usage, JsonElement usageElement)
-    {
-        var updated = usage;
-        if (usageElement.TryGetProperty("input_tokens", out var it))
-            updated = updated with { Input = it.GetInt32() };
-        if (usageElement.TryGetProperty("output_tokens", out var ot))
-            updated = updated with { Output = ot.GetInt32() };
-        if (usageElement.TryGetProperty("cache_read_input_tokens", out var cr))
-            updated = updated with { CacheRead = cr.GetInt32() };
-        if (usageElement.TryGetProperty("cache_creation_input_tokens", out var cw))
-            updated = updated with { CacheWrite = cw.GetInt32() };
-        return updated;
     }
 }

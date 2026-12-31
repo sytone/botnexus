@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using System.Diagnostics;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
@@ -21,8 +22,16 @@ public sealed class LlmClient
     /// </summary>
     public ModelRegistry Models { get; }
 
+    private readonly Action<ProviderAttemptUsage>? _observe;
+
     public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry)
+        : this(apiProviderRegistry, modelRegistry, null) { }
+
+    /// <summary>Optional synchronous usage observation. Observer failures never change provider results.</summary>
+    public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry,
+        Action<ProviderAttemptUsage>? observeAttempt)
     {
+        _observe = observeAttempt;
         ApiProviders = apiProviderRegistry ?? throw new ArgumentNullException(nameof(apiProviderRegistry));
         Models = modelRegistry ?? throw new ArgumentNullException(nameof(modelRegistry));
     }
@@ -43,7 +52,7 @@ public sealed class LlmClient
         {
             var provider = ResolveProvider(model.Api);
             ValidatePreparedPair(provider, model, context, options);
-            var stream = provider.Stream(model, context, options);
+            var stream = Invoke(model, options, () => provider.Stream(model, context, options));
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
         }
@@ -81,7 +90,7 @@ public sealed class LlmClient
         {
             var provider = ResolveProvider(model.Api);
             ValidatePreparedPair(provider, model, context, options);
-            var stream = provider.StreamSimple(model, context, options);
+            var stream = Invoke(model, options, () => provider.StreamSimple(model, context, options));
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
         }
@@ -197,6 +206,9 @@ public sealed class LlmClient
             CancellationToken = generation.CancellationToken,
             CacheRetention = generation.CacheRetention,
             SessionId = generation.SessionId,
+            UsageRunId = generation.UsageRunId,
+            UsageParentSessionId = generation.UsageParentSessionId,
+            UsagePurpose = generation.UsagePurpose,
             Reasoning = generation.Reasoning,
             ThinkingBudgets = generation.ThinkingBudgets,
             ApiKey = execution?.ApiKey,
@@ -212,6 +224,44 @@ public sealed class LlmClient
             StreamIdleTimeoutMs = execution?.StreamIdleTimeoutMs
         };
     }
+
+    private LlmStream Invoke(LlmModel model, GenerationOptions? options, Func<LlmStream> start)
+    {
+        if (_observe is null) return start();
+        var observe = CreateObserver(_observe, model.Provider, model.Id, new GenerationOptions
+        {
+            SessionId = options?.SessionId,
+            UsageParentSessionId = options?.UsageParentSessionId,
+            UsageRunId = options?.UsageRunId,
+            UsagePurpose = options?.UsagePurpose ?? ProviderUsagePurpose.Foreground
+        });
+        try
+        {
+            var stream = start();
+            stream.ObserveAttempts(observe);
+            return stream;
+        }
+        catch (Exception ex)
+        {
+            observe(ex is OperationCanceledException && options?.CancellationToken.IsCancellationRequested == true
+                ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed, null);
+            throw;
+        }
+    }
+
+    // Keep provider credentials, request bodies and cancellation registrations out of the stream callback.
+    private static Action<ProviderAttemptOutcome, ReportedUsage?> CreateObserver(
+        Action<ProviderAttemptUsage> observers, string provider, string model, GenerationOptions correlation) =>
+        (outcome, reported) =>
+        {
+            var attempt = ProviderAttemptUsage.Create(correlation, provider, model, outcome, reported);
+            foreach (var observer in Delegate.EnumerateInvocationList(observers))
+            {
+                try { observer(attempt); }
+                catch (Exception) { /* A diagnostic subscriber cannot fail or cancel the generation. */ }
+            }
+        };
+
     private IApiProvider ResolveProvider(string api)
     {
         return ApiProviders.Get(api)

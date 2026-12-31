@@ -184,7 +184,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             payload.EnforceToolFree(options?.ToolChoiceMode);
             await socket.SendAsync(payload.ToJsonString(), options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
 
-            var normalized = new LlmStream();
+            var normalized = new LlmStream(output);
             Exception? parseFailure = null;
             var receivedTerminalEvent = false;
             var parseTask = Task.Run(async () =>
@@ -284,7 +284,9 @@ public sealed class CopilotResponsesProvider : IApiProvider
             _logger.LogWarning(
                 "Copilot Responses WebSocket failed before semantic output for {Model}; falling back to SSE. Failure: {Failure}",
                 model.Id, fallbackDiagnostic);
-            await ForwardAsync(StreamSse(model, context, options, capture), output, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+            output.BeginRetry();
+            await ResponsesStreamEngine.ProduceAsync(BuildProfile(_logger, _secretRedactor, capture),
+                _httpClient, _logger, output, model, context, options).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -358,12 +360,6 @@ public sealed class CopilotResponsesProvider : IApiProvider
         ToolCallEndEvent value => value.Partial,
         _ => null
     };
-
-    private static async Task ForwardAsync(LlmStream source, LlmStream destination, CancellationToken cancellationToken)
-    {
-        await foreach (var evt in source.WithCancellation(cancellationToken))
-            destination.Push(evt);
-    }
 
     private static IReadOnlyDictionary<string, string> BuildHeaders(
         LlmModel model,

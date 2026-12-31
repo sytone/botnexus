@@ -73,33 +73,20 @@ public static class ResponsesStreamHelpers
     /// </remarks>
     public static Usage ParseUsage(this JsonElement usageElement, LlmModel model)
     {
-        var inputTokens = usageElement.TryGetProperty("input_tokens", out var input) ? input.GetInt32() : 0;
-        var outputTokens = usageElement.TryGetProperty("output_tokens", out var output) ? output.GetInt32() : 0;
-        var total = usageElement.TryGetProperty("total_tokens", out var totalEl) ? totalEl.GetInt32() : inputTokens + outputTokens;
-        var cacheRead = 0;
-        var cacheWrite = 0;
-        int? reasoning = null;
-        if (usageElement.TryGetProperty("output_tokens_details", out var outputDetails) &&
-            outputDetails.TryGetProperty("reasoning_tokens", out var reasoningEl))
-        {
-            reasoning = reasoningEl.GetInt32();
-        }
-
-        if (usageElement.TryGetProperty("input_tokens_details", out var details))
-        {
-            if (details.TryGetProperty("cached_tokens", out var cached))
-                cacheRead = cached.GetInt32();
-            if (details.TryGetProperty("cache_write_tokens", out var write))
-                cacheWrite = write.GetInt32();
-        }
+        var reported = WireUsage.Responses(usageElement);
+        var inputTokens = reported.Input ?? 0;
+        var outputTokens = reported.Output ?? 0;
+        var cacheRead = reported.CacheRead ?? 0;
+        var cacheWrite = reported.CacheWrite ?? 0;
         var usage = new Usage
         {
+            Reported = reported,
             Input = Math.Max(0, inputTokens - cacheRead - cacheWrite),
             Output = outputTokens,
             CacheRead = cacheRead,
             CacheWrite = cacheWrite,
-            Reasoning = reasoning,
-            TotalTokens = total
+            Reasoning = reported.Reasoning,
+            TotalTokens = reported.TotalTokens ?? inputTokens + outputTokens
         };
         return usage with { Cost = ModelRegistry.CalculateCost(model, usage) };
     }

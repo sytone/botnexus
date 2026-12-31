@@ -105,6 +105,8 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
             HttpResponseMessage? response = null;
             try
             {
+                if (attempt > 0 && request.Options.TryGetValue(Streaming.LlmStream.RetryNotification, out var retry))
+                    retry();
                 response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException ex) when (attempt < _maxRetries && IsTransientTransport(ex))

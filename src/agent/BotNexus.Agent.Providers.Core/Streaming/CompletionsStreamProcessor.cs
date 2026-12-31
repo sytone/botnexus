@@ -125,6 +125,12 @@ public sealed class CompletionsStreamProcessor
 
                 inspectChunk?.Invoke(root);
 
+                if (root.TryGetProperty("usage", out var usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+                {
+                    usage = parseUsage(usageProp, usage, model);
+                    stream.CaptureUsage(usage.Reported);
+                }
+
                 if (root.TryGetProperty("error", out _))
                 {
                     var errorMsg = extractProviderErrorMessage(root.GetRawText(), model);
@@ -134,12 +140,6 @@ public sealed class CompletionsStreamProcessor
 
                 if (responseId is null && root.TryGetProperty("id", out var idProp))
                     responseId = idProp.GetString();
-
-                if (root.TryGetProperty("usage", out var usageProp) &&
-                    usageProp.ValueKind == JsonValueKind.Object)
-                {
-                    usage = parseUsage(usageProp, usage, model);
-                }
 
                 if (!root.TryGetProperty("choices", out var choices) ||
                     choices.ValueKind != JsonValueKind.Array)
@@ -152,6 +152,7 @@ public sealed class CompletionsStreamProcessor
                         choiceUsageProp.ValueKind == JsonValueKind.Object)
                     {
                         usage = parseUsage(choiceUsageProp, usage, model);
+                        stream.CaptureUsage(usage.Reported);
                     }
 
                     if (choice.TryGetProperty("finish_reason", out var finishProp) &&
@@ -501,8 +502,11 @@ public sealed class CompletionsStreamProcessor
 
             responseId ??= chunk.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
 
-            if (chunk.TryGetProperty("usage", out var usageProp))
+            if (chunk.TryGetProperty("usage", out var usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+            {
                 output = output with { Usage = parseUsage(usageProp, output.Usage, model) };
+                stream.CaptureUsage(output.Usage.Reported);
+            }
 
             if (!chunk.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
                 continue;
