@@ -600,6 +600,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // coordinator persists without eviction and this callback returns a replacement context for
         // the loop's next provider turn. Null preserves prior behaviour when services are unavailable.
         Func<CancellationToken, Task<AgentContext?>>? maybeCompactAsync = null;
+        // Assigned once the agent exists; proactive compaction only runs after that.
+        (BotNexus.Agent.Core.Agent Agent, GenerationOptions Generation)? liveRun = null;
         BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.TrustedContextCompactionService? trustedCompactAsync = null;
         var compactor = _serviceProvider.GetService<ISessionCompactor>();
         var compactionCoordinator = _serviceProvider.GetService<ISessionCompactionCoordinator>();
@@ -702,6 +704,19 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     SessionCompactionOutcome outcome;
                     try
                     {
+                        // #5318: summarize inside the live, prompt-cached context. Dynamic runs must
+                        // bind every invocation to their prepared run, so they keep the flattened path.
+                        if (!isDynamic && liveRun is { } live)
+                        {
+                            var liveContext = await LiveContextSummarySource.FromAgentStateAsync(
+                                new CompactionSummaryInvoker(_llmClient, _authManager, _logger),
+                                live.Agent.State,
+                                live.Generation,
+                                compactSessionId,
+                                cancellationToken).ConfigureAwait(false);
+                            scopedOptions = scopedOptions.WithLiveContext(liveContext);
+                        }
+
                         outcome = await compactionCoordinator.CompactAsync(
                             compactAgentId,
                             liveSession,
@@ -1040,6 +1055,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         }
 
         var agent = new BotNexus.Agent.Core.Agent(options);
+        liveRun = (agent, options.GenerationSettings);
 
         // PBI3 #1851: attach the hot-path metrics listener so turn/tool/provider instruments
         // actually fire for this agent. The listener subscribes to the agent's event stream and
