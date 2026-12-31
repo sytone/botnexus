@@ -1,3 +1,5 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
 using System.Text;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core.Models;
@@ -24,6 +26,50 @@ public class CompletionsStreamProcessorTests
         Cost: new ModelCost(0, 0, 0, 0),
         ContextWindow: 128000,
         MaxTokens: 16384);
+
+    private sealed class ParserProvider(LlmStream stream) : IApiProvider
+    {
+        public string Api => Model.Api;
+        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null) => stream;
+        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null) => stream;
+    }
+
+    [Theory]
+    [InlineData(false, false, ProviderAttemptOutcome.Incomplete)]
+    [InlineData(true, false, ProviderAttemptOutcome.Incomplete)]
+    [InlineData(false, true, ProviderAttemptOutcome.Succeeded)]
+    [InlineData(true, true, ProviderAttemptOutcome.Succeeded)]
+    public async Task CompleteAsync_CompletionsUsageBeforeEof_RequiresDoneForSuccess(
+        bool compat, bool done, ProviderAttemptOutcome expected)
+    {
+        var stream = new LlmStream();
+        var registry = new ApiProviderRegistry();
+        registry.Register(new ParserProvider(stream));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var pending = client.CompleteAsync(Model, new Context(null, []));
+        var sse = """
+            data: {"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]}
+
+            data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":2}}
+            """ + (done ? "\n\ndata: [DONE]\n\n" : "\n\n");
+        using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
+        var processor = new CompletionsStreamProcessor();
+        if (compat)
+            await processor.ParseCompatAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                (reason, _) => CompletionsStreamEngine.MapStopReason(reason), CancellationToken.None);
+        else
+            await processor.ParseCompletionsAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                CompletionsStreamEngine.MapStopReason, (raw, _) => raw,
+                (_, _, _, _) => throw new InvalidOperationException(), null, CancellationToken.None);
+
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        result.StopReason.ShouldBe(StopReason.Stop);
+        result.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe("answer");
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+        attempt.Outcome.ShouldBe(expected);
+    }
 
     /// <summary>
     /// Drives <see cref="CompletionsStreamProcessor.ParseCompletionsAsync"/> over a literal SSE

@@ -50,6 +50,48 @@ public class AnthropicProviderAlignmentTests
         attempts[1].Reported.ShouldBe(new ReportedUsage(false, 3));
     }
 
+    [Theory]
+    [InlineData(false, false, ProviderAttemptOutcome.Incomplete, StopReason.Stop)]
+    [InlineData(true, false, ProviderAttemptOutcome.Succeeded, StopReason.Stop)]
+    [InlineData(false, true, ProviderAttemptOutcome.Cancelled, StopReason.Aborted)]
+    public async Task CompleteAsync_UsageBeforeEof_RequiresMessageStopForSuccess(
+        bool stopped, bool cancelAtEof, ProviderAttemptOutcome expected, StopReason reason)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var sse = """
+            event: message_start
+            data: {"type":"message_start","message":{"usage":{"input_tokens":8}}}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+            """ + (stopped ? "\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" : "\n\n");
+        using var http = new HttpClient(new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new EofStream(Encoding.UTF8.GetBytes(sse), cancelAtEof ? cancellation : null))
+        }));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new AnthropicProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var result = await client.CompleteAsync(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key", CancellationToken = cancellation.Token }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.StopReason.ShouldBe(reason);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Reported.ShouldBe(new ReportedUsage(false, 8, 2));
+        attempt.Outcome.ShouldBe(expected);
+    }
+
+    private sealed class EofStream(byte[] bytes, CancellationTokenSource? cancellation) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var count = await base.ReadAsync(buffer, cancellationToken);
+            if (count == 0) cancellation?.Cancel();
+            return count;
+        }
+    }
+
     [Fact]
     public async Task CompleteAsync_ErrorAfterUsageDelta_MergesReportedCountersWithoutBillingDefaults()
     {
