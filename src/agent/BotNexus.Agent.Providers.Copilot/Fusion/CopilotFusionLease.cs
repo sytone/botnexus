@@ -47,8 +47,18 @@ internal sealed class CopilotFusionLease(string sessionToken, DateTimeOffset exp
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            _ended.Cancel();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        try
+        {
+            _ended.Cancel(throwOnFirstException: false);
+        }
+        catch (AggregateException)
+        {
+            // All callbacks have run. A transport callback must not interrupt sibling cleanup
+            // or expose its exception details through run disposal.
+        }
     }
 
     // The token is a bearer-style routing credential; it must never reach logs via ToString.

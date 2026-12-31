@@ -648,6 +648,49 @@ public sealed class CopilotFusionProviderTests
         }
     }
 
+    [Fact]
+    public async Task Fusion_ThrowingCancellationCallback_DoesNotStrandOtherQueuedBindings()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+        using var lease = new CopilotFusionLease(SessionToken, Now.AddMinutes(1), time, "generation");
+        var resolution = new ProviderModelResolution(AdapterModel, lease);
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        using var wire = new QueuedTransport();
+        using var http = new HttpClient(new BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler { InnerHandler = wire });
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/");
+        CopilotFusionSession.Apply(request, new SimpleStreamOptions { PreparedInvocation = invocation });
+        using var secondLease = new CopilotFusionLease(SessionToken, Now.AddMinutes(1), time, "generation");
+        var secondResolution = new ProviderModelResolution(AdapterModel, secondLease);
+        using var second = client.BindPreparedInvocation(secondResolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        using var otherWire = new QueuedTransport();
+        using var otherHttp = new HttpClient(new BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler { InnerHandler = otherWire });
+        using var otherRequest = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/");
+        CopilotFusionSession.Apply(otherRequest, new SimpleStreamOptions { PreparedInvocation = second });
+        var firstSend = http.SendAsync(request);
+        var otherSend = otherHttp.SendAsync(otherRequest);
+        var firstToken = await wire.Queued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var otherToken = await otherWire.Queued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var registration = firstToken.Register(() => throw new InvalidOperationException("synthetic callback"));
+        using var leaseRegistration = lease.Ended.Register(() => throw new InvalidOperationException("synthetic lease callback"));
+
+        run.Dispose();
+
+        firstToken.IsCancellationRequested.ShouldBeTrue();
+        otherToken.IsCancellationRequested.ShouldBeTrue();
+        lease.Ended.IsCancellationRequested.ShouldBeTrue();
+        secondLease.Ended.IsCancellationRequested.ShouldBeTrue();
+        await Should.ThrowAsync<ProviderPreparationException>(() => firstSend.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Should.ThrowAsync<ProviderPreparationException>(() => otherSend.WaitAsync(TimeSpan.FromSeconds(5)));
+        wire.Sends.ShouldBe(0);
+        otherWire.Sends.ShouldBe(0);
+    }
+
     private sealed class QueuedTransport : HttpMessageHandler
     {
         public TaskCompletionSource<CancellationToken> Queued { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -158,8 +158,18 @@ public sealed class PreparedProviderInvocation : IDisposable
     /// <summary>Invalidates only this binding and its requests. The admitted run retains and releases the private resolution lease.</summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            _ended.Cancel();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        try
+        {
+            _ended.Cancel(throwOnFirstException: false);
+        }
+        catch (AggregateException)
+        {
+            // All callbacks have run. A transport callback must not interrupt sibling cleanup
+            // or expose its exception details through run disposal.
+        }
     }
     /// <inheritdoc/>
     public override string ToString() => "Prepared provider invocation";
