@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using BotNexus.Accounting;
+using BotNexus.Persistence.Sqlite;
+using Microsoft.Extensions.Logging;
 using BotNexus.Domain.Primitives;
 using Microsoft.Data.Sqlite;
 
@@ -14,6 +17,11 @@ public sealed partial class SqliteSessionStore : IProviderUsageStore
         // Only newly inserted sessions have known coverage. Pre-migration rows have no state;
         // their first append creates incomplete state without reading or rewriting history.
         command.CommandText = """
+            CREATE TABLE IF NOT EXISTS provider_usage_writers (
+                writer_id TEXT PRIMARY KEY,
+                process_id INTEGER NOT NULL,
+                started_ticks INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS provider_usage_state (
                 session_id TEXT PRIMARY KEY,
                 evicted INTEGER NOT NULL DEFAULT 0,
@@ -43,6 +51,94 @@ public sealed partial class SqliteSessionStore : IProviderUsageStore
             END;
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await RecoverProviderUsageWritersAsync(connection, ct).ConfigureAwait(false);
+    }
+
+    // A writer can lose a queued observation before its owner is known. While it is open,
+    // reads are provisional. On an unclean exit only sessions already present at recovery
+    // inherit that uncertainty; no synthetic attempt or count is added.
+    private const int MaxProviderUsageWriters = 128;
+    private const string MarkCoverageGap = "UPDATE provider_usage_state SET incomplete = 1 WHERE incomplete = 0";
+
+    /// <inheritdoc />
+    public void BeginProviderUsageWriter(Guid writerId)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        EnsureCreatedAsync(deadline.Token).GetAwaiter().GetResult();
+        using var process = Process.GetCurrentProcess();
+        using var connection = CreateConnection();
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandTimeout = 2;
+        command.CommandText = """
+            INSERT INTO provider_usage_writers(writer_id, process_id, started_ticks)
+            SELECT $writer, $pid, $started WHERE (SELECT count(*) FROM provider_usage_writers) < $limit;
+            """;
+        command.Parameters.AddWithValue("$writer", writerId.ToString("N"));
+        command.Parameters.AddWithValue("$pid", process.Id);
+        command.Parameters.AddWithValue("$started", process.StartTime.ToUniversalTime().Ticks);
+        command.Parameters.AddWithValue("$limit", MaxProviderUsageWriters);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("Provider accounting writer registration failed.");
+    }
+
+    /// <inheritdoc />
+    public async Task EndProviderUsageWriterAsync(Guid writerId, bool confirmed, CancellationToken cancellationToken = default)
+    {
+        await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = CreateConnection();
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await RetireWriterAsync(connection, writerId.ToString("N"), confirmed, recovering: false, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task RecoverProviderUsageWritersAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT writer_id, process_id, started_ticks FROM provider_usage_writers";
+        var abandoned = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                if (WriterExited(reader.GetInt32(1), reader.GetInt64(2))) abandoned.Add(reader.GetString(0));
+            }
+        }
+        foreach (var writer in abandoned)
+            await RetireWriterAsync(connection, writer, confirmed: false, recovering: true, ct).ConfigureAwait(false);
+    }
+
+    private static bool WriterExited(int pid, long started)
+    {
+        // Local SQLite host. Allow for rounding of process start time across OS queries.
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.HasExited || process.StartTime.ToUniversalTime().Ticks - started > TimeSpan.TicksPerSecond;
+        }
+        catch (ArgumentException) { return true; }
+        catch (InvalidOperationException) { return true; }
+        catch (System.ComponentModel.Win32Exception) { return false; } // Liveness unknown: retain the marker.
+    }
+
+    private static async Task RetireWriterAsync(SqliteConnection connection, string writer, bool confirmed,
+        bool recovering, CancellationToken ct)
+    {
+        using var transaction = connection.BeginTransaction(deferred: false);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM provider_usage_writers WHERE writer_id = $writer";
+        command.Parameters.AddWithValue("$writer", writer);
+        var removed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        // A competing opener may have recovered this marker already. A failed registration,
+        // however, still needs to mark existing sessions on an explicit uncertain drain.
+        if (!confirmed && (removed == 1 || !recovering))
+        {
+            command.Parameters.Clear();
+            command.CommandText = MarkCoverageGap;
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        transaction.Commit();
     }
 
     /// <inheritdoc />
@@ -126,6 +222,42 @@ public sealed partial class SqliteSessionStore : IProviderUsageStore
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            if (await TryRecordLossAsync(sessionId, count, cancellationToken).ConfigureAwait(false)) return true;
+        }
+        catch (Exception)
+        {
+            await MarkUnconfirmedLossAsync(sessionId).ConfigureAwait(false);
+            throw;
+        }
+        await MarkUnconfirmedLossAsync(sessionId).ConfigureAwait(false);
+        return false;
+    }
+
+    private async Task MarkUnconfirmedLossAsync(SessionId sessionId)
+    {
+        // Independent of the failed transaction, deadline and lost-column triggers. Never
+        // retry an ambiguous increment or create a missing database, session or state row.
+        try
+        {
+            var options = new SqliteConnectionStringBuilder(_connectionString) { DefaultTimeout = 2 };
+            if (options.Mode == SqliteOpenMode.ReadOnly) return;
+            if (options.Mode == SqliteOpenMode.ReadWriteCreate) options.Mode = SqliteOpenMode.ReadWrite;
+            await using var connection = SqliteConnectionFactory.Create(options.ToString(), 2000);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await connection.OpenAsync(deadline.Token).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = MarkCoverageGap + " AND session_id = $session";
+            command.Parameters.AddWithValue("$session", sessionId.Value);
+            await command.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception) { _logger.LogWarning("Could not mark provider usage coverage incomplete"); }
+    }
+
+    private async Task<bool> TryRecordLossAsync(SessionId sessionId, int count, CancellationToken cancellationToken)
+    {
         await EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -155,7 +287,10 @@ public sealed partial class SqliteSessionStore : IProviderUsageStore
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.Parameters.AddWithValue("$session", sessionId.Value);
-            command.CommandText = "SELECT evicted, incomplete, lost FROM provider_usage_state WHERE session_id = $session";
+            command.CommandText = """
+                SELECT evicted, incomplete OR EXISTS (SELECT 1 FROM provider_usage_writers), lost
+                FROM provider_usage_state WHERE session_id = $session;
+                """;
             long evicted = 0;
             long lost = 0;
             var incomplete = true;

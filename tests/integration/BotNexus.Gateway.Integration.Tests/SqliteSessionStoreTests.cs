@@ -23,6 +23,158 @@ namespace BotNexus.Gateway.Integration.Tests;
 public sealed class SqliteSessionStoreTests
 {
     [Fact]
+    public async Task RecordProviderUsageLossAsync_ReadOnlyFailure_ReopenPreservesUncertaintyWithoutInventingLossCount()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("private-owner");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        var item = Measured(owner);
+        (await store.AppendProviderUsageAsync(item)).ShouldBe(ProviderUsageWriteResult.Stored);
+        (await store.ReadProviderUsageAsync(owner, 1)).IsIncomplete.ShouldBeFalse();
+        var writerId = Guid.NewGuid();
+        store.BeginProviderUsageWriter(writerId);
+        var readOnly = new SqliteSessionStore(fixture.ConnectionString + ";Mode=ReadOnly",
+            NullLogger<SqliteSessionStore>.Instance, fixture.Conversations);
+        await Should.ThrowAsync<SqliteException>(() => readOnly.RecordProviderUsageLossAsync(owner, 1));
+        (await fixture.CreateStore().ReadProviderUsageAsync(owner, 1)).IsIncomplete.ShouldBeTrue();
+        await store.EndProviderUsageWriterAsync(writerId, confirmed: false);
+        var reopened = fixture.CreateStore();
+        (await reopened.ReadProviderUsageAsync(owner, 1)).IsIncomplete.ShouldBeTrue();
+        (await reopened.AppendProviderUsageAsync(item)).ShouldBe(ProviderUsageWriteResult.Duplicate);
+        (await reopened.AppendProviderUsageAsync(Measured(owner))).ShouldBe(ProviderUsageWriteResult.Stored);
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
+        page.IsIncomplete.ShouldBeTrue();
+        page.LostCount.ShouldBe(0L);
+        page.Items.Count.ShouldBe(2);
+        page.Items[1].ShouldBe(item);
+        page.Items[1].Reported.ShouldNotBeNull().Output.ShouldBe(0);
+        page.Items[1].Reported.ShouldNotBeNull().CacheRead.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RecordProviderUsageLossAsync_ReadOnlyStore_DoesNotModifyDatabase()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("owner");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        var item = Measured(owner);
+        (await store.AppendProviderUsageAsync(item)).ShouldBe(ProviderUsageWriteResult.Stored);
+        (await store.ReadProviderUsageAsync(owner, 1)).IsIncomplete.ShouldBeFalse();
+
+        await using var observer = new SqliteConnection(fixture.ConnectionString);
+        await observer.OpenAsync();
+        await using var version = observer.CreateCommand();
+        version.CommandText = "PRAGMA data_version";
+        var before = (await version.ExecuteScalarAsync()).ShouldBeOfType<long>();
+        var readOnly = new SqliteSessionStore(fixture.ConnectionString + ";Mode=ReadOnly",
+            NullLogger<SqliteSessionStore>.Instance, fixture.Conversations);
+        await Should.ThrowAsync<SqliteException>(() => readOnly.RecordProviderUsageLossAsync(owner, 1));
+        (await version.ExecuteScalarAsync()).ShouldBeOfType<long>().ShouldBe(before);
+
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 1);
+        page.IsIncomplete.ShouldBeFalse();
+        page.LostCount.ShouldBe(0L);
+        page.Items.ShouldHaveSingleItem().ShouldBe(item);
+    }
+
+    [Theory]
+    [InlineData("IGNORE")]
+    [InlineData("ABORT")]
+    public async Task DisposeAsync_UnrecordableLoss_ReopenCannotCertifyPriorSuccess(string failure)
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("owner");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        var item = Measured(owner);
+        await using (var clean = new ProviderAttemptWriter(store, NullLogger<ProviderAttemptWriter>.Instance))
+        {
+            clean.Observe(item);
+            clean.Observe(item);
+        }
+        (await fixture.CreateStore().ReadProviderUsageAsync(owner, 10)).IsIncomplete.ShouldBeFalse();
+        await using var connection = new SqliteConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        var reject = failure == "IGNORE" ? "RAISE(IGNORE)" : "RAISE(ABORT, 'private-error')";
+        command.CommandText = $"""
+            CREATE TRIGGER reject_attempt BEFORE INSERT ON provider_attempt_usage
+            BEGIN SELECT RAISE(ABORT, 'private-error'); END;
+            CREATE TRIGGER reject_count BEFORE UPDATE OF lost ON provider_usage_state
+            BEGIN SELECT {reject}; END;
+            """;
+        await command.ExecuteNonQueryAsync();
+        await using (var writer = new ProviderAttemptWriter(store, NullLogger<ProviderAttemptWriter>.Instance))
+            writer.Observe(Measured(owner));
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
+        page.IsIncomplete.ShouldBeTrue();
+        page.LostCount.ShouldBe(0L);
+        page.Items.ShouldHaveSingleItem().ShouldBe(item);
+    }
+
+    [Fact]
+    public async Task ReadProviderUsageAsync_UnfinishedWriter_SurvivesReopenAndAnotherCleanDrain()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("owner");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        await store.AppendProviderUsageAsync(Measured(owner));
+        var abandoned = Guid.NewGuid();
+        store.BeginProviderUsageWriter(abandoned);
+        await using (var writer = new ProviderAttemptWriter(fixture.CreateStore(), NullLogger<ProviderAttemptWriter>.Instance))
+            writer.Observe(Measured(owner));
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
+        page.Items.Count.ShouldBe(2);
+        page.IsIncomplete.ShouldBeTrue();
+        await store.EndProviderUsageWriterAsync(abandoned, false);
+        (await fixture.CreateStore().ReadProviderUsageAsync(owner, 10)).IsIncomplete.ShouldBeTrue();
+        var fresh = SessionId.From("fresh");
+        await store.SaveAsync(await store.GetOrCreateAsync(fresh, AgentId.From("agent")));
+        await store.AppendProviderUsageAsync(Measured(fresh));
+        (await fixture.CreateStore().ReadProviderUsageAsync(fresh, 10)).IsIncomplete.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ReadProviderUsageAsync_ReusedProcessId_RecoversOnlyAbandonedWriter()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("prior");
+        var agent = AgentId.From("agent");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, agent));
+        await store.AppendProviderUsageAsync(Measured(owner));
+        var abandoned = Guid.NewGuid();
+        var active = Guid.NewGuid();
+        store.BeginProviderUsageWriter(abandoned);
+        store.BeginProviderUsageWriter(active);
+        await using (var connection = new SqliteConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE provider_usage_writers SET started_ticks = 0 WHERE writer_id = $writer";
+            command.Parameters.AddWithValue("$writer", abandoned.ToString("N"));
+            (await command.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+        var reopened = fixture.CreateStore();
+        var fresh = SessionId.From("fresh");
+        await reopened.SaveAsync(await reopened.GetOrCreateAsync(fresh, agent));
+        await reopened.AppendProviderUsageAsync(Measured(fresh));
+        (await reopened.ReadProviderUsageAsync(fresh, 1)).IsIncomplete.ShouldBeTrue();
+        await store.EndProviderUsageWriterAsync(active, true);
+        (await fixture.CreateStore().ReadProviderUsageAsync(fresh, 1)).IsIncomplete.ShouldBeFalse();
+        var prior = await fixture.CreateStore().ReadProviderUsageAsync(owner, 1);
+        prior.IsIncomplete.ShouldBeTrue();
+        prior.LostCount.ShouldBe(0L);
+    }
+
+    private static ProviderAttemptUsage Measured(SessionId owner) => ProviderAttemptUsage.Create(
+        new GenerationOptions { SessionId = owner.Value }, "fixture", "model", ProviderAttemptOutcome.Succeeded,
+        new ReportedUsage(true, Input: 10, Output: 0));
+
+    [Fact]
     public async Task FirstUse_AutoCreatesTables()
     {
         using var fixture = new StoreFixture();

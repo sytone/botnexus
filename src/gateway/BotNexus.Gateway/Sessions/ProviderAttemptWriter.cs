@@ -12,7 +12,9 @@ namespace BotNexus.Gateway.Sessions;
 internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
 {
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(5);
+    private readonly TimeSpan _drainTimeout;
+    private readonly Guid _writerId = Guid.NewGuid();
+    private volatile bool _uncertain;
     private readonly ILogger<ProviderAttemptWriter> _logger;
     private readonly Channel<ProviderAttemptUsage>? _queue;
     private readonly Task _worker;
@@ -22,9 +24,11 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
     private long _lost;
     private bool _closed;
 
-    internal ProviderAttemptWriter(IProviderUsageStore? store, ILogger<ProviderAttemptWriter> logger, int capacity = 512)
+    internal ProviderAttemptWriter(IProviderUsageStore? store, ILogger<ProviderAttemptWriter> logger,
+        int capacity = 512, TimeSpan? drainTimeout = null)
     {
         _logger = logger;
+        _drainTimeout = drainTimeout ?? TimeSpan.FromSeconds(5);
         _capacity = capacity;
         if (store is null)
         {
@@ -37,6 +41,14 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
             AllowSynchronousContinuations = false,
             FullMode = BoundedChannelFullMode.Wait
         });
+        // One startup write, never performed by Observe. A crash can strand even the first
+        // queued attempt before the consumer has a chance to record its session identity.
+        try { store.BeginProviderUsageWriter(_writerId); }
+        catch (Exception)
+        {
+            _uncertain = true;
+            _logger.LogWarning("Could not establish provider accounting coverage");
+        }
         // Do not retain the resolving request's ambient scope for the lifetime of the host.
         if (ExecutionContext.IsFlowSuppressed()) _worker = Task.Run(() => ConsumeAsync(store, _queue.Reader));
         else
@@ -46,6 +58,7 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
         }
     }
 
+    internal Task Completion => _worker;
     internal long LostCount => Interlocked.Read(ref _lost);
 
     internal void Observe(ProviderAttemptUsage attempt)
@@ -66,6 +79,8 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
             _losses[owner] = count == int.MaxValue ? count : count + 1;
         else if (_losses.Count < _capacity)
             _losses.Add(owner, 1);
+        else
+            _uncertain = true;
     }
 
     private void NoteLoss()
@@ -107,11 +122,21 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
                 try
                 {
                     using var deadline = new CancellationTokenSource(WriteTimeout);
-                    await store.RecordProviderUsageLossAsync(session, count, deadline.Token).ConfigureAwait(false);
+                    if (await store.RecordProviderUsageLossAsync(session, count, deadline.Token).ConfigureAwait(false))
+                        continue;
                 }
-                catch (Exception) { _logger.LogWarning("Could not persist provider usage loss count"); }
+                catch (Exception) { _logger.LogDebug("Provider usage loss write failed"); }
+                _uncertain = true;
+                _logger.LogWarning("Could not confirm provider usage loss count");
             }
         }
+
+        try
+        {
+            using var deadline = new CancellationTokenSource(WriteTimeout);
+            await store.EndProviderUsageWriterAsync(_writerId, !_uncertain, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception) { _logger.LogWarning("Could not finalize provider accounting coverage"); }
     }
 
     /// <summary>Complete admission and give accepted attempts a bounded shutdown drain.</summary>
@@ -122,9 +147,10 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
             _closed = true;
             _queue?.Writer.TryComplete();
         }
-        try { await _worker.WaitAsync(DrainTimeout).ConfigureAwait(false); }
+        try { await _worker.WaitAsync(_drainTimeout).ConfigureAwait(false); }
         catch (TimeoutException)
         {
+            _uncertain = true;
             _logger.LogWarning("Provider attempt accounting drain timed out; persistence is incomplete");
         }
     }

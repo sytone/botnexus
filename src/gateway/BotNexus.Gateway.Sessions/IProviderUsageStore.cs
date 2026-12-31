@@ -6,6 +6,12 @@ namespace BotNexus.Gateway.Sessions;
 /// <summary>Optional durable session capability independent of transcript reads and saves.</summary>
 public interface IProviderUsageStore
 {
+    /// <summary>Establish a durable uncertainty marker before exposing the nonblocking observer.</summary>
+    void BeginProviderUsageWriter(Guid writerId);
+
+    /// <summary>Retire only this writer's marker. An uncertain drain must preserve gaps durably.</summary>
+    Task EndProviderUsageWriterAsync(Guid writerId, bool confirmed, CancellationToken cancellationToken = default);
+
     /// <summary>First write wins per retained attempt. Does not create or reopen sessions.</summary>
     Task<ProviderUsageWriteResult> AppendProviderUsageAsync(ProviderAttemptUsage attempt,
         CancellationToken cancellationToken = default);

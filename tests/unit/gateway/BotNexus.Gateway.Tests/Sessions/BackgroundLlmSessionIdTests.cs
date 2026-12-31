@@ -46,6 +46,66 @@ public sealed class BackgroundLlmSessionIdTests
     private static readonly AgentId TestAgentId = Domain.Primitives.AgentId.From("agent-a");
     private static readonly ConversationId TestConvId = Domain.Primitives.ConversationId.From("conv-1");
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Observe_UnconfirmedLossOrOwnerOverflow_DoesNotCertifyDrain(bool throws, bool overflow)
+    {
+        var ledger = new Mock<IProviderUsageStore>();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<ProviderUsageWriteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ledger.Setup(s => s.AppendProviderUsageAsync(It.IsAny<ProviderAttemptUsage>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { entered.TrySetResult(true); return release.Task; });
+        var loss = ledger.Setup(s => s.RecordProviderUsageLossAsync(SessionId.From("first"), 1, It.IsAny<CancellationToken>()));
+        if (throws) loss.ThrowsAsync(new InvalidOperationException("private-error"));
+        else loss.ReturnsAsync(overflow);
+        var writer = new ProviderAttemptWriter(ledger.Object, NullLogger<ProviderAttemptWriter>.Instance, capacity: 1);
+        await using (writer)
+        {
+            try
+            {
+                writer.Observe(Measured("first"));
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                writer.Observe(Measured("second"));
+                writer.Observe(Measured("first"));
+                if (overflow) writer.Observe(Measured("third"));
+            }
+            finally { release.TrySetResult(ProviderUsageWriteResult.Stored); }
+        }
+        writer.LostCount.ShouldBe(overflow ? 2L : 1L);
+        ledger.Verify(s => s.BeginProviderUsageWriter(It.IsAny<Guid>()), Times.Once);
+        ledger.Verify(s => s.EndProviderUsageWriterAsync(It.IsAny<Guid>(), false, It.IsAny<CancellationToken>()), Times.Once);
+        ledger.Verify(s => s.EndProviderUsageWriterAsync(It.IsAny<Guid>(), true, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_BlockedAppend_LeavesCoverageUncertainEvenAfterLateDrain()
+    {
+        var ledger = new Mock<IProviderUsageStore>();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<ProviderUsageWriteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ledger.Setup(s => s.AppendProviderUsageAsync(It.IsAny<ProviderAttemptUsage>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { entered.TrySetResult(true); return release.Task; });
+        var writer = new ProviderAttemptWriter(ledger.Object, NullLogger<ProviderAttemptWriter>.Instance,
+            drainTimeout: TimeSpan.Zero);
+        try
+        {
+            writer.Observe(Measured("first"));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            writer.Observe(Measured("second"));
+            await writer.DisposeAsync();
+            ledger.Verify(s => s.EndProviderUsageWriterAsync(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally { release.TrySetResult(ProviderUsageWriteResult.Stored); }
+        await writer.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        ledger.Verify(s => s.EndProviderUsageWriterAsync(It.IsAny<Guid>(), false, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private static ProviderAttemptUsage Measured(string owner) => ProviderAttemptUsage.Create(
+        new GenerationOptions { SessionId = owner }, "provider", "model", ProviderAttemptOutcome.Succeeded,
+        new ReportedUsage(true, Input: 1, Output: 0));
+
     [Fact]
     public async Task Observe_FullQueue_CoalescesLossWithoutBlockingOrDroppingAcceptedAttempts()
     {
