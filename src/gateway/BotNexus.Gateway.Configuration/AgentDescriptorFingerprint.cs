@@ -76,6 +76,7 @@ internal static class AgentDescriptorFingerprint
         builder.Append(d.Enabled ?? true).Append('\u001f');
         builder.Append(d.DisplayName).Append('\u001f');
         builder.Append(d.Kind).Append('\u001f');
+        builder.Append(d.UsageParentSessionId?.Value).Append('\u001f');
         builder.Append(d.Emoji).Append('\u001f');
         builder.Append(d.Description).Append('\u001f');
         // #3596: the agent-owned summary participates in the fingerprint like every other persisted

@@ -88,7 +88,7 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
                 var result = await store.AppendProviderUsageAsync(attempt, deadline.Token).ConfigureAwait(false);
                 stored = result is ProviderUsageWriteResult.Stored or ProviderUsageWriteResult.Duplicate;
             }
-            catch (Exception) { /* Keep processing; store exceptions may contain private data. */ }
+            catch (Exception) { _logger.LogDebug("Provider usage append failed; recording loss"); }
             if (!stored)
             {
                 lock (_gate) AccumulateLoss(SessionId.From(owner));
@@ -109,7 +109,7 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
                     using var deadline = new CancellationTokenSource(WriteTimeout);
                     await store.RecordProviderUsageLossAsync(session, count, deadline.Token).ConfigureAwait(false);
                 }
-                catch (Exception) { /* The host count survives an unavailable ledger. */ }
+                catch (Exception) { _logger.LogWarning("Could not persist provider usage loss count"); }
             }
         }
     }

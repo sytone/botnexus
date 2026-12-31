@@ -258,7 +258,7 @@ public sealed class LlmClient
             foreach (var observer in Delegate.EnumerateInvocationList(observers))
             {
                 try { observer(attempt); }
-                catch (Exception) { /* A diagnostic subscriber cannot fail or cancel the generation. */ }
+                catch (Exception) { Trace.TraceWarning("Provider usage observer failed; accounting may be incomplete."); }
             }
         };
 

@@ -7,10 +7,10 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// <summary>Read cumulative wire snapshots before cost adjustments. Missing fields retain earlier measurements.</summary>
 public static class WireUsage
 {
-    public static ReportedUsage Completions(JsonElement element, ReportedUsage? prior) =>
+    public static ReportedUsage Completions(this JsonElement element, ReportedUsage? prior) =>
         Inclusive(element, prior, "prompt_tokens", "completion_tokens", "prompt_tokens_details", "completion_tokens_details");
 
-    internal static ReportedUsage Responses(JsonElement element) =>
+    internal static ReportedUsage Responses(this JsonElement element) =>
         Inclusive(element, null, "input_tokens", "output_tokens", "input_tokens_details", "output_tokens_details");
 
     private static ReportedUsage Inclusive(JsonElement element, ReportedUsage? prior, string input, string output,
@@ -23,7 +23,7 @@ public static class WireUsage
             Counter(element, "total_tokens") ?? prior?.TotalTokens);
 
     /// <summary>Messages input excludes cache reads and creation. Billing is finalized by the transport.</summary>
-    public static Usage Messages(JsonElement element, Usage usage)
+    public static Usage Messages(this JsonElement element, Usage usage)
     {
         if (element.ValueKind != JsonValueKind.Object) return usage;
         var prior = usage.Reported;
