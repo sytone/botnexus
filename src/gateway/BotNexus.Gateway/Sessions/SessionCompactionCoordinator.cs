@@ -80,7 +80,7 @@ public sealed class SessionCompactionCoordinator : ISessionCompactionCoordinator
         {
             try
             {
-                await _memoryFlusher.FlushAsync(agentId, session.Session, options, cancellationToken).ConfigureAwait(false);
+                await _memoryFlusher.FlushAsync(agentId, session, options, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

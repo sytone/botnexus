@@ -176,9 +176,10 @@ public interface IAgentHandle : IAsyncDisposable
 
     /// <summary>
     /// Steers the running agent with a system-injected side turn (#1845) that must only be
-    /// consumed at a genuine idle turn boundary. Used by the pre-compaction memory flush so a
-    /// mid-flight flush turn cannot consume the loop's continuation and abandon the original
-    /// in-flight task. When the agent is idle at inject time, behaves exactly like
+    /// consumed at a genuine idle turn boundary, so a mid-flight side turn cannot consume the loop's
+    /// continuation and abandon the original in-flight task. Completion only means "queued": callers
+    /// that need the side turn to have run (e.g. before compaction, #5317) must not use this. When the
+    /// agent is idle at inject time, behaves exactly like
     /// <see cref="SteerAsync(string, CancellationToken)"/>.
     /// </summary>
     /// <param name="message">The steering message to inject.</param>

@@ -96,91 +96,110 @@ public sealed class PreCompactionMemoryFlusherTests
     // ─── FlushAsync ────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task FlushAsync_WhenLiveHandleAvailable_CallsSteerAsync()
+    public async Task FlushAsync_WhenIdle_RunsFlushTurnAndWaitsForItToComplete()
+    {
+        // #5317: compaction runs as soon as FlushAsync returns, so FlushAsync must not return (nor
+        // stamp the cycle) until the flush turn has actually run - not merely been queued.
+        var session = BuildInteractiveSession();
+        var turn = new TaskCompletionSource<AgentResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handleMock = new Mock<IAgentHandle>();
+        handleMock.SetupGet(h => h.IsRunning).Returns(false);
+        handleMock.Setup(h => h.PromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => started.TrySetResult())
+            .Returns(turn.Task);
+        var flusher = CreateFlusher(handleMock.Object);
+        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
+
+        var flush = flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        flush.IsCompleted.ShouldBeFalse();
+        session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
+        handleMock.Verify(h => h.PromptAsync(It.Is<string>(s => s.Length > 0), It.IsAny<CancellationToken>()), Times.Once);
+
+        turn.SetResult(new AgentResponse { Content = "saved" });
+        await flush;
+
+        Convert.ToInt32(session.Metadata[MemoryFlushOptions.MetadataKey]).ShouldBe(1);
+        session.History.Select(e => e.Role).ShouldBe([MessageRole.User, MessageRole.Assistant]);
+        session.History[^1].Content.ShouldBe("saved");
+    }
+
+    [Fact]
+    public async Task FlushAsync_WhenAgentIsMidRun_DoesNotQueueFlushOrStampCycle()
+    {
+        // #5317: a deferred side turn queued mid-run is only consumed after compaction has already
+        // replaced the context, so the flush must not be claimed for this cycle.
+        var session = BuildInteractiveSession();
+        var handleMock = new Mock<IAgentHandle>();
+        handleMock.SetupGet(h => h.IsRunning).Returns(true);
+        handleMock.Setup(h => h.SteerDeferrableAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var flusher = CreateFlusher(handleMock.Object);
+        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
+
+        await flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
+
+        session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
+        handleMock.Verify(h => h.SteerDeferrableAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        handleMock.Verify(h => h.PromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FlushAsync_WhenFlushTurnTimesOut_ReturnsWithoutStampingCycle()
     {
         var session = BuildInteractiveSession();
         var handleMock = new Mock<IAgentHandle>();
-        handleMock.Setup(h => h.SteerDeferrableAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+        handleMock.SetupGet(h => h.IsRunning).Returns(false);
+        handleMock.Setup(h => h.PromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns<string, CancellationToken>(async (_, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return new AgentResponse { Content = string.Empty };
+            });
+        var flusher = CreateFlusher(handleMock.Object);
+        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true, TimeoutSeconds = 1 } };
 
-        var supervisorMock = new Mock<IAgentSupervisor>();
-        supervisorMock.Setup(s => s.GetHandle(TestAgent, TestSessionId))
-            .Returns(handleMock.Object);
+        await flusher.FlushAsync(TestAgent, new GatewaySession(session), options).WaitAsync(TimeSpan.FromSeconds(10));
 
-        var flusher = new PreCompactionMemoryFlusher(supervisorMock.Object, NullLogger<PreCompactionMemoryFlusher>.Instance);
-        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
-
-        await flusher.FlushAsync(TestAgent, session, options);
-
-        handleMock.Verify(h => h.SteerDeferrableAsync(
-            It.Is<string>(s => s.Length > 0),
-            It.IsAny<CancellationToken>()), Times.Once);
+        session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
     }
 
     [Fact]
     public async Task FlushAsync_WhenNoLiveHandle_DoesNotThrow()
     {
         var session = BuildInteractiveSession();
-        var supervisorMock = new Mock<IAgentSupervisor>();
-        supervisorMock.Setup(s => s.GetHandle(It.IsAny<AgentId>(), It.IsAny<SessionId>()))
-            .Returns((IAgentHandle?)null);
-
-        var flusher = new PreCompactionMemoryFlusher(supervisorMock.Object, NullLogger<PreCompactionMemoryFlusher>.Instance);
+        var flusher = CreateFlusher();
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
 
-        // No live handle — should skip silently without throwing
-        var act = async () => await flusher.FlushAsync(TestAgent, session, options);
+        var act = async () => await flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
         await act.ShouldNotThrowAsync();
+        session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
     }
 
     [Fact]
-    public async Task FlushAsync_WhenSteerThrows_DoesNotRethrow()
+    public async Task FlushAsync_WhenFlushTurnThrows_DoesNotRethrowOrStampCycle()
     {
         var session = BuildInteractiveSession();
         var handleMock = new Mock<IAgentHandle>();
-        handleMock.Setup(h => h.SteerDeferrableAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        handleMock.SetupGet(h => h.IsRunning).Returns(false);
+        handleMock.Setup(h => h.PromptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("agent failed"));
-
-        var supervisorMock = new Mock<IAgentSupervisor>();
-        supervisorMock.Setup(s => s.GetHandle(TestAgent, TestSessionId))
-            .Returns(handleMock.Object);
-
-        var flusher = new PreCompactionMemoryFlusher(supervisorMock.Object, NullLogger<PreCompactionMemoryFlusher>.Instance);
+        var flusher = CreateFlusher(handleMock.Object);
         var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
 
-        // Non-fatal: should not throw
-        var act = async () => await flusher.FlushAsync(TestAgent, session, options);
+        var act = async () => await flusher.FlushAsync(TestAgent, new GatewaySession(session), options);
         await act.ShouldNotThrowAsync();
+        session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeFalse();
     }
-
-    [Fact]
-    public async Task FlushAsync_WhenSucceeds_RecordsFlushCycleInMetadata()
-    {
-        var session = BuildInteractiveSession();
-        var handleMock = new Mock<IAgentHandle>();
-        handleMock.Setup(h => h.SteerDeferrableAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var supervisorMock = new Mock<IAgentSupervisor>();
-        supervisorMock.Setup(s => s.GetHandle(TestAgent, TestSessionId))
-            .Returns(handleMock.Object);
-
-        var flusher = new PreCompactionMemoryFlusher(supervisorMock.Object, NullLogger<PreCompactionMemoryFlusher>.Instance);
-        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
-
-        await flusher.FlushAsync(TestAgent, session, options);
-
-        session.Metadata.ContainsKey(MemoryFlushOptions.MetadataKey).ShouldBeTrue();
-        Convert.ToInt32(session.Metadata[MemoryFlushOptions.MetadataKey]).ShouldBe(1);
-    }
-
     // ─── Helpers ───────────────────────────────────────────────────────────────
 
-    private static PreCompactionMemoryFlusher CreateFlusher()
+    private static PreCompactionMemoryFlusher CreateFlusher(IAgentHandle? handle = null)
     {
         var supervisorMock = new Mock<IAgentSupervisor>();
         supervisorMock.Setup(s => s.GetHandle(It.IsAny<AgentId>(), It.IsAny<SessionId>()))
-            .Returns((IAgentHandle?)null);
+            .Returns(handle);
         return new PreCompactionMemoryFlusher(supervisorMock.Object, NullLogger<PreCompactionMemoryFlusher>.Instance);
     }
 

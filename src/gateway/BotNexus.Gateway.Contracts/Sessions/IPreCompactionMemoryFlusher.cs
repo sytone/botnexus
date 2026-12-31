@@ -17,8 +17,10 @@ public interface IPreCompactionMemoryFlusher
     bool ShouldFlush(Session session, CompactionOptions options);
 
     /// <summary>
-    /// Fires a memory-trigger agent turn and awaits completion (with timeout).
+    /// Runs a memory-flush agent turn on the live handle and awaits its completion (with timeout),
+    /// recording the turn in <paramref name="session"/> history. Only a completed turn stamps the
+    /// flush cycle; a mid-run agent, timeout or failure is logged as a warning (#5317).
     /// Non-fatal: exceptions are caught and logged — compaction always proceeds.
     /// </summary>
-    Task FlushAsync(AgentId agentId, Session session, CompactionOptions options, CancellationToken ct = default);
+    Task FlushAsync(AgentId agentId, GatewaySession session, CompactionOptions options, CancellationToken ct = default);
 }
