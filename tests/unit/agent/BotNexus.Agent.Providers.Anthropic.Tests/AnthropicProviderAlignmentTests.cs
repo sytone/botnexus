@@ -1,3 +1,6 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.Resilience;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -9,6 +12,44 @@ namespace BotNexus.Agent.Providers.Anthropic.Tests;
 
 public class AnthropicProviderAlignmentTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompleteAsync_InternalRetry_RecordsEachSendAndIsolatesObserverFailures(bool transport)
+    {
+        var sends = 0;
+        var handler = new RecordingHandler(_ => ++sends == 1
+            ? transport ? throw new HttpRequestException("transport", new IOException())
+                : new HttpResponseMessage(HttpStatusCode.BadGateway)
+            : SseResponse("""
+                event: message_start
+                data: {"type":"message_start","message":{"usage":{"input_tokens":3}}}
+
+                event: message_stop
+                data: {"type":"message_stop"}
+                """));
+        using var http = new HttpClient(new TransientHttpRetryHandler(baseDelay: TimeSpan.FromMilliseconds(1))
+        {
+            InnerHandler = handler
+        });
+        var registry = new ApiProviderRegistry();
+        registry.Register(new AnthropicProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        Action<ProviderAttemptUsage> observer = _ => throw new OperationCanceledException();
+        observer += attempts.Add;
+        var client = new LlmClient(registry, new ModelRegistry(), observer);
+        var result = await client.CompleteAsync(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key", SessionId = "session-a" }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        sends.ShouldBe(2);
+        result.StopReason.ShouldBe(StopReason.Stop);
+        attempts.Select(a => a.Outcome).ShouldBe(new[] { ProviderAttemptOutcome.Failed, ProviderAttemptOutcome.Succeeded });
+        attempts.Select(a => a.AttemptId).ShouldBeUnique();
+        attempts.ShouldAllBe(a => a.SessionId == "session-a");
+        attempts[0].Reported.ShouldBeNull();
+        attempts[1].Reported.ShouldBe(new ReportedUsage(false, 3));
+    }
+
     [Fact]
     public async Task Stream_UsesModelMaxTokensDividedByThree_WhenOptionsMaxTokensNotProvided()
     {

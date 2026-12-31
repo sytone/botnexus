@@ -1,3 +1,6 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core;
 using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
@@ -16,6 +19,23 @@ namespace BotNexus.Agent.Providers.Copilot.Tests.Responses;
 
 public sealed class CopilotResponsesTransportTests
 {
+    [Fact]
+    public async Task CompleteAsync_WebSocketClose_SeparatesFallbackAndFinalUsage()
+    {
+        var socket = new StubWebSocketTransport();
+        using var http = new HttpClient(new RecordingHandler(_ => SseResponse(FixtureEvents())));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(MapModel(["/responses", "ws:/responses"]), BuildContext(), Options())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        attempts.Select(a => a.Outcome).ShouldBe(new[] { ProviderAttemptOutcome.Failed, ProviderAttemptOutcome.Succeeded });
+        attempts[0].Reported.ShouldBeNull();
+        attempts[1].Reported.ShouldBe(new ReportedUsage(true, 10, 5, TotalTokens: 15));
+    }
+
     [Fact]
     public void DiscoveryDescriptor_PreservesAdvertisedResponsesTransportsPrivately()
     {

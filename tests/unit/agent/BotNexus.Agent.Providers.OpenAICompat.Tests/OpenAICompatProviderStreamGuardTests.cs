@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using System.Net;
 using System.Text;
 using BotNexus.Agent.Providers.Core;
@@ -18,6 +19,20 @@ namespace BotNexus.Agent.Providers.OpenAICompat.Tests;
 public class OpenAICompatProviderStreamGuardTests
 {
     private const long TotalCap = BoundedHttpContent.DefaultMaxResponseBytes; // 16 MiB
+
+    [Fact]
+    public async Task Stream_SplitUsage_PreservesReportedZeroAndMissingTotal()
+    {
+        const string body = """
+            data: {"choices":[{"delta":{"content":"hi"}}],"usage":{"prompt_tokens":5,"prompt_tokens_details":{"cached_tokens":0}}}
+
+            data: {"choices":[],"usage":{"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":1}}}
+
+            data: [DONE]
+            """;
+        var result = await RunProviderAsync(HttpStatusCode.OK, new MemoryStream(Encoding.UTF8.GetBytes(body)));
+        result.Usage.Reported.ShouldBe(new ReportedUsage(true, 5, 2, 0, Reasoning: 1));
+    }
 
     [Fact]
     public async Task Stream_OverCapTotalSuccessBody_SurfacesOverflowError()

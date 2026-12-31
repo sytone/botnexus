@@ -1,3 +1,5 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -41,6 +43,37 @@ public class CopilotMessagesEffortFallbackTests
     public void SelectClosest_PrefersSameThenWeakerThenStronger(string requested, string expected, string supported)
     {
         CopilotEffortCapabilityCache.SelectClosest(requested, supported.Split(',')).ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_EffortRetry_RecordsRejectedAndRecoveredRequests()
+    {
+        var success = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                event: message_start
+                data: {"type":"message_start","message":{"usage":{"input_tokens":7,"cache_read_input_tokens":5}}}
+
+                event: message_delta
+                data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0}}
+
+                event: message_stop
+                data: {"type":"message_stop"}
+                """, Encoding.UTF8, "text/event-stream")
+        };
+        using var http = new HttpClient(new ScriptedHandler(BadRequest(Rejection), success));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotMessagesProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(BuildModel("claude-opus-alias"), NewContext(), new CopilotMessagesOptions
+        {
+            ApiKey = "test-token", ThinkingEnabled = true, Effort = "max"
+        }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        attempts.Select(a => a.Outcome).ShouldBe(new[] { ProviderAttemptOutcome.Failed, ProviderAttemptOutcome.Succeeded });
+        attempts[0].Reported.ShouldBeNull();
+        attempts[1].Reported.ShouldBe(new ReportedUsage(false, 7, 0, 5));
     }
 
     [Fact]

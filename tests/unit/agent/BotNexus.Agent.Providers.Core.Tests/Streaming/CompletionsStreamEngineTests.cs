@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core.Compatibility;
 using BotNexus.Agent.Providers.Core.Models;
@@ -26,6 +27,19 @@ public class CompletionsStreamEngineTests
         MaxTokens: 32768);
 
     private static JsonElement Json(string raw) => JsonDocument.Parse(raw).RootElement.Clone();
+
+    [Fact]
+    public void ParseUsage_SplitCounters_PreservesWireCountsBeforeBillingAdjustments()
+    {
+        var start = Json("""{"prompt_tokens":40,"prompt_tokens_details":{"cached_tokens":10,"cache_write_tokens":3}}""")
+            .ParseUsage(Usage.Empty(), Model());
+        var end = Json("""{"completion_tokens":7,"completion_tokens_details":{"reasoning_tokens":2},"total_tokens":47}""")
+            .ParseUsage(start, Model());
+
+        start.Reported.ShouldBe(new ReportedUsage(true, 40, null, 10, 3));
+        end.Reported.ShouldBe(new ReportedUsage(true, 40, 7, 10, 3, 2, 47));
+        end.Reported.ShouldNotBeNull().PromptTokens.ShouldBe(40);
+    }
 
     [Fact]
     public void ConvertTools_WithStrictModeSupported_EmitsStrictFalse()
