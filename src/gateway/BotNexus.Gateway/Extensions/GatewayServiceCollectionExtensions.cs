@@ -818,6 +818,8 @@ public static class GatewayServiceCollectionExtensions
             sp.GetService<ILogger<ProviderAttemptWriter>>() ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderAttemptWriter>.Instance));
         services.TryAddSingleton<Action<BotNexus.Accounting.ProviderAttemptUsage>>(sp =>
             sp.GetRequiredService<ProviderAttemptWriter>().Observe);
+        services.TryAddSingleton<ProviderStreamAdmission>(sp =>
+            sp.GetRequiredService<ProviderAttemptWriter>().AdmitStream);
         services.TryAddSingleton<LlmClient>();
         services.TryAddSingleton<WithheldProviderInstances>();
         // Provider-key aliases follow configuration reloads, not just the startup composition.

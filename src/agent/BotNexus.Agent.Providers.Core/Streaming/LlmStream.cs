@@ -33,7 +33,8 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
         _forwardOnly = true;
     }
 
-    internal void ObserveAttempts(Action<ProviderAttemptOutcome, ReportedUsage?> observer) => _attempts.Attach(observer);
+    internal void ObserveAttempts(Action<ProviderAttemptOutcome, ReportedUsage?> observer, IDisposable? lease) =>
+        _attempts.Attach(observer, lease);
 
     /// <summary>Retain a wire snapshot even when this frame emits no content event.</summary>
     public void CaptureUsage(ReportedUsage? reported) => _attempts.Capture(reported);

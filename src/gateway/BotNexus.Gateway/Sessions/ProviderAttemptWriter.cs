@@ -22,6 +22,7 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
     private readonly Dictionary<SessionId, int> _losses = [];
     private readonly int _capacity;
     private long _lost;
+    private int _activeStreams;
     private bool _closed;
 
     internal ProviderAttemptWriter(IProviderUsageStore? store, ILogger<ProviderAttemptWriter> logger,
@@ -46,8 +47,8 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
         try { store.BeginProviderUsageWriter(_writerId); }
         catch (Exception)
         {
-            _uncertain = true;
-            _logger.LogWarning("Could not establish provider accounting coverage");
+            // Do not expose store details or dispatch calls without durable crash coverage.
+            throw new InvalidOperationException("Could not establish provider accounting coverage.");
         }
         // Do not retain the resolving request's ambient scope for the lifetime of the host.
         if (ExecutionContext.IsFlowSuppressed()) _worker = Task.Run(() => ConsumeAsync(store, _queue.Reader));
@@ -60,6 +61,28 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
 
     internal Task Completion => _worker;
     internal long LostCount => Interlocked.Read(ref _lost);
+
+    internal IDisposable? AdmitStream()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_queue is null) return null;
+            _activeStreams++;
+            return new StreamLease(this);
+        }
+    }
+
+    private sealed class StreamLease(ProviderAttemptWriter writer) : IDisposable
+    {
+        private ProviderAttemptWriter? _owner = writer;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _owner, null) is not { } owner) return;
+            lock (owner._gate) owner._activeStreams--;
+        }
+    }
 
     internal void Observe(ProviderAttemptUsage attempt)
     {
@@ -145,6 +168,8 @@ internal sealed class ProviderAttemptWriter : IDisposable, IAsyncDisposable
         lock (_gate)
         {
             _closed = true;
+            // The queue cannot account for a terminal observation still in flight.
+            if (_activeStreams != 0) _uncertain = true;
             _queue?.Writer.TryComplete();
         }
         try { await _worker.WaitAsync(_drainTimeout).ConfigureAwait(false); }

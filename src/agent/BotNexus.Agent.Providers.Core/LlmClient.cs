@@ -8,6 +8,12 @@ using BotNexus.Agent.Providers.Core.Streaming;
 namespace BotNexus.Agent.Providers.Core;
 
 /// <summary>
+/// Admit a stream before dispatch or throw if accounting has closed. The returned lease
+/// ends after final observation; hosts without a durable writer may return null.
+/// </summary>
+public delegate IDisposable? ProviderStreamAdmission();
+
+/// <summary>
 /// Top-level streaming functions. Port of pi-mono's stream.ts.
 /// Resolves the API provider from the registry and delegates.
 /// </summary>
@@ -23,6 +29,7 @@ public sealed class LlmClient
     public ModelRegistry Models { get; }
 
     private readonly Action<ProviderAttemptUsage>? _observe;
+    private readonly ProviderStreamAdmission? _admitStream;
 
     public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry)
         : this(apiProviderRegistry, modelRegistry, null) { }
@@ -30,7 +37,13 @@ public sealed class LlmClient
     /// <summary>Optional synchronous usage observation. Observer failures never change provider results.</summary>
     public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry,
         Action<ProviderAttemptUsage>? observeAttempt)
+        : this(apiProviderRegistry, modelRegistry, observeAttempt, null) { }
+
+    /// <summary>Optionally track observed streams from dispatch through their last attempt.</summary>
+    public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry,
+        Action<ProviderAttemptUsage>? observeAttempt, ProviderStreamAdmission? admitStream)
     {
+        _admitStream = admitStream;
         _observe = observeAttempt;
         ApiProviders = apiProviderRegistry ?? throw new ArgumentNullException(nameof(apiProviderRegistry));
         Models = modelRegistry ?? throw new ArgumentNullException(nameof(modelRegistry));
@@ -235,16 +248,20 @@ public sealed class LlmClient
             UsageRunId = options?.UsageRunId,
             UsagePurpose = options?.UsagePurpose ?? ProviderUsagePurpose.Foreground
         });
+        var lease = _admitStream?.Invoke();
         try
         {
             var stream = start();
-            stream.ObserveAttempts(observe);
+            stream.ObserveAttempts(observe, lease);
             return stream;
         }
         catch (Exception ex)
         {
-            observe(ex is OperationCanceledException && options?.CancellationToken.IsCancellationRequested == true
-                ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed, null);
+            using (lease)
+            {
+                observe(ex is OperationCanceledException && options?.CancellationToken.IsCancellationRequested == true
+                    ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed, null);
+            }
             throw;
         }
     }

@@ -10,9 +10,10 @@ internal sealed class StreamAttemptCapture
     private Action<ProviderAttemptOutcome, ReportedUsage?>? _observer;
     private List<(ProviderAttemptOutcome Outcome, ReportedUsage? Usage)>? _pending;
     private ReportedUsage? _latest;
+    private IDisposable? _lease;
     private bool _finished;
 
-    internal void Attach(Action<ProviderAttemptOutcome, ReportedUsage?> observer)
+    internal void Attach(Action<ProviderAttemptOutcome, ReportedUsage?> observer, IDisposable? lease)
     {
         lock (_gate)
         {
@@ -21,7 +22,13 @@ internal sealed class StreamAttemptCapture
                 foreach (var attempt in _pending) observer(attempt.Outcome, attempt.Usage);
                 _pending = null;
             }
-            if (!_finished) _observer = observer;
+            // Pending retries alone do not close the stream. Replay before releasing coverage.
+            if (_finished) lease?.Dispose();
+            else
+            {
+                _observer = observer;
+                _lease = lease;
+            }
         }
     }
 
@@ -46,7 +53,12 @@ internal sealed class StreamAttemptCapture
                 (_pending ??= []).Add((outcome, usage));
             else
                 _observer(outcome, usage);
-            if (_finished) _observer = null;
+            if (_finished)
+            {
+                _observer = null;
+                _lease?.Dispose();
+                _lease = null;
+            }
         }
     }
 
