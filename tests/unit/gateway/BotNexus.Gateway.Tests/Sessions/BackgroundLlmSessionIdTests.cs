@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using BotNexus.Agent.Providers.Copilot;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Agent.Providers.Core;
@@ -62,6 +63,27 @@ public sealed class BackgroundLlmSessionIdTests
         captured.ShouldNotBeNull();
         // Pins the exact id of the session being compacted, not merely "some id".
         captured!.SessionId.ShouldBe(SessionIdValue);
+    }
+
+    [Fact]
+    public async Task CompactAsync_AuxiliaryProvider_AttributesEachAttemptToCompactionNotForeground()
+    {
+        var attempts = new List<ProviderAttemptUsage>();
+        var calls = 0;
+        var client = CreateCapturingLlmClient(CloudModel, "compacted ok", _ => calls++, attempts.Add);
+        var compactor = new LlmSessionCompactor(client, NullLogger<LlmSessionCompactor>.Instance);
+        var session = CreateLargeSession("summary-session", 300);
+
+        var result = await compactor.CompactAsync(session, CompactionOptionsFor(CloudModel));
+
+        result.Succeeded.ShouldBeTrue();
+        calls.ShouldBeGreaterThan(0);
+        attempts.Count.ShouldBe(calls);
+        attempts.Select(a => a.AttemptId).ShouldBeUnique();
+        attempts.ShouldAllBe(a => a.SessionId == "summary-session"
+            && a.Purpose == ProviderUsagePurpose.Compaction
+            && a.Provider == CloudModel.Provider && a.ModelId == CloudModel.Id
+            && a.Outcome == ProviderAttemptOutcome.Succeeded);
     }
 
     [Fact]
@@ -243,7 +265,8 @@ public sealed class BackgroundLlmSessionIdTests
     }
 
     private static LlmClient CreateCapturingLlmClient(
-        LlmModel registeredModel, string responseText, Action<SimpleStreamOptions?> captureOptions)
+        LlmModel registeredModel, string responseText, Action<SimpleStreamOptions?> captureOptions,
+        Action<ProviderAttemptUsage>? observe = null)
     {
         var models = new ModelRegistry();
         models.Register(registeredModel.Provider, registeredModel);
@@ -260,7 +283,7 @@ public sealed class BackgroundLlmSessionIdTests
 
         var providers = new ApiProviderRegistry();
         providers.Register(provider.Object);
-        return new LlmClient(providers, models);
+        return new LlmClient(providers, models, observe);
     }
 
     private static LlmStream SuccessStream(string text)

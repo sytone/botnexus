@@ -1,3 +1,9 @@
+using System.Text.Json;
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core;
+using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Abstractions.Conversations;
@@ -73,6 +79,117 @@ public sealed class SqliteSessionStoreTests
         cmd.CommandText = "PRAGMA journal_mode;";
         var mode = (string?)await cmd.ExecuteScalarAsync();
         mode.ShouldBe("wal", StringCompareShould.IgnoreCase);
+    }
+
+    [Fact]
+    public async Task ReadProviderUsageAsync_LegacySession_DoesNotInventMeasuredHistory()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var id = SessionId.From("legacy");
+        var session = await store.GetOrCreateAsync(id, AgentId.From("agent-a"));
+        session.Metadata["lastProviderPromptTokens"] = 4242;
+        session.AddEntries([new SessionEntry { Role = "assistant", Content = "private-history" }]);
+        await store.SaveAsync(session);
+
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(id, 10);
+        page.Items.ShouldBeEmpty();
+        page.IsIncomplete.ShouldBeTrue();
+        page.NextCursor.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReadProviderUsageAsync_RestartAndEviction_PagesOncePerAttemptAndDeletesBySession()
+    {
+        using var fixture = new StoreFixture();
+        var conversations = new InMemoryConversationStore();
+        SqliteSessionStore Open() => new(fixture.ConnectionString, NullLogger<SqliteSessionStore>.Instance,
+            conversations, cacheCapacity: 1);
+        var store = Open();
+        var id = SessionId.From("primary");
+        var other = SessionId.From("other");
+        var agent = AgentId.From("agent-a");
+        var session = await store.GetOrCreateAsync(id, agent);
+        await store.SaveAsync(session);
+        var attempts = new List<ProviderAttemptUsage>();
+        var providers = new ApiProviderRegistry();
+        providers.Register(new UsageProvider());
+        var client = new LlmClient(providers, new ModelRegistry(), attempts.Add);
+        var model = new LlmModel("model", "Model", "usage", "fixture", "https://example.invalid",
+            false, ["text"], new ModelCost(0, 0, 0, 0), 4096, 1024);
+        async Task RecordAsync(SessionId target)
+        {
+            var before = attempts.Count;
+            await client.CompleteSimpleAsync(model, new BotNexus.Agent.Providers.Core.Models.Context("private-prompt", []),
+                new SimpleStreamOptions { SessionId = target.Value, ApiKey = "private-key" });
+            attempts.Count.ShouldBe(before + 1);
+            await store.AppendProviderUsageAsync(attempts[^1]);
+        }
+
+        for (var i = 0; i < 3; i++)
+            await RecordAsync(id);
+        await store.AppendProviderUsageAsync(attempts[0]);
+        await store.SaveAsync(session);
+        await store.SaveAsync(await store.GetOrCreateAsync(other, agent));
+        await RecordAsync(other);
+        (await store.GetAsync(id)).ShouldNotBeNull().ShouldNotBeSameAs(session);
+        var reopened = Open();
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => reopened.ReadProviderUsageAsync(id, 0));
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => reopened.ReadProviderUsageAsync(id, int.MaxValue));
+        var first = await reopened.ReadProviderUsageAsync(id, 2);
+        first.Items.Select(x => x.AttemptId).ShouldBe(new[] { attempts[2].AttemptId, attempts[1].AttemptId });
+        var cursor = first.NextCursor.ShouldNotBeNull();
+        await RecordAsync(id);
+        var last = await Open().ReadProviderUsageAsync(id, 2, cursor);
+        last.Items.ShouldHaveSingleItem().AttemptId.ShouldBe(attempts[0].AttemptId);
+        last.NextCursor.ShouldBeNull();
+        var all = await reopened.ReadProviderUsageAsync(id, 10);
+        all.Items.Count.ShouldBe(4);
+        all.Items.Select(x => x.AttemptId).ShouldBeUnique();
+        all.Items[0].AttemptId.ShouldBe(attempts[4].AttemptId);
+        all.Items.ShouldAllBe(x => x.SessionId == id.Value && x.Provider == "fixture" && x.ModelId == "model");
+        foreach (var item in all.Items)
+        {
+            var usage = item.Reported.ShouldNotBeNull();
+            usage.Input.ShouldBe(20);
+            usage.CacheRead.ShouldBe(0);
+            usage.CacheWrite.ShouldBeNull();
+            usage.Output.ShouldBe(3);
+            usage.TotalTokens.ShouldBeNull();
+        }
+        JsonSerializer.Serialize(all).ShouldNotContain("private-");
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(fixture.DatabasePath).ShouldNotBeNull()))
+        {
+            var bytes = await File.ReadAllBytesAsync(file);
+            System.Text.Encoding.UTF8.GetString(bytes).ShouldNotContain("private-");
+        }
+
+        await reopened.DeleteAsync(id);
+        var afterDelete = Open();
+        (await afterDelete.ReadProviderUsageAsync(id, 2)).Items.ShouldBeEmpty();
+        (await afterDelete.ReadProviderUsageAsync(other, 2)).Items.ShouldHaveSingleItem()
+            .AttemptId.ShouldBe(attempts[3].AttemptId);
+    }
+
+    private sealed class UsageProvider : IApiProvider
+    {
+        public string Api => "usage";
+
+        public LlmStream StreamSimple(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context,
+            SimpleStreamOptions? options = null) => Stream(model, context, options);
+
+        public LlmStream Stream(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context,
+            StreamOptions? options = null)
+        {
+            using var doc = JsonDocument.Parse("""
+                {"input_tokens":20,"output_tokens":3,"input_tokens_details":{"cached_tokens":0}}
+                """);
+            var message = new AssistantMessage([new TextContent("private-answer")], Api, model.Provider,
+                model.Id, doc.RootElement.ParseUsage(model), StopReason.Stop, null, "private-response-id", 1);
+            var stream = new LlmStream();
+            stream.End(message);
+            return stream;
+        }
     }
 
     private sealed class StoreFixture : IDisposable

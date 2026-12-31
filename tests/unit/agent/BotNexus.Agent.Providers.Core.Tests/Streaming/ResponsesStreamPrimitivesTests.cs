@@ -69,6 +69,29 @@ public class ResponsesStreamPrimitivesTests
         ResponsesStreamHelpers.MapStopReason("failed").ShouldBe(StopReason.Error);
     }
 
+    [Theory]
+    [InlineData("{}", null, null, null, null, null)]
+    [InlineData("{\"input_tokens\":9}", 9, null, null, null, null)]
+    [InlineData("{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0,\"input_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0}}", 0, 0, 0, 0, 0)]
+    [InlineData("{\"input_tokens\":100,\"output_tokens\":40,\"input_tokens_details\":{\"cached_tokens\":30,\"cache_write_tokens\":10}}", 100, 40, 30, 10, null)]
+    public void ParseUsage_InclusiveInput_PreservesReportedFieldsApartFromBillingDefaults(
+        string json, int? input, int? output, int? read, int? write, int? total)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var usage = doc.RootElement.ParseUsage(Model());
+        var reported = typeof(Usage).GetProperty("Reported").ShouldNotBeNull()
+            .GetValue(usage).ShouldNotBeNull();
+        object? Field(string name) => reported.GetType().GetProperty(name).ShouldNotBeNull().GetValue(reported);
+
+        Field("Input").ShouldBe(input);
+        Field("Output").ShouldBe(output);
+        Field("CacheRead").ShouldBe(read);
+        Field("CacheWrite").ShouldBe(write);
+        Field("TotalTokens").ShouldBe(total);
+        Field("InputIncludesCache").ShouldBe(true);
+        Field("PromptTokens").ShouldBe(input);
+    }
+
     [Fact]
     public void ParseUsage_FoldsCacheTokensOutOfInputAndAttachesCost()
     {

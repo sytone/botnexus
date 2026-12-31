@@ -62,6 +62,40 @@ public class AnthropicProviderAlignmentTests
         result.StopReason.ShouldBe(expected);
     }
 
+    [Theory]
+    [InlineData("{\"input_tokens\":11}", null, null, 11)]
+    [InlineData("{\"input_tokens\":11,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}", 0, 0, 11)]
+    [InlineData("{\"input_tokens\":11,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":13}", 7, 13, 31)]
+    public async Task Stream_DisjointInput_PreservesStartUsageAcrossOutputDelta(
+        string startUsage, int? read, int? write, int prompt)
+    {
+        using var client = new HttpClient(new RecordingHandler(_ => SseResponse($$$"""
+            event: message_start
+            data: {"type":"message_start","message":{"id":"msg_1","usage":{{{startUsage}}}}}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}
+
+            event: message_stop
+            data: {"type":"message_stop"}
+            """)));
+        var stream = new AnthropicProvider(client).Stream(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key" });
+        var result = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        var reported = typeof(Usage).GetProperty("Reported").ShouldNotBeNull()
+            .GetValue(result.Usage).ShouldNotBeNull();
+        object? Field(string name) => reported.GetType().GetProperty(name).ShouldNotBeNull().GetValue(reported);
+
+        Field("Input").ShouldBe(11);
+        Field("Output").ShouldBe(5);
+        Field("CacheRead").ShouldBe(read);
+        Field("CacheWrite").ShouldBe(write);
+        Field("TotalTokens").ShouldBeNull();
+        Field("InputIncludesCache").ShouldBe(false);
+        Field("PromptTokens").ShouldBe(prompt);
+        result.Usage.TotalTokens.ShouldBe(prompt + 5);
+    }
+
     [Fact]
     public async Task Stream_TracksCacheReadAndWriteTokensInUsage()
     {
