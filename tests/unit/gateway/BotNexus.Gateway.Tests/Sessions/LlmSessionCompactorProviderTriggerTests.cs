@@ -73,6 +73,45 @@ public sealed class LlmSessionCompactorProviderTriggerTests
         compactor.ShouldCompact(session.Session, LiveLikeOptions()).ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("""{"lastProviderPromptTokens": 183777}""")]
+    [InlineData("""{"lastProviderPromptTokens": "183777"}""")]
+    public void ShouldCompact_ProviderCountReloadedAsJsonElement_Triggers(string metadataJson)
+    {
+        // #5320: SqliteSessionStore deserialises metadata as Dictionary<string, object?>, so a
+        // reloaded provider count is a JsonElement, not an int. The trigger must still see it.
+        var session = CreateSmallSession();
+        var reloaded = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(metadataJson);
+        reloaded.ShouldNotBeNull();
+        session.Metadata[LlmSessionCompactor.ProviderPromptTokensMetadataKey] =
+            reloaded[LlmSessionCompactor.ProviderPromptTokensMetadataKey];
+        session.Metadata[LlmSessionCompactor.ProviderPromptTokensMetadataKey]
+            .ShouldBeOfType<System.Text.Json.JsonElement>();
+
+        var compactor = CreateCompactor(new ListLogger<LlmSessionCompactor>());
+
+        compactor.ShouldCompact(session.Session, LiveLikeOptions()).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("""{"lastProviderPromptTokens": 0}""")]
+    [InlineData("""{"lastProviderPromptTokens": -5}""")]
+    [InlineData("""{"lastProviderPromptTokens": 99999999999}""")]
+    [InlineData("""{"lastProviderPromptTokens": 1.5e6}""")]
+    [InlineData("""{"lastProviderPromptTokens": true}""")]
+    public void ShouldCompact_ReloadedProviderCountInvalid_IsTreatedAsUnavailable(string metadataJson)
+    {
+        var session = CreateSmallSession();
+        var reloaded = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(metadataJson);
+        reloaded.ShouldNotBeNull();
+        session.Metadata[LlmSessionCompactor.ProviderPromptTokensMetadataKey] =
+            reloaded[LlmSessionCompactor.ProviderPromptTokensMetadataKey];
+
+        var compactor = CreateCompactor(new ListLogger<LlmSessionCompactor>());
+
+        compactor.ShouldCompact(session.Session, LiveLikeOptions()).ShouldBeFalse();
+    }
+
     [Fact]
     public void ShouldCompact_ProviderCountUnderThreshold_DoesNotTrigger()
     {
