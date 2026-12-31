@@ -51,6 +51,31 @@ public class AnthropicProviderAlignmentTests
     }
 
     [Fact]
+    public async Task CompleteAsync_ErrorAfterUsageDelta_MergesReportedCountersWithoutBillingDefaults()
+    {
+        using var http = new HttpClient(new RecordingHandler(_ => SseResponse("""
+            event: message_start
+            data: {"type":"message_start","message":{"usage":{"input_tokens":8}}}
+
+            event: message_delta
+            data: {"type":"message_delta","usage":{"output_tokens":1}}
+
+            event: error
+            data: {"type":"error","error":{"message":"rejected"},"usage":{"output_tokens":2}}
+            """)));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new AnthropicProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key" }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(false, 8, 2));
+    }
+
+    [Fact]
     public async Task Stream_UsesModelMaxTokensDividedByThree_WhenOptionsMaxTokensNotProvided()
     {
         var handler = new RecordingHandler(_ => SseResponse("""

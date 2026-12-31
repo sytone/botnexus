@@ -40,6 +40,27 @@ public sealed class CopilotResponsesTransportTests
     }
 
     [Fact]
+    public async Task CompleteAsync_CancelledFrame_PreservesUsageAndDoesNotReplay()
+    {
+        string[] frames = ["""{"type":"response.cancelled","response":{"status":"cancelled","usage":{"input_tokens":9}}}"""];
+        var socket = new StubWebSocketTransport(messages: frames);
+        var handler = new RecordingHandler(_ => SseResponse(FixtureEvents()));
+        using var http = new HttpClient(handler);
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var result = await client.CompleteAsync(MapModel(["/responses", "ws:/responses"]), BuildContext(), Options())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.RequestCount.ShouldBe(0);
+        result.StopReason.ShouldBe(StopReason.Aborted);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Cancelled);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 9));
+    }
+
+    [Fact]
     public async Task CompleteAsync_WebSocketClose_SeparatesFallbackAndFinalUsage()
     {
         var socket = new StubWebSocketTransport();
