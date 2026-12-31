@@ -74,13 +74,18 @@ public sealed class BackgroundLlmSessionIdTests
         var compactor = new LlmSessionCompactor(client, NullLogger<LlmSessionCompactor>.Instance);
         var session = CreateLargeSession("summary-session", 300);
 
-        var result = await compactor.CompactAsync(session, CompactionOptionsFor(CloudModel));
+        var result = await compactor.CompactAsync(session, CompactionOptionsFor(CloudModel) with
+        {
+            UsageRunId = BotNexus.Domain.Primitives.AgentRunId.From("run-12"),
+            UsageParentSessionId = SessionId.From("parent")
+        });
 
         result.Succeeded.ShouldBeTrue();
         calls.ShouldBeGreaterThan(0);
         attempts.Count.ShouldBe(calls);
         attempts.Select(a => a.AttemptId).ShouldBeUnique();
         attempts.ShouldAllBe(a => a.SessionId == "summary-session"
+            && a.RunId == "run-12" && a.ParentSessionId == "parent"
             && a.Purpose == ProviderUsagePurpose.Compaction
             && a.Provider == CloudModel.Provider && a.ModelId == CloudModel.Id
             && a.Outcome == ProviderAttemptOutcome.Succeeded);

@@ -1,3 +1,6 @@
+using BotNexus.Accounting;
+using BotNexus.Gateway.Extensions;
+using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Copilot;
 using BotNexus.Domain.Primitives;
 using BotNexus.Memory.Embeddings;
@@ -174,6 +177,105 @@ public sealed class InProcessIsolationStrategyTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProviderHost_IsolatedHandle_PersistsEachRunAgainstItsOwnSession(bool delegated)
+    {
+        using var db = new InMemorySqliteDatabase();
+        var store = new SqliteSessionStore(db.ConnectionString, NullLogger<SqliteSessionStore>.Instance,
+            Mock.Of<IConversationStore>());
+        var parent = SessionId.From("original-owner");
+        var owner = delegated ? SessionId.ForSubAgent(parent, "worker") : parent;
+        var descriptor = CreateDescriptor();
+        if (delegated)
+            descriptor = descriptor with { Kind = BotNexus.Domain.World.AgentKind.SubAgent, UsageParentSessionId = parent };
+        await store.SaveAsync(new GatewaySession
+        {
+            AgentId = descriptor.AgentId, SessionId = owner, ConversationId = ConversationId.Create(),
+            Status = SessionStatus.Active, SessionType = SessionType.UserAgent
+        });
+
+        var runs = new List<string>();
+        await using (var services = UsageHost(store))
+        {
+            var strategy = CreateStrategyWithRegisteredModel(hostClient: services.GetRequiredService<LlmClient>());
+            await using var handle = await strategy.CreateAsync(descriptor, new AgentExecutionContext { SessionId = owner });
+            var response = await handle.PromptAsync("first");
+            runs.Add(response.AgentRunId?.Value ?? throw new InvalidOperationException("Missing blocking run"));
+            var single = await handle.PromptWithoutToolsAsync("second");
+            runs.Add(single.AgentRunId?.Value ?? throw new InvalidOperationException("Missing single turn run"));
+            var streamed = new HashSet<string>();
+            await foreach (var item in handle.StreamAsync("third"))
+                if (item.AgentRunId is { } id) streamed.Add(id.Value);
+            runs.Add(streamed.ShouldHaveSingleItem());
+        }
+
+        runs.ShouldBeUnique();
+        var page = await store.ReadProviderUsageAsync(owner, 10);
+        page.Items.Select(a => a.RunId ?? string.Empty).Order().ShouldBe(runs.Order());
+        page.Items.Select(a => a.AttemptId).ShouldBeUnique();
+        page.Items.ShouldAllBe(a => a.SessionId == owner.Value && a.Provider == "test-provider"
+            && a.ModelId == "test-model" && a.Outcome == ProviderAttemptOutcome.Succeeded
+            && a.Reported != null && a.Reported.Input == 23
+            && a.ParentSessionId == (delegated ? parent.Value : null)
+            && a.Purpose == (delegated ? ProviderUsagePurpose.Delegated : ProviderUsagePurpose.Foreground));
+        if (delegated) (await store.ReadProviderUsageAsync(parent, 10)).Items.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ProviderHost_CancelledRequestAndFailedAppend_RecordsLossWithIndependentDeadline()
+    {
+        var sessions = new Mock<ISessionStore>();
+        var ledger = sessions.As<BotNexus.Gateway.Sessions.IProviderUsageStore>();
+        var owner = SessionId.From("cancel-owner");
+        using var request = new CancellationTokenSource();
+        request.Cancel();
+        ledger.Setup(s => s.AppendProviderUsageAsync(It.IsAny<ProviderAttemptUsage>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("private error"));
+        ledger.Setup(s => s.RecordProviderUsageLossAsync(owner, 1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        await using (var services = UsageHost(sessions.Object))
+        {
+            var client = services.GetRequiredService<LlmClient>();
+            var model = new LlmModel("test-model", "test", "test-api", "test-provider", "http://localhost",
+                false, ["text"], new ModelCost(0, 0, 0, 0), 8192, 1024);
+            var stream = client.StreamSimple(model, new BotNexus.Agent.Providers.Core.Models.Context(null, []),
+                new GenerationOptions { SessionId = owner.Value, CancellationToken = request.Token }, null);
+            await Should.ThrowAsync<OperationCanceledException>(async () => { await stream.GetResultAsync(); });
+        }
+        ledger.Verify(s => s.AppendProviderUsageAsync(It.Is<ProviderAttemptUsage>(a =>
+            a.Outcome == ProviderAttemptOutcome.Cancelled && a.SessionId == owner.Value),
+            It.Is<CancellationToken>(ct => ct.CanBeCanceled && ct != request.Token)), Times.Once);
+        ledger.Verify(s => s.RecordProviderUsageLossAsync(owner, 1,
+            It.Is<CancellationToken>(ct => ct.CanBeCanceled && ct != request.Token)), Times.Once);
+    }
+
+    private static ServiceProvider UsageHost(ISessionStore sessions)
+    {
+        var provider = new Mock<IApiProvider>();
+        provider.SetupGet(p => p.Api).Returns("test-api");
+        provider.Setup(p => p.StreamSimple(It.IsAny<LlmModel>(),
+            It.IsAny<BotNexus.Agent.Providers.Core.Models.Context>(), It.IsAny<SimpleStreamOptions?>()))
+            .Returns((LlmModel model, BotNexus.Agent.Providers.Core.Models.Context _, SimpleStreamOptions? options) =>
+            {
+                var stream = new LlmStream();
+                if (options?.CancellationToken.IsCancellationRequested == true)
+                    stream.EndCancelled(options.CancellationToken);
+                else
+                {
+                    var message = new AssistantMessage([new TextContent("ok")], model.Api, model.Provider, model.Id,
+                        Usage.Empty() with { Reported = new ReportedUsage(true, Input: 23) }, StopReason.Stop, null, null, 0);
+                    stream.Push(new DoneEvent(StopReason.Stop, message));
+                    stream.End(message);
+                }
+                return stream;
+            });
+        var providers = new ApiProviderRegistry();
+        providers.Register(provider.Object);
+        return new ServiceCollection().AddLogging().AddSingleton(sessions).AddSingleton(providers)
+            .AddProviderHost().BuildServiceProvider();
     }
 
     [Fact]
@@ -1735,9 +1837,10 @@ public sealed class InProcessIsolationStrategyTests
         IContextBuilder? contextBuilder = null,
         IAgentToolFactory? toolFactory = null,
         ApiProviderRegistry? apiProviders = null,
-        IProviderServiceResolver? providerServices = null)
+        IProviderServiceResolver? providerServices = null,
+        LlmClient? hostClient = null)
     {
-        var modelRegistry = new ModelRegistry();
+        var modelRegistry = hostClient?.Models ?? new ModelRegistry();
         modelRegistry.Register("test-provider", new LlmModel(
             Id: "test-model",
             Name: "test-model",
@@ -1750,7 +1853,7 @@ public sealed class InProcessIsolationStrategyTests
             ContextWindow: 8192,
             MaxTokens: 1024));
 
-        var llmClient = new LlmClient(apiProviders ?? new ApiProviderRegistry(), modelRegistry);
+        var llmClient = hostClient ?? new LlmClient(apiProviders ?? new ApiProviderRegistry(), modelRegistry);
         return new InProcessIsolationStrategy(
             llmClient,
             new GatewayAuthManager(new StaticOptionsMonitor<PlatformConfig>(new PlatformConfig()), NullLogger<GatewayAuthManager>.Instance, new FileSystem(), [new CopilotProviderAuthContributor()]),
