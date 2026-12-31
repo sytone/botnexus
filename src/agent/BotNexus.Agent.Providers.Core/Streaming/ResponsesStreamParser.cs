@@ -131,10 +131,11 @@ public static class ResponsesStreamParser
         void CaptureUsage(JsonElement root)
         {
             if (root.ValueKind != JsonValueKind.Object) return;
-            var envelope = root.TryGetProperty("response", out var response) ? response : root;
-            if (envelope.ValueKind == JsonValueKind.Object && envelope.TryGetProperty("usage", out var counters)
-                && counters.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("usage", out var counters) && counters.ValueKind == JsonValueKind.Object)
                 stream.CaptureUsage(WireUsage.Responses(counters));
+            if (root.TryGetProperty("response", out var response) && TryGetObjectProperty(response, "usage", out var nested)
+                && nested.ValueKind == JsonValueKind.Object)
+                stream.CaptureUsage(WireUsage.Responses(nested));
         }
 
         void EnsureStart()
@@ -200,8 +201,17 @@ public static class ResponsesStreamParser
                 var root = doc.RootElement;
 
                 var terminal = evt.Event is "response.completed" or "response.done" or "response.incomplete";
-                if (!terminal) CaptureUsage(root);
+                var failed = evt.Event == "response.failed" || GetString(root, "type") is "error" or "response.failed" ||
+                    (TryGetObjectProperty(root, "error", out var error) && error.ValueKind != JsonValueKind.Null);
+                if (!terminal || failed) CaptureUsage(root);
                 onParsedEvent?.Invoke(root);
+                if (failed)
+                {
+                    var message = ProviderHttpErrorHelper.RedactDiagnosticText(
+                        root.GetErrorMessage(), secretRedactor);
+                    emitError(stream, model, message.Length > 512 ? message[..512] : message, contentBlocks);
+                    return;
+                }
 
                 if (evt.Event is "response.created")
                 {
@@ -541,14 +551,6 @@ public static class ResponsesStreamParser
 
                 if (evt.Event is "response.cancelled")
                     throw new OperationCanceledException("Provider cancelled the response.", ct);
-
-                if (evt.Event is "response.failed")
-                {
-                    var message = ProviderHttpErrorHelper.RedactDiagnosticText(
-                        root.GetErrorMessage(), secretRedactor);
-                    emitError(stream, model, message.Length > 512 ? message[..512] : message, contentBlocks);
-                    return;
-                }
             }
         }
 
@@ -578,16 +580,16 @@ public static class ResponsesStreamParser
                 continue;
             }
 
-            if (line.StartsWith("event: ", StringComparison.Ordinal))
+            if (line.StartsWith("event:", StringComparison.Ordinal))
             {
-                eventType = line[7..];
+                eventType = line[6..].TrimStart();
                 continue;
             }
 
-            if (line.StartsWith("data: ", StringComparison.Ordinal))
+            if (line.StartsWith("data:", StringComparison.Ordinal))
             {
                 if (data.Length > 0) data.Append('\n');
-                data.Append(line[6..]);
+                data.Append(line.AsSpan(line.StartsWith("data: ", StringComparison.Ordinal) ? 6 : 5));
             }
         }
 
