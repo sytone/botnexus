@@ -39,6 +39,16 @@ public class CompletionsStreamEngineTests
         start.Reported.ShouldBe(new ReportedUsage(true, 40, null, 10, 3));
         end.Reported.ShouldBe(new ReportedUsage(true, 40, 7, 10, 3, 2, 47));
         end.Reported.ShouldNotBeNull().PromptTokens.ShouldBe(40);
+        end.Input.ShouldBe(30);
+        end.CacheRead.ShouldBe(7);
+        end.CacheWrite.ShouldBe(3);
+        end.Output.ShouldBe(9);
+        end.TotalTokens.ShouldBe(49);
+        end.Cost.ShouldBe(new UsageCost(0.000030m, 0.000018m, 0.0000035m, 0.0000045m, 0.000056m));
+
+        var repeated = Json("""{"completion_tokens":7}""").ParseUsage(end, Model());
+        repeated.ShouldBe(end);
+        Json("""{"completion_tokens_details":{"reasoning_tokens":2}}""").ParseUsage(repeated, Model()).ShouldBe(end);
     }
 
     [Fact]
