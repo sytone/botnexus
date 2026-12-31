@@ -42,7 +42,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace BotNexus.Gateway.Tests;
 
-public sealed class InProcessIsolationStrategyTests
+public sealed partial class InProcessIsolationStrategyTests
 {
     [Theory]
     [InlineData(false, false, false)]
