@@ -23,6 +23,59 @@ namespace BotNexus.Gateway.Integration.Tests;
 public sealed class SqliteSessionStoreTests
 {
     [Fact]
+    public async Task Writer_RegistrationFailure_RejectsAdmissionBeforeAnyObservation()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("owner");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        var prior = Measured(owner);
+        (await store.AppendProviderUsageAsync(prior)).ShouldBe(ProviderUsageWriteResult.Stored);
+        var readOnly = new SqliteSessionStore(fixture.ConnectionString + ";Mode=ReadOnly",
+            NullLogger<SqliteSessionStore>.Instance, fixture.Conversations);
+        var error = Should.Throw<InvalidOperationException>(() =>
+            new ProviderAttemptWriter(readOnly, NullLogger<ProviderAttemptWriter>.Instance));
+        error.Message.ShouldBe("Could not establish provider accounting coverage.");
+        var reopened = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
+        reopened.Items.ShouldHaveSingleItem().ShouldBe(prior);
+        reopened.IsIncomplete.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisposeAsync_StreamAcrossRetry_OnlyCleanDrainConfirmsCoverage(bool late)
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("owner");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        (await store.AppendProviderUsageAsync(Measured(owner))).ShouldBe(ProviderUsageWriteResult.Stored);
+        var source = new LlmStream();
+        var providers = new ApiProviderRegistry();
+        providers.Register(new UsageProvider(source));
+        var writer = new ProviderAttemptWriter(store, NullLogger<ProviderAttemptWriter>.Instance);
+        var client = new LlmClient(providers, new ModelRegistry(), writer.Observe, writer.AdmitStream);
+        var model = new LlmModel("model", "Model", "usage", "fixture", "https://example.invalid",
+            false, ["text"], new ModelCost(0, 0, 0, 0), 4096, 1024);
+        var context = new BotNexus.Agent.Providers.Core.Models.Context("fixture", []);
+        var options = new SimpleStreamOptions { SessionId = owner.Value };
+        source.BeginRetry();
+        client.StreamSimple(model, context, options).ShouldBeSameAs(source);
+        if (!late) source.EndWithoutResult("terminal");
+        await writer.DisposeAsync();
+        if (late)
+        {
+            (await fixture.CreateStore().ReadProviderUsageAsync(owner, 10)).IsIncomplete.ShouldBeTrue();
+            source.EndWithoutResult("terminal");
+        }
+        Should.Throw<ObjectDisposedException>(() => client.StreamSimple(model, context, options));
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
+        page.IsIncomplete.ShouldBe(late);
+        page.Items.Count.ShouldBe(late ? 2 : 3);
+    }
+
+    [Fact]
     public async Task RecordProviderUsageLossAsync_ReadOnlyFailure_ReopenPreservesUncertaintyWithoutInventingLossCount()
     {
         using var fixture = new StoreFixture();
@@ -442,7 +495,7 @@ public sealed class SqliteSessionStoreTests
         (await store.ReadProviderUsageAsync(SessionId.From(parent), 1)).Items.ShouldBeEmpty();
     }
 
-    private sealed class UsageProvider : IApiProvider
+    private sealed class UsageProvider(LlmStream? pending = null) : IApiProvider
     {
         public string Api => "usage";
 
@@ -452,6 +505,7 @@ public sealed class SqliteSessionStoreTests
         public LlmStream Stream(LlmModel model, BotNexus.Agent.Providers.Core.Models.Context context,
             StreamOptions? options = null)
         {
+            if (pending is not null) return pending;
             using var doc = JsonDocument.Parse("""
                 {"input_tokens":20,"output_tokens":3,"input_tokens_details":{"cached_tokens":0}}
                 """);
