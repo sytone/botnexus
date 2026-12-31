@@ -39,7 +39,8 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
     /// <summary>Retain a wire snapshot even when this frame emits no content event.</summary>
     public void CaptureUsage(ReportedUsage? reported) => _attempts.Capture(reported);
 
-    internal void MarkAttemptIncomplete() => _attempts.MarkIncomplete();
+    /// <summary>Record missing protocol completion without changing the consumer result or overriding failure or cancellation.</summary>
+    public void MarkAttemptIncomplete() => _attempts.MarkIncomplete();
 
     /// <summary>Associate only inference requests with the transport retry notification. Never sent on the wire.</summary>
     public void TrackRequest(HttpRequestMessage request) => request.Options.Set(RetryNotification, BeginRetry);

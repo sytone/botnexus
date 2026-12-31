@@ -54,6 +54,7 @@ internal static class AnthropicStreamParser
         var stopReason = StopReason.Stop;
         string? currentEvent = null;
         var firstTokenFired = false;
+        var messageStopped = false;
 
         while (!ct.IsCancellationRequested)
         {
@@ -107,6 +108,7 @@ internal static class AnthropicStreamParser
                     mapStopReason,
                     ref responseId,
                     ref stopReason,
+                    ref messageStopped,
                     out usage);
                 stream.CaptureUsage(usage.Reported);
             }
@@ -114,6 +116,8 @@ internal static class AnthropicStreamParser
             currentEvent = null;
         }
 
+        ct.ThrowIfCancellationRequested();
+        if (!messageStopped) stream.MarkAttemptIncomplete();
         return (usage, responseId, stopReason);
     }
 
@@ -138,6 +142,7 @@ internal static class AnthropicStreamParser
         Func<string?, StopReason> mapStopReason,
         ref string? responseId,
         ref StopReason stopReason,
+        ref bool messageStopped,
         out Usage updatedUsage)
     {
         updatedUsage = usage;
@@ -187,6 +192,7 @@ internal static class AnthropicStreamParser
                 break;
 
             case "message_stop":
+                messageStopped = true;
                 break;
 
             case "error":

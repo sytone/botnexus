@@ -91,7 +91,12 @@ public sealed class CompletionsStreamProcessor
             ct.ThrowIfCancellationRequested();
 
             var line = await reader.ReadLineAsync(ct);
-            if (line is null) break;
+            if (line is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                stream.MarkAttemptIncomplete();
+                break;
+            }
             if (!line.StartsWith("data: ", StringComparison.Ordinal)) continue;
 
             var data = line[6..];
@@ -593,6 +598,12 @@ public sealed class CompletionsStreamProcessor
                     }
                 }
             }
+        }
+
+        if (line is null)
+        {
+            ct.ThrowIfCancellationRequested();
+            stream.MarkAttemptIncomplete();
         }
 
         if (contentBuilder.Length > 0 && toolCallBuilders.Count == 0)
