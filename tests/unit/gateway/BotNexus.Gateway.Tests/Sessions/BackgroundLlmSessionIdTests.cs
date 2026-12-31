@@ -46,6 +46,36 @@ public sealed class BackgroundLlmSessionIdTests
     private static readonly AgentId TestAgentId = Domain.Primitives.AgentId.From("agent-a");
     private static readonly ConversationId TestConvId = Domain.Primitives.ConversationId.From("conv-1");
 
+    [Fact]
+    public async Task Observe_FullQueue_CoalescesLossWithoutBlockingOrDroppingAcceptedAttempts()
+    {
+        var ledger = new Mock<IProviderUsageStore>();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<ProviderUsageWriteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ledger.Setup(s => s.AppendProviderUsageAsync(It.IsAny<ProviderAttemptUsage>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { entered.TrySetResult(true); return release.Task; });
+        var owner = SessionId.From("queue-owner");
+        ledger.Setup(s => s.RecordProviderUsageLossAsync(owner, 2, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var writer = new ProviderAttemptWriter(ledger.Object, NullLogger<ProviderAttemptWriter>.Instance, capacity: 1);
+        ProviderAttemptUsage Attempt() => ProviderAttemptUsage.Create(new GenerationOptions { SessionId = owner.Value },
+            "provider", "model", ProviderAttemptOutcome.Succeeded, null);
+        await using (writer)
+        {
+            try
+            {
+                writer.Observe(Attempt());
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                writer.Observe(Attempt());
+                writer.Observe(Attempt());
+                writer.Observe(Attempt());
+                writer.LostCount.ShouldBe(2L);
+            }
+            finally { release.TrySetResult(ProviderUsageWriteResult.Stored); }
+        }
+        ledger.Verify(s => s.AppendProviderUsageAsync(It.IsAny<ProviderAttemptUsage>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        ledger.Verify(s => s.RecordProviderUsageLossAsync(owner, 2, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── AC1: compaction ───────────────────────────────────────────────────────────
 
     [Fact]
