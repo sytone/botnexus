@@ -156,8 +156,25 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
         using var deadline = lifetime.CreateDeadline();
-        using var pending = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken, lifetime.Binding, lifetime.Lease, deadline.Token);
+        using var pending = new CancellationTokenSource();
+        // Keep transport callbacks behind one boundary, including when the deadline fires on
+        // a timer thread. Dispose registrations before the source to drain concurrent callbacks.
+        void CancelPending()
+        {
+            try
+            {
+                pending.Cancel(throwOnFirstException: false);
+            }
+            catch (AggregateException)
+            {
+                // Every callback ran. Never propagate transport details to a timer or caller.
+            }
+        }
+
+        using var callerRegistration = cancellationToken.Register(CancelPending);
+        using var bindingRegistration = lifetime.Binding.Register(CancelPending);
+        using var leaseRegistration = lifetime.Lease.Register(CancelPending);
+        using var deadlineRegistration = deadline.Token.Register(CancelPending);
         try
         {
             pending.Token.ThrowIfCancellationRequested();

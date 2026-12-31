@@ -648,8 +648,10 @@ public sealed class CopilotFusionProviderTests
         }
     }
 
-    [Fact]
-    public async Task Fusion_ThrowingCancellationCallback_DoesNotStrandOtherQueuedBindings()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fusion_ThrowingCancellationCallback_DoesNotStrandOtherQueuedBindings(bool expire)
     {
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
         using var lease = new CopilotFusionLease(SessionToken, Now.AddMinutes(1), time, "generation");
@@ -679,10 +681,14 @@ public sealed class CopilotFusionProviderTests
         using var registration = firstToken.Register(() => throw new InvalidOperationException("synthetic callback"));
         using var leaseRegistration = lease.Ended.Register(() => throw new InvalidOperationException("synthetic lease callback"));
 
-        run.Dispose();
+        if (expire)
+            time.Advance(TimeSpan.FromMinutes(1));
+        else
+            run.Dispose();
 
         firstToken.IsCancellationRequested.ShouldBeTrue();
         otherToken.IsCancellationRequested.ShouldBeTrue();
+        run.Dispose();
         lease.Ended.IsCancellationRequested.ShouldBeTrue();
         secondLease.Ended.IsCancellationRequested.ShouldBeTrue();
         await Should.ThrowAsync<ProviderPreparationException>(() => firstSend.WaitAsync(TimeSpan.FromSeconds(5)));
