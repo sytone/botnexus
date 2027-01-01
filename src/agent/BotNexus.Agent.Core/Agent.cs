@@ -647,6 +647,7 @@ public sealed class Agent
         }
 
         var agentRunId = AgentRunId.Create();
+        var preparationFailure = new PreparationFailure();
         IReadOnlyList<GuardObservation> observedGuards = [];
         var evidenceLock = new object();
         var runMessages = new List<AgentMessage>();
@@ -709,6 +710,7 @@ public sealed class Agent
                     BuildLoopConfig() with
                     {
                         AgentRunId = agentRunId,
+                        PreparationFailure = preparationFailure,
                         GuardEvidenceObserver = guards => observedGuards = guards,
                         TrustedHistoryApplied = count =>
                         {
@@ -772,15 +774,17 @@ public sealed class Agent
         }
         catch (Exception ex)
         {
+            var detail = preparationFailure.Describe(ex, _options.DiagnosticObserver, agentRunId,
+                _options.SessionId ?? _options.GenerationSettings.SessionId);
             var failureMessage = new AssistantAgentMessage(
                 Content: string.Empty,
                 FinishReason: BotNexus.Agent.Providers.Core.Models.StopReason.Error,
-                ErrorMessage: ex.Message,
+                ErrorMessage: detail,
                 Timestamp: DateTimeOffset.UtcNow);
 
             lock (_stateLock)
             {
-                _state.SetErrorMessage(ex.Message);
+                _state.SetErrorMessage(detail);
                 var messages = _state.Messages.ToList();
                 messages.Add(failureMessage);
                 _state.Messages = messages;
@@ -796,7 +800,7 @@ public sealed class Agent
                             new RunCompletionResult(
                                 RunCompletionStatus.Failed,
                                 [],
-                                Detail: ex.Message) { GuardObservations = observedGuards }) { AgentRunId = agentRunId },
+                                Detail: detail) { GuardObservations = observedGuards }) { AgentRunId = agentRunId },
                         CancellationToken.None)
                     .ConfigureAwait(false);
             }

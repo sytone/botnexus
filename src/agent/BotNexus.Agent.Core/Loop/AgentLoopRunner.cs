@@ -242,6 +242,8 @@ public static class AgentLoopRunner
     {
         cancellationToken.ThrowIfCancellationRequested();
         var id = config.AgentRunId ?? AgentRunId.Create();
+        var preparationFailure = config.PreparationFailure ?? new PreparationFailure();
+        var prepare = config.ProviderExecutionPreparer;
         using var preparationState = new ProviderExecutionRunState(config.Model);
         var ended = false;
         var started = false;
@@ -259,6 +261,10 @@ public static class AgentLoopRunner
             {
                 AgentRunId = id,
                 ProviderExecutionRunState = preparationState,
+                ProviderExecutionOptionsProvider = (provider, token) => preparationFailure.ObserveAsync(
+                    () => config.ProviderExecutionOptionsProvider(provider, token)),
+                ProviderExecutionPreparer = prepare is null ? null : (request, token) =>
+                    preparationFailure.ObserveAsync(() => prepare(request, token)),
                 GuardEvidenceObserver = guards =>
                 {
                     observedGuards = guards;
@@ -269,12 +275,14 @@ public static class AgentLoopRunner
         catch (Exception ex) when (config.AgentRunId is null && started && !ended)
         {
             var cancelled = ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
+            var detail = cancelled ? "Operation aborted" : preparationFailure.Describe(ex,
+                config.DiagnosticObserver, id, config.GenerationSettings.SessionId);
             var failure = new AssistantAgentMessage(string.Empty,
                 FinishReason: cancelled ? StopReason.Aborted : StopReason.Error,
-                ErrorMessage: ex.Message, Timestamp: DateTimeOffset.UtcNow);
+                ErrorMessage: detail, Timestamp: DateTimeOffset.UtcNow);
             await Sink(new AgentEndEvent([failure], null, DateTimeOffset.UtcNow,
                 new RunCompletionResult(cancelled ? RunCompletionStatus.Cancelled : RunCompletionStatus.Failed,
-                    [], cancelled ? RunStopReason.Cancellation : null, ex.Message) { GuardObservations = observedGuards })).ConfigureAwait(false);
+                    [], cancelled ? RunStopReason.Cancellation : null, detail) { GuardObservations = observedGuards })).ConfigureAwait(false);
             throw;
         }
     }

@@ -146,9 +146,17 @@ public sealed class LlmClient
             return new ProviderExecution.ProviderModelResolution(model);
         var resolution = await resolver.ResolveAsync(new(model, context, generation, execution), cancellationToken).ConfigureAwait(false)
             ?? throw new ProviderExecution.ProviderPreparationException();
-        cancellationToken.ThrowIfCancellationRequested();
-        resolution.MarkDynamic();
-        return resolution;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            resolution.MarkDynamic();
+            return resolution;
+        }
+        catch
+        {
+            resolution.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Trusted host binding after concrete permission, prompt and budget preparation; never called by resolution itself.</summary>

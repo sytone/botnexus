@@ -964,13 +964,14 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
             if (preparation.Previous is { } previous)
             {
-                ValidateConcrete(previous.Model, preparation.Execution, preparation.Run);
                 if (previous.Invocation is not { } invocation || !invocation.BelongsTo(preparation.Run))
                     throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var acceptedSnapshot = activeSnapshot?.Current
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var successorExecution = preparation.Execution
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
+                // Validate the freshly resolved supplier, never the now-stale predecessor.
+                ValidateConcrete(previous.Model, successorExecution, preparation.Run);
                 var successorPrompt = preparation.Context.SystemContext
                     ?? throw new BotNexus.Agent.Providers.Core.ProviderExecution.ProviderPreparationException();
                 var successorSuffix = successorPrompt.StartsWith(acceptedSnapshot.BasePrompt, StringComparison.Ordinal)
@@ -999,7 +1000,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             var messages = await DefaultProviderMessageTransformer.TransformAsync(preparation.Context.Messages, ct).ConfigureAwait(false);
             var resolutionContext = new BotNexus.Agent.Providers.Core.Models.Context(preparation.Context.SystemContext, messages,
                 preparation.Context.Tools.Select(tool => tool.Definition).ToArray());
-            var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
+            using var resolution = await _llmClient.ResolveModelAsync(preparation.ConfiguredModel, resolutionContext,
                 preparation.Generation, preparation.Execution, ct).ConfigureAwait(false);
             var concrete = resolution.Model;
             ValidateConcrete(concrete, preparation.Execution, preparation.Run);

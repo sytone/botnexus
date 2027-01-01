@@ -15,7 +15,8 @@ public sealed class PreparedProviderInvocation : IDisposable
     private int _disposed;
 
     private PreparedProviderInvocation(ProviderModelResolution resolution, ProviderInvocationRun run,
-        Context context, GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator)
+        Context context, GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator,
+        ProviderAccountIdentity? predecessor = null)
     {
         _resolution = resolution; _run = run; _validator = validator;
         _identity = execution.AccountIdentity ?? throw new ProviderPreparationException();
@@ -24,12 +25,12 @@ public sealed class PreparedProviderInvocation : IDisposable
         _generation = generation with { };
         _systemPrompt = context.SystemContext;
         _tools = JsonSerializer.Serialize(context.Tools);
-        if (_identity.Instance != resolution.Model.Provider || _identity.Endpoint != resolution.Model.BaseUrl.TrimEnd('/')
+        if (!_identity.AcceptsKey(execution.ApiKey) || _identity.Instance != resolution.Model.Provider || _identity.Endpoint != resolution.Model.BaseUrl.TrimEnd('/')
             || generation.MaxTokens is not > 0 || generation.MaxTokens > resolution.Model.MaxTokens
             || generation.ContextWindow is <= 0 || generation.ContextWindow > resolution.Model.ContextWindow
             || generation.CancellationToken.IsCancellationRequested || !run.IsActive)
             throw new ProviderPreparationException();
-        run.Register(this, resolution, _identity);
+        run.Register(this, resolution, _identity, predecessor);
     }
 
     internal static PreparedProviderInvocation Bind(ProviderModelResolution resolution, ProviderInvocationRun run,
@@ -76,8 +77,19 @@ public sealed class PreparedProviderInvocation : IDisposable
     {
         if (!BelongsTo(run) || validator is null || execution is null)
             throw new ProviderPreparationException();
-        ValidateExecution(execution);
-        return new(_resolution, _run, context, generation, execution, validator);
+        if (execution.AccountIdentity is { } next && next.IsRefreshOf(_identity))
+        {
+            // A refresh alone cannot authorize a new prompt, tool set or broader generation intent.
+            ValidateIntent(context, generation);
+            if (generation.SessionId != _generation.SessionId || generation.CacheRetention != _generation.CacheRetention)
+                throw new ProviderPreparationException();
+            ValidatePolicy(execution);
+        }
+        else
+        {
+            ValidateExecution(execution);
+        }
+        return new(_resolution, _run, context, generation, execution, validator, _identity);
     }
 
     /// <summary>Checks exact run reference and active lifetime without exposing binding internals.</summary>
@@ -126,7 +138,14 @@ public sealed class PreparedProviderInvocation : IDisposable
     private void ValidateExecution(ProviderExecutionOptions? execution)
     {
         if (execution is null || !_identity.Matches(execution.AccountIdentity) || execution.ApiKey != _execution.ApiKey
-            || execution.Transport != _execution.Transport || !ReferenceEquals(execution.OnPayload, _execution.OnPayload)
+            || !_resolution.IsBoundTo(_identity))
+            throw new ProviderPreparationException();
+        ValidatePolicy(execution);
+    }
+
+    private void ValidatePolicy(ProviderExecutionOptions execution)
+    {
+        if (execution.Transport != _execution.Transport || !ReferenceEquals(execution.OnPayload, _execution.OnPayload)
             || !SameDictionary(_execution.Headers, execution.Headers) || !SameDictionary(_execution.Metadata, execution.Metadata)
             || execution.MaxRetryDelayMs != _execution.MaxRetryDelayMs || execution.StreamSetupTimeoutMs != _execution.StreamSetupTimeoutMs
             || execution.StreamIdleTimeoutMs != _execution.StreamIdleTimeoutMs)
