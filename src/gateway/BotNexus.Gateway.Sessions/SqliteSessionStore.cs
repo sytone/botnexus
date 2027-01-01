@@ -2627,6 +2627,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
         var currentPersistedIds = new HashSet<long>();
         var narrowPayloadRowIds = new HashSet<long>();
         var persistedIdsByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+        var historicalIds = new HashSet<long>();
         await using (var selectCommand = connection.CreateCommand())
         {
             selectCommand.Transaction = transaction;
@@ -2636,7 +2637,8 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                        ((message_kind='tool-start' AND tool_args IS NULL)
                          OR (message_kind='tool-result' AND content IS NULL)
                          OR (tool_args_from_invocation=1 AND tool_args IS NULL)
-                         OR (tool_content_from_invocation=1 AND content IS NULL))
+                         OR (tool_content_from_invocation=1 AND content IS NULL)),
+                       is_history
                 FROM session_history WHERE session_id = $sessionId
                 """;
             selectCommand.Parameters.AddWithValue("$sessionId", sessionId.Value);
@@ -2649,6 +2651,8 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                     narrowPayloadRowIds.Add(id);
                 if (!reader.IsDBNull(1))
                     persistedIdsByKey.Add(reader.GetString(1), id);
+                if (reader.GetInt64(3) != 0)
+                    historicalIds.Add(id);
             }
         }
 
@@ -2675,6 +2679,14 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                 ? entry with { PersistenceId = durableId }
                 : entry)
             .ToArray();
+
+        // A writer that still sees a row visible after another instance folded it is older than a
+        // committed compaction. is_history stays monotonic (see UpdateHistoryRowAsync), so a new
+        // summary from that writer would sit beside the committed one and the load projection
+        // would hide whichever is older. Store the stale summary as superseded instead, so the
+        // committed compaction stays the single visible summary.
+        var writerPredatesCommittedCompaction = entriesWithRecoveredIds.Any(entry =>
+            !entry.IsHistory && entry.PersistenceId is { } id && historicalIds.Contains(id));
 
         var deletedCount = 0;
         foreach (var removedId in snapshot.RemovedPersistedIds.Where(currentPersistedIds.Contains))
@@ -2707,7 +2719,12 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
             connection,
             transaction,
             sessionId,
-            entriesWithRecoveredIds.Where(entry => entry.PersistenceId is { } id && !currentPersistedIds.Contains(id)).ToArray(),
+            entriesWithRecoveredIds
+                .Where(entry => entry.PersistenceId is { } id && !currentPersistedIds.Contains(id))
+                .Select(entry => writerPredatesCommittedCompaction && entry.IsCompactionSummary && !entry.IsHistory
+                    ? entry with { IsHistory = true }
+                    : entry)
+                .ToArray(),
             cancellationToken).ConfigureAwait(false);
         // Replacement can change a persisted row's tool identity or material result fields.
         // Rebuild every live link from the resulting transcript while retaining unlinked invocation
