@@ -48,7 +48,7 @@ public sealed class LlmSessionCompactorLiveContextTests
     }
 
     [Fact]
-    public async Task CompactAsync_WithLiveContext_ExcludesPreservedTailFromSummaryInstruction()
+    public async Task CompactAsync_WithLiveContext_MarksRetainedRequestInSummaryInstruction()
     {
         var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
         var model = SessionModel(contextWindow: 200_000);
@@ -61,9 +61,23 @@ public sealed class LlmSessionCompactorLiveContextTests
 
         var instruction = calls.ShouldHaveSingleItem().Context.Messages[^1]
             .ShouldBeOfType<UserMessage>().Content.Text.ShouldNotBeNull();
-        instruction.ShouldContain("<retained-from>");
+        instruction.ShouldContain("<retained-request>");
         instruction.ShouldContain("message 28 ");
         instruction.ShouldNotContain("message 27 ");
+    }
+
+    [Fact]
+    public void BuildLiveContextInstruction_WithContiguousTail_MarksTailStartAsRetained()
+    {
+        SessionEntry Entry(string role, string content) => new() { Role = role, Content = content };
+        var visible = new List<SessionEntry> { Entry("user", "old ask"), Entry("assistant", "old answer"), Entry("user", "new ask"), Entry("assistant", "working") };
+
+        var boundary = LlmSessionCompactor.ResolveRetainedBoundary(visible, visible.Skip(2).ToList()).ShouldNotBeNull();
+        var instruction = LlmSessionCompactor.BuildLiveContextInstruction(5000, null, boundary);
+
+        boundary.Request.ShouldBeNull();
+        instruction.ShouldContain("<retained-from>\n[user]: new ask".ReplaceLineEndings());
+        instruction.ShouldNotContain("<retained-request>");
     }
 
     [Fact]
@@ -82,23 +96,76 @@ public sealed class LlmSessionCompactorLiveContextTests
         toolResult.Content.OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe(LongToolResult);
     }
 
-    [Fact]
-    public async Task CompactAsync_WithExplicitSummarizationModel_UsesFlattenedTranscript()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CompactAsync_WithExplicitSummarizationRoute_UsesFlattenedTranscript(bool explicitModel, bool explicitProvider)
     {
         var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
         var model = SessionModel(contextWindow: 200_000);
         var compactor = CreateCompactor(model, calls);
         var source = new Mock<ILiveContextSummarySource>(MockBehavior.Strict);
-        var options = (BaseOptions() with { SummarizationModel = model.Id, SummarizationProvider = model.Provider })
+        var options = (BaseOptions() with
+            {
+                SummarizationModel = explicitModel ? model.Id : null,
+                SummarizationProvider = explicitProvider ? model.Provider : null
+            })
             .WithLiveContext(source.Object);
 
-        var result = await compactor.CompactAsync(CreateSession(), options, CancellationToken.None);
+        await compactor.CompactAsync(CreateSession(), options, CancellationToken.None);
+
+        AssertFlattened(calls.ShouldHaveSingleItem().Context);
+        source.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CompactAsync_WhenLiveSummaryCallsATool_FallsBackToFlattenedTranscript()
+    {
+        var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
+        var model = SessionModel(contextWindow: 200_000);
+        var source = new LiveContextSummarySource(
+            new CompactionSummaryInvoker(CreateClient(model, calls, ToolCallStream), null, NullLogger.Instance),
+            model, LiveContext(), new GenerationOptions());
+
+        var result = await CreateCompactor(model, calls).CompactAsync(
+            CreateSession(), BaseOptions().WithLiveContext(source), CancellationToken.None);
 
         result.Succeeded.ShouldBeTrue();
+        calls.Count.ShouldBe(2);
+        AssertFlattened(calls[1].Context);
+    }
+
+    [Fact]
+    public async Task CompactAsync_WhenFoldedToolResultIsMissingFromLiveContext_FallsBackToFlattenedTranscript()
+    {
+        var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
+        var model = SessionModel(contextWindow: 200_000);
+        var source = new LiveContextSummarySource(
+            new CompactionSummaryInvoker(CreateClient(model, calls), null, NullLogger.Instance),
+            model, LiveContext(), new GenerationOptions());
+        var session = CreateSession(new SessionEntry
+        {
+            Role = "tool", ToolName = "read_file", ToolCallId = "call-resumed-only", Content = "stored result"
+        });
+
+        await CreateCompactor(model, calls).CompactAsync(session, BaseOptions().WithLiveContext(source), CancellationToken.None);
+
         AssertFlattened(calls.ShouldHaveSingleItem().Context);
-        source.Verify(
-            s => s.SummarizeAsync(It.IsAny<string>(), It.IsAny<CompactionOptions>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+    }
+
+    [Fact]
+    public async Task CompactAsync_WithResolvedExtendedWindow_UsesLiveContextBeyondModelDefault()
+    {
+        var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
+        var model = SessionModel(contextWindow: 1_000);
+        var source = new LiveContextSummarySource(
+            new CompactionSummaryInvoker(CreateClient(model, calls), null, NullLogger.Instance),
+            model, LiveContext(), new GenerationOptions { ContextWindow = 200_000 });
+
+        await CreateCompactor(model, calls).CompactAsync(CreateSession(), BaseOptions().WithLiveContext(source), CancellationToken.None);
+
+        calls.ShouldHaveSingleItem().Context.SystemContext.ShouldBe(LiveContext().SystemContext);
     }
 
     [Fact]
@@ -124,6 +191,7 @@ public sealed class LlmSessionCompactorLiveContextTests
         var model = SessionModel(contextWindow: 200_000);
         var compactor = CreateCompactor(model, calls);
         var source = new Mock<ILiveContextSummarySource>();
+        source.Setup(s => s.ContainsToolResults(It.IsAny<IReadOnlyCollection<string>>())).Returns(true);
         source.Setup(s => s.SummarizeAsync(It.IsAny<string>(), It.IsAny<CompactionOptions>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("provider rejected the live context"));
 
@@ -172,7 +240,9 @@ public sealed class LlmSessionCompactorLiveContextTests
         => new(CreateClient(model, calls), NullLogger<LlmSessionCompactor>.Instance);
 
     private static LlmClient CreateClient(
-        LlmModel model, List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)> calls)
+        LlmModel model,
+        List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)> calls,
+        Func<LlmStream>? firstStream = null)
     {
         var models = new ModelRegistry();
         models.Register(model.Provider, model);
@@ -182,7 +252,7 @@ public sealed class LlmSessionCompactorLiveContextTests
             .Returns((LlmModel m, ProviderContext c, SimpleStreamOptions? o) =>
             {
                 calls.Add((m, c, o));
-                return SuccessStream();
+                return calls.Count == 1 && firstStream is not null ? firstStream() : SuccessStream();
             });
         var providers = new ApiProviderRegistry();
         providers.Register(provider.Object);
@@ -190,20 +260,28 @@ public sealed class LlmSessionCompactorLiveContextTests
     }
 
     private static LlmStream SuccessStream()
+        => CompletedStream([new TextContent("## Resolved\nRead notes.md.")], StopReason.Stop);
+
+    private static LlmStream ToolCallStream()
+        => CompletedStream(
+            [new TextContent("Let me check one more file first."), new ToolCallContent("call-2", "read_file", new Dictionary<string, object?>())],
+            StopReason.ToolUse);
+
+    private static LlmStream CompletedStream(List<ContentBlock> content, StopReason stopReason)
     {
         var stream = new LlmStream();
         var completion = new AssistantMessage(
-            Content: [new TextContent("## Resolved\nRead notes.md.")],
+            Content: content,
             Api: "any", Provider: "any", ModelId: "any",
-            Usage: new Usage { Input = 100, CacheRead = 900, Output = 50 }, StopReason: StopReason.Stop,
+            Usage: new Usage { Input = 100, CacheRead = 900, Output = 50 }, StopReason: stopReason,
             ErrorMessage: null, ResponseId: null,
             Timestamp: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        stream.Push(new DoneEvent(StopReason.Stop, completion));
+        stream.Push(new DoneEvent(stopReason, completion));
         stream.End(completion);
         return stream;
     }
 
-    private static GatewaySession CreateSession()
+    private static GatewaySession CreateSession(SessionEntry? earlyEntry = null)
     {
         var session = new GatewaySession
         {
@@ -216,6 +294,7 @@ public sealed class LlmSessionCompactorLiveContextTests
                 Role = i % 2 == 0 ? "user" : "assistant",
                 Content = $"message {i} " + new string('x', 50)
             })
+            .SelectMany((entry, i) => i == 1 && earlyEntry is not null ? [entry, earlyEntry] : new[] { entry })
             .ToList());
         return session;
     }

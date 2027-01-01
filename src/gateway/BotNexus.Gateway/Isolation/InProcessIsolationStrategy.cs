@@ -706,15 +706,25 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     {
                         // #5318: summarize inside the live, prompt-cached context. Dynamic runs must
                         // bind every invocation to their prepared run, so they keep the flattened path.
-                        if (!isDynamic && liveRun is { } live)
+                        // A conflict retry folds a refreshed history the agent state has not seen yet.
+                        if (!isDynamic && attempt == 0 && liveRun is { } live)
                         {
-                            var liveContext = await LiveContextSummarySource.FromAgentStateAsync(
-                                new CompactionSummaryInvoker(_llmClient, _authManager, _logger),
-                                live.Agent.State,
-                                live.Generation,
-                                compactSessionId,
-                                cancellationToken).ConfigureAwait(false);
-                            scopedOptions = scopedOptions.WithLiveContext(liveContext);
+                            try
+                            {
+                                var liveContext = await LiveContextSummarySource.FromAgentStateAsync(
+                                    new CompactionSummaryInvoker(_llmClient, _authManager, _logger),
+                                    live.Agent.State,
+                                    live.Generation,
+                                    compactSessionId,
+                                    cancellationToken).ConfigureAwait(false);
+                                scopedOptions = scopedOptions.WithLiveContext(liveContext);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                            {
+                                _logger.LogWarning(ex,
+                                    "Live compaction context capture failed for session {SessionId}; using the flattened transcript.",
+                                    compactSessionId);
+                            }
                         }
 
                         outcome = await compactionCoordinator.CompactAsync(

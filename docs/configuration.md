@@ -1504,10 +1504,13 @@ instruction as the final user message. Because the request shares the session's 
 of re-reading a flattened transcript. The gateway falls back to the flattened transcript,
 where long entries and tool output are truncated, when:
 
-- `gateway.compaction.summarizationModel` or `gateway.auxiliary.compression` selects an
-  explicit summary model. Remove both settings from your configuration to use the cached path.
-- The estimated live context plus the summary allowance does not fit the session model's
-  context window, or the live-context request fails, times out or returns no text.
+- `gateway.compaction.summarizationModel`, `summarizationProvider` or `gateway.auxiliary.compression`
+  selects an explicit summary route. Remove these settings from your configuration to use the cached path.
+- The estimated live context plus the summary allowance does not fit the session's resolved
+  context window, or the live-context request fails, times out, calls a tool or returns no text.
+- The live context cannot stand in for the entries being folded: a resumed agent is missing a
+  stored tool result, or the retained entries are not the latest request plus one contiguous tail.
+  The instruction names the retained request and tail so the summary does not repeat them.
 - No live context is available: manual compact-now, startup or idle compaction, and dynamic
   (Fusion) runs.
 

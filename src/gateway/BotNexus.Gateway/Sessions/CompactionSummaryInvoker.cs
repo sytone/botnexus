@@ -11,7 +11,8 @@ namespace BotNexus.Gateway.Sessions;
 /// <param name="Text">The concatenated summary text, or empty when none was produced.</param>
 /// <param name="TransientFailure">Whether the attempt timed out or ended with a provider error.</param>
 /// <param name="Usage">Provider-reported usage when the provider returned a completion.</param>
-internal sealed record CompactionSummaryAttempt(string Text, bool TransientFailure, CompactionSummaryUsage? Usage);
+/// <param name="Complete">Whether the model ended its turn cleanly with text only (no tool calls).</param>
+internal sealed record CompactionSummaryAttempt(string Text, bool TransientFailure, CompactionSummaryUsage? Usage, bool Complete = false);
 
 /// <summary>
 /// Executes one bounded compaction summary call: a per-attempt timeout, the cloud first-token
@@ -107,6 +108,7 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
             return new CompactionSummaryAttempt(string.Empty, completion.StopReason == StopReason.Error, usage);
         }
 
-        return new CompactionSummaryAttempt(result, false, usage);
+        var complete = completion.StopReason == StopReason.Stop && !completion.Content.OfType<ToolCallContent>().Any();
+        return new CompactionSummaryAttempt(result, false, usage, complete);
     }
 }

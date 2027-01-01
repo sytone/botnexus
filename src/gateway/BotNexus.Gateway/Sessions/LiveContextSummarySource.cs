@@ -100,16 +100,34 @@ internal sealed class LiveContextSummarySource : ILiveContextSummarySource
         var attempt = await _invoker
             .InvokeAsync(_model, request, _generation, options, cancellationToken)
             .ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(attempt.Text)
-            ? new LiveContextSummaryResult(LiveContextSummaryStatus.Failed, string.Empty, _model.Id, attempt.Usage,
-                attempt.TransientFailure ? "transient failure" : "empty response")
-            : new LiveContextSummaryResult(LiveContextSummaryStatus.Completed, attempt.Text, _model.Id, attempt.Usage, null);
+        if (string.IsNullOrWhiteSpace(attempt.Text))
+            return new LiveContextSummaryResult(LiveContextSummaryStatus.Failed, string.Empty, _model.Id, attempt.Usage,
+                attempt.TransientFailure ? "transient failure" : "empty response");
+
+        // The live request advertises tools: planning text before a tool call, or partial text
+        // from a truncated/failed turn, is not a complete handoff.
+        return attempt.Complete
+            ? new LiveContextSummaryResult(LiveContextSummaryStatus.Completed, attempt.Text, _model.Id, attempt.Usage, null)
+            : new LiveContextSummaryResult(LiveContextSummaryStatus.Failed, string.Empty, _model.Id, attempt.Usage,
+                "incomplete response (tool call or non-stop finish)");
     }
 
+    /// <inheritdoc />
+    public bool ContainsToolResults(IReadOnlyCollection<string> toolCallIds)
+    {
+        ArgumentNullException.ThrowIfNull(toolCallIds);
+        if (toolCallIds.Count == 0)
+            return true;
+
+        var present = _context.Messages.OfType<ToolResultMessage>()
+            .Select(static result => result.ToolCallId)
+            .ToHashSet(StringComparer.Ordinal);
+        return toolCallIds.All(present.Contains);
+    }
+
+    // The generation window is already resolved for this run (including a selected extended tier).
     private int ResolveWindow()
-        => _generation.ContextWindow is > 0 and var configured && (_model.ContextWindow <= 0 || configured < _model.ContextWindow)
-            ? configured
-            : _model.ContextWindow;
+        => _generation.ContextWindow is > 0 and var resolved ? resolved : _model.ContextWindow;
 
     internal static int EstimateTokens(ProviderContext context)
     {

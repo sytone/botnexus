@@ -18,6 +18,14 @@ public interface ILiveContextSummarySource
         string instruction,
         CompactionOptions options,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the live context carries every listed tool result, so a summary of it covers the
+    /// stored entries being folded (a resumed agent may hold a projection without them).
+    /// </summary>
+    /// <param name="toolCallIds">Tool-call identifiers of the stored tool results being folded.</param>
+    /// <returns><see langword="true"/> when every identifier has a tool result in the live context.</returns>
+    bool ContainsToolResults(IReadOnlyCollection<string> toolCallIds);
 }
 
 /// <summary>Outcome of a live-context summary request.</summary>
