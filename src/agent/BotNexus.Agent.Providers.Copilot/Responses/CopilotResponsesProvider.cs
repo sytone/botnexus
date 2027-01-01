@@ -7,6 +7,7 @@ using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core.Utilities;
@@ -84,7 +85,13 @@ public sealed class CopilotResponsesProvider : IApiProvider
     {
         BotNexus.Agent.Providers.Core.ProviderExecution.ProviderInvocationGuard.Validate(model, context, options);
         CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
+        Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
+        return Fusion.CopilotFusionSession.Stream(model, options, scoped => StartStream(model, context, scoped));
+    }
+
+    private LlmStream StartStream(LlmModel model, Context context, StreamOptions? options)
+    {
         options = CopilotCredentialPolicy.WithoutAmbientFallback(model, options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
@@ -182,6 +189,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
                 capture.Observe(() => socket.ResponseHeaders);
             }
             payload.EnforceToolFree(options?.ToolChoiceMode);
+            Fusion.CopilotFusionSession.ValidateSession(options);
             await socket.SendAsync(payload.ToJsonString(), options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
 
             var normalized = new LlmStream();
@@ -248,13 +256,24 @@ public sealed class CopilotResponsesProvider : IApiProvider
             await foreach (var evt in normalized.WithCancellation(options?.CancellationToken ?? CancellationToken.None))
             {
                 semanticOutput |= IsSemantic(evt);
-                partial = GetPartial(evt) ?? partial;
+                partial = Fusion.CopilotFusionSession.GetPartial(evt) ?? partial;
                 output.Push(evt);
             }
             await parseTask.ConfigureAwait(false);
             if (parseFailure is not null)
                 throw parseFailure;
             activity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException || options?.CancellationToken.IsCancellationRequested == true)
+        {
+            ResponsesStreamEngine.EmitAborted(output, Api, model);
+        }
+        catch (ProviderPreparationException ex)
+        {
+            activity?.SetTag("botnexus.provider.transport.fallback", "none");
+            var preparationDiagnostic = ProviderHttpErrorHelper.RedactDiagnosticText(ex.Message, _secretRedactor);
+            ResponsesStreamEngine.EmitError(output, Api, model, preparationDiagnostic, partial?.Content);
+            activity?.SetStatus(ActivityStatusCode.Error, preparationDiagnostic);
         }
         catch (Exception ex) when (TryClassifyAuthFailure(ex) is int authStatus && !semanticOutput)
         {
@@ -276,7 +295,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             ResponsesStreamEngine.EmitError(output, Api, model, failure.Message, partial?.Content);
             activity?.SetStatus(ActivityStatusCode.Error, failure.Message);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !semanticOutput)
+        catch (Exception ex) when (ex is not OperationCanceledException && !semanticOutput && options?.CancellationToken.IsCancellationRequested != true)
         {
             activity?.SetTag("botnexus.provider.transport.fallback", "sse");
             activity?.SetTag("botnexus.provider.transport.fallback_reason", DescribeFallbackReason(ex));
@@ -285,10 +304,6 @@ public sealed class CopilotResponsesProvider : IApiProvider
                 "Copilot Responses WebSocket failed before semantic output for {Model}; falling back to SSE. Failure: {Failure}",
                 model.Id, fallbackDiagnostic);
             await ForwardAsync(StreamSse(model, context, options, capture), output, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            ResponsesStreamEngine.EmitAborted(output, Api, model);
         }
         catch (Exception ex)
         {
@@ -343,21 +358,6 @@ public sealed class CopilotResponsesProvider : IApiProvider
     private static bool IsSemantic(AssistantMessageEvent evt) => evt is
         TextStartEvent or TextDeltaEvent or ThinkingStartEvent or ThinkingDeltaEvent or
         ToolCallStartEvent or ToolCallDeltaEvent;
-
-    private static AssistantMessage? GetPartial(AssistantMessageEvent evt) => evt switch
-    {
-        StartEvent value => value.Partial,
-        TextStartEvent value => value.Partial,
-        TextDeltaEvent value => value.Partial,
-        TextEndEvent value => value.Partial,
-        ThinkingStartEvent value => value.Partial,
-        ThinkingDeltaEvent value => value.Partial,
-        ThinkingEndEvent value => value.Partial,
-        ToolCallStartEvent value => value.Partial,
-        ToolCallDeltaEvent value => value.Partial,
-        ToolCallEndEvent value => value.Partial,
-        _ => null
-    };
 
     private static async Task ForwardAsync(LlmStream source, LlmStream destination, CancellationToken cancellationToken)
     {

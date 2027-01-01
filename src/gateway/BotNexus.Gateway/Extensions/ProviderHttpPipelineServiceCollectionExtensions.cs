@@ -6,6 +6,7 @@ using BotNexus.Gateway.Configuration;
 using BotNexus.Gateway.Providers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -106,7 +107,22 @@ public static class ProviderHttpPipelineServiceCollectionExtensions
             // intermediate retriable failures. Transport exceptions have no response and are
             // therefore not observed.
             .AddHttpMessageHandler(sp => sp.GetRequiredService<ProviderRateLimitHandler>());
+        // Wrap the transport itself so additional handlers and factory logging cannot run
+        // between the final lifetime check and dispatch. Preserve the configured transport.
+        services.PostConfigure<HttpClientFactoryOptions>(name, clientOptions =>
+            clientOptions.HttpMessageHandlerBuilderActions.Add(pipeline =>
+                pipeline.PrimaryHandler = new DispatchValidationHandler { InnerHandler = pipeline.PrimaryHandler }));
         return services;
+    }
+
+    private sealed class DispatchValidationHandler : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Options.TryGetValue(TransientHttpRetryHandler.ValidateAttempt, out var validate))
+                validate();
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 
     private sealed class HostProviderHttpClientFactory(IHttpClientFactory httpClientFactory) : IProviderHttpClientFactory

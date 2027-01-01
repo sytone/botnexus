@@ -4,6 +4,52 @@ using Microsoft.Extensions.Logging;
 
 namespace BotNexus.Agent.Providers.Core.Resilience;
 
+/// <summary>Lifetime signals and an owned deadline for each pending transport attempt.</summary>
+public sealed record ProviderAttemptLifetime(CancellationToken Binding, CancellationToken Lease,
+    Func<CancellationTokenSource> CreateDeadline)
+{
+    /// <summary>Keep cancellation registrations alive through the entire operation.</summary>
+    public async Task<T> RunAsync<T>(CancellationToken cancellationToken, Func<CancellationToken, Task<T>> operation)
+    {
+        using var deadline = CreateDeadline();
+        using var pending = new CancellationTokenSource();
+        // Keep transport callbacks behind one boundary, including when the deadline fires on
+        // a timer thread. Dispose registrations before the source to drain concurrent callbacks.
+        void CancelPending()
+        {
+            try
+            {
+                pending.Cancel(throwOnFirstException: false);
+            }
+            catch (AggregateException)
+            {
+                // Every callback ran. Never propagate transport details to a timer or caller.
+            }
+        }
+
+        using var callerRegistration = cancellationToken.Register(CancelPending);
+        using var bindingRegistration = Binding.Register(CancelPending);
+        using var leaseRegistration = Lease.Register(CancelPending);
+        using var deadlineRegistration = deadline.Token.Register(CancelPending);
+        try
+        {
+            pending.Token.ThrowIfCancellationRequested();
+            return await operation(pending.Token).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested && pending.IsCancellationRequested)
+        {
+            throw new ProviderExecution.ProviderPreparationException();
+        }
+        catch
+        {
+            // Validation can fail ahead of the timer. Stop any outstanding producer before
+            // disposing its registrations, without reclassifying the original failure.
+            CancelPending();
+            throw;
+        }
+    }
+}
+
 /// <summary>
 /// <see cref="DelegatingHandler"/> that retries transient provider HTTP failures with a short
 /// backoff and a forced fresh connection.
@@ -46,6 +92,12 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
     private readonly int _maxRetries;
     private readonly TimeSpan _baseDelay;
     private readonly Func<double> _randomSource;
+
+    /// <summary>Optional request-specific validation immediately before each send, including retries.</summary>
+    public static HttpRequestOptionsKey<Action> ValidateAttempt { get; } = new("BotNexus.ValidateAttempt");
+
+    /// <summary>Lifetime of transport work queued after request validation.</summary>
+    public static HttpRequestOptionsKey<ProviderAttemptLifetime> AttemptLifetime { get; } = new("BotNexus.AttemptLifetime");
 
     /// <summary>Default number of retry attempts after the initial request.</summary>
     internal const int DefaultMaxRetries = 3;
@@ -102,10 +154,13 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (request.Options.TryGetValue(ValidateAttempt, out var validate))
+                validate();
+
             HttpResponseMessage? response = null;
             try
             {
-                response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                response = await SendAttemptAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException ex) when (attempt < _maxRetries && IsTransientTransport(ex))
             {
@@ -134,6 +189,20 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
             response.Dispose();
             await PrepareForRetryAsync(request, statusDelay, cancellationToken).ConfigureAwait(false);
             attempt++;
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAttemptAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (!request.Options.TryGetValue(AttemptLifetime, out var lifetime))
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+
+        return await lifetime.RunAsync(cancellationToken, SendAsyncCore).ConfigureAwait(false);
+
+        async Task<HttpResponseMessage> SendAsyncCore(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            return await base.SendAsync(request, token).ConfigureAwait(false);
         }
     }
 

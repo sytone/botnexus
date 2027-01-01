@@ -44,7 +44,7 @@ public sealed class ProviderModelResolution
         // record copy must not replace that origin or take ownership of its lease.
         if (model.PreparedOrigin is not null) throw new ProviderPreparationException();
         Lease = lease;
-        Model = lease is null ? model : model with { PreparedOrigin = Origin };
+        Model = lease is null ? model : model with { PreparedOrigin = Origin, Input = Array.AsReadOnly(model.Input.ToArray()) };
     }
     /// <inheritdoc/>
     public override string ToString() => "Provider model resolution";

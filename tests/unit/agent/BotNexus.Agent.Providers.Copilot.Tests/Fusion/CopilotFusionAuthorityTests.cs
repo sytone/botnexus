@@ -154,6 +154,20 @@ public sealed class CopilotFusionAuthorityTests
         server.ShouldNotCrossTenants();
     }
 
+    [Theory]
+    [InlineData(CopilotFusionProvider.HighModelId)]
+    [InlineData(CopilotFusionProvider.MaxModelId)]
+    public async Task ResolveAsync_EnterprisePlannerTier_RefusesBeforeDispatch(string id)
+    {
+        using var server = new FakeCopilotAuthorityServer(GitHub, Acme, Contoso);
+        using var http = new HttpClient(server);
+        var model = StandardFor(Contoso.ApiEndpoint ?? string.Empty) with { Id = id };
+        var fusion = CreateFusion(http, new ModelRegistry(), _ => ContosoAuthority);
+        await Should.ThrowAsync<ProviderPreparationException>(() =>
+            fusion.ResolveAsync(Request(model, Contoso.CopilotToken), CancellationToken.None));
+        server.Requests.ShouldBeEmpty();
+    }
+
     private static CopilotFusionProvider CreateFusion(HttpClient http, ModelRegistry registry, Func<string, CopilotAuthority?> authority)
         => new(http, registry.GetModel, NullLogger<CopilotFusionProvider>.Instance, authorityLookup: authority);
 
@@ -161,7 +175,7 @@ public sealed class CopilotFusionAuthorityTests
     {
         var concrete = new LlmModel("gpt-4.1", "GPT-4.1", "github-copilot-completions", Instance, baseUrl, false,
             ["text"], new ModelCost(0, 0, 0, 0), 128_000, 16_384);
-        return CopilotFusionProvider.CreateStandardModel(Instance, baseUrl, [concrete]);
+        return CopilotFusionProvider.CreateModel(CopilotFusionProvider.StandardModelId, Instance, baseUrl, [concrete]);
     }
 
     private static ProviderModelResolutionRequest Request(LlmModel standard, string? apiKey) => new(standard,

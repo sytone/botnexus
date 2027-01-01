@@ -5,9 +5,14 @@ namespace BotNexus.Agent.Providers.Copilot.Discovery;
 
 /// <summary>
 /// One current metadata observation. Tier eligibility is discovery evidence only: it decides
-/// whether Fusion Standard is offered, never authorizes a run or supplies an execution lease.
+/// which Fusion selections are offered, never authorizes a run or supplies an execution lease.
 /// </summary>
-public sealed record CopilotMetadataResponse(CopilotModelsResponse Models, bool StandardTierEligible);
+/// <param name="Models">The concrete model catalog.</param>
+/// <param name="FusionModelIds">
+/// The synthetic Fusion model ids whose tier is enabled and pickable for this account, in
+/// Standard, High, Max order.
+/// </param>
+public sealed record CopilotMetadataResponse(CopilotModelsResponse Models, IReadOnlyList<string> FusionModelIds);
 
 /// <summary>Parses the bounded, qualified models.data and auto.tiers metadata envelope.</summary>
 public static class CopilotMetadataParser
@@ -51,7 +56,7 @@ public static class CopilotMetadataParser
             _ = Text(auto, "default_tier");
             var tiers = Array(auto, "tiers", 64);
             var tierIds = new HashSet<string>(StringComparer.Ordinal);
-            var eligible = false;
+            var eligible = new HashSet<string>(StringComparer.Ordinal);
             foreach (var tier in tiers.EnumerateArray())
             {
                 var id = Text(tier, "id");
@@ -61,10 +66,13 @@ public static class CopilotMetadataParser
                 var status = Object(tier, "status");
                 var enabled = OptionalBoolean(status, "enabled");
                 var picker = OptionalBoolean(status, "tier_picker_enabled");
-                if (id == "balance" && type == "auto" && level == "standard" && enabled == true && picker == true)
-                    eligible = true;
+                if (enabled == true && picker == true && FusionModelId(id, type, level) is { } modelId)
+                    eligible.Add(modelId);
             }
-            return new CopilotMetadataResponse(new CopilotModelsResponse { Object = "list", Data = entries }, eligible);
+            string[] order = [Fusion.CopilotFusionProvider.StandardModelId, Fusion.CopilotFusionProvider.HighModelId, Fusion.CopilotFusionProvider.MaxModelId];
+            return new CopilotMetadataResponse(
+                new CopilotModelsResponse { Object = "list", Data = entries },
+                [.. order.Where(eligible.Contains)]);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or OverflowException)
         {
@@ -72,6 +80,14 @@ public static class CopilotMetadataParser
             throw new InvalidOperationException(ErrorMessage);
         }
     }
+
+    private static string? FusionModelId(string id, string type, string level) => (id, type, level) switch
+    {
+        ("balance", "auto", "standard") => Fusion.CopilotFusionProvider.StandardModelId,
+        (Fusion.CopilotFusionProvider.HighTier, "fusion", "high") => Fusion.CopilotFusionProvider.HighModelId,
+        (Fusion.CopilotFusionProvider.MaxTier, "fusion", "max") => Fusion.CopilotFusionProvider.MaxModelId,
+        _ => null
+    };
 
     private static void ValidateModel(JsonElement entry, JsonElement capabilities)
     {

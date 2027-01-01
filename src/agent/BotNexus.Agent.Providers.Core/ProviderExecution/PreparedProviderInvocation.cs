@@ -13,6 +13,11 @@ public sealed class PreparedProviderInvocation : IDisposable
     private readonly string? _systemPrompt;
     private readonly string _tools;
     private int _disposed;
+    private readonly CancellationTokenSource _ended = new();
+
+    /// <summary>Signals pending transport work when this lifetime ends.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CancellationToken Ended => _ended.Token;
 
     private PreparedProviderInvocation(ProviderModelResolution resolution, ProviderInvocationRun run,
         Context context, GenerationOptions generation, ProviderExecutionOptions execution, PreparedInvocationValidator validator)
@@ -96,6 +101,18 @@ public sealed class PreparedProviderInvocation : IDisposable
         return lease is not null;
     }
 
+    /// <summary>
+    /// Returns provider-specific wire state for a live binding, or null for a different lease type.
+    /// Throws if the invocation or its run ended, so a send cannot treat an expired binding as a
+    /// request without provider-specific state.
+    /// </summary>
+    public TLease? GetLiveLease<TLease>() where TLease : class, IProviderExecutionLease
+    {
+        if (!_run.IsActive || Volatile.Read(ref _disposed) != 0)
+            throw new ProviderPreparationException();
+        return _resolution.Lease as TLease;
+    }
+
     private void ValidateIntent(Context context, GenerationOptions generation)
     {
         if (!_run.IsActive || Volatile.Read(ref _disposed) != 0 || context is null || generation is null
@@ -115,6 +132,7 @@ public sealed class PreparedProviderInvocation : IDisposable
         ValidateIntent(context, generation);
         if (request is null || !ReferenceEquals(request.Invocation, this) || !ReferenceEquals(request.Context, context)
             || !ReferenceEquals(model.PreparedOrigin, _resolution.Model.PreparedOrigin)
+            || model.Input is null || !_resolution.Model.Input.SequenceEqual(model.Input, StringComparer.Ordinal)
             || model.Id != _resolution.Model.Id || model.Api != _resolution.Model.Api || model.Provider != _resolution.Model.Provider
             || model.BaseUrl != _resolution.Model.BaseUrl || model.ContextWindow != _resolution.Model.ContextWindow || model.MaxTokens != _resolution.Model.MaxTokens
             || generation.MaxTokens != request.Generation.MaxTokens || generation.ContextWindow != request.Generation.ContextWindow
@@ -138,7 +156,21 @@ public sealed class PreparedProviderInvocation : IDisposable
             && expected.All(item => actual.TryGetValue(item.Key, out var value) && EqualityComparer<T>.Default.Equals(item.Value, value));
 
     /// <summary>Invalidates only this binding and its requests. The admitted run retains and releases the private resolution lease.</summary>
-    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        try
+        {
+            _ended.Cancel(throwOnFirstException: false);
+        }
+        catch (AggregateException)
+        {
+            // All callbacks have run. A transport callback must not interrupt sibling cleanup
+            // or expose its exception details through run disposal.
+        }
+    }
     /// <inheritdoc/>
     public override string ToString() => "Prepared provider invocation";
 }

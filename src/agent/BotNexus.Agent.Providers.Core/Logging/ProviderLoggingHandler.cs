@@ -12,7 +12,8 @@ namespace BotNexus.Agent.Providers.Core.Logging;
 /// Two layers of secret protection are always applied, regardless of configuration:
 /// </para>
 /// <list type="bullet">
-/// <item>Auth headers (<c>x-api-key</c>, <c>Authorization</c>, <c>Proxy-Authorization</c>) are
+/// <item>Auth headers (<c>x-api-key</c>, <c>Authorization</c>, <c>Proxy-Authorization</c>,
+/// and session-token headers) are
 /// replaced with <c>[REDACTED]</c> by name before their values are ever formatted.</item>
 /// <item>Request/response bodies and the rendered header string are additionally passed through
 /// an injected secret redactor delegate (the gateway's shared secret-shaped-value redactor) so
@@ -27,7 +28,8 @@ namespace BotNexus.Agent.Providers.Core.Logging;
 /// <para>
 /// For streaming responses (<c>text/event-stream</c>) the body is <b>never</b> buffered — doing so
 /// would break the live stream the provider reads. Only status, headers, and elapsed time are
-/// logged for streamed responses. For non-streamed responses the body is buffered
+/// logged for streamed responses. Marked routing responses omit their credential-bearing bodies.
+/// For other non-streamed responses the body is buffered
 /// non-destructively (via <see cref="HttpContent.LoadIntoBufferAsync()"/>) so the caller can still
 /// read it, and a best-effort <c>usage</c> token-count summary is extracted when present.
 /// </para>
@@ -44,6 +46,9 @@ public sealed class ProviderLoggingHandler(
     /// "no external gate", leaving the <see cref="LogLevel.Debug"/> check as the only condition.
     /// </summary>
     private bool LoggingRequested() => isEnabled is null || isEnabled();
+
+    /// <summary>Set on routing requests whose response bodies may contain session credentials.</summary>
+    public static readonly HttpRequestOptionsKey<bool> SuppressResponseBody = new("BotNexus.SuppressResponseBody");
 
     /// <summary>Header names that are always redacted by name in request logs.</summary>
     private static readonly HashSet<string> RedactedHeaders = new(StringComparer.OrdinalIgnoreCase)
@@ -199,6 +204,17 @@ public sealed class ProviderLoggingHandler(
         }
         else
         {
+            if (request.Options.TryGetValue(SuppressResponseBody, out var suppress) && suppress)
+            {
+                logger.LogDebug(
+                    "Provider HTTP response: {Method} {Url} | Status: {Status} | ElapsedMs: {ElapsedMs} | Usage: n/a | Routing response body suppressed",
+                    request.Method,
+                    ScrubUrl(request.RequestUri),
+                    (int)response.StatusCode,
+                    sw.ElapsedMilliseconds);
+                return response;
+            }
+
             var rawBody = await ReadResponseBodyAsync(response, cancellationToken);
             var responseBody = Scrub(rawBody);
             var usage = ExtractUsageSummary(rawBody);
@@ -286,7 +302,7 @@ public sealed class ProviderLoggingHandler(
         foreach (var header in headers)
         {
             if (sb.Length > 0) sb.Append(", ");
-            var value = RedactedHeaders.Contains(header.Key)
+            var value = RedactedHeaders.Contains(header.Key) || header.Key.EndsWith("-Session-Token", StringComparison.OrdinalIgnoreCase)
                 ? "[REDACTED]"
                 : string.Join("; ", header.Value);
             sb.Append(header.Key).Append('=').Append(value);
