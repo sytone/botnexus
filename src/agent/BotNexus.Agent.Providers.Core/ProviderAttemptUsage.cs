@@ -1,3 +1,4 @@
+using System.Globalization;
 using BotNexus.Agent.Providers.Core;
 
 namespace BotNexus.Accounting;
@@ -61,19 +62,28 @@ public sealed record ProviderAttemptUsage
         if (value is not { Length: > 0 and <= 256 }) return null;
         var parts = value.Split("::", StringSplitOptions.None);
         if (parts.Length % 2 == 0) return null;
-        if (parts[0].StartsWith("cron:", StringComparison.Ordinal))
-        {
-            var job = parts[0].Split(':');
-            if (job.Length != 4 || SafeLabel(job[1]) is null || job[2].Length != 14
-                || !job[2].All(char.IsAsciiDigit) || job[3].Length != 32 || !Guid.TryParseExact(job[3], "N", out _))
-                return null;
-        }
-        else if (SafeLabel(parts[0]) is null) return null;
+        if (SafeLabel(parts[0]) is null && !IsTriggerRoot(parts[0])) return null;
         for (var i = 1; i < parts.Length; i += 2)
         {
             if (parts[i] is not ("subagent" or "soul") || SafeLabel(parts[i + 1]) is null) return null;
         }
         return value;
+    }
+
+    private static bool IsTriggerRoot(string root)
+    {
+        if (root.Split(':') is not [var trigger, var label, var timestamp, var suffix]) return false;
+        // Cron uses a full N-format GUID; heartbeat and memory flush use its first eight digits.
+        var suffixLength = trigger switch
+        {
+            "cron" => 32,
+            "heartbeat" or "memory" => 8,
+            _ => 0
+        };
+        return suffixLength != 0 && suffix.Length == suffixLength && suffix.All(char.IsAsciiHexDigit)
+            && label.Length <= 40 && SafeLabel(label) is not null && !label.Contains('.') && !label.EndsWith('-')
+            && timestamp.Length == 14 && timestamp.All(char.IsAsciiDigit)
+            && DateTime.TryParseExact(timestamp, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     }
 
     private static string? SafeLabel(string? value)
