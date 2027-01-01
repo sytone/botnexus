@@ -10,7 +10,10 @@ using BotNexus.Gateway.Abstractions.Conversations;
 using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Configuration;
+using BotNexus.Gateway.Extensions;
 using BotNexus.Gateway.Services;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using BotNexus.Gateway.Sessions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -45,6 +48,66 @@ public sealed class BackgroundLlmSessionIdTests
 
     private static readonly AgentId TestAgentId = Domain.Primitives.AgentId.From("agent-a");
     private static readonly ConversationId TestConvId = Domain.Primitives.ConversationId.From("conv-1");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AddProviderHost_FirstDispatchRequiresCoverage_RetriesAndRetainsWriterForLateCallbacks(bool simple)
+    {
+        var events = new List<string>();
+        var store = Substitute.For<ISessionStore, IProviderUsageStore>();
+        var ledger = (IProviderUsageStore)store;
+        var registered = Guid.Empty;
+        ledger.When(s => s.BeginProviderUsageWriter(Arg.Any<Guid>())).Do(call =>
+        {
+            events.Add("begin");
+            if (events.Count == 1) throw new InvalidOperationException("private-store-detail");
+            registered = call.Arg<Guid>();
+        });
+        ledger.AppendProviderUsageAsync(Arg.Any<ProviderAttemptUsage>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(ProviderUsageWriteResult.Stored));
+
+        var pending = new LlmStream();
+        var provider = Substitute.For<IApiProvider>();
+        provider.Api.Returns(CloudModel.Api);
+        provider.Stream(CloudModel, Arg.Any<ProviderContext>(), Arg.Any<StreamOptions?>())
+            .Returns(_ => { events.Add("stream"); return SuccessStream("ok"); });
+        provider.StreamSimple(CloudModel, Arg.Any<ProviderContext>(), Arg.Any<SimpleStreamOptions?>())
+            .Returns(_ => { events.Add("simple"); return SuccessStream("ok"); });
+        var providers = new ApiProviderRegistry();
+        providers.Register(provider);
+        var services = new ServiceCollection();
+        services.AddSingleton(store);
+        services.AddSingleton(providers);
+        services.AddProviderHost();
+        var host = services.BuildServiceProvider();
+        ProviderAttemptWriter writer;
+        await using (host)
+        {
+            var client = host.GetRequiredService<LlmClient>();
+            events.ShouldBeEmpty();
+            var context = new ProviderContext(null, []);
+            Task<AssistantMessage> Dispatch() => simple
+                ? client.CompleteSimpleAsync(CloudModel, context, new GenerationOptions { SessionId = "owner" }, null)
+                : client.CompleteAsync(CloudModel, context, new StreamOptions { SessionId = "owner" });
+
+            var failure = await Should.ThrowAsync<InvalidOperationException>(() => Dispatch());
+            failure.Message.ShouldBe("Could not establish provider accounting coverage.");
+            events.ShouldBe(new[] { "begin" });
+            _ = await Dispatch();
+            registered.ShouldNotBe(Guid.Empty);
+            events.ShouldBe(new[] { "begin", "begin", simple ? "simple" : "stream" });
+            writer = host.GetRequiredService<ProviderAttemptWriter>();
+            provider.StreamSimple(CloudModel, context, Arg.Any<SimpleStreamOptions?>()).Returns(pending);
+            client.StreamSimple(CloudModel, context, new SimpleStreamOptions { SessionId = "late" }).ShouldBeSameAs(pending);
+        }
+
+        ledger.Received(2).BeginProviderUsageWriter(Arg.Any<Guid>());
+        await ledger.Received(1).AppendProviderUsageAsync(Arg.Is<ProviderAttemptUsage>(a => a.SessionId == "owner"), Arg.Any<CancellationToken>());
+        await ledger.Received(1).EndProviderUsageWriterAsync(registered, false, Arg.Any<CancellationToken>());
+        pending.End(await SuccessStream("late").GetResultAsync());
+        writer.LostCount.ShouldBe(1L);
+    }
 
     [Theory]
     [InlineData(false, false)]
