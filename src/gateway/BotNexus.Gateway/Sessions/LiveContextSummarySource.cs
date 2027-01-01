@@ -102,7 +102,7 @@ internal sealed class LiveContextSummarySource : ILiveContextSummarySource
             .ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(attempt.Text))
             return new LiveContextSummaryResult(LiveContextSummaryStatus.Failed, string.Empty, _model.Id, attempt.Usage,
-                attempt.TransientFailure ? "transient failure" : "empty response");
+                attempt.Failure is not null ? "transient failure" : "empty response");
 
         // The live request advertises tools: planning text before a tool call, or partial text
         // from a truncated/failed turn, is not a complete handoff.

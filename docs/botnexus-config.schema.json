@@ -780,7 +780,7 @@
             "null",
             "string"
           ],
-          "description": "Provider to use for summarization (e.g., \"github-copilot\"). If null, auto-detected from registered providers."
+          "description": "Provider to use for summarization (e.g., \"github-copilot\"). If null, a provider within the conversation's provider boundary is chosen. When set it is always honoured, so conversation content may be sent outside the conversation's provider or tenant boundary."
         },
         "timeoutSeconds": {
           "title": "Timeout seconds",

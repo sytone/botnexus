@@ -1970,14 +1970,16 @@ public sealed class LlmSessionCompactorTests(ITestOutputHelper output)
     private static LlmSessionCompactor CreateCompactorCapturingPrompt(
         string summary,
         Action<string> onPromptCaptured,
-        Action<SimpleStreamOptions?>? onOptionsCaptured = null)
+        Action<SimpleStreamOptions?>? onOptionsCaptured = null,
+        LlmModel? model = null)
     {
+        var summaryModel = model ?? TestModel;
         var providers = new ApiProviderRegistry();
         var models = new ModelRegistry();
-        models.Register(TestModel.Provider, TestModel);
+        models.Register(summaryModel.Provider, summaryModel);
 
         var provider = new Mock<IApiProvider>();
-        provider.SetupGet(item => item.Api).Returns(TestModel.Api);
+        provider.SetupGet(item => item.Api).Returns(summaryModel.Api);
         provider.Setup(item => item.StreamSimple(
                 It.IsAny<LlmModel>(),
                 It.IsAny<ProviderContext>(),
@@ -2157,9 +2159,12 @@ public sealed class LlmSessionCompactorTests(ITestOutputHelper output)
         var session = CreateSession(entries.ToArray());
 
         string? capturedPrompt = null;
+        // The capped prompt is far larger than the default fixture window, which would make the
+        // model ineligible; this test is about the prompt cap, so use a window that fits it.
         var compactor = CreateCompactorCapturingPrompt(
             "Summary of large session",
-            prompt => capturedPrompt = prompt);
+            prompt => capturedPrompt = prompt,
+            model: TestModel with { ContextWindow = 200_000 });
 
         var options = new CompactionOptions
         {

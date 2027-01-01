@@ -34,6 +34,7 @@ public class ProviderFailureClassifierTests
     [InlineData("billing_hard_limit_reached")]
     [InlineData("payment required")]
     [InlineData("HTTP 402")]
+    [InlineData("Authentication failed for provider 'openai' (HTTP 401): the provider rejected your credentials")]
     [InlineData("invalid_api_key")]
     [InlineData("invalid api key")]
     [InlineData("the api key is invalid")]
@@ -104,6 +105,7 @@ public class ProviderFailureClassifierTests
     [InlineData("model not found")]
     [InlineData("invalid request")]
     [InlineData("the exec tool timeout setting is 120s")]
+    [InlineData("HTTP 400: maximum context length is 8192 tokens; requested 10000 tokens (9598 in the messages, 402 in the completion)")]
     [InlineData("")]
     [InlineData("   ")]
     public void Classify_UnrecognisedFailures_ReturnTerminal(string message)

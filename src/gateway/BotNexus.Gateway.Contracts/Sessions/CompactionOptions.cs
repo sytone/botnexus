@@ -172,10 +172,10 @@ public sealed record CompactionOptions
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "compaction", Order = 5)]
     public string? SummarizationModel { get; init; }
 
-    /// <summary>Provider to use for summarization (e.g., "github-copilot"). If null, auto-detected from registered providers.</summary>
+    /// <summary>Provider to use for summarization (e.g., "github-copilot"). If null, a provider within the conversation's provider boundary is chosen. When set it is always honoured, so conversation content may leave the conversation's provider or tenant boundary.</summary>
     [Display(
         Name = "Summarization provider",
-        Description = "Provider to use for summarization (e.g., \"github-copilot\"). If null, auto-detected from registered providers.",
+        Description = "Provider to use for summarization (e.g., \"github-copilot\"). If null, a provider within the conversation's provider boundary is chosen. When set it is always honoured, so conversation content may be sent outside the conversation's provider or tenant boundary.",
         GroupName = "Compaction",
         Order = 6)]
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "compaction", Order = 6)]
