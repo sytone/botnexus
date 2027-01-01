@@ -60,14 +60,19 @@ public sealed record ProviderAttemptUsage
     private static string? SafeSession(string? value)
     {
         if (value is not { Length: > 0 and <= 256 }) return null;
-        var parts = value.Split("::", StringSplitOptions.None);
-        if (parts.Length % 2 == 0) return null;
-        if (SafeLabel(parts[0]) is null && !IsTriggerRoot(parts[0])) return null;
-        for (var i = 1; i < parts.Length; i += 2)
+        // Peel child pairs from the right: a sanitized heartbeat or memory label can
+        // be empty, so the root itself can contain a double colon.
+        var root = value;
+        while (true)
         {
-            if (parts[i] is not ("subagent" or "soul") || SafeLabel(parts[i + 1]) is null) return null;
+            if (SafeLabel(root) is not null || IsTriggerRoot(root)) return value;
+            var labelSeparator = root.LastIndexOf("::", StringComparison.Ordinal);
+            if (labelSeparator < 0 || SafeLabel(root[(labelSeparator + 2)..]) is null) return null;
+            var parent = root[..labelSeparator];
+            var kindSeparator = parent.LastIndexOf("::", StringComparison.Ordinal);
+            if (kindSeparator < 0 || parent[(kindSeparator + 2)..] is not ("subagent" or "soul")) return null;
+            root = parent[..kindSeparator];
         }
-        return value;
     }
 
     private static bool IsTriggerRoot(string root)
@@ -81,7 +86,9 @@ public sealed record ProviderAttemptUsage
             _ => 0
         };
         return suffixLength != 0 && suffix.Length == suffixLength && suffix.All(char.IsAsciiHexDigit)
-            && label.Length <= 40 && SafeLabel(label) is not null && !label.Contains('.') && !label.EndsWith('-')
+            && (trigger != "cron" || label.Length > 0)
+            && label.Length <= 40 && !label.StartsWith('-') && !label.EndsWith('-')
+            && label.All(c => char.IsLetterOrDigit(c) || c is '-' or '_') && !HasCredentialPrefix(label)
             && timestamp.Length == 14 && timestamp.All(char.IsAsciiDigit)
             && DateTime.TryParseExact(timestamp, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     }
@@ -92,11 +99,13 @@ public sealed record ProviderAttemptUsage
             || value.Contains("..", StringComparison.Ordinal)
             || value.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.')))
             return null;
-        if (value.StartsWith("sk-", StringComparison.OrdinalIgnoreCase)
+        return HasCredentialPrefix(value) ? null : value;
+    }
+
+    private static bool HasCredentialPrefix(string value) =>
+        value.StartsWith("sk-", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("gh", StringComparison.OrdinalIgnoreCase) && value.Length > 3 && value[3] == '_'
             || value.StartsWith("github_pat_", StringComparison.OrdinalIgnoreCase)
-            || value.StartsWith("eyJ", StringComparison.Ordinal))
-            return null;
-        return value;
+            || value.StartsWith("eyJ", StringComparison.Ordinal);
     }
 }
