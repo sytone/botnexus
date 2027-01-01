@@ -136,8 +136,10 @@ public sealed class LlmSessionCompactorLiveContextTests
         AssertFlattened(calls[1].Context);
     }
 
-    [Fact]
-    public async Task CompactAsync_WhenFoldedToolResultIsMissingFromLiveContext_FallsBackToFlattenedTranscript()
+    [Theory]
+    [InlineData("call-resumed-only")]
+    [InlineData(null)]
+    public async Task CompactAsync_WhenFoldedToolResultIsMissingFromLiveContext_FallsBackToFlattenedTranscript(string? toolCallId)
     {
         var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
         var model = SessionModel(contextWindow: 200_000);
@@ -146,7 +148,7 @@ public sealed class LlmSessionCompactorLiveContextTests
             model, LiveContext(), new GenerationOptions());
         var session = CreateSession(new SessionEntry
         {
-            Role = "tool", ToolName = "read_file", ToolCallId = "call-resumed-only", Content = "stored result"
+            Role = "tool", ToolName = "read_file", ToolCallId = toolCallId, Content = "stored result"
         });
 
         await CreateCompactor(model, calls).CompactAsync(session, BaseOptions().WithLiveContext(source), CancellationToken.None);

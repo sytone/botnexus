@@ -1111,7 +1111,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         {
             builder.AppendLine();
             builder.AppendLine("Everything from the entry described in <retained-from> to the end of the conversation will also be kept verbatim.");
-            builder.AppendLine("Summarize only the conversation before that entry and do not restate it or anything after it.");
+            builder.AppendLine("Summarize everything before that entry (including any work after the retained request) and do not restate it or anything after it.");
             builder.AppendLine("<retained-from>");
             builder.AppendLine(DescribeRetainedEntry(tailStart));
             builder.AppendLine("</retained-from>");
@@ -1289,8 +1289,11 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         if (boundary is null)
             return "the retained entries cannot be described as a request plus a contiguous tail";
 
-        var foldedToolCalls = toSummarize
-            .Where(entry => entry.Role.Equals(MessageRole.Tool) && !string.IsNullOrWhiteSpace(entry.ToolCallId))
+        var foldedToolRows = toSummarize.Where(entry => entry.Role.Equals(MessageRole.Tool)).ToList();
+        if (foldedToolRows.Any(entry => string.IsNullOrWhiteSpace(entry.ToolCallId)))
+            return "a folded tool result has no tool-call id to verify against the live context";
+
+        var foldedToolCalls = foldedToolRows
             .Select(entry => entry.ToolCallId!)
             .ToHashSet(StringComparer.Ordinal);
         return liveContext.ContainsToolResults(foldedToolCalls)
