@@ -63,7 +63,7 @@ public sealed class InLoopCompactionFinalSaveTests : IDisposable
     }
 
     [Fact]
-    public async Task StaleCompaction_AfterCommittedCompaction_KeepsCommittedSummaryAsOnlyVisibleSummary()
+    public async Task StaleCompaction_AfterCommittedCompaction_KeepsTheRequestItPreservedVisible()
     {
         await SeedAsync();
         var staleAggregate = await LoadStaleAggregateAsync();
@@ -72,15 +72,13 @@ public sealed class InLoopCompactionFinalSaveTests : IDisposable
         (await CompactAsync(await LoadAsync(), "committed summary", preserveLast: 0)).Applied.ShouldBeTrue();
 
         // A compaction on the stale aggregate preserves the latest request it still sees as visible.
-        await CompactAsync(staleAggregate, "stale summary", preserveLast: 1);
+        (await CompactAsync(staleAggregate, "stale summary", preserveLast: 1)).Applied.ShouldBeTrue();
 
-        var raw = await ReadRawHistoryFlagsAsync();
-        raw.Where(r => r.Content.StartsWith("turn ", StringComparison.Ordinal)).ShouldAllBe(r => r.IsHistory);
-        raw.Where(r => r.Content.EndsWith("summary", StringComparison.Ordinal) && !r.IsHistory)
-            .Select(r => r.Content).ShouldBe(["committed summary"]);
-        (await LoadAsync()).GetHistorySnapshot()
-            .Where(e => e.IsCompactionSummary && !e.IsHistory)
-            .Select(e => e.Content).ShouldBe(["committed summary"]);
+        // The later compaction decides the rows it observed; its summary replaces the older one on
+        // load, so the request it preserved must not stay folded behind the hidden summary.
+        var visible = (await LoadAsync()).GetHistorySnapshot().Where(e => !e.IsHistory).ToList();
+        visible.Where(e => e.IsCompactionSummary).Select(e => e.Content).ShouldBe(["stale summary"]);
+        visible.Where(IsTurn).Select(e => e.Content![..6]).ShouldBe(["turn 5"]);
     }
 
     [Fact]

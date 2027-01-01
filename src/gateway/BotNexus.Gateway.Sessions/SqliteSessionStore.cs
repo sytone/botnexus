@@ -2627,7 +2627,6 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
         var currentPersistedIds = new HashSet<long>();
         var narrowPayloadRowIds = new HashSet<long>();
         var persistedIdsByKey = new Dictionary<string, long>(StringComparer.Ordinal);
-        var historicalIds = new HashSet<long>();
         await using (var selectCommand = connection.CreateCommand())
         {
             selectCommand.Transaction = transaction;
@@ -2637,8 +2636,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                        ((message_kind='tool-start' AND tool_args IS NULL)
                          OR (message_kind='tool-result' AND content IS NULL)
                          OR (tool_args_from_invocation=1 AND tool_args IS NULL)
-                         OR (tool_content_from_invocation=1 AND content IS NULL)),
-                       is_history
+                         OR (tool_content_from_invocation=1 AND content IS NULL))
                 FROM session_history WHERE session_id = $sessionId
                 """;
             selectCommand.Parameters.AddWithValue("$sessionId", sessionId.Value);
@@ -2651,8 +2649,6 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                     narrowPayloadRowIds.Add(id);
                 if (!reader.IsDBNull(1))
                     persistedIdsByKey.Add(reader.GetString(1), id);
-                if (reader.GetInt64(3) != 0)
-                    historicalIds.Add(id);
             }
         }
 
@@ -2680,14 +2676,6 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                 : entry)
             .ToArray();
 
-        // A writer that still sees a row visible after another instance folded it is older than a
-        // committed compaction. is_history stays monotonic (see UpdateHistoryRowAsync), so a new
-        // summary from that writer would sit beside the committed one and the load projection
-        // would hide whichever is older. Store the stale summary as superseded instead, so the
-        // committed compaction stays the single visible summary.
-        var writerPredatesCommittedCompaction = entriesWithRecoveredIds.Any(entry =>
-            !entry.IsHistory && entry.PersistenceId is { } id && historicalIds.Contains(id));
-
         var deletedCount = 0;
         foreach (var removedId in snapshot.RemovedPersistedIds.Where(currentPersistedIds.Contains))
         {
@@ -2708,9 +2696,13 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
             deletedCount += await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // A writer that commits a new compaction summary decides the folding of the rows it
+        // observed. Any other writer may be a stale aggregate and must not unfold rows.
+        var writerCompacts = entriesWithRecoveredIds.Any(entry =>
+            entry.IsCompactionSummary && !(entry.PersistenceId is { } id && currentPersistedIds.Contains(id)));
         var updatedCount = 0;
         foreach (var entry in entriesWithRecoveredIds.Where(entry => entry.PersistenceId is { } id && currentPersistedIds.Contains(id)))
-            updatedCount += await UpdateHistoryRowAsync(connection, transaction, sessionId, entry, cancellationToken).ConfigureAwait(false);
+            updatedCount += await UpdateHistoryRowAsync(connection, transaction, sessionId, entry, writerCompacts, cancellationToken).ConfigureAwait(false);
 
         // A positive id may have been deleted by an earlier destructive snapshot whose
         // acknowledgement lost a race. Treat such a stale identity as a new row and return an
@@ -2719,12 +2711,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
             connection,
             transaction,
             sessionId,
-            entriesWithRecoveredIds
-                .Where(entry => entry.PersistenceId is { } id && !currentPersistedIds.Contains(id))
-                .Select(entry => writerPredatesCommittedCompaction && entry.IsCompactionSummary && !entry.IsHistory
-                    ? entry with { IsHistory = true }
-                    : entry)
-                .ToArray(),
+            entriesWithRecoveredIds.Where(entry => entry.PersistenceId is { } id && !currentPersistedIds.Contains(id)).ToArray(),
             cancellationToken).ConfigureAwait(false);
         // Replacement can change a persisted row's tool identity or material result fields.
         // Rebuild every live link from the resulting transcript while retaining unlinked invocation
@@ -2880,14 +2867,16 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
         string? AgentRunId,
         bool IsIncomplete);
 
-    // is_history only ever moves 0 -> 1. A run's aggregate can be older than a compaction that
-    // another instance of the same session persisted mid-run; its full reconcile must
-    // not re-expose the rows (or the superseded summary) that compaction folded.
+    // Unless the writer commits its own compaction, is_history only moves 0 -> 1. A run's
+    // aggregate can be older than a compaction that another instance of the same session
+    // persisted mid-run; its full reconcile must not re-expose the rows (or the superseded
+    // summary) that compaction folded.
     private static async Task<int> UpdateHistoryRowAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         SessionId sessionId,
         SessionEntry entry,
+        bool writerCompacts,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
@@ -2903,7 +2892,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                 tool_args = $toolArgs,
                 tool_is_error = $toolIsError,
                 is_crash_sentinel = $isCrashSentinel,
-                is_history = MAX(is_history, $isHistory),
+                is_history = CASE WHEN $writerCompacts = 1 THEN $isHistory ELSE MAX(is_history, $isHistory) END,
                 trigger_type = $triggerType,
                 thinking_content = $thinkingContent,
                 message_kind = $messageKind,
@@ -2929,7 +2918,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
                       (SELECT arguments_json FROM tool_invocations WHERE id=tool_invocation_id AND session_id=$sessionId) END IS NOT $toolArgs OR
                   tool_is_error IS NOT $toolIsError OR
                   is_crash_sentinel IS NOT $isCrashSentinel OR
-                  is_history IS NOT MAX(is_history, $isHistory) OR
+                  is_history IS NOT CASE WHEN $writerCompacts = 1 THEN $isHistory ELSE MAX(is_history, $isHistory) END OR
                   trigger_type IS NOT $triggerType OR
                   thinking_content IS NOT $thinkingContent OR
                   message_kind IS NOT $messageKind OR
@@ -2954,6 +2943,7 @@ public sealed partial class SqliteSessionStore : SessionStoreBase, IConversation
         command.Parameters.AddWithValue("$toolIsError", entry.ToolIsError ? 1 : 0);
         command.Parameters.AddWithValue("$isCrashSentinel", entry.IsCrashSentinel ? 1 : 0);
         command.Parameters.AddWithValue("$isHistory", entry.IsHistory ? 1 : 0);
+        command.Parameters.AddWithValue("$writerCompacts", writerCompacts ? 1 : 0);
         command.Parameters.AddWithValue("$triggerType", (object?)entry.Trigger?.Value ?? DBNull.Value);
         command.Parameters.AddWithValue("$thinkingContent", (object?)entry.ThinkingContent ?? DBNull.Value);
         command.Parameters.AddWithValue(
