@@ -1496,6 +1496,27 @@ summarization request is made. When provider usage greatly exceeds the history e
 also inspect system-prompt and tool-schema overhead: history compaction cannot remove those.
 These are estimated history savings, not a measured reduction in provider billing.
 
+Proactive compaction during a running turn summarizes inside the session's live context by
+default. The summary request reuses the session's system prompt, tool definitions, native
+message history (including full tool results) and resolved model, then adds the summary
+instruction as the final user message. Because the request shares the session's prefix and
+`prompt_cache_key`, the provider can serve most of the input from its prompt cache instead
+of re-reading a flattened transcript. The gateway falls back to the flattened transcript,
+where long entries and tool output are truncated, when:
+
+- `gateway.compaction.summarizationModel`, `summarizationProvider` or `gateway.auxiliary.compression`
+  selects an explicit summary route. Remove these settings from your configuration to use the cached path.
+- The estimated live context plus the summary allowance does not fit the session's resolved
+  context window, or the live-context request fails, times out, calls a tool or returns no text.
+- The live context cannot stand in for the entries being folded: a resumed agent is missing a
+  stored tool result, or the retained entries are not the latest request plus one contiguous tail.
+  The instruction names the retained request and tail so the summary does not repeat them.
+- No live context is available: manual compact-now, startup or idle compaction, and dynamic
+  (Fusion) runs.
+
+Each summary logs its path (`live-context` or `flattened`), model and provider-reported
+`input`, `cacheRead`, `cacheWrite` and `output` tokens, so you can compare costs.
+
 Compaction keeps original transcript entries in storage and marks folded entries as historical.
 Retained typed tool-start/result pairs are restored as complete exchanges after compaction,
 both within a running handle and when it is recreated. Within a running handle, overlapping

@@ -179,6 +179,7 @@ public sealed class ConfigSchemaMetadataFitnessTests
     {
         var properties = GetObjectSchema("gateway/compaction")["properties"].ShouldBeOfType<JsonObject>();
         properties.ContainsKey("preserveLatestRequest").ShouldBeFalse();
+        properties.ContainsKey("liveContext").ShouldBeFalse();
         properties.ContainsKey("configuredWindowTokens").ShouldBeFalse();
         var tail = GetPropertySchema("gateway/compaction", "preservedTailTokens");
         ((string?)tail["type"]).ShouldBe("integer");

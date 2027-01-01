@@ -942,7 +942,9 @@ public sealed class InProcessIsolationStrategyTests
         decisionOptions.ContextWindowTokens.ShouldBe(8_192, "known model capacity must bound an oversized descriptor window");
         decisionOptions.TokenThresholdRatio.ShouldBe(0.6);
         decisionOptions.CompactionTokenCeiling.ShouldBe(50_000);
-        executionOptions.ShouldBeSameAs(decisionOptions);
+        executionOptions.ShouldNotBeNull();
+        var liveContext = executionOptions.LiveContext.ShouldBeOfType<LiveContextSummarySource>();
+        executionOptions.ShouldBe(decisionOptions.WithLiveContext(liveContext), "#5318: only the live context is added to the decision snapshot");
         global.ContextWindowTokens.ShouldBe(200_000);
         coordinator.Verify(value => value.CompactAsync(session.AgentId, session, cancellation.Token,
             false, CompactionHandlePolicy.KeepCurrent, It.IsAny<CompactionOptions?>()), Times.Once);
