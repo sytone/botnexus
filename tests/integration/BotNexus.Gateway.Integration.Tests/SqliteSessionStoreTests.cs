@@ -22,6 +22,77 @@ namespace BotNexus.Gateway.Integration.Tests;
 /// </summary>
 public sealed class SqliteSessionStoreTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BeginProviderUsageWriter_ColdStore_PersistsAndRetiresMarkerWithoutSessionSetup(bool confirmed)
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var writer = Guid.NewGuid();
+        store.BeginProviderUsageWriter(writer);
+
+        await using var observer = new SqliteConnection(fixture.ConnectionString);
+        await observer.OpenAsync();
+        await using var command = observer.CreateCommand();
+        command.CommandText = "SELECT writer_id FROM provider_usage_writers";
+        (await command.ExecuteScalarAsync()).ShouldBe(writer.ToString("N"));
+        const string sessionTables = """
+            SELECT count(*) FROM sqlite_master WHERE type = 'table'
+                AND name IN ('sessions', 'provider_usage_state', 'provider_attempt_usage');
+            """;
+        command.CommandText = sessionTables;
+        (await command.ExecuteScalarAsync()).ShouldBe(0L);
+
+        await store.EndProviderUsageWriterAsync(writer, confirmed);
+        command.CommandText = "SELECT count(*) FROM provider_usage_writers";
+        (await command.ExecuteScalarAsync()).ShouldBe(0L);
+        command.CommandText = sessionTables;
+        (await command.ExecuteScalarAsync()).ShouldBe(0L);
+    }
+
+    [Fact]
+    public async Task BeginProviderUsageWriter_FullTable_ReclaimsOnlyStaleSlotAndPreservesUncertainty()
+    {
+        using var fixture = new StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("prior");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("agent")));
+        await store.AppendProviderUsageAsync(Measured(owner));
+        (await store.ReadProviderUsageAsync(owner, 1)).IsIncomplete.ShouldBeFalse();
+        var active = Guid.NewGuid();
+        store.BeginProviderUsageWriter(active);
+        await using (var connection = new SqliteConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                WITH RECURSIVE slots(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM slots WHERE n < 127)
+                INSERT INTO provider_usage_writers(writer_id, process_id, started_ticks)
+                SELECT 'slot-' || n, process_id, started_ticks FROM slots CROSS JOIN provider_usage_writers;
+                """;
+            await command.ExecuteNonQueryAsync();
+            Should.Throw<InvalidOperationException>(() => store.BeginProviderUsageWriter(Guid.NewGuid()));
+            command.CommandText = "UPDATE provider_usage_writers SET started_ticks = 0 WHERE writer_id = 'slot-1'";
+            (await command.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+
+        var replacement = Guid.NewGuid();
+        store.BeginProviderUsageWriter(replacement);
+        await store.EndProviderUsageWriterAsync(replacement, true);
+        await store.EndProviderUsageWriterAsync(active, true);
+        await using (var connection = new SqliteConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM provider_usage_writers WHERE writer_id LIKE 'slot-%' AND started_ticks > 0";
+            (await command.ExecuteNonQueryAsync()).ShouldBe(126);
+            command.CommandText = "SELECT count(*) FROM provider_usage_writers";
+            (await command.ExecuteScalarAsync()).ShouldBe(0L);
+        }
+        (await fixture.CreateStore().ReadProviderUsageAsync(owner, 1)).IsIncomplete.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task Writer_RegistrationFailure_RejectsAdmissionBeforeAnyObservation()
     {
