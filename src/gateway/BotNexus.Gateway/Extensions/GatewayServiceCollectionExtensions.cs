@@ -816,10 +816,20 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddSingleton(sp => new ProviderAttemptWriter(
             sp.GetService<ISessionStore>() as BotNexus.Gateway.Sessions.IProviderUsageStore,
             sp.GetService<ILogger<ProviderAttemptWriter>>() ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderAttemptWriter>.Instance));
+        // Admission resolves the DI-owned singleton before dispatch. PublicationOnly lets a
+        // failed registration retry; late observations reuse the published writer after shutdown.
+        services.TryAddSingleton(sp => new Lazy<ProviderAttemptWriter>(
+            () => sp.GetRequiredService<ProviderAttemptWriter>(), LazyThreadSafetyMode.PublicationOnly));
         services.TryAddSingleton<Action<BotNexus.Accounting.ProviderAttemptUsage>>(sp =>
-            sp.GetRequiredService<ProviderAttemptWriter>().Observe);
+        {
+            var writer = sp.GetRequiredService<Lazy<ProviderAttemptWriter>>();
+            return attempt => writer.Value.Observe(attempt);
+        });
         services.TryAddSingleton<ProviderStreamAdmission>(sp =>
-            sp.GetRequiredService<ProviderAttemptWriter>().AdmitStream);
+        {
+            var writer = sp.GetRequiredService<Lazy<ProviderAttemptWriter>>();
+            return () => writer.Value.AdmitStream();
+        });
         services.TryAddSingleton<LlmClient>();
         services.TryAddSingleton<WithheldProviderInstances>();
         // Provider-key aliases follow configuration reloads, not just the startup composition.
