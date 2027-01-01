@@ -190,6 +190,24 @@ public sealed class LlmSessionCompactorResilienceTests
     }
 
     [Fact]
+    public async Task CompactAsync_PromptFitsButOutputBudgetDoesNot_IsNeverTried()
+    {
+        var calls = new List<string>();
+        // The prompt fits 32k on its own (the default candidate below takes it), but not with a 32k output budget.
+        var budget = Model("budget-model", "a-provider", "a-api") with { MaxTokens = 32000 };
+        var other = Model("other-model", "b-provider", "b-api");
+        var compactor = CreateCompactorWithModels(
+            (budget, Tracked(calls, budget, () => SuccessStream("must not run"))),
+            (other, Tracked(calls, other, () => SuccessStream("other summary"))));
+        var options = FallbackOptions(budget) with { MaxSummaryChars = 32000 };
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), options);
+
+        result.Succeeded.ShouldBeTrue();
+        calls.ShouldBe([other.Id]);
+    }
+
+    [Fact]
     public async Task CompactAsync_ProviderPreparationException_FallsThroughToNextCandidate()
     {
         var calls = new List<string>();

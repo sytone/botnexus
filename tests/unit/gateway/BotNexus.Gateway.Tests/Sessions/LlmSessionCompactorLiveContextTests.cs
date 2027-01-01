@@ -174,13 +174,14 @@ public sealed class LlmSessionCompactorLiveContextTests
     public async Task CompactAsync_WhenLiveContextExceedsModelWindow_FallsBackToFlattenedTranscript()
     {
         var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
+        // A small output budget keeps the flattened prompt plus its requested output inside the window.
         var model = SessionModel(contextWindow: 1_000);
         var compactor = CreateCompactor(model, calls);
         var source = new LiveContextSummarySource(
             new CompactionSummaryInvoker(CreateClient(model, calls), null, NullLogger.Instance),
             model, LiveContext(), new GenerationOptions());
 
-        var result = await compactor.CompactAsync(CreateSession(), BaseOptions().WithLiveContext(source), CancellationToken.None);
+        var result = await compactor.CompactAsync(CreateSession(), (BaseOptions() with { MaxSummaryChars = 200 }).WithLiveContext(source), CancellationToken.None);
 
         result.Succeeded.ShouldBeTrue();
         AssertFlattened(calls.ShouldHaveSingleItem().Context);

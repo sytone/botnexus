@@ -1350,10 +1350,12 @@ public sealed class LlmSessionCompactor : ISessionCompactor
                 continue;
             }
 
-            if (model.ContextWindow > 0 && promptTokens > model.ContextWindow)
+            // Providers enforce prompt plus requested output against the window.
+            var requiredTokens = promptTokens + CompactionSummaryInvoker.OutputReserve(model, options);
+            if (model.ContextWindow > 0 && requiredTokens > model.ContextWindow)
             {
                 failures.Add((model,
-                    $"context window {model.ContextWindow} cannot fit the estimated {promptTokens}-token prompt",
+                    $"context window {model.ContextWindow} cannot fit the estimated {promptTokens}-token prompt plus its output budget",
                     false));
                 continue;
             }

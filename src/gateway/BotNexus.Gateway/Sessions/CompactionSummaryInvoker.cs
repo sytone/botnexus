@@ -54,8 +54,7 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
             var generationOptions = generation with
             {
                 CancellationToken = attemptToken,
-                MaxTokens = Math.Max(1, Math.Min(options.MaxSummaryChars,
-                    model.MaxTokens > 0 ? model.MaxTokens : options.MaxSummaryChars))
+                MaxTokens = OutputReserve(model, options)
             };
             var baseExecutionOptions = new ProviderExecutionOptions
             {
@@ -153,6 +152,10 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
     // deadline and arrive as an error result; it is still a timeout, not a provider refusal.
     private static readonly Regex TimeoutText = new(
         @"\btimed out\b|\bresponse body stalled\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>The output token budget a summary call requests, which must fit the model window alongside the prompt.</summary>
+    internal static int OutputReserve(LlmModel model, CompactionOptions options)
+        => Math.Max(1, Math.Min(options.MaxSummaryChars, model.MaxTokens > 0 ? model.MaxTokens : options.MaxSummaryChars));
 
     private static CompactionSummaryFailure TimedOut(CompactionOptions options)
         => new($"timed out after {options.TimeoutSeconds}s", ProviderFailureClass.Transient, TimedOut: true);

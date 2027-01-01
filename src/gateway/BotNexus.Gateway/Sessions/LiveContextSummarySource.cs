@@ -82,8 +82,7 @@ internal sealed class LiveContextSummarySource : ILiveContextSummarySource
         if (window <= 0)
             return LiveContextSummaryResult.Unavailable($"model {_model.Id} has no known context window");
 
-        var outputReserve = Math.Max(1, Math.Min(options.MaxSummaryChars,
-            _model.MaxTokens > 0 ? _model.MaxTokens : options.MaxSummaryChars));
+        var outputReserve = CompactionSummaryInvoker.OutputReserve(_model, options);
         var required = EstimateTokens(_context) + TokenEstimator.EstimateTokens(instruction) + outputReserve;
         if (required > window)
             return LiveContextSummaryResult.Unavailable(
@@ -102,7 +101,9 @@ internal sealed class LiveContextSummarySource : ILiveContextSummarySource
             .ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(attempt.Text))
             return new LiveContextSummaryResult(LiveContextSummaryStatus.Failed, string.Empty, _model.Id, attempt.Usage,
-                attempt.Failure is not null ? "transient failure" : "empty response");
+                attempt.Failure is { } failure
+                    ? $"{failure.Class.ToString().ToLowerInvariant()} failure"
+                    : "empty response");
 
         // The live request advertises tools: planning text before a tool call, or partial text
         // from a truncated/failed turn, is not a complete handoff.
