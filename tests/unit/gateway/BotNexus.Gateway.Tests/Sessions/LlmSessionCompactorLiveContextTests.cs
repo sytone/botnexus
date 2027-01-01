@@ -133,12 +133,12 @@ public sealed class LlmSessionCompactorLiveContextTests
             {
                 SessionId = SessionIdValue,
                 UsagePurpose = ProviderUsagePurpose.Delegated,
-                UsageRunId = "stale-run",
+                UsageRunId = "run-11",
                 UsageParentSessionId = "stale-parent"
             });
         var options = BaseOptions() with
         {
-            UsageRunId = Domain.Primitives.AgentRunId.From("active-run"),
+            UsageRunId = Domain.Primitives.AgentRunId.From("run-12"),
             UsageParentSessionId = Domain.Primitives.SessionId.From("parent-session")
         };
         var compactor = new LlmSessionCompactor(client, NullLogger<LlmSessionCompactor>.Instance);
@@ -151,7 +151,7 @@ public sealed class LlmSessionCompactorLiveContextTests
         attempts.Count.ShouldBe(2);
         attempts.Select(a => a.AttemptId).ShouldBeUnique();
         attempts.ShouldAllBe(a => a.Purpose == ProviderUsagePurpose.Compaction
-            && a.SessionId == SessionIdValue && a.RunId == "active-run"
+            && a.SessionId == SessionIdValue && a.RunId == "run-12"
             && a.ParentSessionId == "parent-session");
         calls[0].Context.SystemContext.ShouldBe(LiveContext().SystemContext);
         AssertFlattened(calls[1].Context);
