@@ -107,5 +107,4 @@ public sealed record ProviderAttemptUsage
             || value.StartsWith("gh", StringComparison.OrdinalIgnoreCase) && value.Length > 3 && value[3] == '_'
             || value.StartsWith("github_pat_", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("eyJ", StringComparison.Ordinal);
-    }
 }
