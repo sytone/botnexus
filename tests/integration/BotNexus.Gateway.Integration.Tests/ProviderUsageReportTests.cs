@@ -52,6 +52,11 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
     [InlineData("heartbeat:agent-a:20260501121530:0123abcd")]
     [InlineData("memory:agent_b:20260501121530:deadbeef")]
     [InlineData("cron:job-a:20260501121530:0123456789abcdef0123456789abcdef")]
+    [InlineData("heartbeat:_agent:20260501121530:0123abcd")]
+    [InlineData("memory:東京-٢:20260501121530:deadbeef")]
+    [InlineData("cron:٣_équipe:20260501121530:0123456789abcdef0123456789abcdef")]
+    [InlineData("heartbeat::20260501121530:0123abcd")]
+    [InlineData("memory::20260501121530:deadbeef")]
     public async Task ReadProviderUsageAsync_TriggerSessions_PreservesOwnerAndDelegatedParent(string root)
     {
         using var fixture = new SqliteSessionStoreTests.StoreFixture();
@@ -92,6 +97,14 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
     [InlineData("memory:agent.name:20260501121530:0123abcd")]
     [InlineData("memory:agent:20260501121530:0123abcd::subagent::ghp_private")]
     [InlineData("other:agent:20260501121530:0123abcd")]
+    [InlineData("cron::20260501121530:0123456789abcdef0123456789abcdef")]
+    [InlineData("heartbeat:-agent:20260501121530:0123abcd")]
+    [InlineData("memory:agent-:20260501121530:0123abcd")]
+    [InlineData("memory:ghp_東京:20260501121530:0123abcd")]
+    [InlineData("heartbeat:_agent:20260501121530:0123abcd::subagent::_worker")]
+    [InlineData("memory:東京:20260501121530:0123abcd::subagent::東京")]
+    [InlineData("_agent")]
+    [InlineData("東京")]
     public async Task AppendProviderUsageAsync_InvalidTriggerSession_OmitsOwnerAndParent(string invalid)
     {
         using var fixture = new SqliteSessionStoreTests.StoreFixture();
