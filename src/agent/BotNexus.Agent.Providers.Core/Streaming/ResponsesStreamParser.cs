@@ -157,6 +157,7 @@ public static class ResponsesStreamParser
             var evt = await readEvent(ct).ConfigureAwait(false);
             if (evt is null)
             {
+                ct.ThrowIfCancellationRequested();
                 // Keep the partial result available without treating EOF as provider success.
                 stream.MarkAttemptIncomplete();
                 break;

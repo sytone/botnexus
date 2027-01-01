@@ -13,7 +13,7 @@ All implementations share common query patterns and lifecycle operations.
 
 ## Read provider attempts separately from session history
 
-For developers comparing model calls, `SqliteSessionStore` also implements `IProviderUsageStore`. This optional .NET interface is not a transcript field, a new HTTP route or the [provider quota API](../api/provider-usage.md). Use `ReadProviderUsageAsync(sessionId, limit, cursor)` for each session you own. Start with a null cursor and a limit from 1 to 250. Read newest first and pass `NextCursor` unchanged until it is null. Each page is a separate read, so collect after writes settle. Count session-level coverage flags and losses once, not once per page.
+For developers comparing model calls, `SqliteSessionStore` also implements `IProviderUsageStore`. This optional .NET interface is not a transcript field, a new HTTP route or the [provider quota API](../api/provider-usage.md). Use `ReadProviderUsageAsync(sessionId, limit, cursor)` for each session you own. Start with a null cursor and a limit from 1 to 250. Read newest first and pass `NextCursor` unchanged until it is null. Each page is a separate read. While any provider usage writer is registered, reads for **all sessions** in the store are provisional (`IsIncomplete` is true), even when the queue is empty. For a final comparison, wait until all writers retire cleanly, then check for other gaps. Count session-level coverage flags and losses once, not once per page.
 
 Each `Items` entry is one `ProviderAttemptUsage`, not one turn or one streaming update:
 
