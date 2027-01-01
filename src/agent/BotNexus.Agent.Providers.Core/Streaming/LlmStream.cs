@@ -55,6 +55,18 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
         return true;
     }
 
+    /// <summary>Emit a consumer error for missing protocol completion, not an explicit provider failure.</summary>
+    public void PushIncompleteError(AssistantMessage message) =>
+        PushError(new ErrorEvent(StopReason.Error, message), ProviderAttemptOutcome.Incomplete);
+
+    private void PushError(ErrorEvent error, ProviderAttemptOutcome outcome)
+    {
+        if (!Finish(outcome, error.Error)) return;
+        _resultTcs.TrySetResult(error.Error);
+        _channel.Writer.TryWrite(error);
+        _channel.Writer.TryComplete();
+    }
+
     /// <summary>
     /// Push an event into the stream. Providers call this to emit events.
     /// When a DoneEvent or ErrorEvent is pushed, the final result is captured.
@@ -77,9 +89,8 @@ public sealed class LlmStream : IAsyncEnumerable<AssistantMessageEvent>
                 _resultTcs.TrySetResult(done.Message);
                 break;
             case ErrorEvent error:
-                if (!Finish(error.Reason == StopReason.Aborted ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed, error.Error)) return;
-                _resultTcs.TrySetResult(error.Error);
-                break;
+                PushError(error, error.Reason == StopReason.Aborted ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed);
+                return;
             default:
                 var partial = evt switch
                 {
