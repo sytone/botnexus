@@ -40,7 +40,6 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     internal static bool SupportsTier(CopilotAuthority authority, string id) =>
         id == StandardModelId || (authority.IsGitHubDotCom && id is HighModelId or MaxModelId);
 
-
     /// <summary>The Copilot metadata tier id and <c>fusion_mode</c> for Fusion High.</summary>
     public const string HighTier = "hydrafusion";
 

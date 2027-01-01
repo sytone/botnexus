@@ -681,6 +681,71 @@ public sealed class CopilotFusionProviderTests
         finally { gate.Release.TrySetResult(); }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Fusion_MessagesOpenBlock_PreservesDeliveredDeltas(bool expire)
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+        var model = AdapterModel with { Api = "github-copilot-messages" };
+        var resolution = new ProviderModelResolution(model,
+            new CopilotFusionLease(SessionToken, Now.AddMinutes(1), clock, "generation"));
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        var gate = new PendingRead();
+        using var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(gate) { Headers = { ContentType = new("text/event-stream") } }
+        }));
+        using var http = new HttpClient(handler);
+        gate.Write(System.Text.Encoding.UTF8.GetBytes("""
+            event: message_start
+            data: {"message":{"id":"msg-1","usage":{"input_tokens":7}}}
+
+            event: content_block_start
+            data: {"index":0,"content_block":{"type":"text","text":""}}
+
+            event: content_block_delta
+            data: {"index":0,"delta":{"type":"text_delta","text":"vis"}}
+
+            event: content_block_delta
+            data: {"index":0,"delta":{"type":"text_delta","text":"ible"}}
+
+            """));
+        gate.Position = 0;
+        using var caller = new CancellationTokenSource();
+        var options = new CopilotResponsesOptions
+        {
+            MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation),
+            CancellationToken = caller.Token
+        };
+        var output = new CopilotMessagesProvider(http).Stream(model, context, options);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var delivered = string.Empty;
+            await foreach (var evt in output.WithCancellation(timeout.Token))
+            {
+                if (evt is TextDeltaEvent delta) delivered += delta.Delta;
+                if (delivered == "visible") break;
+            }
+            delivered.ShouldBe("visible");
+            if (expire) clock.Advance(TimeSpan.FromMinutes(1)); else caller.Cancel();
+            var final = await output.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            final.StopReason.ShouldBe(expire ? StopReason.Error : StopReason.Aborted);
+            final.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe(delivered);
+            final.Usage.Input.ShouldBe(7);
+            final.ResponseId.ShouldBe("msg-1");
+        }
+        finally { gate.Release.TrySetResult(); }
+    }
+
     private sealed class PendingRead : MemoryStream
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -698,6 +763,7 @@ public sealed class CopilotFusionProviderTests
         }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            if (Position < Length) return base.Read(buffer.Span);
             await BlockAsync(cancellationToken);
             return 0;
         }

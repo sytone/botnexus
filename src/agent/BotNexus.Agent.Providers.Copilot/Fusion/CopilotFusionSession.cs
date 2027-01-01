@@ -42,6 +42,9 @@ internal static class CopilotFusionSession
 
         AssistantMessage? partial = null;
         HashSet<string>? completedCalls = null;
+        // Messages snapshots contain finalized blocks only. Accumulate open text once,
+        // without rebuilding the entire reply for every delta as it streams.
+        Dictionary<int, System.Text.StringBuilder>? openText = null;
         var output = new LlmStream();
         _ = ForwardAsync();
         return output;
@@ -61,6 +64,15 @@ internal static class CopilotFusionSession
                         partial = GetPartial(evt) ?? partial;
                         if (evt is ToolCallEndEvent end)
                             (completedCalls ??= new(StringComparer.Ordinal)).Add(end.ToolCall.Id);
+                        if (model.Api == "github-copilot-messages" && evt is TextDeltaEvent delta)
+                        {
+                            openText ??= [];
+                            if (!openText.TryGetValue(delta.ContentIndex, out var text))
+                                openText[delta.ContentIndex] = text = new();
+                            text.Append(delta.Delta);
+                        }
+                        else if (evt is TextEndEvent closed)
+                            openText?.Remove(closed.ContentIndex);
                         output.Push(evt);
                         if (evt is DoneEvent or ErrorEvent) return true;
                     }
@@ -87,13 +99,19 @@ internal static class CopilotFusionSession
 
         void Finish(StopReason reason, string? error)
         {
+            var content = partial?.Content.Where(block => block is not ToolCallContent call
+                || completedCalls?.Contains(call.Id) == true).ToList() ?? [];
+            if (openText is not null)
+            {
+                foreach (var (index, text) in openText.OrderBy(pair => pair.Key))
+                    content.Insert(Math.Clamp(index, 0, content.Count), new TextContent(text.ToString()));
+            }
             var message = partial is null
                 ? new AssistantMessage([], model.Api, model.Provider, model.Id, Usage.Empty(),
                     reason, error, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
                 : partial with
                 {
-                    Content = partial.Content.Where(block => block is not ToolCallContent call
-                        || completedCalls?.Contains(call.Id) == true).ToArray(),
+                    Content = content,
                     StopReason = reason,
                     ErrorMessage = error
                 };
