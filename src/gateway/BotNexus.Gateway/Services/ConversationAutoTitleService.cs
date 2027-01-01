@@ -378,6 +378,7 @@ public sealed class ConversationAutoTitleService
             var generationOptions = new GenerationOptions
             {
                 SessionId = sessionId?.Value,
+                UsagePurpose = BotNexus.Accounting.ProviderUsagePurpose.Auxiliary,
                 CancellationToken = ct
             };
             // #3833: the auto-title call goes through the auth manager's bounded invalidate-and-

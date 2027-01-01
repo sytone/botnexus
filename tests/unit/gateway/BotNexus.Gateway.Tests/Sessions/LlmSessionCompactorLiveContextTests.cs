@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BotNexus.Accounting;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -124,15 +125,35 @@ public sealed class LlmSessionCompactorLiveContextTests
     {
         var calls = new List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)>();
         var model = SessionModel(contextWindow: 200_000);
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = CreateClient(model, calls, ToolCallStream, attempts.Add);
         var source = new LiveContextSummarySource(
-            new CompactionSummaryInvoker(CreateClient(model, calls, ToolCallStream), null, NullLogger.Instance),
-            model, LiveContext(), new GenerationOptions());
+            new CompactionSummaryInvoker(client, null, NullLogger.Instance),
+            model, LiveContext(), new GenerationOptions
+            {
+                SessionId = SessionIdValue,
+                UsagePurpose = ProviderUsagePurpose.Delegated,
+                UsageRunId = "run-11",
+                UsageParentSessionId = "stale-parent"
+            });
+        var options = BaseOptions() with
+        {
+            UsageRunId = Domain.Primitives.AgentRunId.From("run-12"),
+            UsageParentSessionId = Domain.Primitives.SessionId.From("parent-session")
+        };
+        var compactor = new LlmSessionCompactor(client, NullLogger<LlmSessionCompactor>.Instance);
 
-        var result = await CreateCompactor(model, calls).CompactAsync(
-            CreateSession(), BaseOptions().WithLiveContext(source), CancellationToken.None);
+        var result = await compactor.CompactAsync(
+            CreateSession(), options.WithLiveContext(source), CancellationToken.None);
 
         result.Succeeded.ShouldBeTrue();
         calls.Count.ShouldBe(2);
+        attempts.Count.ShouldBe(2);
+        attempts.Select(a => a.AttemptId).ShouldBeUnique();
+        attempts.ShouldAllBe(a => a.Purpose == ProviderUsagePurpose.Compaction
+            && a.SessionId == SessionIdValue && a.RunId == "run-12"
+            && a.ParentSessionId == "parent-session");
+        calls[0].Context.SystemContext.ShouldBe(LiveContext().SystemContext);
         AssertFlattened(calls[1].Context);
     }
 
@@ -244,7 +265,8 @@ public sealed class LlmSessionCompactorLiveContextTests
     private static LlmClient CreateClient(
         LlmModel model,
         List<(LlmModel Model, ProviderContext Context, SimpleStreamOptions? Options)> calls,
-        Func<LlmStream>? firstStream = null)
+        Func<LlmStream>? firstStream = null,
+        Action<ProviderAttemptUsage>? observe = null)
     {
         var models = new ModelRegistry();
         models.Register(model.Provider, model);
@@ -258,7 +280,7 @@ public sealed class LlmSessionCompactorLiveContextTests
             });
         var providers = new ApiProviderRegistry();
         providers.Register(provider.Object);
-        return new LlmClient(providers, models);
+        return new LlmClient(providers, models, observe);
     }
 
     private static LlmStream SuccessStream()

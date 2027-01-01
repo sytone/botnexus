@@ -1,3 +1,6 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core;
 using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
@@ -16,6 +19,64 @@ namespace BotNexus.Agent.Providers.Copilot.Tests.Responses;
 
 public sealed class CopilotResponsesTransportTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompleteAsync_FailedResponse_PreservesUsageEvenWithoutContent(bool websocket)
+    {
+        string[] frames = ["""{"type":"response.failed","response":{"error":{"message":"rejected"},"usage":{"input_tokens":8,"output_tokens":0}}}"""];
+        var socket = new StubWebSocketTransport(messages: frames);
+        using var http = new HttpClient(new RecordingHandler(_ => SseResponse(frames)));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(MapModel(["/responses", "ws:/responses"]), BuildContext(), websocket ? Options() : SseOptions())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 0));
+    }
+
+    [Fact]
+    public async Task CompleteAsync_CancelledFrame_PreservesUsageAndDoesNotReplay()
+    {
+        string[] frames = ["""{"type":"response.cancelled","response":{"status":"cancelled","usage":{"input_tokens":9}}}"""];
+        var socket = new StubWebSocketTransport(messages: frames);
+        var handler = new RecordingHandler(_ => SseResponse(FixtureEvents()));
+        using var http = new HttpClient(handler);
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var result = await client.CompleteAsync(MapModel(["/responses", "ws:/responses"]), BuildContext(), Options())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        handler.RequestCount.ShouldBe(0);
+        result.StopReason.ShouldBe(StopReason.Aborted);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Cancelled);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 9));
+    }
+
+    [Fact]
+    public async Task CompleteAsync_WebSocketClose_SeparatesFallbackAndFinalUsage()
+    {
+        var socket = new StubWebSocketTransport();
+        using var http = new HttpClient(new RecordingHandler(_ => SseResponse(FixtureEvents())));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(MapModel(["/responses", "ws:/responses"]), BuildContext(), Options())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        attempts.Select(a => a.Outcome).ShouldBe(new[] { ProviderAttemptOutcome.Failed, ProviderAttemptOutcome.Succeeded });
+        attempts[0].Reported.ShouldBeNull();
+        attempts[1].Reported.ShouldBe(new ReportedUsage(true, 10, 5, TotalTokens: 15));
+    }
+
     [Fact]
     public void DiscoveryDescriptor_PreservesAdvertisedResponsesTransportsPrivately()
     {

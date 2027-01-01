@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using BotNexus.Agent.Providers.Core.Models;
 
 namespace BotNexus.Agent.Providers.Core;
@@ -16,6 +17,9 @@ public record class GenerationOptions
         CancellationToken = original.CancellationToken;
         CacheRetention = original.CacheRetention;
         SessionId = original.SessionId;
+        UsageRunId = original.UsageRunId;
+        UsageParentSessionId = original.UsageParentSessionId;
+        UsagePurpose = original.UsagePurpose;
         Reasoning = original.Reasoning;
         ThinkingBudgets = original.ThinkingBudgets;
     }
@@ -33,6 +37,15 @@ public record class GenerationOptions
     public CacheRetention CacheRetention { get; init; } = CacheRetention.Short;
     /// <summary>Correlation identifier for the logical session.</summary>
     public string? SessionId { get; init; }
+    /// <summary>Host run correlation, if available. Not provider request metadata.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? UsageRunId { get; init; }
+    /// <summary>Delegating session for attribution only; never the charge owner.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? UsageParentSessionId { get; init; }
+    /// <summary>Host classification of this generation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ProviderUsagePurpose UsagePurpose { get; init; } = ProviderUsagePurpose.Foreground;
     /// <summary>Requested reasoning level.</summary>
     public ThinkingLevel? Reasoning { get; init; }
     /// <summary>Optional token budgets for reasoning levels.</summary>

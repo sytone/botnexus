@@ -41,10 +41,14 @@ public sealed class AgentLoopRunnerToolResultBudgetTests
         var api = $"budget-run-evidence-{suppliedIdentity}-{cancelAtBoundary}";
         var tool = new ReceiptTool();
         var requests = 0;
-        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(api, simpleStreamFactory: (_, _, _) =>
-            Interlocked.Increment(ref requests) == 1
+        var purposes = new List<BotNexus.Accounting.ProviderUsagePurpose?>();
+        using var registration = TestHelpers.RegisterProvider(new TestApiProvider(api, simpleStreamFactory: (_, _, options) =>
+        {
+            purposes.Add(options?.UsagePurpose);
+            return Interlocked.Increment(ref requests) == 1
                 ? TestStreamFactory.CreateToolCallResponse(("call-0", tool.Name, new Dictionary<string, object?>()), ("call-1", tool.Name, new Dictionary<string, object?>()), ("call-2", tool.Name, new Dictionary<string, object?>()))
-                : TestStreamFactory.CreateTextResponse("summary")));
+                : TestStreamFactory.CreateTextResponse("summary");
+        }));
         var expectedIdentity = suppliedIdentity ? AgentRunId.From("configured-budget-run") : (AgentRunId?)null;
         var snapshots = new List<IReadOnlyList<GuardObservation>>();
         var events = new List<AgentEvent>();
@@ -61,6 +65,8 @@ public sealed class AgentLoopRunnerToolResultBudgetTests
                 return Task.CompletedTask;
             }, cancellation.Token);
         requests.ShouldBe(cancelAtBoundary ? 1 : 2);
+        purposes[0].ShouldBe(BotNexus.Accounting.ProviderUsagePurpose.Foreground);
+        if (!cancelAtBoundary) purposes[1].ShouldBe(BotNexus.Accounting.ProviderUsagePurpose.Summary);
         tool.Calls.ShouldBe(3);
         var runIdentity = events.OfType<AgentStartEvent>().ShouldHaveSingleItem().AgentRunId.ShouldNotBeNull();
         if (expectedIdentity is { } supplied) runIdentity.ShouldBe(supplied);

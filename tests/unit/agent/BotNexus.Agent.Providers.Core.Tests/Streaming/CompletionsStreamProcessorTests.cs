@@ -1,3 +1,5 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
 using System.Text;
 using System.Text.Json;
 using BotNexus.Agent.Providers.Core.Models;
@@ -24,6 +26,198 @@ public class CompletionsStreamProcessorTests
         Cost: new ModelCost(0, 0, 0, 0),
         ContextWindow: 128000,
         MaxTokens: 16384);
+
+    private sealed class ParserProvider(LlmStream stream) : IApiProvider
+    {
+        public string Api => Model.Api;
+        public LlmStream Stream(LlmModel model, Context context, StreamOptions? options = null) => stream;
+        public LlmStream StreamSimple(LlmModel model, Context context, SimpleStreamOptions? options = null) => stream;
+    }
+
+    [Theory]
+    [InlineData("response.completed", "completed", StopReason.Stop, ProviderAttemptOutcome.Succeeded)]
+    [InlineData("response.done", "completed", StopReason.Stop, ProviderAttemptOutcome.Succeeded)]
+    [InlineData("response.incomplete", null, StopReason.Length, ProviderAttemptOutcome.Incomplete)]
+    [InlineData("response.done", "incomplete", StopReason.Length, ProviderAttemptOutcome.Incomplete)]
+    [InlineData("response.done", "queued", StopReason.Stop, ProviderAttemptOutcome.Incomplete)]
+    [InlineData("response.completed", "in_progress", StopReason.Stop, ProviderAttemptOutcome.Incomplete)]
+    [InlineData("response.completed", "failed", StopReason.Error, ProviderAttemptOutcome.Failed)]
+    [InlineData("response.done", "cancelled", StopReason.Aborted, ProviderAttemptOutcome.Cancelled)]
+    [InlineData("response.cancelled", null, StopReason.Aborted, ProviderAttemptOutcome.Cancelled)]
+    [InlineData("response.failed", null, StopReason.Error, ProviderAttemptOutcome.Failed)]
+    [InlineData("error", null, StopReason.Error, ProviderAttemptOutcome.Failed)]
+    public async Task CompleteAsync_ResponsesJsonType_DispatchesDeltaAndTerminalOnce(
+        string type, string? status, StopReason reason, ProviderAttemptOutcome outcome)
+    {
+        foreach (var header in new[] { "", "event: message\n" })
+        foreach (var done in new[] { false, true })
+        {
+            var terminal = JsonSerializer.Serialize(new { type, response = new { status, usage = new { output_tokens = 2 } } });
+            var sse = header + """data: {"type":"response.created","response":{"id":"resp_1","usage":{"input_tokens":8}}}""" + "\n\n" +
+                header + """data: {"type":"response.output_text.delta","item_id":"msg","delta":"answer"}""" + "\n\n" +
+                header + "data: " + terminal;
+            var (result, attempt) = await CompleteResponsesAsync(sse, done);
+            attempt.Outcome.ShouldBe(outcome);
+            attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+            result.StopReason.ShouldBe(reason);
+            if (type != "response.cancelled")
+                result.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe("answer");
+            if (outcome == ProviderAttemptOutcome.Succeeded)
+            {
+                result.ResponseId.ShouldBe("resp_1");
+                result.Usage.Output.ShouldBe(2);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompleteAsync_NamedPlainTextFailure_PreservesPreviousUsageAndBoundsDiagnostic(bool done)
+    {
+        var sse = """data: {"type":"response.in_progress","usage":{"input_tokens":8,"output_tokens":2}}""" +
+            "\n\nevent: response.failed\ndata: peer rejected " + new string('x', 600);
+        var (result, attempt) = await CompleteResponsesAsync(sse, done);
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+        result.StopReason.ShouldBe(StopReason.Error);
+        result.ErrorMessage.ShouldNotBeNull().Length.ShouldBeLessThanOrEqualTo(512);
+        result.ErrorMessage.ShouldStartWith("peer rejected");
+        JsonSerializer.Serialize(attempt).ShouldNotContain("peer rejected");
+    }
+
+    [Theory]
+    [InlineData("event: response.failed\n", """{"type":"response.completed","usage":{"output_tokens":2}}""")]
+    [InlineData("event: response.done\n", """{"response":{"error":{"message":"rejected"}},"usage":{"output_tokens":2}}""")]
+    public async Task CompleteAsync_ResponsesFailureOverridesCompletion_RetainsCounters(string header, string payload)
+    {
+        var sse = """data: {"usage":{"input_tokens":8}}""" + "\n\n" + header + "data: " + payload;
+        var (result, attempt) = await CompleteResponsesAsync(sse, false);
+        result.StopReason.ShouldBe(StopReason.Error);
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+    }
+
+    private static async Task<(AssistantMessage, ProviderAttemptUsage)> CompleteResponsesAsync(string sse, bool done)
+    {
+        var stream = new LlmStream();
+        var registry = new ApiProviderRegistry();
+        registry.Register(new ParserProvider(stream));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var pending = client.CompleteAsync(Model, new Context(null, []));
+        using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse + (done ? "\n\ndata: [DONE]\n\n" : ""))));
+        try
+        {
+            await ResponsesStreamParser.ParseAsync(stream, reader, Model, null, Model.Api,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                (s, m, message, content) => ResponsesStreamEngine.EmitError(s, m.Api, m, message, content),
+                null, null, CancellationToken.None);
+        }
+        catch (OperationCanceledException)
+        {
+            ResponsesStreamEngine.EmitAborted(stream, Model.Api, Model);
+        }
+        return (await pending.WaitAsync(TimeSpan.FromSeconds(10)), attempts.ShouldHaveSingleItem());
+    }
+
+    [Theory]
+    [InlineData("compat", false)]
+    [InlineData("compat", true)]
+    [InlineData("standard", false)]
+    [InlineData("standard", true)]
+    [InlineData("standard-named", true)]
+    [InlineData("compat-named", false)]
+    [InlineData("standard-typed", false)]
+    [InlineData("compat-typed", true)]
+    [InlineData("responses", false)]
+    [InlineData("responses", true)]
+    [InlineData("responses-typed", true)]
+    [InlineData("responses-failed", false)]
+    [InlineData("responses-named", true)]
+    public async Task CompleteAsync_ExplicitStreamError_FailsOnceWithMergedUsage(string parser, bool done)
+    {
+        var stream = new LlmStream();
+        var registry = new ApiProviderRegistry();
+        registry.Register(new ParserProvider(stream));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var pending = client.CompleteAsync(Model, new Context(null, []));
+        var responses = parser.StartsWith("responses", StringComparison.Ordinal);
+        var prior = responses
+            ? "event: response.in_progress\n" + """data: {"response":{"usage":{"input_tokens":8}}}"""
+            : """data: {"choices":[],"usage":{"prompt_tokens":8}}""";
+        var error = parser switch
+        {
+            "standard-named" or "compat-named" => "event: error\n" + """data: {"message":"private-marker","usage":{"completion_tokens":2}}""",
+            "standard-typed" or "compat-typed" => """data: {"type":"error","message":"private-marker","usage":{"completion_tokens":2}}""",
+            "responses-typed" => """data: {"type":"error","message":"private-marker","usage":{"output_tokens":2}}""",
+            "responses-failed" => """data: {"type":"response.failed","response":{"error":{"message":"private-marker"},"usage":{"output_tokens":2}}}""",
+            "responses-named" => "event: error\n" + """data: {"response":null,"message":"private-marker","usage":{"output_tokens":2}}""",
+            "responses" => """data: {"error":{"message":"private-marker"},"usage":{"output_tokens":2}}""",
+            _ => """data: {"error":{"message":"private-marker"},"usage":{"completion_tokens":2}}"""
+        };
+        var sse = prior + "\n\n" + error + "\n\n" + (done ? "data: [DONE]\n\n" : "");
+        using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
+        var processor = new CompletionsStreamProcessor();
+        if (responses)
+            await ResponsesStreamParser.ParseAsync(stream, reader, Model, null, Model.Api,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                (s, m, message, content) => ResponsesStreamEngine.EmitError(s, m.Api, m, message, content),
+                null, null, CancellationToken.None);
+        else if (parser.StartsWith("compat", StringComparison.Ordinal))
+            await processor.ParseCompatAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                (reason, _) => CompletionsStreamEngine.MapStopReason(reason), CancellationToken.None);
+        else
+            await processor.ParseCompletionsAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                CompletionsStreamEngine.MapStopReason, (raw, _) => raw,
+                (s, m, message, content) => CompletionsStreamEngine.EmitError(s, m.Api, m, message, content),
+                null, CancellationToken.None);
+
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+        JsonSerializer.Serialize(attempt).ShouldNotContain("private-marker");
+        result.StopReason.ShouldBe(StopReason.Error);
+    }
+
+    [Theory]
+    [InlineData(false, false, ProviderAttemptOutcome.Incomplete)]
+    [InlineData(true, false, ProviderAttemptOutcome.Incomplete)]
+    [InlineData(false, true, ProviderAttemptOutcome.Succeeded)]
+    [InlineData(true, true, ProviderAttemptOutcome.Succeeded)]
+    public async Task CompleteAsync_CompletionsUsageBeforeEof_RequiresDoneForSuccess(
+        bool compat, bool done, ProviderAttemptOutcome expected)
+    {
+        var stream = new LlmStream();
+        var registry = new ApiProviderRegistry();
+        registry.Register(new ParserProvider(stream));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var pending = client.CompleteAsync(Model, new Context(null, []));
+        var sse = """
+            data: {"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]}
+
+            data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":2}}
+            """ + (done ? "\n\ndata: [DONE]\n\n" : "\n\n");
+        using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
+        var processor = new CompletionsStreamProcessor();
+        if (compat)
+            await processor.ParseCompatAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                (reason, _) => CompletionsStreamEngine.MapStopReason(reason), CancellationToken.None);
+        else
+            await processor.ParseCompletionsAsync(stream, reader, Model, Model.Api, CompletionsStreamEngine.ParseUsage,
+                CompletionsStreamEngine.MapStopReason, (raw, _) => raw,
+                (_, _, _, _) => throw new InvalidOperationException(), null, CancellationToken.None);
+
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        result.StopReason.ShouldBe(StopReason.Stop);
+        result.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe("answer");
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Reported.ShouldBe(new ReportedUsage(true, 8, 2));
+        attempt.Outcome.ShouldBe(expected);
+    }
 
     /// <summary>
     /// Drives <see cref="CompletionsStreamProcessor.ParseCompletionsAsync"/> over a literal SSE

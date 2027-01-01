@@ -607,6 +607,7 @@ public sealed class PluginAgentDescriptorFenceTests
                 DefaultSkills = System.Text.Json.JsonSerializer.SerializeToElement(new { enabled = true })
             },
             [nameof(AgentDescriptor.Enabled)] = baseline => baseline with { Enabled = false },
+            [nameof(AgentDescriptor.UsageParentSessionId)] = baseline => baseline with { UsageParentSessionId = BotNexus.Domain.Primitives.SessionId.From("parent") },
             [nameof(AgentDescriptor.Kind)] = baseline => baseline with { Kind = AgentKind.SubAgent },
             [nameof(AgentDescriptor.CompactionTokenCeiling)] = baseline => baseline with { CompactionTokenCeiling = 24_000 },
             [nameof(AgentDescriptor.IsolationStrategy)] = baseline => baseline with { IsolationStrategy = "container" },

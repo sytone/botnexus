@@ -11,6 +11,64 @@ Sessions are persisted via `ISessionStore`, which supports two backend implement
 
 All implementations share common query patterns and lifecycle operations.
 
+## Read provider attempts separately from session history
+
+For developers comparing model calls, `SqliteSessionStore` also implements `IProviderUsageStore`. This optional .NET interface is not a transcript field, a new HTTP route or the [provider quota API](../api/provider-usage.md). Use `ReadProviderUsageAsync(sessionId, limit, cursor)` for each session you own. Start with a null cursor and a limit from 1 to 250. Read newest first and pass `NextCursor` unchanged until it is null. Each page is a separate read. While any provider usage writer is registered, reads for **all sessions** in the store are provisional (`IsIncomplete` is true), even when the queue is empty. For a final comparison, wait until all writers retire cleanly, then check for other gaps. Count session-level coverage flags and losses once, not once per page.
+
+Each `Items` entry is one `ProviderAttemptUsage`, not one turn or one streaming update:
+
+| Fields | Meaning |
+| --- | --- |
+| `AttemptId`, `RecordedAt` | Unique observation ID and UTC observation time. Rewriting a retained ID does not add a second row. A retry has a new ID. |
+| `SessionId`, `ParentSessionId`, `RunId` | Owner and optional correlation. Read child sessions separately. Match their parent and count each attempt once. Do not assume a child shares its parent's run ID. |
+| `Provider`, `ModelId`, `Purpose`, `Outcome` | Catalog labels where available; foreground, delegated, compaction, auxiliary or summary work; succeeded, failed, cancelled or incomplete. A failure can still have usage. |
+| `Reported` | Optional provider counters before billing adjustments. `Input`, `Output`, `CacheRead`, `CacheWrite`, `Reasoning` and `TotalTokens` are nullable. Null means unknown; zero is a measurement. Do not add reasoning to output or reconstruct missing totals. |
+
+Use `Reported.PromptTokens` rather than adding every counter. For Chat Completions and Responses, `InputIncludesCache` is true: prompt or input tokens already include cache tokens. For Messages (including Anthropic and Copilot Messages), input excludes cache reads and creation. The helper adds the reported disjoint buckets to input. Missing buckets remain unknown, so that sum can be partial. Repeated cumulative stream snapshots update the same attempt; do not sum them. Cache fields vary by transport. A reported cached count need not mean a billed discount.
+
+`IsIncomplete` warns about gaps such as legacy or empty history, missing core measurements, cancellation, loss or eviction. It does not certify optional counters. `LostCount` tracks known dropped observations; `EvictedCount` tracks retention (default 2,048 attempts per session). The gateway queues writes without blocking inference. A crash, unavailable owner or failed loss write may leave no durable count. Uninstrumented calls and stores without this capability provide no evidence. Deleting a session removes its observations and coverage state.
+
+Keep correlation IDs local. Publish aggregates, not prompts, responses, headers, credentials, endpoints or raw rows. The existing provider request and duration metrics use provider, model and outcome; token metrics use provider, model and direction. They are not a per-session ledger.
+
+### Reproduce a matched synthetic comparison
+
+Use [Running tests](running-tests.md) and inspect `ProviderUsageReportTests` in `BotNexus.Gateway.Integration.Tests`. The fixtures use local parsers, not live accounts. `Compare_MatchedDispatches_UsesAdapterReadsAndCountsEachAttemptOnce` emits `Synthetic: true`, a shared `Workload`, a route label and `Before` and `After` aggregates for each adapter.
+
+The test records the adapter enum (not a URL), round and logical call at dispatch. A separate observer for each call numbers its attempts. `AttemptId` joins this local evidence to reopened rows; it does not identify a retry group. Neither row order nor a shared run proves a retry. The ledger alone cannot distinguish the two inclusive routes.
+
+Exclude the warmup. Match both measured rounds by route, call and attempt position, checking provider, model, ownership, purpose and outcome. Reject unknown or mismatched routes, missing or duplicate attempts, unfinished pages, incomplete coverage, loss, eviction, missing cache splits and invalid counters. Divide the sum of read tokens by the sum of positive prompt tokens. Keep the raw `Reported` counters unchanged.
+
+| Adapter | Baseline wire counters | Read tokens / prompt tokens |
+| --- | --- | --- |
+| Chat Completions | 1,000 input includes 400 cached, of which 100 are writes | (400 − 100) / 1,000 = 30% |
+| Responses | 1,000 input includes 400 reads and 100 separate writes | 400 / 1,000 = 40% |
+| Messages | 500 input, 400 reads and 100 writes are disjoint | 400 / (500 + 400 + 100) = 40% |
+
+Each measured round has one failed call with a successful retry, an independent failure and success, compaction and delegation. Count all six attempts once, including overhead. Only the retry changes to 500 cached tokens on the second side; Messages reduces uncached input to 400 to keep the same prompt size.
+
+### Interpret partial diagnostics
+
+`ReadProviderUsageAsync_MatchedRounds_ReportsOnlyAttributedMeasurements` emits a separate diagnostic example. Missing cache counters prevent a complete comparison even when `Incomplete` is false.
+
+1. Both sides use provider `fixture`, model `fixture-model`, the same synthetic prompt, temperature 0, maximum output 128 and no tools. Each side runs one excluded warmup and two measured rounds in separate sessions.
+2. Each round replays a failed foreground attempt, its successful retry, compaction and a delegated call. Only the retry's synthetic cached count changes, from 20 to 80. The fixture uses the Responses parser, stream retry boundary and client observer, then appends directly to SQLite and reopens it. It does not test queue timing, real cache warmup or model quality.
+3. Compare the following expected values. Each group reports `Attempts`, `Prompt` and `Output` in that order. Groups partition `All`; do not add them to it. The two attempts share one dispatch observer. Production rows have no retry link, so a success after a failure alone does not prove a retry.
+
+| Report field | Before | After |
+| --- | --- | --- |
+| `All` | 8 / 600 / 40 | 8 / 600 / 40 |
+| `FailedForeground` | 2 / 200 / 0 | 2 / 200 / 0 |
+| `Retry` | 2 / 200 / 20 | 2 / 200 / 20 |
+| `Compaction` | 2 / 120 / 10 | 2 / 120 / 10 |
+| `Delegated` | 2 / 80 / 10 | 2 / 80 / 10 |
+| `CacheKnownAttempts` | 6 | 6 |
+| `CacheRead` / `CacheKnownPrompt` | 120 / 480 | 240 / 480 |
+| `CacheReadRatio` | 0.25 | 0.50 |
+| `CacheWrite`, `ProviderTotal` | null, null | null, null |
+| `Incomplete`, `Lost`, `Evicted` | false, 0, 0 | false, 0, 0 |
+
+This partial ratio divides summed Responses cache reads by summed positive prompt tokens **on the same attempts with known reads**. Delegation reports zero reads and counts; compaction reports none and is excluded from both sums. No eligible denominator means a null ratio. Group token sums are null if a required counter is missing. These numbers check accounting only. They show neither real savings nor cost, latency or quality improvements.
+
 ## ISessionStore Interface
 
 ```csharp

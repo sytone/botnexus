@@ -54,6 +54,7 @@ internal static class AnthropicStreamParser
         var stopReason = StopReason.Stop;
         string? currentEvent = null;
         var firstTokenFired = false;
+        var messageStopped = false;
 
         while (!ct.IsCancellationRequested)
         {
@@ -107,12 +108,16 @@ internal static class AnthropicStreamParser
                     mapStopReason,
                     ref responseId,
                     ref stopReason,
+                    ref messageStopped,
                     out usage);
+                stream.CaptureUsage(usage.Reported);
             }
 
             currentEvent = null;
         }
 
+        ct.ThrowIfCancellationRequested();
+        if (!messageStopped) stream.MarkAttemptIncomplete();
         return (usage, responseId, stopReason);
     }
 
@@ -137,6 +142,7 @@ internal static class AnthropicStreamParser
         Func<string?, StopReason> mapStopReason,
         ref string? responseId,
         ref StopReason stopReason,
+        ref bool messageStopped,
         out Usage updatedUsage)
     {
         updatedUsage = usage;
@@ -152,7 +158,7 @@ internal static class AnthropicStreamParser
                     if (msg.TryGetProperty("id", out var id))
                         responseId = id.GetString();
                     if (msg.TryGetProperty("usage", out var msgUsage))
-                        updatedUsage = UpdateUsage(updatedUsage, msgUsage);
+                        updatedUsage = WireUsage.Messages(msgUsage, updatedUsage);
                 }
                 stream.Push(new StartEvent(
                     buildMessage(model, contentBlocks, updatedUsage, StopReason.Stop, null, responseId)));
@@ -182,13 +188,16 @@ internal static class AnthropicStreamParser
                     stopReason = mapStopReason(sr.GetString());
                 }
                 if (data.TryGetProperty("usage", out var deltaUsage))
-                    updatedUsage = UpdateUsage(updatedUsage, deltaUsage);
+                    updatedUsage = WireUsage.Messages(deltaUsage, updatedUsage);
                 break;
 
             case "message_stop":
+                messageStopped = true;
                 break;
 
             case "error":
+                if (data.TryGetProperty("usage", out var errorUsage))
+                    stream.CaptureUsage(WireUsage.Messages(errorUsage, updatedUsage).Reported);
                 var errorMsg = data.TryGetProperty("error", out var err)
                     ? err.TryGetProperty("message", out var m) ? m.GetString() : "Unknown error"
                     : "Unknown error";
@@ -388,19 +397,5 @@ internal static class AnthropicStreamParser
                 stream.Push(new ToolCallEndEvent(index, toolCall, toolPartial));
                 break;
         }
-    }
-
-    private static Usage UpdateUsage(Usage usage, JsonElement usageElement)
-    {
-        var updated = usage;
-        if (usageElement.TryGetProperty("input_tokens", out var it))
-            updated = updated with { Input = it.GetInt32() };
-        if (usageElement.TryGetProperty("output_tokens", out var ot))
-            updated = updated with { Output = ot.GetInt32() };
-        if (usageElement.TryGetProperty("cache_read_input_tokens", out var cr))
-            updated = updated with { CacheRead = cr.GetInt32() };
-        if (usageElement.TryGetProperty("cache_creation_input_tokens", out var cw))
-            updated = updated with { CacheWrite = cw.GetInt32() };
-        return updated;
     }
 }

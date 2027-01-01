@@ -440,6 +440,7 @@ public sealed partial class DefaultSubAgentManager : ISubAgentManager
                     AgentId = childAgentId,
                     DisplayName = $"{baseDescriptor.DisplayName} ({archetype.Value})",
                     Kind = AgentKind.SubAgent,
+                    UsageParentSessionId = request.ParentSessionId,
                     // #2136: apply the archetype/customisation tool restriction and any system-prompt
                     // override onto the parent clone. A null toolIds means "inherit the parent's tools".
                     ToolIds = toolIds is { Count: > 0 } ? toolIds : baseDescriptor.ToolIds,

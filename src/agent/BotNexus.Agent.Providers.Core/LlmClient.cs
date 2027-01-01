@@ -1,3 +1,4 @@
+using BotNexus.Accounting;
 using System.Diagnostics;
 using BotNexus.Agent.Providers.Core.Diagnostics;
 using BotNexus.Agent.Providers.Core.Models;
@@ -5,6 +6,12 @@ using BotNexus.Agent.Providers.Core.Registry;
 using BotNexus.Agent.Providers.Core.Streaming;
 
 namespace BotNexus.Agent.Providers.Core;
+
+/// <summary>
+/// Admit a stream before dispatch or throw if accounting has closed. The returned lease
+/// ends after final observation; hosts without a durable writer may return null.
+/// </summary>
+public delegate IDisposable? ProviderStreamAdmission();
 
 /// <summary>
 /// Top-level streaming functions. Port of pi-mono's stream.ts.
@@ -21,8 +28,23 @@ public sealed class LlmClient
     /// </summary>
     public ModelRegistry Models { get; }
 
+    private readonly Action<ProviderAttemptUsage>? _observe;
+    private readonly ProviderStreamAdmission? _admitStream;
+
     public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry)
+        : this(apiProviderRegistry, modelRegistry, null) { }
+
+    /// <summary>Optional synchronous usage observation. Observer failures never change provider results.</summary>
+    public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry,
+        Action<ProviderAttemptUsage>? observeAttempt)
+        : this(apiProviderRegistry, modelRegistry, observeAttempt, null) { }
+
+    /// <summary>Optionally track observed streams from dispatch through their last attempt.</summary>
+    public LlmClient(ApiProviderRegistry apiProviderRegistry, ModelRegistry modelRegistry,
+        Action<ProviderAttemptUsage>? observeAttempt, ProviderStreamAdmission? admitStream)
     {
+        _admitStream = admitStream;
+        _observe = observeAttempt;
         ApiProviders = apiProviderRegistry ?? throw new ArgumentNullException(nameof(apiProviderRegistry));
         Models = modelRegistry ?? throw new ArgumentNullException(nameof(modelRegistry));
     }
@@ -43,7 +65,7 @@ public sealed class LlmClient
         {
             var provider = ResolveProvider(model.Api);
             ValidatePreparedPair(provider, model, context, options);
-            var stream = provider.Stream(model, context, options);
+            var stream = Invoke(model, options, () => provider.Stream(model, context, options));
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
         }
@@ -81,7 +103,7 @@ public sealed class LlmClient
         {
             var provider = ResolveProvider(model.Api);
             ValidatePreparedPair(provider, model, context, options);
-            var stream = provider.StreamSimple(model, context, options);
+            var stream = Invoke(model, options, () => provider.StreamSimple(model, context, options));
             activity?.SetStatus(ActivityStatusCode.Ok);
             return stream;
         }
@@ -197,6 +219,9 @@ public sealed class LlmClient
             CancellationToken = generation.CancellationToken,
             CacheRetention = generation.CacheRetention,
             SessionId = generation.SessionId,
+            UsageRunId = generation.UsageRunId,
+            UsageParentSessionId = generation.UsageParentSessionId,
+            UsagePurpose = generation.UsagePurpose,
             Reasoning = generation.Reasoning,
             ThinkingBudgets = generation.ThinkingBudgets,
             ApiKey = execution?.ApiKey,
@@ -212,6 +237,48 @@ public sealed class LlmClient
             StreamIdleTimeoutMs = execution?.StreamIdleTimeoutMs
         };
     }
+
+    private LlmStream Invoke(LlmModel model, GenerationOptions? options, Func<LlmStream> start)
+    {
+        if (_observe is null) return start();
+        var observe = CreateObserver(_observe, model.Provider, model.Id, new GenerationOptions
+        {
+            SessionId = options?.SessionId,
+            UsageParentSessionId = options?.UsageParentSessionId,
+            UsageRunId = options?.UsageRunId,
+            UsagePurpose = options?.UsagePurpose ?? ProviderUsagePurpose.Foreground
+        });
+        var lease = _admitStream?.Invoke();
+        try
+        {
+            var stream = start();
+            stream.ObserveAttempts(observe, lease);
+            return stream;
+        }
+        catch (Exception ex)
+        {
+            using (lease)
+            {
+                observe(ex is OperationCanceledException && options?.CancellationToken.IsCancellationRequested == true
+                    ? ProviderAttemptOutcome.Cancelled : ProviderAttemptOutcome.Failed, null);
+            }
+            throw;
+        }
+    }
+
+    // Keep provider credentials, request bodies and cancellation registrations out of the stream callback.
+    private static Action<ProviderAttemptOutcome, ReportedUsage?> CreateObserver(
+        Action<ProviderAttemptUsage> observers, string provider, string model, GenerationOptions correlation) =>
+        (outcome, reported) =>
+        {
+            var attempt = ProviderAttemptUsage.Create(correlation, provider, model, outcome, reported);
+            foreach (var observer in Delegate.EnumerateInvocationList(observers))
+            {
+                try { observer(attempt); }
+                catch (Exception) { Trace.TraceWarning("Provider usage observer failed; accounting may be incomplete."); }
+            }
+        };
+
     private IApiProvider ResolveProvider(string api)
     {
         return ApiProviders.Get(api)

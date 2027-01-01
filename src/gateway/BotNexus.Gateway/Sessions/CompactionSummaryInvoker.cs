@@ -45,6 +45,9 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
             var generationOptions = generation with
             {
                 CancellationToken = attemptToken,
+                UsagePurpose = BotNexus.Accounting.ProviderUsagePurpose.Compaction,
+                UsageRunId = options.UsageRunId?.Value,
+                UsageParentSessionId = options.UsageParentSessionId?.Value,
                 MaxTokens = Math.Max(1, Math.Min(options.MaxSummaryChars,
                     model.MaxTokens > 0 ? model.MaxTokens : options.MaxSummaryChars))
             };

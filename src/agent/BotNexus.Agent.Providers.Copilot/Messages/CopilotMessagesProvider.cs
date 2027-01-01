@@ -72,7 +72,6 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         {
             var usage = Usage.Empty();
             string? responseId = null;
-            var stopReason = StopReason.Stop;
             var contentBlocks = new List<ContentBlock>();
             using var activity = ProviderDiagnostics.Source.StartActivity("provider.copilot-messages.stream", ActivityKind.Client);
             activity?.SetTag("botnexus.provider.name", model.Provider);
@@ -82,14 +81,19 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
             try
             {
                 ct.ThrowIfCancellationRequested();
-                await StreamCoreAsync(model, context, options, capture, stream,
-                    contentBlocks, usage,
-                    updatedUsage => usage = updatedUsage,
-                    id => responseId = id,
-                    reason => stopReason = reason, ct);
+                var result = await StreamCoreAsync(model, context, options, capture, stream, contentBlocks, usage, ct);
+                usage = result.Usage;
+                responseId = result.ResponseId;
+                if (!result.MessageStopped)
+                {
+                    const string diagnostic = "Copilot streaming error: stream ended before message_stop.";
+                    stream.PushIncompleteError(BuildMessage(model, contentBlocks, usage, StopReason.Error, diagnostic, responseId));
+                    activity?.SetStatus(ActivityStatusCode.Error, diagnostic);
+                    return;
+                }
 
-                var final = BuildMessage(model, contentBlocks, usage, stopReason, null, responseId);
-                stream.Push(new DoneEvent(stopReason, final));
+                var final = BuildMessage(model, contentBlocks, usage, result.StopReason, null, responseId);
+                stream.Push(new DoneEvent(result.StopReason, final));
                 stream.End(final);
                 activity?.SetStatus(ActivityStatusCode.Ok);
             }
@@ -190,11 +194,9 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         return Stream(model, context, copilotOpts);
     }
 
-    private async Task StreamCoreAsync(
+    private async Task<CopilotMessagesStreamParser.StreamResult> StreamCoreAsync(
         LlmModel model, Context context, StreamOptions? options,
         Headers.CopilotHeaderCapture capture, LlmStream stream, List<ContentBlock> contentBlocks, Usage initialUsage,
-        Action<Usage> setUsage,
-        Action<string?> setResponseId, Action<StopReason> setStopReason,
         CancellationToken ct)
     {
         var copilotOpts = options as CopilotMessagesOptions;
@@ -252,6 +254,8 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 using var httpRequest = BuildHttpRequest(
                     requestBody, baseUrl, apiKey, copilotOpts, model, context, hasImages, headerOptions);
                 Fusion.CopilotFusionSession.Apply(httpRequest, options);
+                if (attempt > 0) stream.BeginRetry();
+                stream.TrackRequest(httpRequest);
                 response = await _httpClient.SendAsync(
                     httpRequest, HttpCompletionOption.ResponseHeadersRead, effectiveCt);
 
@@ -299,7 +303,7 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 }
                 : null;
 
-            var result = await CopilotMessagesStreamParser.ProcessStreamAsync(
+            return await CopilotMessagesStreamParser.ProcessStreamAsync(
                 responseStream,
                 model,
                 stream,
@@ -311,14 +315,6 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
                 onFirstToken,
                 StreamIdleTimeout.Resolve(options),
                 secretRedactor);
-
-            // Publish parsed metadata before reporting incomplete EOF so the terminal error
-            // retains the response identity and usage, rather than losing parser-local state.
-            setUsage(result.Usage);
-            setResponseId(result.ResponseId);
-            setStopReason(result.StopReason);
-            if (!result.MessageStopped)
-                throw new InvalidOperationException("Copilot streaming error: stream ended before message_stop.");
         }
         finally
         {

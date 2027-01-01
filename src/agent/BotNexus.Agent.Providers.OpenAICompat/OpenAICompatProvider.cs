@@ -174,6 +174,7 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
 
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
+        stream.TrackRequest(request);
         using var response = await _httpClient.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, ct);
 
@@ -541,14 +542,14 @@ public sealed class OpenAICompatProvider(HttpClient httpClient) : IApiProvider
 
     private static Usage ParseUsage(JsonElement usageProp, Usage usage, LlmModel model)
     {
-        var updated = usage;
-        if (usageProp.TryGetProperty("prompt_tokens", out var inputTokens))
-            updated = updated with { Input = inputTokens.GetInt32() };
-        if (usageProp.TryGetProperty("completion_tokens", out var outputTokens))
-            updated = updated with { Output = outputTokens.GetInt32() };
-        if (usageProp.TryGetProperty("total_tokens", out var totalTokens))
-            updated = updated with { TotalTokens = totalTokens.GetInt32() };
-
+        var reported = WireUsage.Completions(usageProp, usage.Reported);
+        var updated = usage with
+        {
+            Reported = reported,
+            Input = reported.Input ?? usage.Input,
+            Output = reported.Output ?? usage.Output,
+            TotalTokens = reported.TotalTokens ?? usage.TotalTokens
+        };
         return updated with { Cost = ModelRegistry.CalculateCost(model, updated) };
     }
 

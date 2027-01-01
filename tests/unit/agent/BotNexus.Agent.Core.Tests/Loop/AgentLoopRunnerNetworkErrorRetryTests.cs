@@ -45,13 +45,29 @@ public class AgentLoopRunnerNetworkErrorRetryTests
                 ? NetworkErrorStream()
                 : TestStreamFactory.CreateTextResponse("recovered"));
 
+        var config = CreateConfig("network-error-clears-test");
+        var observed = new List<BotNexus.Accounting.ProviderAttemptUsage>();
         var result = await AgentLoopRunner.RunAsync(
             [new AgentUserMessage("test")],
             new AgentContext(null, [], []),
-            CreateConfig("network-error-clears-test"),
+            config with
+            {
+                LlmClient = new LlmClient(config.LlmClient.ApiProviders, config.LlmClient.Models, observed.Add),
+                AgentRunId = AgentRunId.From("run-42"),
+                GenerationSettings = config.GenerationSettings with { SessionId = "retry-owner" }
+            },
             _ => Task.CompletedTask,
             CancellationToken.None);
 
+        observed.Count.ShouldBe(3);
+        observed.Select(a => a.AttemptId).ShouldBeUnique();
+        observed.ShouldAllBe(a => a.SessionId == "retry-owner" && a.RunId == "run-42");
+        observed.Select(a => a.Outcome).ShouldBe(new[]
+        {
+            BotNexus.Accounting.ProviderAttemptOutcome.Failed,
+            BotNexus.Accounting.ProviderAttemptOutcome.Failed,
+            BotNexus.Accounting.ProviderAttemptOutcome.Succeeded
+        });
         attempts.ShouldBe(3, "network_error must be retried, not returned as a terminal message");
         result.OfType<AssistantAgentMessage>().ShouldContain(m => m.Content == "recovered");
     }

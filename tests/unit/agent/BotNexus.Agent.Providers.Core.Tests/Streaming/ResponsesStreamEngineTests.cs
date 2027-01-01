@@ -1,4 +1,5 @@
 using System.Text;
+using BotNexus.Accounting;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Streaming;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -24,6 +25,74 @@ public class ResponsesStreamEngineTests
         Cost: new ModelCost(1.0m, 2.0m, 0.5m, 1.5m),
         ContextWindow: 200000,
         MaxTokens: 16384);
+
+    [Theory]
+    [InlineData("response.in_progress", "in_progress", StopReason.Stop, false)]
+    [InlineData("response.incomplete", "incomplete", StopReason.Length, false)]
+    [InlineData("response.done", "incomplete", StopReason.Length, true)]
+    [InlineData("response.completed", "incomplete", StopReason.Length, false)]
+    public async Task ParseAsync_UnfinishedResponse_RetainsCountersWithoutSuccess(
+        string eventName, string status, StopReason reason, bool forward)
+    {
+        var destination = new LlmStream();
+        var stream = forward ? new LlmStream(destination) : destination;
+        var attempts = new List<(ProviderAttemptOutcome Outcome, ReportedUsage? Usage)>();
+        destination.ObserveAttempts((outcome, usage) => attempts.Add((outcome, usage)), null);
+        var sse = $"event: {eventName}\n" +
+            $$$$"""data: {"response":{"status":"{{{{status}}}}","usage":{"input_tokens":40,"output_tokens":7,"total_tokens":47}}}""" + "\n\n";
+        using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(sse)));
+        await ResponsesStreamParser.ParseAsync(stream, reader, Model(), null, "openai-responses",
+            NullLogger.Instance, (_, _, _, _) => throw new InvalidOperationException(), null, null, CancellationToken.None);
+
+        var result = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        if (forward) destination.End(result);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Usage.ShouldBe(new ReportedUsage(true, 40, 7, TotalTokens: 47));
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Incomplete);
+        result.StopReason.ShouldBe(reason);
+    }
+
+    [Theory]
+    [InlineData(false, ProviderAttemptOutcome.Incomplete, StopReason.Stop)]
+    [InlineData(true, ProviderAttemptOutcome.Cancelled, StopReason.Aborted)]
+    public async Task ParseEventsAsync_EofAfterUsage_DistinguishesCancellationFromIncomplete(
+        bool cancelDuringRead, ProviderAttemptOutcome expectedOutcome, StopReason expectedReason)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var stream = new LlmStream();
+        var attempts = new List<(ProviderAttemptOutcome Outcome, ReportedUsage? Usage)>();
+        stream.ObserveAttempts((outcome, usage) => attempts.Add((outcome, usage)), null);
+        var reads = 0;
+        async ValueTask<ResponsesEvent?> ReadEvent(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (++reads == 1)
+                return new ResponsesEvent("response.in_progress",
+                    """{"response":{"status":"in_progress","usage":{"input_tokens":40,"output_tokens":7,"total_tokens":47}}}""");
+
+            await Task.Yield();
+            if (cancelDuringRead) cancellation.Cancel();
+            return null;
+        }
+
+        var model = Model();
+        try
+        {
+            await ResponsesStreamParser.ParseEventsAsync(stream, ReadEvent, model, null, model.Api,
+                NullLogger.Instance, (_, _, _, _) => throw new InvalidOperationException(), null, null, cancellation.Token);
+        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == cancellation.Token && cancellation.IsCancellationRequested)
+        {
+            ResponsesStreamEngine.EmitAborted(stream, model.Api, model);
+        }
+
+        reads.ShouldBe(2);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Usage.ShouldBe(new ReportedUsage(true, 40, 7, TotalTokens: 47));
+        attempt.Outcome.ShouldBe(expectedOutcome);
+        var result = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        result.StopReason.ShouldBe(expectedReason);
+    }
 
     [Fact]
     public async Task EmitError_PushesErrorEventWithEmptyContentAndMessage()

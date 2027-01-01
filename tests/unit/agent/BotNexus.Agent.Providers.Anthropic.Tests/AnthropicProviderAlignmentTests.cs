@@ -1,3 +1,6 @@
+using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.Resilience;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -9,6 +12,111 @@ namespace BotNexus.Agent.Providers.Anthropic.Tests;
 
 public class AnthropicProviderAlignmentTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompleteAsync_InternalRetry_RecordsEachSendAndIsolatesObserverFailures(bool transport)
+    {
+        var sends = 0;
+        var handler = new RecordingHandler(_ => ++sends == 1
+            ? transport ? throw new HttpRequestException("transport", new IOException())
+                : new HttpResponseMessage(HttpStatusCode.BadGateway)
+            : SseResponse("""
+                event: message_start
+                data: {"type":"message_start","message":{"usage":{"input_tokens":3}}}
+
+                event: message_stop
+                data: {"type":"message_stop"}
+                """));
+        using var http = new HttpClient(new TransientHttpRetryHandler(baseDelay: TimeSpan.FromMilliseconds(1))
+        {
+            InnerHandler = handler
+        });
+        var registry = new ApiProviderRegistry();
+        registry.Register(new AnthropicProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        Action<ProviderAttemptUsage> observer = _ => throw new OperationCanceledException();
+        observer += attempts.Add;
+        var client = new LlmClient(registry, new ModelRegistry(), observer);
+        var result = await client.CompleteAsync(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key", SessionId = "session-a" }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        sends.ShouldBe(2);
+        result.StopReason.ShouldBe(StopReason.Stop);
+        attempts.Select(a => a.Outcome).ShouldBe(new[] { ProviderAttemptOutcome.Failed, ProviderAttemptOutcome.Succeeded });
+        attempts.Select(a => a.AttemptId).ShouldBeUnique();
+        attempts.ShouldAllBe(a => a.SessionId == "session-a");
+        attempts[0].Reported.ShouldBeNull();
+        attempts[1].Reported.ShouldBe(new ReportedUsage(false, 3));
+    }
+
+    [Theory]
+    [InlineData(false, false, ProviderAttemptOutcome.Incomplete, StopReason.Stop)]
+    [InlineData(true, false, ProviderAttemptOutcome.Succeeded, StopReason.Stop)]
+    [InlineData(false, true, ProviderAttemptOutcome.Cancelled, StopReason.Aborted)]
+    public async Task CompleteAsync_UsageBeforeEof_RequiresMessageStopForSuccess(
+        bool stopped, bool cancelAtEof, ProviderAttemptOutcome expected, StopReason reason)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var sse = """
+            event: message_start
+            data: {"type":"message_start","message":{"usage":{"input_tokens":8}}}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+            """ + (stopped ? "\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" : "\n\n");
+        using var http = new HttpClient(new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new EofStream(Encoding.UTF8.GetBytes(sse), cancelAtEof ? cancellation : null))
+        }));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new AnthropicProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        var result = await client.CompleteAsync(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key", CancellationToken = cancellation.Token }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.StopReason.ShouldBe(reason);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Reported.ShouldBe(new ReportedUsage(false, 8, 2));
+        attempt.Outcome.ShouldBe(expected);
+    }
+
+    private sealed class EofStream(byte[] bytes, CancellationTokenSource? cancellation) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var count = await base.ReadAsync(buffer, cancellationToken);
+            if (count == 0) cancellation?.Cancel();
+            return count;
+        }
+    }
+
+    [Fact]
+    public async Task CompleteAsync_ErrorAfterUsageDelta_MergesReportedCountersWithoutBillingDefaults()
+    {
+        using var http = new HttpClient(new RecordingHandler(_ => SseResponse("""
+            event: message_start
+            data: {"type":"message_start","message":{"usage":{"input_tokens":8}}}
+
+            event: message_delta
+            data: {"type":"message_delta","usage":{"output_tokens":1}}
+
+            event: error
+            data: {"type":"error","error":{"message":"rejected"},"usage":{"output_tokens":2}}
+            """)));
+        var registry = new ApiProviderRegistry();
+        registry.Register(new AnthropicProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(registry, new ModelRegistry(), attempts.Add);
+        await client.CompleteAsync(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key" }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Outcome.ShouldBe(ProviderAttemptOutcome.Failed);
+        attempt.Reported.ShouldBe(new ReportedUsage(false, 8, 2));
+    }
+
     [Fact]
     public async Task Stream_UsesModelMaxTokensDividedByThree_WhenOptionsMaxTokensNotProvided()
     {
@@ -60,6 +168,40 @@ public class AnthropicProviderAlignmentTests
         var result = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
         result.StopReason.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("{\"input_tokens\":11}", null, null, 11)]
+    [InlineData("{\"input_tokens\":11,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}", 0, 0, 11)]
+    [InlineData("{\"input_tokens\":11,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":13}", 7, 13, 31)]
+    public async Task Stream_DisjointInput_PreservesStartUsageAcrossOutputDelta(
+        string startUsage, int? read, int? write, int prompt)
+    {
+        using var client = new HttpClient(new RecordingHandler(_ => SseResponse($$$"""
+            event: message_start
+            data: {"type":"message_start","message":{"id":"msg_1","usage":{{{startUsage}}}}}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}
+
+            event: message_stop
+            data: {"type":"message_stop"}
+            """)));
+        var stream = new AnthropicProvider(client).Stream(TestHelpers.MakeModel(), TestHelpers.MakeContext(),
+            new StreamOptions { ApiKey = "test-key" });
+        var result = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        var reported = typeof(Usage).GetProperty("Reported").ShouldNotBeNull()
+            .GetValue(result.Usage).ShouldNotBeNull();
+        object? Field(string name) => reported.GetType().GetProperty(name).ShouldNotBeNull().GetValue(reported);
+
+        Field("Input").ShouldBe(11);
+        Field("Output").ShouldBe(5);
+        Field("CacheRead").ShouldBe(read);
+        Field("CacheWrite").ShouldBe(write);
+        Field("TotalTokens").ShouldBeNull();
+        Field("InputIncludesCache").ShouldBe(false);
+        Field("PromptTokens").ShouldBe(prompt);
+        result.Usage.TotalTokens.ShouldBe(prompt + 5);
     }
 
     [Fact]

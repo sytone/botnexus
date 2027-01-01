@@ -86,21 +86,30 @@ public sealed class CompletionsStreamProcessor
             ResponseId: responseId,
             Timestamp: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
+        var errorEvent = false;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
 
             var line = await reader.ReadLineAsync(ct);
-            if (line is null) break;
-            if (!line.StartsWith("data: ", StringComparison.Ordinal)) continue;
-
-            var data = line[6..];
-            if (data == "[DONE]") break;
+            if (line is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                stream.MarkAttemptIncomplete();
+                break;
+            }
+            if (!TryReadData(line, ref errorEvent, out var data)) continue;
+            if (!errorEvent && data == "[DONE]") break;
 
             JsonDocument? doc;
             try
             {
                 doc = JsonDocument.Parse(data);
+            }
+            catch (JsonException) when (errorEvent)
+            {
+                emitError(stream, model, "Provider reported a stream error.", contentBlocks.ToList());
+                return;
             }
             catch (JsonException)
             {
@@ -123,23 +132,30 @@ public sealed class CompletionsStreamProcessor
             {
                 var root = doc.RootElement;
 
+                if (errorEvent && root.ValueKind != JsonValueKind.Object)
+                {
+                    emitError(stream, model, "Provider reported a stream error.", contentBlocks.ToList());
+                    return;
+                }
                 inspectChunk?.Invoke(root);
 
-                if (root.TryGetProperty("error", out _))
+                if (root.TryGetProperty("usage", out var usageProp) && usageProp.ValueKind == JsonValueKind.Object)
                 {
-                    var errorMsg = extractProviderErrorMessage(root.GetRawText(), model);
+                    usage = parseUsage(usageProp, usage, model);
+                    stream.CaptureUsage(usage.Reported);
+                }
+
+                if (errorEvent || HasError(root))
+                {
+                    var errorMsg = root.TryGetProperty("error", out _)
+                        ? extractProviderErrorMessage(root.GetRawText(), model)
+                        : "Provider reported a stream error.";
                     emitError(stream, model, errorMsg, contentBlocks.ToList());
                     return;
                 }
 
                 if (responseId is null && root.TryGetProperty("id", out var idProp))
                     responseId = idProp.GetString();
-
-                if (root.TryGetProperty("usage", out var usageProp) &&
-                    usageProp.ValueKind == JsonValueKind.Object)
-                {
-                    usage = parseUsage(usageProp, usage, model);
-                }
 
                 if (!root.TryGetProperty("choices", out var choices) ||
                     choices.ValueKind != JsonValueKind.Array)
@@ -152,6 +168,7 @@ public sealed class CompletionsStreamProcessor
                         choiceUsageProp.ValueKind == JsonValueKind.Object)
                     {
                         usage = parseUsage(choiceUsageProp, usage, model);
+                        stream.CaptureUsage(usage.Reported);
                     }
 
                     if (choice.TryGetProperty("finish_reason", out var finishProp) &&
@@ -475,17 +492,14 @@ public sealed class CompletionsStreamProcessor
         string? responseId = null;
         string? finishReason = null;
 
+        var errorEvent = false;
         string? line;
         while ((line = await reader.ReadLineAsync(ct)) is not null)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (!line.StartsWith("data: ", StringComparison.Ordinal))
-                continue;
-
-            var data = line[6..];
-
-            if (data == "[DONE]")
+            if (!TryReadData(line, ref errorEvent, out var data)) continue;
+            if (!errorEvent && data == "[DONE]")
                 break;
 
             JsonElement chunk;
@@ -494,16 +508,30 @@ public sealed class CompletionsStreamProcessor
                 using var parsed = JsonDocument.Parse(data);
                 chunk = parsed.RootElement.Clone();
             }
+            catch (JsonException) when (errorEvent)
+            {
+                EmitStreamError();
+                return;
+            }
             catch (JsonException)
             {
                 continue;
             }
 
-            responseId ??= chunk.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
-
-            if (chunk.TryGetProperty("usage", out var usageProp))
+            if (chunk.ValueKind == JsonValueKind.Object && chunk.TryGetProperty("usage", out var usageProp)
+                && usageProp.ValueKind == JsonValueKind.Object)
+            {
                 output = output with { Usage = parseUsage(usageProp, output.Usage, model) };
+                stream.CaptureUsage(output.Usage.Reported);
+            }
 
+            if (errorEvent || HasError(chunk))
+            {
+                EmitStreamError();
+                return;
+            }
+
+            responseId ??= chunk.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
             if (!chunk.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
                 continue;
 
@@ -591,6 +619,12 @@ public sealed class CompletionsStreamProcessor
             }
         }
 
+        if (line is null)
+        {
+            ct.ThrowIfCancellationRequested();
+            stream.MarkAttemptIncomplete();
+        }
+
         if (contentBuilder.Length > 0 && toolCallBuilders.Count == 0)
             stream.Push(new TextEndEvent(contentIndex, contentBuilder.ToString(), output));
 
@@ -629,6 +663,25 @@ public sealed class CompletionsStreamProcessor
 
         stream.Push(new DoneEvent(mappedStop.StopReason, finalMessage));
         stream.End(finalMessage);
+
+        void EmitStreamError() => CompletionsStreamEngine.EmitError(stream, api, model,
+            "Provider reported a stream error.", contentBuilder.Length == 0 ? [] : [new TextContent(contentBuilder.ToString())]);
+    }
+
+    private static bool HasError(JsonElement chunk) =>
+        (chunk.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null) ||
+        (chunk.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.ValueEquals("error"));
+
+    // SSE event names apply only to the current frame. A space after the colon is optional.
+    private static bool TryReadData(string line, ref bool errorEvent, out string data)
+    {
+        data = string.Empty;
+        if (line.Length == 0) errorEvent = false;
+        if (line.StartsWith("event:", StringComparison.Ordinal))
+            errorEvent = line.AsSpan(6).TrimStart().SequenceEqual("error");
+        if (!line.StartsWith("data:", StringComparison.Ordinal)) return false;
+        data = line.StartsWith("data: ", StringComparison.Ordinal) ? line[6..] : line[5..];
+        return true;
     }
 
     private static IReadOnlyList<ContentBlock> BuildFinalContent(

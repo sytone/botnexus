@@ -16,6 +16,10 @@ public record UsageCost(
 /// </summary>
 public sealed record Usage
 {
+    /// <summary>Wire measurements, independent of billing defaults; null when unavailable.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public BotNexus.Accounting.ReportedUsage? Reported { get; init; }
+
     /// <summary>
     /// Gets or sets the input.
     /// </summary>

@@ -104,6 +104,7 @@ public class ResponsesStreamParserErrorMessageTests
     [Theory]
     [InlineData("response.failed", "{\"response\":{\"error\":{\"code\":\"bad_request\",\"message\":\"rejected synthetic-stream-token-4119\"}}}", "bad_request: rejected [REDACTED]")]
     [InlineData("response.failed", "{\"message\":\"upstream synthetic-stream-token-4119\"}", "upstream [REDACTED]")]
+    [InlineData("response.failed", "raw peer synthetic-stream-token-4119", "raw peer [REDACTED]")]
     [InlineData("error", "raw peer synthetic-stream-token-4119", "raw peer [REDACTED]")]
     public async Task ParseEventsAsync_RedactsPeerFailureAndPreservesContext(
         string eventType, string payload, string expected)

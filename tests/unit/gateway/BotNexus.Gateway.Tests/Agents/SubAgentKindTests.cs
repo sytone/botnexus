@@ -58,6 +58,7 @@ public sealed class SubAgentKindTests
         var childAgentId = ResolveChildAgentId(registry, spawned.SubAgentId);
         var childDescriptor = registry.Get(childAgentId);
         childDescriptor.ShouldNotBeNull();
+        childDescriptor.UsageParentSessionId.ShouldBe(SessionId.From("parent-session"));
         childDescriptor!.Kind.ShouldBe(AgentKind.SubAgent,
             "DefaultSubAgentManager.SpawnAsync must register the child with Kind = SubAgent " +
             "so InProcessIsolationStrategy can deny recursive spawn tools using the typed " +
