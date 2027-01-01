@@ -6,6 +6,7 @@ namespace BotNexus.Agent.Providers.Core.Streaming;
 /// <summary>One producer, possibly already finished when LlmClient receives its stream.</summary>
 internal sealed class StreamAttemptCapture
 {
+    private const int MaxPendingRetries = 32;
     private readonly Lock _gate = new();
     private Action<ProviderAttemptOutcome, ReportedUsage?>? _observer;
     private List<(ProviderAttemptOutcome Outcome, ReportedUsage? Usage)>? _pending;
@@ -62,10 +63,18 @@ internal sealed class StreamAttemptCapture
             _incomplete = false;
             var usage = reported?.MergeOver(_latest) ?? _latest;
             _latest = null;
-            if (_observer is null)
-                (_pending ??= []).Add((outcome, usage));
-            else
+            if (_observer is not null)
                 _observer(outcome, usage);
+            else if (retry && _pending is { Count: MaxPendingRetries })
+            {
+                // Flag lost coverage on a real retry without replacing its usage or adding a call.
+                _pending[^1] = (ProviderAttemptOutcome.Incomplete, _pending[^1].Usage);
+            }
+            else
+            {
+                // The single terminal event always follows the retained retries, even at capacity.
+                (_pending ??= []).Add((outcome, usage));
+            }
             if (_finished)
             {
                 _observer = null;
