@@ -608,6 +608,10 @@ public sealed class CopilotFusionProviderTests
         await using var events = output.GetAsyncEnumerator();
         (await events.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3))).ShouldBeTrue();
         events.Current.ShouldBeOfType<TextDeltaEvent>();
+        var completed = new ToolCallContent("completed", "tool", []);
+        source.Push(new ToolCallEndEvent(2, completed, partial with { Content = [.. partial.Content, completed] }));
+        (await events.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3))).ShouldBeTrue();
+        events.Current.ShouldBeOfType<ToolCallEndEvent>();
         if (expire) clock.Advance(TimeSpan.FromMinutes(1)); else caller.Cancel();
         var final = await output.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(3));
         final.StopReason.ShouldBe(expire ? StopReason.Error : StopReason.Aborted);
@@ -682,9 +686,11 @@ public sealed class CopilotFusionProviderTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Fusion_MessagesOpenBlock_PreservesDeliveredDeltas(bool expire)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Fusion_MessagesOpenBlock_PreservesDeliveredDeltas(bool expire, bool mixed)
     {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
         var model = AdapterModel with { Api = "github-copilot-messages" };
@@ -703,7 +709,7 @@ public sealed class CopilotFusionProviderTests
             Content = new StreamContent(gate) { Headers = { ContentType = new("text/event-stream") } }
         }));
         using var http = new HttpClient(handler);
-        gate.Write(System.Text.Encoding.UTF8.GetBytes("""
+        var frames = """
             event: message_start
             data: {"message":{"id":"msg-1","usage":{"input_tokens":7}}}
 
@@ -716,7 +722,30 @@ public sealed class CopilotFusionProviderTests
             event: content_block_delta
             data: {"index":0,"delta":{"type":"text_delta","text":"ible"}}
 
-            """));
+            """;
+        if (mixed)
+        {
+            frames = frames.Replace("\"index\":0", "\"index\":1", StringComparison.Ordinal)
+                .Replace("event: content_block_start", """
+                    event: content_block_start
+                    data: {"index":0,"content_block":{"type":"tool_use","id":"open","name":"tool","input":{}}}
+
+                    event: content_block_start
+                    """, StringComparison.Ordinal);
+            frames += """
+
+                event: content_block_start
+                data: {"index":2,"content_block":{"type":"text","text":""}}
+
+                event: content_block_delta
+                data: {"index":2,"delta":{"type":"text_delta","text":" second"}}
+
+                event: content_block_stop
+                data: {"index":2}
+
+                """;
+        }
+        gate.Write(System.Text.Encoding.UTF8.GetBytes(frames));
         gate.Position = 0;
         using var caller = new CancellationTokenSource();
         var options = new CopilotResponsesOptions
@@ -733,13 +762,16 @@ public sealed class CopilotFusionProviderTests
             await foreach (var evt in output.WithCancellation(timeout.Token))
             {
                 if (evt is TextDeltaEvent delta) delivered += delta.Delta;
-                if (delivered == "visible") break;
+                if (mixed ? evt is TextEndEvent { ContentIndex: 2 } : delivered == "visible") break;
             }
-            delivered.ShouldBe("visible");
+            delivered.ShouldBe(mixed ? "visible second" : "visible");
             if (expire) clock.Advance(TimeSpan.FromMinutes(1)); else caller.Cancel();
             var final = await output.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(3));
             final.StopReason.ShouldBe(expire ? StopReason.Error : StopReason.Aborted);
-            final.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe(delivered);
+            if (mixed)
+                final.Content.Select(block => block.ShouldBeOfType<TextContent>().Text).ShouldBe(["visible", " second"]);
+            else
+                final.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe(delivered);
             final.Usage.Input.ShouldBe(7);
             final.ResponseId.ShouldBe("msg-1");
         }

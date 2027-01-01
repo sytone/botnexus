@@ -41,10 +41,7 @@ internal static class CopilotFusionSession
             return start(options);
 
         AssistantMessage? partial = null;
-        HashSet<string>? completedCalls = null;
-        // Messages snapshots contain finalized blocks only. Accumulate open text once,
-        // without rebuilding the entire reply for every delta as it streams.
-        Dictionary<int, System.Text.StringBuilder>? openText = null;
+        var messages = model.Api == "github-copilot-messages" ? new InterruptedMessages() : null;
         var output = new LlmStream();
         _ = ForwardAsync();
         return output;
@@ -62,17 +59,7 @@ internal static class CopilotFusionSession
                         token.ThrowIfCancellationRequested();
                         ValidateSession(options);
                         partial = GetPartial(evt) ?? partial;
-                        if (evt is ToolCallEndEvent end)
-                            (completedCalls ??= new(StringComparer.Ordinal)).Add(end.ToolCall.Id);
-                        if (model.Api == "github-copilot-messages" && evt is TextDeltaEvent delta)
-                        {
-                            openText ??= [];
-                            if (!openText.TryGetValue(delta.ContentIndex, out var text))
-                                openText[delta.ContentIndex] = text = new();
-                            text.Append(delta.Delta);
-                        }
-                        else if (evt is TextEndEvent closed)
-                            openText?.Remove(closed.ContentIndex);
+                        messages?.Observe(evt);
                         output.Push(evt);
                         if (evt is DoneEvent or ErrorEvent) return true;
                     }
@@ -99,23 +86,51 @@ internal static class CopilotFusionSession
 
         void Finish(StopReason reason, string? error)
         {
-            var content = partial?.Content.Where(block => block is not ToolCallContent call
-                || completedCalls?.Contains(call.Id) == true).ToList() ?? [];
-            if (openText is not null)
-            {
-                foreach (var (index, text) in openText.OrderBy(pair => pair.Key))
-                    content.Insert(Math.Clamp(index, 0, content.Count), new TextContent(text.ToString()));
-            }
             var message = partial is null
                 ? new AssistantMessage([], model.Api, model.Provider, model.Id, Usage.Empty(),
                     reason, error, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
                 : partial with
                 {
-                    Content = content,
+                    // Even fully streamed calls are never executed on an interrupted turn.
+                    Content = messages?.Snapshot() ?? partial.Content.Where(block => block is not ToolCallContent).ToArray(),
                     StopReason = reason,
                     ErrorMessage = error
                 };
             output.Push(new ErrorEvent(reason, message));
+        }
+    }
+
+    // Messages partials append completed blocks in completion order, omitting open text.
+    // Preserve the protocol indices and materialize an ordered snapshot only on interruption.
+    private sealed class InterruptedMessages
+    {
+        private readonly Dictionary<int, System.Text.StringBuilder> _open = [];
+        private readonly Dictionary<int, ContentBlock> _closed = [];
+
+        public void Observe(AssistantMessageEvent evt)
+        {
+            switch (evt)
+            {
+                case TextDeltaEvent delta:
+                    if (!_open.TryGetValue(delta.ContentIndex, out var text))
+                        _open[delta.ContentIndex] = text = new();
+                    text.Append(delta.Delta);
+                    break;
+                case TextEndEvent end when end.Partial.Content.LastOrDefault() is TextContent completed:
+                    _open.Remove(end.ContentIndex);
+                    _closed[end.ContentIndex] = completed;
+                    break;
+                case ThinkingEndEvent thinking when thinking.Partial.Content.LastOrDefault() is ThinkingContent thought:
+                    _closed[thinking.ContentIndex] = thought;
+                    break;
+            }
+        }
+
+        public ContentBlock[] Snapshot()
+        {
+            foreach (var (index, text) in _open)
+                _closed.TryAdd(index, new TextContent(text.ToString()));
+            return _closed.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToArray();
         }
     }
 
