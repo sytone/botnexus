@@ -52,6 +52,48 @@ public class ResponsesStreamEngineTests
         result.StopReason.ShouldBe(reason);
     }
 
+    [Theory]
+    [InlineData(false, ProviderAttemptOutcome.Incomplete, StopReason.Stop)]
+    [InlineData(true, ProviderAttemptOutcome.Cancelled, StopReason.Aborted)]
+    public async Task ParseEventsAsync_EofAfterUsage_DistinguishesCancellationFromIncomplete(
+        bool cancelDuringRead, ProviderAttemptOutcome expectedOutcome, StopReason expectedReason)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var stream = new LlmStream();
+        var attempts = new List<(ProviderAttemptOutcome Outcome, ReportedUsage? Usage)>();
+        stream.ObserveAttempts((outcome, usage) => attempts.Add((outcome, usage)), null);
+        var reads = 0;
+        async ValueTask<ResponsesEvent?> ReadEvent(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (++reads == 1)
+                return new ResponsesEvent("response.in_progress",
+                    """{"response":{"status":"in_progress","usage":{"input_tokens":40,"output_tokens":7,"total_tokens":47}}}""");
+
+            await Task.Yield();
+            if (cancelDuringRead) cancellation.Cancel();
+            return null;
+        }
+
+        var model = Model();
+        try
+        {
+            await ResponsesStreamParser.ParseEventsAsync(stream, ReadEvent, model, null, model.Api,
+                NullLogger.Instance, (_, _, _, _) => throw new InvalidOperationException(), null, null, cancellation.Token);
+        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == cancellation.Token && cancellation.IsCancellationRequested)
+        {
+            ResponsesStreamEngine.EmitAborted(stream, model.Api, model);
+        }
+
+        reads.ShouldBe(2);
+        var attempt = attempts.ShouldHaveSingleItem();
+        attempt.Usage.ShouldBe(new ReportedUsage(true, 40, 7, TotalTokens: 47));
+        attempt.Outcome.ShouldBe(expectedOutcome);
+        var result = await stream.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        result.StopReason.ShouldBe(expectedReason);
+    }
+
     [Fact]
     public async Task EmitError_PushesErrorEventWithEmptyContentAndMessage()
     {
