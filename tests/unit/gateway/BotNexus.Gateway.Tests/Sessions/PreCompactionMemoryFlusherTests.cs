@@ -73,6 +73,34 @@ public sealed class PreCompactionMemoryFlusherTests
         flusher.ShouldFlush(session, options).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("1")]
+    [InlineData("\"1\"")]
+    public void ShouldFlush_WhenReloadedCycleAlreadyFlushed_ReturnsFalse(string cycleJson)
+    {
+        var session = BuildInteractiveSession();
+        session.Metadata[MemoryFlushOptions.MetadataKey] =
+            System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(cycleJson);
+        var flusher = CreateFlusher();
+        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
+
+        flusher.ShouldFlush(session, options).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("1.5")]
+    [InlineData("99999999999")]
+    public void ShouldFlush_WhenReloadedCycleIsNotAnInt32_FallsBackToCycleZeroWithoutThrowing(string cycleJson)
+    {
+        var session = BuildInteractiveSession();
+        session.Metadata[MemoryFlushOptions.MetadataKey] =
+            System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(cycleJson);
+        var flusher = CreateFlusher();
+        var options = new CompactionOptions { MemoryFlush = new MemoryFlushOptions { Enabled = true } };
+
+        flusher.ShouldFlush(session, options).ShouldBeTrue();
+    }
+
     [Fact]
     public void ShouldFlush_AfterPreviousCompaction_ForNextCycle_ReturnsTrue()
     {

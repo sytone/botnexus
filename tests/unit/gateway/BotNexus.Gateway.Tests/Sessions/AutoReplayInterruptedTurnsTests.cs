@@ -721,6 +721,27 @@ public sealed class AutoReplayInterruptedTurnsTests
         session.History.ShouldContain(e => e.Role == MessageRole.Notification);
     }
 
+    /// <summary>
+    /// #5320: a session reloaded from SQLite carries its replay count as a <see cref="System.Text.Json.JsonElement"/>.
+    /// The ceiling must still hold, or a reloaded session would replay without bound.
+    /// </summary>
+    [Fact]
+    public async Task AutoReplay_WhenReloadedReplayCountAtMax_FallsBackToNotificationOnly()
+    {
+        var session = CreateSession("sess-3j", "agent-cj", withSentinel: true,
+            channelType: ChannelKey.From("signalr"), lastUserContent: "retry this");
+        session.Metadata[InterruptedTurnNotificationService.MetadataKeyReplayCount] =
+            System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>("2");
+        var store = CreateStore(session);
+        var orchestrator = CreateOrchestrator();
+        var options = new GatewayOptions { AutoReplayInterruptedTurns = true, MaxAutoReplayAttempts = 2 };
+
+        var service = CreateService(store.Object, CreateRegistry("agent-cj"), options, orchestrator.Object);
+        await service.StartedAsync(CancellationToken.None);
+
+        orchestrator.Verify(o => o.Post(It.IsAny<InboundMessage>()), Times.Never);
+    }
+
     [Fact]
     public async Task AutoReplay_CronSession_IsSkipped()
     {

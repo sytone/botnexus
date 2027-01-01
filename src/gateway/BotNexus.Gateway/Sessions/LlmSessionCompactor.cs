@@ -277,13 +277,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             return null;
         }
 
-        return raw switch
-        {
-            int i when i > 0 => i,
-            long l when l > 0 && l <= int.MaxValue => (int)l,
-            string s when int.TryParse(s, out var parsed) && parsed > 0 => parsed,
-            _ => null
-        };
+        return SessionMetadataValues.TryReadInt32(raw, out var tokens) && tokens > 0 ? tokens : null;
     }
 
     /// <summary>
