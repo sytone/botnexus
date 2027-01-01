@@ -48,6 +48,63 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
         output.WriteLine(json);
     }
 
+    [Theory]
+    [InlineData("heartbeat:agent-a:20260501121530:0123abcd")]
+    [InlineData("memory:agent_b:20260501121530:deadbeef")]
+    [InlineData("cron:job-a:20260501121530:0123456789abcdef0123456789abcdef")]
+    public async Task ReadProviderUsageAsync_TriggerSessions_PreservesOwnerAndDelegatedParent(string root)
+    {
+        using var fixture = new SqliteSessionStoreTests.StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From(root);
+        var child = SessionId.ForSubAgent(owner, "worker");
+        foreach (var id in new[] { owner, child })
+            await store.SaveAsync(await store.GetOrCreateAsync(id, AgentId.From("fixture")));
+
+        var direct = ProviderAttemptUsage.Create(Settings with { SessionId = root },
+            Provider, Model, ProviderAttemptOutcome.Succeeded, null);
+        var delegated = ProviderAttemptUsage.Create(Settings with
+        {
+            SessionId = child.Value, UsageParentSessionId = root, UsagePurpose = ProviderUsagePurpose.Delegated
+        }, Provider, Model, ProviderAttemptOutcome.Succeeded, null);
+        (await store.AppendProviderUsageAsync(direct)).ShouldBe(ProviderUsageWriteResult.Stored);
+        (await store.AppendProviderUsageAsync(delegated)).ShouldBe(ProviderUsageWriteResult.Stored);
+
+        var reopened = fixture.CreateStore();
+        var saved = (await reopened.ReadProviderUsageAsync(owner, 10)).Items.ShouldHaveSingleItem();
+        saved.AttemptId.ShouldBe(direct.AttemptId);
+        saved.SessionId.ShouldBe(root);
+        saved.ParentSessionId.ShouldBeNull();
+        var worker = (await reopened.ReadProviderUsageAsync(child, 10)).Items.ShouldHaveSingleItem();
+        worker.AttemptId.ShouldBe(delegated.AttemptId);
+        worker.SessionId.ShouldBe(child.Value);
+        worker.ParentSessionId.ShouldBe(root);
+        worker.Purpose.ShouldBe(ProviderUsagePurpose.Delegated);
+    }
+
+    [Theory]
+    [InlineData("heartbeat:agent:20260501121530:0123456789abcdef0123456789abcdef")]
+    [InlineData("cron:job:20260501121530:0123abcd")]
+    [InlineData("memory:agent:20260501121530:0123abcg")]
+    [InlineData("heartbeat:agent:20260230121530:0123abcd")]
+    [InlineData("memory:agent:20260501121530:0123abcd:extra")]
+    [InlineData("heartbeat:sk-private:20260501121530:0123abcd")]
+    [InlineData("memory:agent.name:20260501121530:0123abcd")]
+    [InlineData("memory:agent:20260501121530:0123abcd::subagent::ghp_private")]
+    [InlineData("other:agent:20260501121530:0123abcd")]
+    public async Task AppendProviderUsageAsync_InvalidTriggerSession_OmitsOwnerAndParent(string invalid)
+    {
+        using var fixture = new SqliteSessionStoreTests.StoreFixture();
+        var store = fixture.CreateStore();
+        var attempt = ProviderAttemptUsage.Create(Settings with
+        {
+            SessionId = invalid, UsageParentSessionId = invalid
+        }, Provider, Model, ProviderAttemptOutcome.Failed, null);
+        attempt.SessionId.ShouldBeNull();
+        attempt.ParentSessionId.ShouldBeNull();
+        (await store.AppendProviderUsageAsync(attempt)).ShouldBe(ProviderUsageWriteResult.SessionUnavailable);
+    }
+
     [Fact]
     public async Task ReadProviderUsageAsync_MissingUsageAndLoss_DoesNotPublishFalseZeroOrFullCoverage()
     {
