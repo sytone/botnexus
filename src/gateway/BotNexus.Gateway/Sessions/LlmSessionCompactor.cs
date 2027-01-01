@@ -1419,9 +1419,14 @@ public sealed class LlmSessionCompactor : ISessionCompactor
     private const int MaxFailureReasonChars = 300;
     private const int MaxIdentifierChars = 100;
 
+    // Redact after normalising too: removing a format character can join a split credential back together.
     private string SafeText(string? value, int maxLength)
-        => (string.IsNullOrWhiteSpace(value) || _redactor is null ? value : _redactor.Redact(value))
-            .SanitizeExternalText(maxLength);
+    {
+        if (string.IsNullOrWhiteSpace(value) || _redactor is null)
+            return value.SanitizeExternalText(maxLength);
+        var normalised = _redactor.Redact(value).SanitizeExternalText(int.MaxValue);
+        return _redactor.Redact(normalised).SanitizeExternalText(maxLength);
+    }
 
     /// <summary>
     /// Resolves the stream-setup idle cap (StreamSetupTimeoutMs, milliseconds) for a single

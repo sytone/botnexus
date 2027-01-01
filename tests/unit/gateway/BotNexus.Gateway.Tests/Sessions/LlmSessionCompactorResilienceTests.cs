@@ -1,7 +1,9 @@
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
+using BotNexus.Gateway.Security;
 using BotNexus.Gateway.Sessions;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
@@ -320,6 +322,22 @@ public sealed class LlmSessionCompactorResilienceTests
         failure.ShouldNotContain("\n");
     }
 
+    [Fact]
+    public async Task CompactAsync_AllCandidatesFail_RedactsACredentialSplitByAFormatCharacter()
+    {
+        const string token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        var model = Model("leaky-model", "a-provider", "a-api");
+        var logger = new ListLogger();
+        var compactor = CreateCompactorWithModels(
+            logger, new SecretRedactor(),
+            (model, () => ErrorStream("HTTP 400: model_not_supported for ghp_\u200B" + token[4..])));
+
+        await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(model));
+
+        logger.Messages.ShouldNotBeEmpty();
+        logger.Messages.ShouldAllBe(message => !message.Contains(token));
+    }
+
     private static Func<LlmStream> Tracked(List<string> calls, LlmModel model, Func<LlmStream> factory) => () =>
     {
         calls.Add(model.Id);
@@ -441,6 +459,12 @@ public sealed class LlmSessionCompactorResilienceTests
     private static LlmSessionCompactor CreateCompactorWithModels(
         ILogger<LlmSessionCompactor> logger,
         params (LlmModel model, Func<LlmStream> streamFactory)[] modelStreams)
+        => CreateCompactorWithModels(logger, null, modelStreams);
+
+    private static LlmSessionCompactor CreateCompactorWithModels(
+        ILogger<LlmSessionCompactor> logger,
+        ISecretRedactor? redactor,
+        params (LlmModel model, Func<LlmStream> streamFactory)[] modelStreams)
     {
         var providers = new ApiProviderRegistry();
         var models = new ModelRegistry();
@@ -466,7 +490,7 @@ public sealed class LlmSessionCompactorResilienceTests
         }
 
         var llmClient = new LlmClient(providers, models);
-        return new LlmSessionCompactor(llmClient, logger);
+        return new LlmSessionCompactor(llmClient, logger, redactor);
     }
 
     private sealed class ListLogger : ILogger<LlmSessionCompactor>
