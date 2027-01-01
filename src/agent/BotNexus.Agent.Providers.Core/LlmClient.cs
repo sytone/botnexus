@@ -173,9 +173,25 @@ public sealed class LlmClient
         return ProviderExecution.PreparedProviderInvocation.Bind(resolution, run, preparedContext, preparedGeneration, execution, validator);
     }
 
+    /// <summary>
+    /// Reports whether <paramref name="model"/> can only run through a prepared invocation, either because
+    /// its provider selects the concrete model at run time or because the model was itself resolved by one.
+    /// Background callers that issue direct completions (compaction, titles) use this to exclude such models
+    /// rather than calling them and failing with <see cref="ProviderExecution.ProviderPreparationException"/>.
+    /// </summary>
+    public bool RequiresPreparedInvocation(LlmModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var provider = ApiProviders.Get(model.Api);
+        return provider is not null && RequiresPreparedInvocation(provider, model);
+    }
+
+    private static bool RequiresPreparedInvocation(IApiProvider provider, LlmModel model)
+        => provider is ProviderExecution.IProviderModelResolver || model.PreparedOrigin is not null;
+
     private static void ValidatePreparedPair(IApiProvider provider, LlmModel model, Context context, StreamOptions? options)
     {
-        if (provider is ProviderExecution.IProviderModelResolver || model.PreparedOrigin is not null)
+        if (RequiresPreparedInvocation(provider, model))
         {
             if (options?.PreparedInvocation is not { } invocation || options.PreparedRequest is not { } request)
                 throw new ProviderExecution.ProviderPreparationException();

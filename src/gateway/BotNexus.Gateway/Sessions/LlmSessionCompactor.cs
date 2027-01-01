@@ -6,6 +6,7 @@ using BotNexus.Gateway.Abstractions.Models;
 using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Domain.Primitives;
+using BotNexus.Agent.Core.Loop;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
@@ -1317,6 +1318,8 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         CancellationToken cancellationToken)
     {
         var candidates = BuildCandidateModels(options.SummarizationModel, options.SummarizationProvider, originProvider);
+        if (candidates.Count == 0)
+            throw new InvalidOperationException("No registered model can produce a compaction summary through a direct call.");
 
         var context = new ProviderContext(
             SystemContext: null,
@@ -1325,12 +1328,37 @@ public sealed class LlmSessionCompactor : ISessionCompactor
                 new UserMessage(new UserMessageContent(summaryPrompt), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
             ]);
 
+        // Every candidate receives the same prompt, so its size is estimated once.
+        var promptTokens = TokenEstimator.EstimateTokens(summaryPrompt);
+        // An exhausted quota or rejected credential belongs to the provider instance, so every other
+        // model on that instance would fail the same way.
+        var exhaustedProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var failures = new List<(LlmModel Model, string Reason, bool TimedOut)>();
+
         for (var i = 0; i < candidates.Count; i++)
         {
             var model = candidates[i];
 
             // Caller cancellation (not a per-attempt timeout) ends the whole chain.
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (exhaustedProviders.Contains(model.Provider))
+            {
+                _logger.LogDebug(
+                    "Skipping compaction summary model {ModelId}: provider {Provider} is exhausted for this attempt.",
+                    model.Id, model.Provider);
+                continue;
+            }
+
+            // Providers enforce prompt plus requested output against the window.
+            var requiredTokens = promptTokens + CompactionSummaryInvoker.OutputReserve(model, options);
+            if (model.ContextWindow > 0 && requiredTokens > model.ContextWindow)
+            {
+                failures.Add((model,
+                    $"context window {model.ContextWindow} cannot fit the estimated {promptTokens}-token prompt plus its output budget",
+                    false));
+                continue;
+            }
 
             // Bug 3: log the resolved model so failures are diagnosable.
             _logger.LogDebug(
@@ -1340,7 +1368,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
             var attempt = await _summaryInvoker
                 .InvokeAsync(model, context, new GenerationOptions { SessionId = sessionId?.Value }, options, cancellationToken)
                 .ConfigureAwait(false);
-            var (result, transientFailure) = (attempt.Text, attempt.TransientFailure);
+            var result = attempt.Text;
 
             if (!string.IsNullOrWhiteSpace(result))
             {
@@ -1354,20 +1382,50 @@ public sealed class LlmSessionCompactor : ISessionCompactor
                 return result;
             }
 
-            // Empty/failed result. If more candidates remain, fall through to the next model so a
-            // single model's transient outage (e.g. an HTTP 421 burst) does not abort compaction.
-            if (i < candidates.Count - 1)
-            {
-                _logger.LogWarning(
-                    "Compaction summary model {ModelId} returned no usable result ({Reason}). " +
-                    "Falling back to next candidate model.",
-                    model.Id, transientFailure ? "transient failure" : "empty response");
-            }
+            if (attempt.Failure is not { } failure)
+                continue;
+
+            // #5314: provider text is untrusted (it can echo a credential or carry terminal control
+            // sequences), and the raw exception is never logged because log sinks redact messages only.
+            var reason = SafeText(failure.Message, MaxFailureReasonChars);
+            if (reason.Length == 0)
+                reason = "provider returned an error without a message";
+            failures.Add((model, reason, failure.TimedOut));
+            if (failure.Class == ProviderFailureClass.Exhausted)
+                exhaustedProviders.Add(model.Provider);
+
+            _logger.LogWarning(
+                "Compaction summary model {ModelId} (provider {Provider}) failed ({FailureClass}): {Reason}",
+                model.Id, model.Provider, failure.Class, reason);
         }
+
+        // A chain that only timed out or returned clean-but-empty responses keeps the empty-summary
+        // outcome. Any other failure is reported with every candidate's own reason, so the operator
+        // sees "quota exceeded" or "model not supported" rather than a generic last error.
+        if (failures.Exists(entry => !entry.TimedOut))
+            throw new CompactionSummaryFailedException(
+                string.Join("; ", failures.Select(entry =>
+                    $"{SafeText(entry.Model.Provider, MaxIdentifierChars)}/{SafeText(entry.Model.Id, MaxIdentifierChars)}: {entry.Reason}")));
 
         // All candidates exhausted with no usable summary. Returning empty lets the caller abort
         // without mutating history (and increments the circuit breaker).
         return string.Empty;
+    }
+
+    /// <summary>Every summary candidate failed; the message lists each candidate's own reason.</summary>
+    private sealed class CompactionSummaryFailedException(string reasons)
+        : Exception("Every compaction summary candidate failed: " + reasons);
+
+    private const int MaxFailureReasonChars = 300;
+    private const int MaxIdentifierChars = 100;
+
+    // Redact after normalising too: removing a format character can join a split credential back together.
+    private string SafeText(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value) || _redactor is null)
+            return value.SanitizeExternalText(maxLength);
+        var normalised = _redactor.Redact(value).SanitizeExternalText(int.MaxValue);
+        return _redactor.Redact(normalised).SanitizeExternalText(maxLength);
     }
 
     /// <summary>
@@ -1411,6 +1469,15 @@ public sealed class LlmSessionCompactor : ISessionCompactor
         void Add(LlmModel? model)
         {
             if (model is null) return;
+            // A model reachable only through a prepared invocation (a run-time selection model) cannot
+            // serve a direct completion, so it is never a summary candidate.
+            if (_llmClient.RequiresPreparedInvocation(model))
+            {
+                _logger.LogDebug(
+                    "Excluding compaction summary model {ModelId} (provider {Provider}): it requires prepared provider execution.",
+                    model.Id, model.Provider);
+                return;
+            }
             // #1639: the model is already registered with the correct per-provider endpoint
             // (enterprise vs individual GitHub Copilot resolved at registration), so no BaseUrl
             // patch is needed here - the candidate is correct by construction.

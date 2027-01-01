@@ -103,9 +103,13 @@ public static class TransientErrorClassifier
         new(@"billing (?:has been )?(?:disabled|inactive|not active)", RegexOptions.IgnoreCase | RegexOptions.Compiled),
         new(@"billing[_ ]hard[_ ]limit", RegexOptions.IgnoreCase | RegexOptions.Compiled),
         new(@"payment required", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-        new(@"\b402\b", RegexOptions.Compiled),
+        // A 402 status, not any number 402 in the text (e.g. a token count).
+        new(@"\b(?:HTTP|status(?:[_ ]code)?)[\s:=/]*402\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
 
         // Credentials rejected outright (as free-form text; the typed exception is handled above).
+        // The canonical ProviderAuthenticationException message also arrives as text when a streaming
+        // engine folds the typed failure into an error stop reason.
+        new(@"authentication failed for provider", RegexOptions.IgnoreCase | RegexOptions.Compiled),
         new(@"invalid[_ ]api[_ ]key", RegexOptions.IgnoreCase | RegexOptions.Compiled),
         new(@"api key (?:not valid|is invalid|expired)", RegexOptions.IgnoreCase | RegexOptions.Compiled),
         new(@"account (?:has been )?(?:suspended|deactivated)", RegexOptions.IgnoreCase | RegexOptions.Compiled),
@@ -168,15 +172,32 @@ public static class TransientErrorClassifier
             return ProviderFailureClass.Transient;
         }
 
+        return IsExhaustion(message) ? ProviderFailureClass.Exhausted : ProviderFailureClass.Terminal;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the error text names a quota, billing or credential exhaustion,
+    /// regardless of whether it also carries a transient status such as <c>429</c>. Callers choosing between
+    /// several models on one provider instance use this to stop at the first exhausted account, because every
+    /// other model on that instance draws on the same quota.
+    /// </summary>
+    /// <param name="message">The provider error text to inspect.</param>
+    public static bool IsExhaustion(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return false;
+        }
+
         foreach (var pattern in ExhaustionPatterns)
         {
             if (pattern.IsMatch(message))
             {
-                return ProviderFailureClass.Exhausted;
+                return true;
             }
         }
 
-        return ProviderFailureClass.Terminal;
+        return false;
     }
 
     /// <summary>

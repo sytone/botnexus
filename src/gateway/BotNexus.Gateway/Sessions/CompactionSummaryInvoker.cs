@@ -1,5 +1,8 @@
+using System.Text.RegularExpressions;
+using BotNexus.Agent.Core.Loop;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
+using BotNexus.Agent.Providers.Core.Utilities;
 using BotNexus.Gateway.Abstractions.Sessions;
 using BotNexus.Gateway.Configuration;
 using Microsoft.Extensions.Logging;
@@ -9,10 +12,16 @@ namespace BotNexus.Gateway.Sessions;
 
 /// <summary>Outcome of one compaction summary model call.</summary>
 /// <param name="Text">The concatenated summary text, or empty when none was produced.</param>
-/// <param name="TransientFailure">Whether the attempt timed out or ended with a provider error.</param>
+/// <param name="Failure">The classified failure when the attempt timed out, threw, or did not finish cleanly; otherwise null.</param>
 /// <param name="Usage">Provider-reported usage when the provider returned a completion.</param>
 /// <param name="Complete">Whether the model ended its turn cleanly with text only (no tool calls).</param>
-internal sealed record CompactionSummaryAttempt(string Text, bool TransientFailure, CompactionSummaryUsage? Usage, bool Complete = false);
+internal sealed record CompactionSummaryAttempt(string Text, CompactionSummaryFailure? Failure, CompactionSummaryUsage? Usage, bool Complete = false);
+
+/// <summary>Why one compaction summary call failed, classified so a fallback chain can react to it.</summary>
+/// <param name="Message">The raw, untrusted provider failure text; redact and sanitise it before display.</param>
+/// <param name="Class">Whether retrying this model, another model on the same provider, or nothing can help.</param>
+/// <param name="TimedOut">Whether the failure was an attempt or provider idle timeout.</param>
+internal sealed record CompactionSummaryFailure(string? Message, ProviderFailureClass Class, bool TimedOut);
 
 /// <summary>
 /// Executes one bounded compaction summary call: a per-attempt timeout, the cloud first-token
@@ -45,8 +54,7 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
             var generationOptions = generation with
             {
                 CancellationToken = attemptToken,
-                MaxTokens = Math.Max(1, Math.Min(options.MaxSummaryChars,
-                    model.MaxTokens > 0 ? model.MaxTokens : options.MaxSummaryChars))
+                MaxTokens = OutputReserve(model, options)
             };
             var baseExecutionOptions = new ProviderExecutionOptions
             {
@@ -75,7 +83,16 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
             logger.LogWarning(
                 "Compaction summary model {ModelId} timed out after {Timeout}s.",
                 model.Id, options.TimeoutSeconds);
-            return new CompactionSummaryAttempt(string.Empty, true, null);
+            return new CompactionSummaryAttempt(string.Empty, TimedOut(options), null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // #5314: any thrown provider failure, including ProviderPreparationException, belongs to
+            // this model, not to the fallback chain.
+            return new CompactionSummaryAttempt(
+                string.Empty,
+                new CompactionSummaryFailure(ex.Message, Classify(ex, ex.Message), IsTimeout(ex, ex.Message)),
+                null);
         }
 
         logger.LogDebug(
@@ -104,11 +121,55 @@ internal sealed class CompactionSummaryInvoker(LlmClient llmClient, GatewayAuthM
                 string.Join(", ", completion.Content.Select(c => c.GetType().Name)),
                 completion.StopReason,
                 completion.ErrorMessage ?? "(none)");
-            // An error StopReason (e.g. a surfaced HTTP 421) is transient; a clean-but-empty one is not.
-            return new CompactionSummaryAttempt(string.Empty, completion.StopReason == StopReason.Error, usage);
         }
 
+        var failure = completion.StopReason switch
+        {
+            // Caller cancellation propagates; an attempt-deadline abort is a timeout. Any partial
+            // text from an aborted, failed, refused or filtered stream is never a usable summary.
+            StopReason.Aborted when cancellationToken.IsCancellationRequested
+                => throw new OperationCanceledException(cancellationToken),
+            StopReason.Aborted when attemptToken.IsCancellationRequested => TimedOut(options),
+            StopReason.Aborted => new CompactionSummaryFailure(
+                completion.ErrorMessage ?? "stream aborted", ProviderFailureClass.Transient, TimedOut: false),
+            StopReason.Error => new CompactionSummaryFailure(
+                completion.ErrorMessage, Classify(null, completion.ErrorMessage), IsTimeout(null, completion.ErrorMessage)),
+            StopReason.Refusal or StopReason.Sensitive => new CompactionSummaryFailure(
+                completion.ErrorMessage ?? $"completion stopped with {completion.StopReason}", ProviderFailureClass.Terminal, TimedOut: false),
+            _ => null
+        };
+        if (failure is not null)
+            return new CompactionSummaryAttempt(string.Empty, failure, usage);
+
+        if (string.IsNullOrWhiteSpace(result))
+            return new CompactionSummaryAttempt(string.Empty, null, usage);
+
         var complete = completion.StopReason == StopReason.Stop && !completion.Content.OfType<ToolCallContent>().Any();
-        return new CompactionSummaryAttempt(result, false, usage, complete);
+        return new CompactionSummaryAttempt(result, null, usage, complete);
     }
+
+    // A provider idle deadline (for example a stalled response body) can fire before the attempt
+    // deadline and arrive as an error result; it is still a timeout, not a provider refusal.
+    private static readonly Regex TimeoutText = new(
+        @"\btimed out\b|\bresponse body stalled\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>The output token budget a summary call requests, which must fit the model window alongside the prompt.</summary>
+    internal static int OutputReserve(LlmModel model, CompactionOptions options)
+        => Math.Max(1, Math.Min(options.MaxSummaryChars, model.MaxTokens > 0 ? model.MaxTokens : options.MaxSummaryChars));
+
+    private static CompactionSummaryFailure TimedOut(CompactionOptions options)
+        => new($"timed out after {options.TimeoutSeconds}s", ProviderFailureClass.Transient, TimedOut: true);
+
+    private static bool IsTimeout(Exception? exception, string? message)
+        => exception is TimeoutException or ResponseBodyStalledException
+           || (!string.IsNullOrEmpty(message) && TimeoutText.IsMatch(message));
+
+    // Exhaustion wins over a transient status in the same text: "429 ... exceeded your quota" will not
+    // clear by trying another model on the same account.
+    private static ProviderFailureClass Classify(Exception? exception, string? message)
+        => TransientErrorClassifier.IsExhaustion(message)
+            ? ProviderFailureClass.Exhausted
+            : exception is not null
+                ? TransientErrorClassifier.Classify(exception)
+                : TransientErrorClassifier.Classify(message);
 }

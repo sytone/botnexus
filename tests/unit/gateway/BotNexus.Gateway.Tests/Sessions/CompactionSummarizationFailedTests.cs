@@ -119,7 +119,8 @@ public sealed class CompactionSummarizationFailedTests
             .FirstOrDefault(entry => entry.Message.Contains(ProviderErrorMessage, StringComparison.Ordinal));
 
         warning.ShouldNotBeNull();
-        warning.Exception.ShouldBeSameAs(thrown);
+        // #5314: the raw provider exception bypasses log-sink redaction, so no entry may carry it.
+        logger.Entries.ShouldAllBe(entry => !ReferenceEquals(entry.Exception, thrown));
 
         // The upstream defect being fixed is paraphrasing a provider failure into a
         // size/threshold narrative. The failure log must not do that.

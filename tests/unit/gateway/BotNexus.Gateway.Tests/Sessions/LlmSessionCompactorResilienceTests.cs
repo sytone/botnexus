@@ -1,12 +1,16 @@
 using ProviderContext = BotNexus.Agent.Providers.Core.Models.Context;
 using BotNexus.Domain.Primitives;
 using BotNexus.Gateway.Abstractions.Models;
+using BotNexus.Gateway.Abstractions.Security;
 using BotNexus.Gateway.Abstractions.Sessions;
+using BotNexus.Gateway.Security;
 using BotNexus.Gateway.Sessions;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
+using BotNexus.Agent.Providers.Core.ProviderExecution;
 using BotNexus.Agent.Providers.Core.Streaming;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -114,6 +118,232 @@ public sealed class LlmSessionCompactorResilienceTests
         candidates[0].Id.ShouldBe(FallbackModel.Id);
     }
 
+    // ── #5314: non-transient failures and ineligible candidates ─────────────────
+
+    private static LlmModel Model(string id, string provider, string api, int contextWindow = 32000) => new(
+        Id: id, Name: id, Api: api, Provider: provider,
+        BaseUrl: "https://" + provider + ".example.com", Reasoning: false, Input: ["text"],
+        Cost: new ModelCost(0, 0, 0, 0), ContextWindow: contextWindow, MaxTokens: 4096);
+
+    private static CompactionOptions FallbackOptions(LlmModel primary) => new()
+    {
+        ContextWindowTokens = 100,
+        TokenThresholdRatio = 0.01,
+        PreservedTurns = 2,
+        MaxSummaryChars = 5000,
+        SummarizationModel = primary.Id,
+        SummarizationProvider = primary.Provider
+    };
+
+    [Theory]
+    [InlineData("HTTP 402: quota_exceeded: You have exceeded your monthly quota")]
+    [InlineData("Authentication failed for provider 'a-provider' (HTTP 401): the provider rejected your credentials")]
+    public async Task CompactAsync_QuotaExceeded_StopsTryingTheSameProviderInstance(string error)
+    {
+        var calls = new List<string>();
+        var quota = Model("quota-model", "a-provider", "a-api");
+        var sameQuota = Model("same-quota-model", "a-provider", "a-api");
+        var other = Model("other-model", "b-provider", "b-api");
+        var compactor = CreateCompactorWithModels(
+            (quota, Tracked(calls, quota, () => ErrorStream(error))),
+            (sameQuota, Tracked(calls, sameQuota, () => SuccessStream("must not run"))),
+            (other, Tracked(calls, other, () => SuccessStream("other summary"))));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(quota));
+
+        result.Succeeded.ShouldBeTrue();
+        result.Summary.ShouldContain("other summary");
+        calls.ShouldBe([quota.Id, other.Id]);
+    }
+
+    [Theory]
+    [InlineData("HTTP 400: model_not_supported")]
+    [InlineData("HTTP 400: model_deprecated")]
+    [InlineData("HTTP 400: model_not_available_for_integrator")]
+    public async Task CompactAsync_UnavailableModel_SkipsOnlyThatCandidate(string error)
+    {
+        var calls = new List<string>();
+        var unavailable = Model("unavailable-model", "a-provider", "a-api");
+        var sibling = Model("sibling-model", "a-provider", "a-api");
+        var compactor = CreateCompactorWithModels(
+            (unavailable, Tracked(calls, unavailable, () => ErrorStream(error))),
+            (sibling, Tracked(calls, sibling, () => SuccessStream("sibling summary"))));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(unavailable));
+
+        result.Succeeded.ShouldBeTrue();
+        calls.ShouldBe([unavailable.Id, sibling.Id]);
+    }
+
+    [Fact]
+    public async Task CompactAsync_ContextWindowTooSmallForPrompt_IsNeverTried()
+    {
+        var calls = new List<string>();
+        var tiny = Model("tiny-model", "a-provider", "a-api", contextWindow: 100);
+        var large = Model("large-model", "a-provider", "a-api");
+        var compactor = CreateCompactorWithModels(
+            (tiny, Tracked(calls, tiny, () => SuccessStream("must not run"))),
+            (large, Tracked(calls, large, () => SuccessStream("large summary"))));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(tiny));
+
+        result.Succeeded.ShouldBeTrue();
+        calls.ShouldBe([large.Id]);
+    }
+
+    [Fact]
+    public async Task CompactAsync_PromptFitsButOutputBudgetDoesNot_IsNeverTried()
+    {
+        var calls = new List<string>();
+        // The prompt fits 32k on its own (the default candidate below takes it), but not with a 32k output budget.
+        var budget = Model("budget-model", "a-provider", "a-api") with { MaxTokens = 32000 };
+        var other = Model("other-model", "b-provider", "b-api");
+        var compactor = CreateCompactorWithModels(
+            (budget, Tracked(calls, budget, () => SuccessStream("must not run"))),
+            (other, Tracked(calls, other, () => SuccessStream("other summary"))));
+        var options = FallbackOptions(budget) with { MaxSummaryChars = 32000 };
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), options);
+
+        result.Succeeded.ShouldBeTrue();
+        calls.ShouldBe([other.Id]);
+    }
+
+    [Fact]
+    public async Task CompactAsync_ProviderPreparationException_FallsThroughToNextCandidate()
+    {
+        var calls = new List<string>();
+        var unprepared = Model("unprepared-model", "a-provider", "a-api");
+        var next = Model("next-model", "b-provider", "b-api");
+        var compactor = CreateCompactorWithModels(
+            (unprepared, Tracked(calls, unprepared, () => throw new ProviderPreparationException())),
+            (next, Tracked(calls, next, () => SuccessStream("next summary"))));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(unprepared));
+
+        result.Succeeded.ShouldBeTrue();
+        result.Summary.ShouldContain("next summary");
+        calls.ShouldBe([unprepared.Id, next.Id]);
+    }
+
+    [Fact]
+    public void BuildCandidateModels_ExcludesModelsThatRequirePreparedInvocation()
+    {
+        var fusion = Model("fusion-model", "a-provider", "fusion-api");
+        var plain = Model("plain-model", "b-provider", "b-api");
+        var providers = new ApiProviderRegistry();
+        var models = new ModelRegistry();
+        models.Register(fusion.Provider, fusion);
+        models.Register(plain.Provider, plain);
+        var selecting = new Mock<IApiProvider>();
+        selecting.SetupGet(p => p.Api).Returns(fusion.Api);
+        selecting.As<IProviderModelResolver>();
+        providers.Register(selecting.Object);
+        var direct = new Mock<IApiProvider>();
+        direct.SetupGet(p => p.Api).Returns(plain.Api);
+        providers.Register(direct.Object);
+        var compactor = new LlmSessionCompactor(new LlmClient(providers, models), NullLogger<LlmSessionCompactor>.Instance);
+
+        var candidates = compactor.BuildCandidateModels(null, fusion.Provider);
+
+        candidates.Select(model => model.Id).ShouldBe([plain.Id]);
+    }
+
+    [Theory]
+    [InlineData(StopReason.Error)]
+    [InlineData(StopReason.Aborted)]
+    [InlineData(StopReason.Refusal)]
+    [InlineData(StopReason.Sensitive)]
+    public async Task CompactAsync_FailedStreamWithPartialText_FallsThroughToNextCandidate(StopReason stopReason)
+    {
+        var calls = new List<string>();
+        var partial = Model("partial-model", "a-provider", "a-api");
+        var next = Model("next-model", "b-provider", "b-api");
+        var compactor = CreateCompactorWithModels(
+            (partial, Tracked(calls, partial, () => ErrorStream("stream reset", "truncated summ", stopReason))),
+            (next, Tracked(calls, next, () => SuccessStream("next summary"))));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(partial));
+
+        result.Succeeded.ShouldBeTrue();
+        result.Summary.ShouldContain("next summary");
+        result.Summary.ShouldNotContain("truncated summ");
+        calls.ShouldBe([partial.Id, next.Id]);
+    }
+
+    [Fact]
+    public async Task CompactAsync_AllCandidatesFail_ReportsEachCandidatesReason()
+    {
+        var quota = Model("quota-model", "a-provider", "a-api");
+        var unsupported = Model("unsupported-model", "b-provider", "b-api");
+        var logger = new ListLogger();
+        var compactor = CreateCompactorWithModels(
+            logger,
+            (quota, () => ErrorStream("HTTP 402: quota_exceeded")),
+            (unsupported, () => ErrorStream("HTTP 400: model_not_supported")));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(quota));
+
+        result.SkipReason.ShouldBe(CompactionSkipReason.SummarizationFailed);
+        var failure = logger.Messages
+            .Where(message => message.Contains("summarization failed", StringComparison.Ordinal))
+            .ShouldHaveSingleItem();
+        failure.ShouldContain("quota-model");
+        failure.ShouldContain("quota_exceeded");
+        failure.ShouldContain("unsupported-model");
+        failure.ShouldContain("model_not_supported");
+    }
+
+    [Fact]
+    public async Task CompactAsync_OnlyProviderIdleStalls_KeepsTheEmptySummaryOutcome()
+    {
+        var stalled = Model("stalled-model", "a-provider", "a-api");
+        var compactor = CreateCompactorWithModels(
+            (stalled, () => ErrorStream("HTTP response body stalled for 30000ms with no further bytes (received 12 bytes).")));
+
+        var result = await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(stalled));
+
+        result.SkipReason.ShouldBe(CompactionSkipReason.EmptySummary);
+    }
+
+    [Fact]
+    public async Task CompactAsync_AllCandidatesFail_SanitisesModelIdentifiersInTheFailure()
+    {
+        var hostile = Model("evil\n\u001b[31mmodel", "a-provider", "a-api");
+        var logger = new ListLogger();
+        var compactor = CreateCompactorWithModels(logger, (hostile, () => ErrorStream("HTTP 400: model_not_supported")));
+
+        await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(hostile));
+
+        var failure = logger.Messages
+            .Where(message => message.Contains("summarization failed", StringComparison.Ordinal))
+            .ShouldHaveSingleItem();
+        failure.ShouldNotContain("\u001b");
+        failure.ShouldNotContain("\n");
+    }
+
+    [Fact]
+    public async Task CompactAsync_AllCandidatesFail_RedactsACredentialSplitByAFormatCharacter()
+    {
+        const string token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        var model = Model("leaky-model", "a-provider", "a-api");
+        var logger = new ListLogger();
+        var compactor = CreateCompactorWithModels(
+            logger, new SecretRedactor(),
+            (model, () => ErrorStream("HTTP 400: model_not_supported for ghp_\u200B" + token[4..])));
+
+        await compactor.CompactAsync(CreateLargeSession(300), FallbackOptions(model));
+
+        logger.Messages.ShouldNotBeEmpty();
+        logger.Messages.ShouldAllBe(message => !message.Contains(token));
+    }
+
+    private static Func<LlmStream> Tracked(List<string> calls, LlmModel model, Func<LlmStream> factory) => () =>
+    {
+        calls.Add(model.Id);
+        return factory();
+    };
+
     // ── Time-based circuit breaker ──────────────────────────────────────────────
 
     [Fact]
@@ -202,16 +432,18 @@ public sealed class LlmSessionCompactorResilienceTests
 
     // Simulates the HTTP 421 path: empty content + StopReason.Error + an error message, exactly as
     // the provider surfaces a failed response into the stream result.
-    private static LlmStream ErrorStream()
+    private static LlmStream ErrorStream() => ErrorStream("HTTP 421: Misdirected Request");
+
+    private static LlmStream ErrorStream(string errorMessage, string? partialText = null, StopReason stopReason = StopReason.Error)
     {
         var stream = new LlmStream();
         var completion = new AssistantMessage(
-            Content: [],
+            Content: partialText is null ? [] : [new TextContent(partialText)],
             Api: "any", Provider: "any", ModelId: "any",
-            Usage: Usage.Empty(), StopReason: StopReason.Error,
-            ErrorMessage: "HTTP 421: Misdirected Request", ResponseId: null,
+            Usage: Usage.Empty(), StopReason: stopReason,
+            ErrorMessage: errorMessage, ResponseId: null,
             Timestamp: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        stream.Push(new ErrorEvent(StopReason.Error, completion));
+        stream.Push(new ErrorEvent(stopReason, completion));
         stream.End(completion);
         return stream;
     }
@@ -221,6 +453,17 @@ public sealed class LlmSessionCompactorResilienceTests
     /// factory, so per-model success/failure can be controlled for fallback tests.
     /// </summary>
     private static LlmSessionCompactor CreateCompactorWithModels(
+        params (LlmModel model, Func<LlmStream> streamFactory)[] modelStreams)
+        => CreateCompactorWithModels(NullLogger<LlmSessionCompactor>.Instance, modelStreams);
+
+    private static LlmSessionCompactor CreateCompactorWithModels(
+        ILogger<LlmSessionCompactor> logger,
+        params (LlmModel model, Func<LlmStream> streamFactory)[] modelStreams)
+        => CreateCompactorWithModels(logger, null, modelStreams);
+
+    private static LlmSessionCompactor CreateCompactorWithModels(
+        ILogger<LlmSessionCompactor> logger,
+        ISecretRedactor? redactor,
         params (LlmModel model, Func<LlmStream> streamFactory)[] modelStreams)
     {
         var providers = new ApiProviderRegistry();
@@ -247,7 +490,21 @@ public sealed class LlmSessionCompactorResilienceTests
         }
 
         var llmClient = new LlmClient(providers, models);
-        return new LlmSessionCompactor(llmClient, NullLogger<LlmSessionCompactor>.Instance);
+        return new LlmSessionCompactor(llmClient, logger, redactor);
+    }
+
+    private sealed class ListLogger : ILogger<LlmSessionCompactor>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
     }
 
     private static GatewaySession CreateLargeSession(int entryCount)
