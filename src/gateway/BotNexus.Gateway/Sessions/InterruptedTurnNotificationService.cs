@@ -449,15 +449,10 @@ public sealed class InterruptedTurnNotificationService : IHostedLifecycleService
     {
         // Read existing replay count from metadata.
         var replayCount = 0;
-        if (session.Metadata.TryGetValue(MetadataKeyReplayCount, out var raw))
+        if (session.Metadata.TryGetValue(MetadataKeyReplayCount, out var raw) &&
+            SessionMetadataValues.TryReadInt32(raw, out var storedCount))
         {
-            replayCount = raw switch
-            {
-                int i => i,
-                long l => (int)l,
-                string s when int.TryParse(s, out var parsed) => parsed,
-                _ => 0
-            };
+            replayCount = storedCount;
         }
 
         if (replayCount >= _options.MaxAutoReplayAttempts)
