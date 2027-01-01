@@ -601,10 +601,11 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
         // the loop's next provider turn. Null preserves prior behaviour when services are unavailable.
         // Only the admitted run invokes this handle's compaction callback. Snapshot its
         // identity before awaiting I/O so retries and fallback models retain that run.
-        BotNexus.Agent.Core.Agent? agent = null;
         var delegated = descriptor.Kind == AgentKind.SubAgent;
         var usageParent = delegated ? descriptor.UsageParentSessionId : null;
         Func<CancellationToken, Task<AgentContext?>>? maybeCompactAsync = null;
+        // Assigned once the agent exists; proactive compaction only runs after that.
+        (BotNexus.Agent.Core.Agent Agent, GenerationOptions Generation)? liveRun = null;
         BotNexus.Agent.Core.ExtensionPoints.ProviderExecution.TrustedContextCompactionService? trustedCompactAsync = null;
         var compactor = _serviceProvider.GetService<ISessionCompactor>();
         var compactionCoordinator = _serviceProvider.GetService<ISessionCompactionCoordinator>();
@@ -620,7 +621,7 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             // handle's known capacity (or its scoped budget only when inheritance is selected).
             maybeCompactAsync = async cancellationToken =>
             {
-                var usageRun = agent?.State.AgentRunId;
+                var usageRun = liveRun?.Agent.State.AgentRunId;
                 var acceptedSnapshot = activeSnapshot?.Current;
                 if (isDynamic && acceptedSnapshot is null)
                     throw new ProactiveCompactionException("Dynamic proactive compaction requires accepted concrete preparation.", retryable: false);
@@ -712,6 +713,29 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
                     SessionCompactionOutcome outcome;
                     try
                     {
+                        // #5318: summarize inside the live, prompt-cached context. Dynamic runs must
+                        // bind every invocation to their prepared run, so they keep the flattened path.
+                        // A conflict retry folds a refreshed history the agent state has not seen yet.
+                        if (!isDynamic && attempt == 0 && liveRun is { } live)
+                        {
+                            try
+                            {
+                                var liveContext = await LiveContextSummarySource.FromAgentStateAsync(
+                                    new CompactionSummaryInvoker(_llmClient, _authManager, _logger),
+                                    live.Agent.State,
+                                    live.Generation,
+                                    compactSessionId,
+                                    cancellationToken).ConfigureAwait(false);
+                                scopedOptions = scopedOptions.WithLiveContext(liveContext);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                            {
+                                _logger.LogWarning(ex,
+                                    "Live compaction context capture failed for session {SessionId}; using the flattened transcript.",
+                                    compactSessionId);
+                            }
+                        }
+
                         outcome = await compactionCoordinator.CompactAsync(
                             compactAgentId,
                             liveSession,
@@ -1052,7 +1076,8 @@ public sealed class InProcessIsolationStrategy : IIsolationStrategy
             return new(concrete, preparedContext, bounded, execution, binding) { Publication = publication };
         }
 
-        agent = new BotNexus.Agent.Core.Agent(options);
+        var agent = new BotNexus.Agent.Core.Agent(options);
+        liveRun = (agent, options.GenerationSettings);
 
         // PBI3 #1851: attach the hot-path metrics listener so turn/tool/provider instruments
         // actually fire for this agent. The listener subscribes to the agent's event stream and

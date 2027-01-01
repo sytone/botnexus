@@ -79,9 +79,10 @@ public sealed class PlatformConfigurationTests
         configured.ConfiguredWindowTokens.ShouldBeNull();
         var manual = configured.ForManualCompaction();
         manual.PreserveLatestRequest.ShouldBeFalse();
-        var serialized = JsonSerializer.Serialize(manual, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var serialized = JsonSerializer.Serialize(manual.WithLiveContext(Moq.Mock.Of<ILiveContextSummarySource>()), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         serialized.ShouldNotContain("preserveLatestRequest");
         serialized.ShouldNotContain("configuredWindowTokens");
+        serialized.ShouldNotContain("liveContext");
         configured.PreserveLatestRequest.ShouldBeTrue();
     }
 

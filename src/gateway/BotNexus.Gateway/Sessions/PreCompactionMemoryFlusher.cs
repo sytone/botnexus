@@ -99,17 +99,9 @@ public sealed class PreCompactionMemoryFlusher : IPreCompactionMemoryFlusher
 
     private static int GetLastFlushCycle(Session session)
     {
-        if (session.Metadata.TryGetValue(MemoryFlushOptions.MetadataKey, out var raw))
-        {
-            return raw switch
-            {
-                int i => i,
-                long l => (int)l,
-                System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Number
-                    => je.GetInt32(),
-                _ => 0
-            };
-        }
-        return 0;
+        return session.Metadata.TryGetValue(MemoryFlushOptions.MetadataKey, out var raw) &&
+            SessionMetadataValues.TryReadInt32(raw, out var cycle)
+            ? cycle
+            : 0;
     }
 }

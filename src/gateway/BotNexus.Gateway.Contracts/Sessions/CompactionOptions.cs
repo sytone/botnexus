@@ -59,6 +59,23 @@ public sealed record CompactionOptions
     public CompactionOptions ForManualCompaction()
         => this with { PreservedTurns = 0, PreserveLatestRequest = false };
 
+    /// <summary>
+    /// Runtime-only live session context for this operation. When present and no explicit
+    /// summarization model is configured, the summary is requested inside the session's cached
+    /// context instead of a flattened transcript. It cannot be selected through configuration.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ILiveContextSummarySource? LiveContext { get; private init; }
+
+    /// <summary>Attaches the live session context that this compaction may summarize natively.</summary>
+    /// <param name="source">The live context captured from the running session.</param>
+    /// <returns>A copy of these options carrying <paramref name="source"/>.</returns>
+    public CompactionOptions WithLiveContext(ILiveContextSummarySource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return this with { LiveContext = source };
+    }
+
     /// <summary>Preferred recent user turns, subject to the token budget; zero retains only mandatory active context.</summary>
     [Range(0, int.MaxValue)]
     [Display(
@@ -154,10 +171,10 @@ public sealed record CompactionOptions
     [ConfigField(Widget = ConfigFieldWidget.Number, Group = "compaction", Order = 4)]
     public int LargestEntryBytesThreshold { get; init; } = 65_536;
 
-    /// <summary>Model to use for summarization. If null, uses the session's model.</summary>
+    /// <summary>Model to use for summarization. If null, uses the session's model and its cached live context when available. Setting a model always uses the flattened transcript.</summary>
     [Display(
         Name = "Summarization model",
-        Description = "Model to use for summarization. If null, uses the session's model.",
+        Description = "Model to use for summarization. If null, uses the session's model and its cached live context when available. Setting a model always uses the flattened transcript.",
         GroupName = "Compaction",
         Order = 5)]
     [ConfigField(Widget = ConfigFieldWidget.Text, Group = "compaction", Order = 5)]

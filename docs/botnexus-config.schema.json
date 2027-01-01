@@ -772,7 +772,7 @@
             "null",
             "string"
           ],
-          "description": "Model to use for summarization. If null, uses the session's model."
+          "description": "Model to use for summarization. If null, uses the session's model and its cached live context when available. Setting a model always uses the flattened transcript."
         },
         "summarizationProvider": {
           "title": "Summarization provider",

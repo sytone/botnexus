@@ -1044,7 +1044,9 @@ public sealed class InProcessIsolationStrategyTests
         decisionOptions.ContextWindowTokens.ShouldBe(8_192, "known model capacity must bound an oversized descriptor window");
         decisionOptions.TokenThresholdRatio.ShouldBe(0.6);
         decisionOptions.CompactionTokenCeiling.ShouldBe(50_000);
-        executionOptions.ShouldBeSameAs(decisionOptions);
+        executionOptions.ShouldNotBeNull();
+        var liveContext = executionOptions.LiveContext.ShouldBeOfType<LiveContextSummarySource>();
+        executionOptions.ShouldBe(decisionOptions.WithLiveContext(liveContext), "#5318: only the live context is added to the decision snapshot");
         global.ContextWindowTokens.ShouldBe(200_000);
         coordinator.Verify(value => value.CompactAsync(session.AgentId, session, cancellation.Token,
             false, CompactionHandlePolicy.KeepCurrent, It.IsAny<CompactionOptions?>()), Times.Once);
@@ -1549,7 +1551,8 @@ public sealed class InProcessIsolationStrategyTests
     [Fact]
     public async Task CreateAsync_MidLoopCompactionConflict_RefreshesOnceAndUsesNewestAppliedContext()
     {
-        var sessionId = SessionId.From("session-compaction-conflict-retry");
+        var parent = SessionId.From("parent-session");
+        var sessionId = SessionId.ForSubAgent(parent, "conflict-retry");
         var ceilings = new Mock<ISessionCompactionCeilingResolver>();
         ceilings.SetupSequence(value => value.ResolveAsync(It.IsAny<AgentId>(), It.IsAny<ConversationId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ScopedCompactionCeiling(100, "world"))
@@ -1601,7 +1604,7 @@ public sealed class InProcessIsolationStrategyTests
             new StaticOptionsMonitor<CompactionOptions>(new CompactionOptions()));
         var strategy = CreateStrategyWithRegisteredModel(serviceProvider: services.BuildServiceProvider());
         var handle = await strategy.CreateAsync(
-            CreateDescriptor(),
+            CreateDescriptor() with { Kind = BotNexus.Domain.World.AgentKind.SubAgent, UsageParentSessionId = parent },
             new AgentExecutionContext { SessionId = sessionId });
 
         var compacted = await GetAgentOptions(handle).ContextCompactionService!(CancellationToken.None);
@@ -1610,6 +1613,14 @@ public sealed class InProcessIsolationStrategyTests
         compacted.SystemContext.ShouldNotBeNull();
         compacted.SystemContext.ShouldContain("newest compacted summary");
         observedCeilings.ShouldBe(new int?[] { 100, 200 });
+        var attempts = coordinator.Invocations
+            .Where(call => call.Method.Name == nameof(ISessionCompactionCoordinator.CompactAsync))
+            .Select(call => call.Arguments[^1].ShouldBeOfType<CompactionOptions>())
+            .ToArray();
+        attempts.Length.ShouldBe(2);
+        attempts[0].LiveContext.ShouldBeOfType<LiveContextSummarySource>();
+        attempts[1].LiveContext.ShouldBeNull();
+        attempts.ShouldAllBe(options => options.UsageParentSessionId == parent);
         compacted.Messages.OfType<AgentCoreUserMessage>()
             .Select(message => message.Content)
             .ShouldBe(["newest retained tail"]);
