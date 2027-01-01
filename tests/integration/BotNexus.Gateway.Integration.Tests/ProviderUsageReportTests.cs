@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BotNexus.Accounting;
+using BotNexus.Agent.Providers.Copilot.Messages;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Core.Models;
 using BotNexus.Agent.Providers.Core.Registry;
@@ -65,6 +66,86 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
         report.CacheKnownAttempts.ShouldBe(0);
         report.CacheRead.ShouldBeNull();
         report.CacheReadRatio.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false, false, 0, ProviderAttemptOutcome.Incomplete)]
+    [InlineData(true, false, 3, ProviderAttemptOutcome.Incomplete)]
+    [InlineData(true, true, 3, ProviderAttemptOutcome.Succeeded)]
+    public async Task ReadProviderUsageAsync_CopilotMessages_RequiresMessageStopForCompleteCoverage(
+        bool includeDelta, bool includeStop, int expectedOutput, ProviderAttemptOutcome expectedOutcome)
+    {
+        const string text = """
+            event: message_start
+            data: {"type":"message_start","message":{"id":"msg_fixture","usage":{"input_tokens":7,"output_tokens":0}}}
+
+            event: content_block_start
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}
+            """;
+        const string delta = """
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":0}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}
+            """;
+        var body = text + "\n\n" + (includeDelta ? delta + "\n\n" : "")
+            + (includeStop ? "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" : "");
+        using var fixture = new SqliteSessionStoreTests.StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("copilot-messages");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("fixture")));
+        using var http = new HttpClient(new MessagesHandler(body));
+        var providers = new ApiProviderRegistry();
+        providers.Register(new CopilotMessagesProvider(http));
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(providers, new ModelRegistry(), attempts.Add);
+        var model = new LlmModel("claude-terminal-test", "Fixture", CopilotMessagesProvider.ApiId,
+            "github-copilot", "https://example.test", false, ["text"], new ModelCost(0, 0, 0, 0), 4096, 1024);
+        var context = new ProviderContext("system", [new UserMessage(new UserMessageContent("hello"), 1)], []);
+        var stream = client.Stream(model, context, new CopilotMessagesOptions
+        {
+            ApiKey = "synthetic-key", SessionId = owner.Value, UsageRunId = "run-messages"
+        });
+        var events = new List<AssistantMessageEvent>();
+        await foreach (var evt in stream) events.Add(evt);
+        var result = await stream.GetResultAsync();
+        result.Content.OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe("hello");
+        result.ResponseId.ShouldBe("msg_fixture");
+        result.Usage.Input.ShouldBe(7);
+        result.Usage.Output.ShouldBe(expectedOutput);
+        if (includeStop)
+        {
+            events.OfType<DoneEvent>().ShouldHaveSingleItem().Message.ShouldBeSameAs(result);
+            result.StopReason.ShouldBe(StopReason.Stop);
+        }
+        else
+        {
+            events.OfType<ErrorEvent>().ShouldHaveSingleItem().Error.ShouldBeSameAs(result);
+            result.StopReason.ShouldBe(StopReason.Error);
+            result.ErrorMessage.ShouldBe("Copilot streaming error: stream ended before message_stop.");
+        }
+
+        var attempt = attempts.ShouldHaveSingleItem();
+        (await store.AppendProviderUsageAsync(attempt)).ShouldBe(ProviderUsageWriteResult.Stored);
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 10);
+        page.Items.ShouldHaveSingleItem().Outcome.ShouldBe(expectedOutcome);
+        var report = Summarize([page]);
+        report.All.ShouldBe(new Counts(1, 7, expectedOutput));
+        report.Incomplete.ShouldBe(!includeStop);
+        report.FailedForeground.Attempts.ShouldBe(0);
+    }
+
+    private sealed class MessagesHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "text/event-stream")
+            });
     }
 
     private const string Provider = "fixture";
