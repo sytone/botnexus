@@ -1063,7 +1063,7 @@ public sealed class LlmSessionCompactor : ISessionCompactor
 
         var excerpt = anchor.Content!.Trim();
         if (excerpt.Length > 300)
-            excerpt = excerpt[..300] + "…";
+            excerpt = TextTruncation.SafeTruncate(excerpt, 300) + "…";
         builder.AppendLine();
         builder.AppendLine("The conversation from the user message quoted below onward will be kept verbatim after your summary.");
         builder.AppendLine("Summarize only the conversation before that message and do not restate it or anything after it.");
