@@ -1,3 +1,5 @@
+using BotNexus.Agent.Providers.Core.Resilience;
+using BotNexus.Agent.Providers.Core.Streaming;
 using BotNexus.Agent.Providers.Core;
 using BotNexus.Agent.Providers.Copilot.Headers;
 using BotNexus.Agent.Providers.Core.Models;
@@ -31,6 +33,61 @@ internal static class CopilotFusionSession
 
     public static void ValidateSession(StreamOptions? options) => _ = Resolve(options);
 
+    // ResponseHeadersRead finishes before the body. Keep the same lifetime through the
+    // producer's terminal event, including WebSocket operations and any legitimate fallback.
+    public static LlmStream Stream(LlmModel model, StreamOptions? options, Func<StreamOptions?, LlmStream> start)
+    {
+        if (options?.PreparedInvocation is not { } binding || binding.GetLiveLease<CopilotFusionLease>() is not { } lease)
+            return start(options);
+
+        var output = new LlmStream();
+        _ = ForwardAsync();
+        return output;
+
+        async Task ForwardAsync()
+        {
+            try
+            {
+                var lifetime = new ProviderAttemptLifetime(binding.Ended, lease.Ended, lease.CreateDeadline);
+                await lifetime.RunAsync(options.CancellationToken, async token =>
+                {
+                    var source = start(options with { CancellationToken = token });
+                    await foreach (var evt in source.WithCancellation(token).ConfigureAwait(false))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        ValidateSession(options);
+                        output.Push(evt);
+                        if (evt is DoneEvent or ErrorEvent) return true;
+                    }
+                    var result = await source.GetResultAsync().WaitAsync(token).ConfigureAwait(false);
+                    ValidateSession(options);
+                    output.End(result);
+                    return true;
+                }).ConfigureAwait(false);
+            }
+            catch (Exception) when (options.CancellationToken.IsCancellationRequested)
+            {
+                Finish(StopReason.Aborted, null);
+            }
+            catch (Exception ex) when (ex is ProviderPreparationException
+                || binding.Ended.IsCancellationRequested || !lease.TryGetSessionToken(out _))
+            {
+                Finish(StopReason.Error, new ProviderPreparationException().Message);
+            }
+            catch (Exception ex)
+            {
+                output.EndFaulted(ex);
+            }
+        }
+
+        void Finish(StopReason reason, string? error)
+        {
+            var message = new AssistantMessage([], model.Api, model.Provider, model.Id, Usage.Empty(),
+                reason, error, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            output.Push(new ErrorEvent(reason, message));
+        }
+    }
+
     public static void Apply(HttpRequestMessage request, StreamOptions? options)
     {
         request.Headers.Remove(HeaderName);
@@ -44,9 +101,9 @@ internal static class CopilotFusionSession
             return;
         var binding = options?.PreparedInvocation ?? throw new ProviderPreparationException();
         var lease = binding.GetLiveLease<CopilotFusionLease>() ?? throw new ProviderPreparationException();
-        request.Options.Set(BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler.AttemptLifetime,
-            new BotNexus.Agent.Providers.Core.Resilience.ProviderAttemptLifetime(binding.Ended, lease.Ended, lease.CreateDeadline));
-        request.Options.Set(BotNexus.Agent.Providers.Core.Resilience.TransientHttpRetryHandler.ValidateAttempt,
+        request.Options.Set(TransientHttpRetryHandler.AttemptLifetime,
+            new ProviderAttemptLifetime(binding.Ended, lease.Ended, lease.CreateDeadline));
+        request.Options.Set(TransientHttpRetryHandler.ValidateAttempt,
             () => ValidateSession(options));
         request.Headers.TryAddWithoutValidation(HeaderName, session.Token);
         if (session.Role is not null)

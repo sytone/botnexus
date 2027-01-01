@@ -6,7 +6,42 @@ namespace BotNexus.Agent.Providers.Core.Resilience;
 
 /// <summary>Lifetime signals and an owned deadline for each pending transport attempt.</summary>
 public sealed record ProviderAttemptLifetime(CancellationToken Binding, CancellationToken Lease,
-    Func<CancellationTokenSource> CreateDeadline);
+    Func<CancellationTokenSource> CreateDeadline)
+{
+    /// <summary>Keep cancellation registrations alive through the entire operation.</summary>
+    public async Task<T> RunAsync<T>(CancellationToken cancellationToken, Func<CancellationToken, Task<T>> operation)
+    {
+        using var deadline = CreateDeadline();
+        using var pending = new CancellationTokenSource();
+        // Keep transport callbacks behind one boundary, including when the deadline fires on
+        // a timer thread. Dispose registrations before the source to drain concurrent callbacks.
+        void CancelPending()
+        {
+            try
+            {
+                pending.Cancel(throwOnFirstException: false);
+            }
+            catch (AggregateException)
+            {
+                // Every callback ran. Never propagate transport details to a timer or caller.
+            }
+        }
+
+        using var callerRegistration = cancellationToken.Register(CancelPending);
+        using var bindingRegistration = Binding.Register(CancelPending);
+        using var leaseRegistration = Lease.Register(CancelPending);
+        using var deadlineRegistration = deadline.Token.Register(CancelPending);
+        try
+        {
+            pending.Token.ThrowIfCancellationRequested();
+            return await operation(pending.Token).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested && pending.IsCancellationRequested)
+        {
+            throw new ProviderExecution.ProviderPreparationException();
+        }
+    }
+}
 
 /// <summary>
 /// <see cref="DelegatingHandler"/> that retries transient provider HTTP failures with a short
@@ -155,34 +190,12 @@ public sealed class TransientHttpRetryHandler : DelegatingHandler
         if (!request.Options.TryGetValue(AttemptLifetime, out var lifetime))
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-        using var deadline = lifetime.CreateDeadline();
-        using var pending = new CancellationTokenSource();
-        // Keep transport callbacks behind one boundary, including when the deadline fires on
-        // a timer thread. Dispose registrations before the source to drain concurrent callbacks.
-        void CancelPending()
-        {
-            try
-            {
-                pending.Cancel(throwOnFirstException: false);
-            }
-            catch (AggregateException)
-            {
-                // Every callback ran. Never propagate transport details to a timer or caller.
-            }
-        }
+        return await lifetime.RunAsync(cancellationToken, SendAsyncCore).ConfigureAwait(false);
 
-        using var callerRegistration = cancellationToken.Register(CancelPending);
-        using var bindingRegistration = lifetime.Binding.Register(CancelPending);
-        using var leaseRegistration = lifetime.Lease.Register(CancelPending);
-        using var deadlineRegistration = deadline.Token.Register(CancelPending);
-        try
+        async Task<HttpResponseMessage> SendAsyncCore(CancellationToken token)
         {
-            pending.Token.ThrowIfCancellationRequested();
-            return await base.SendAsync(request, pending.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && pending.IsCancellationRequested)
-        {
-            throw new ProviderExecution.ProviderPreparationException();
+            token.ThrowIfCancellationRequested();
+            return await base.SendAsync(request, token).ConfigureAwait(false);
         }
     }
 

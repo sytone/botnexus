@@ -87,6 +87,11 @@ public sealed class CopilotResponsesProvider : IApiProvider
         CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
         Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
+        return Fusion.CopilotFusionSession.Stream(model, options, scoped => StartStream(model, context, scoped));
+    }
+
+    private LlmStream StartStream(LlmModel model, Context context, StreamOptions? options)
+    {
         options = CopilotCredentialPolicy.WithoutAmbientFallback(model, options);
         var capture = CopilotHeaderCapture.Begin(_headerSink, model, options);
         var preference = options is CopilotResponsesOptions copilotOptions
@@ -286,7 +291,7 @@ public sealed class CopilotResponsesProvider : IApiProvider
             ResponsesStreamEngine.EmitError(output, Api, model, failure.Message, partial?.Content);
             activity?.SetStatus(ActivityStatusCode.Error, failure.Message);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !semanticOutput)
+        catch (Exception ex) when (ex is not OperationCanceledException && !semanticOutput && options?.CancellationToken.IsCancellationRequested != true)
         {
             activity?.SetTag("botnexus.provider.transport.fallback", "sse");
             activity?.SetTag("botnexus.provider.transport.fallback_reason", DescribeFallbackReason(ex));

@@ -561,6 +561,109 @@ public sealed class CopilotFusionProviderTests
         }
     }
 
+    [Fact]
+    public void Fusion_LongDeadline_RemainsLiveUntilActualExpiry()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+        using var lease = new CopilotFusionLease(SessionToken, Now.AddDays(100), clock);
+        using var deadline = lease.CreateDeadline();
+        clock.Advance(TimeSpan.FromDays(99));
+        deadline.IsCancellationRequested.ShouldBeFalse();
+        clock.Advance(TimeSpan.FromDays(1));
+        deadline.IsCancellationRequested.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("send", true)]
+    [InlineData("receive", false)]
+    [InlineData("github-copilot-messages", true)]
+    [InlineData("github-copilot-completions", false)]
+    [InlineData("github-copilot-responses", true)]
+    public async Task Fusion_PendingStream_EndsAsPreparationFailure(string stage, bool expire)
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+        var socketStage = stage is "send" or "receive";
+        var model = socketStage ? AdapterModel : AdapterModel with { Api = stage };
+        var resolution = new ProviderModelResolution(model,
+            new CopilotFusionLease(SessionToken, Now.AddMinutes(1), clock, "generation"));
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        var gate = new PendingRead();
+        using var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(gate) { Headers = { ContentType = new("text/event-stream") } }
+        }));
+        using var http = new HttpClient(handler);
+        var socket = new PendingSocket(gate, stage);
+        IApiProvider provider = stage switch
+        {
+            "github-copilot-messages" => new CopilotMessagesProvider(http),
+            "github-copilot-completions" => new CopilotCompletionsProvider(http, NullLogger<CopilotCompletionsProvider>.Instance),
+            _ => new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket)
+        };
+        var options = new CopilotResponsesOptions
+        {
+            MaxTokens = 512, ContextWindow = 2048, ApiKey = "synthetic", AccountIdentity = account,
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation),
+            TransportPreference = socketStage ? CopilotResponsesTransportPreference.WebSocket : CopilotResponsesTransportPreference.Sse
+        };
+        var pending = provider.Stream(model, context, options).GetResultAsync();
+        await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (expire) clock.Advance(TimeSpan.FromMinutes(1)); else invocation.Dispose();
+        try
+        {
+            var result = await pending.WaitAsync(TimeSpan.FromSeconds(3));
+            result.StopReason.ShouldBe(StopReason.Error);
+            result.ErrorMessage.ShouldBe(new ProviderPreparationException().Message);
+            handler.Count.ShouldBe(socketStage ? 0 : 1);
+            await gate.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally { gate.Release.TrySetResult(); }
+    }
+
+    private sealed class PendingRead : MemoryStream
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task BlockAsync(CancellationToken token)
+        {
+            Started.TrySetResult();
+            try { await Release.Task.WaitAsync(token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Cancelled.TrySetResult();
+                throw;
+            }
+        }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await BlockAsync(cancellationToken);
+            return 0;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
+    private sealed class PendingSocket(PendingRead gate, string stage) : ICopilotResponsesWebSocketTransport
+    {
+        public CopilotResponsesCloseFrame? LastClose => null;
+        public ValueTask ConnectAsync(Uri uri, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public ValueTask SendAsync(string payload, CancellationToken cancellationToken) =>
+            stage == "send" ? new ValueTask(gate.BlockAsync(cancellationToken)) : ValueTask.CompletedTask;
+        public async ValueTask<string?> ReceiveAsync(CancellationToken cancellationToken)
+        {
+            await gate.BlockAsync(cancellationToken);
+            return null;
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     [Theory]
     [InlineData("run")]
     [InlineData("invocation")]

@@ -71,6 +71,11 @@ public sealed class CopilotCompletionsProvider(
         CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
         Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
+        return Fusion.CopilotFusionSession.Stream(model, options, scoped => StartStream(model, context, scoped));
+    }
+
+    private LlmStream StartStream(LlmModel model, Context context, StreamOptions? options)
+    {
         options = CopilotCredentialPolicy.WithoutAmbientFallback(model, options);
         return CompletionsStreamEngine.StreamAsync(BuildProfile(secretRedactor, CopilotHeaderCapture.Begin(headerSink, model, options), _compat, _convertMessages), _httpClient, logger, model, context, options);
     }

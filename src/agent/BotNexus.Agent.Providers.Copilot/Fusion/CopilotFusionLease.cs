@@ -25,9 +25,51 @@ internal sealed class CopilotFusionLease(string sessionToken, DateTimeOffset exp
     public CancellationTokenSource CreateDeadline()
     {
         var remaining = expiresAt - time.GetUtcNow();
-        if (remaining <= TimeSpan.Zero || remaining.TotalMilliseconds > uint.MaxValue - 1)
+        if (remaining <= TimeSpan.Zero)
             throw new ProviderPreparationException();
-        return new CancellationTokenSource(remaining, time);
+        return remaining > LongDeadline.Interval
+            ? new LongDeadline(time, expiresAt)
+            : new CancellationTokenSource(remaining, time);
+    }
+
+    // System timers cannot represent a due time above roughly 49 days. Recheck the
+    // absolute expiry after each interval rather than rejecting a valid long lease.
+    private sealed class LongDeadline : CancellationTokenSource
+    {
+        internal static readonly TimeSpan Interval = TimeSpan.FromDays(40);
+        private readonly TimeProvider _clock;
+        private readonly DateTimeOffset _expiry;
+        private readonly ITimer _timer;
+
+        public LongDeadline(TimeProvider clock, DateTimeOffset expiry)
+        {
+            _clock = clock;
+            _expiry = expiry;
+            _timer = clock.CreateTimer(_ => Check(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            Check();
+        }
+
+        private void Check()
+        {
+            try
+            {
+                var remaining = _expiry - _clock.GetUtcNow();
+                if (remaining <= TimeSpan.Zero)
+                    Cancel();
+                else
+                    _timer.Change(remaining > Interval ? Interval : remaining, Timeout.InfiniteTimeSpan);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The request finished while this callback was already queued.
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _timer.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     public ValueTask ValidateAsync(ProviderExecutionOptions? execution, CancellationToken cancellationToken)

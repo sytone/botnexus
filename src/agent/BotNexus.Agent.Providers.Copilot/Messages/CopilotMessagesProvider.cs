@@ -63,6 +63,11 @@ public sealed partial class CopilotMessagesProvider(HttpClient httpClient, ISecr
         CopilotExecutionAuthority.EnsureEndpointMatches(model, options);
         Fusion.CopilotFusionSession.ValidateImageInput(model, context, options);
         Fusion.CopilotFusionSession.RejectCallerToken(options);
+        return Fusion.CopilotFusionSession.Stream(model, options, scoped => StartStream(model, context, scoped));
+    }
+
+    private LlmStream StartStream(LlmModel model, Context context, StreamOptions? options)
+    {
         var capture = Headers.CopilotHeaderCapture.Begin(headerSink, model, options);
         var stream = new LlmStream();
         var ct = options?.CancellationToken ?? CancellationToken.None;
