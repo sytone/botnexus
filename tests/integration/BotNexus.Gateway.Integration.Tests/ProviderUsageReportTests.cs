@@ -209,6 +209,87 @@ public sealed class ProviderUsageReportTests(ITestOutputHelper output)
         report.FailedForeground.Attempts.ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(256, true, 0)]
+    [InlineData(256, false, 40)]
+    [InlineData(32, true, 0)]
+    [InlineData(0, false, 40)]
+    public async Task Stream_RetriesAroundAttachment_BoundsOnlyEarlyRetriesAndPreservesTerminalUsage(
+        int early, bool finishBeforeReturn, int live)
+    {
+        using var fixture = new SqliteSessionStoreTests.StoreFixture();
+        var store = fixture.CreateStore();
+        var owner = SessionId.From("retry-burst");
+        await store.SaveAsync(await store.GetOrCreateAsync(owner, AgentId.From("fixture")));
+        var providers = new ApiProviderRegistry();
+        var provider = new BurstProvider(early, finishBeforeReturn);
+        providers.Register(provider);
+        var attempts = new List<ProviderAttemptUsage>();
+        var client = new LlmClient(providers, new ModelRegistry(), attempts.Add);
+        var model = new LlmModel(Model, "Fixture", provider.Api, Provider, "https://example.test",
+            false, ["text"], new ModelCost(0, 0, 0, 0), 4096, 1024);
+        var stream = client.Stream(model, new ProviderContext("system", []),
+            Settings with { SessionId = owner.Value, UsageRunId = "run-burst" });
+        var retained = Math.Min(early, 32);
+        attempts.Count.ShouldBe(retained + (finishBeforeReturn ? 1 : 0));
+        if (!finishBeforeReturn)
+        {
+            BurstProvider.Retry(stream, early, live);
+            provider.Finish(stream, model);
+        }
+        (await stream.GetResultAsync()).StopReason.ShouldBe(StopReason.Stop);
+        attempts.Count.ShouldBe(retained + live + 1);
+        for (var i = 0; i < retained + live; i++)
+        {
+            attempts[i].Reported.ShouldBe(new ReportedUsage(true, i < retained ? i + 1 : early + i - retained + 1, 0));
+            attempts[i].Outcome.ShouldBe(early > retained && i == retained - 1
+                ? ProviderAttemptOutcome.Incomplete : ProviderAttemptOutcome.Failed);
+        }
+        foreach (var attempt in attempts)
+            (await store.AppendProviderUsageAsync(attempt)).ShouldBe(ProviderUsageWriteResult.Stored);
+
+        var page = await fixture.CreateStore().ReadProviderUsageAsync(owner, 100);
+        page.IsIncomplete.ShouldBe(early > retained);
+        page.Items.Select(a => a.AttemptId).ShouldBe(attempts.AsEnumerable().Reverse().Select(a => a.AttemptId));
+        page.Items.Count(a => a.Outcome == ProviderAttemptOutcome.Incomplete).ShouldBe(early > retained ? 1 : 0);
+        var terminal = page.Items.First();
+        terminal.Outcome.ShouldBe(ProviderAttemptOutcome.Succeeded);
+        terminal.Reported.ShouldNotBeNull().Input.ShouldBe(901);
+        terminal.Reported.ShouldNotBeNull().Output.ShouldBe(17);
+    }
+
+    private sealed class BurstProvider(int early, bool finishBeforeReturn) : IApiProvider
+    {
+        public string Api => "burst";
+
+        public LlmStream StreamSimple(LlmModel model, ProviderContext context, SimpleStreamOptions? options = null) =>
+            Stream(model, context, options);
+
+        public LlmStream Stream(LlmModel model, ProviderContext context, StreamOptions? options = null)
+        {
+            var stream = new LlmStream();
+            Retry(stream, 0, early);
+            if (finishBeforeReturn) Finish(stream, model);
+            return stream;
+        }
+
+        public static void Retry(LlmStream stream, int offset, int count)
+        {
+            for (var i = 1; i <= count; i++)
+            {
+                stream.CaptureUsage(new ReportedUsage(true, offset + i, 0));
+                stream.BeginRetry();
+            }
+        }
+
+        public void Finish(LlmStream stream, LlmModel model)
+        {
+            var usage = JsonSerializer.SerializeToElement(new { input_tokens = 901, output_tokens = 17 }).ParseUsage(model);
+            stream.End(new AssistantMessage([new TextContent("done")], Api, model.Provider,
+                model.Id, usage, StopReason.Stop, null, "response", 1));
+        }
+    }
+
     private sealed class MessagesHandler(string body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
