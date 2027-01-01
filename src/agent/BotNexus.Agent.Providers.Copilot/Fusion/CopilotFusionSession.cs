@@ -40,6 +40,8 @@ internal static class CopilotFusionSession
         if (options?.PreparedInvocation is not { } binding || binding.GetLiveLease<CopilotFusionLease>() is not { } lease)
             return start(options);
 
+        AssistantMessage? partial = null;
+        HashSet<string>? completedCalls = null;
         var output = new LlmStream();
         _ = ForwardAsync();
         return output;
@@ -56,6 +58,9 @@ internal static class CopilotFusionSession
                     {
                         token.ThrowIfCancellationRequested();
                         ValidateSession(options);
+                        partial = GetPartial(evt) ?? partial;
+                        if (evt is ToolCallEndEvent end)
+                            (completedCalls ??= new(StringComparer.Ordinal)).Add(end.ToolCall.Id);
                         output.Push(evt);
                         if (evt is DoneEvent or ErrorEvent) return true;
                     }
@@ -82,11 +87,35 @@ internal static class CopilotFusionSession
 
         void Finish(StopReason reason, string? error)
         {
-            var message = new AssistantMessage([], model.Api, model.Provider, model.Id, Usage.Empty(),
-                reason, error, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var message = partial is null
+                ? new AssistantMessage([], model.Api, model.Provider, model.Id, Usage.Empty(),
+                    reason, error, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+                : partial with
+                {
+                    Content = partial.Content.Where(block => block is not ToolCallContent call
+                        || completedCalls?.Contains(call.Id) == true).ToArray(),
+                    StopReason = reason,
+                    ErrorMessage = error
+                };
             output.Push(new ErrorEvent(reason, message));
         }
     }
+
+    internal static AssistantMessage? GetPartial(AssistantMessageEvent evt) => evt switch
+    {
+        StartEvent value => value.Partial,
+        TextStartEvent value => value.Partial,
+        TextDeltaEvent value => value.Partial,
+        TextEndEvent value => value.Partial,
+        ThinkingStartEvent value => value.Partial,
+        ThinkingDeltaEvent value => value.Partial,
+        ThinkingEndEvent value => value.Partial,
+        ToolCallStartEvent value => value.Partial,
+        ToolCallDeltaEvent value => value.Partial,
+        ToolCallEndEvent value => value.Partial,
+        WarningEvent value => value.Partial,
+        _ => null
+    };
 
     public static void Apply(HttpRequestMessage request, StreamOptions? options)
     {

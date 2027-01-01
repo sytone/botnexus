@@ -565,6 +565,26 @@ public sealed class CopilotResponsesTransportTests
     }
 
     [Fact]
+    public async Task Auto_CancelledSocketFailure_AbortsWithoutReplay()
+    {
+        using var caller = new CancellationTokenSource();
+        var socket = new StubWebSocketTransport(connectFailure: new System.Net.WebSockets.WebSocketException(),
+            onConnect: caller.Cancel);
+        var requests = 0;
+        using var http = new HttpClient(new RecordingHandler(_ =>
+        {
+            requests++;
+            throw new InvalidOperationException();
+        }));
+        var provider = new CopilotResponsesProvider(http, NullLogger<CopilotResponsesProvider>.Instance, socket);
+        var options = new CopilotResponsesOptions { ApiKey = "synthetic", CancellationToken = caller.Token };
+        var result = await provider.Stream(MapModel(["/responses", "ws:/responses"]), BuildContext(), options)
+            .GetResultAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        result.StopReason.ShouldBe(StopReason.Aborted);
+        requests.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task Auto_CancelledTurn_IsNotReclassifiedAsAnAuthFailure()
     {
         // #3674 AC5: the OperationCanceledException path is unchanged. The new auth filter runs BEFORE
@@ -789,7 +809,8 @@ public sealed class CopilotResponsesTransportTests
         Exception? connectFailure = null,
         Exception? receiveFailure = null,
         CopilotResponsesCloseFrame? close = null,
-        Action? onReceive = null) : ICopilotResponsesWebSocketTransport
+        Action? onReceive = null,
+        Action? onConnect = null) : ICopilotResponsesWebSocketTransport
     {
         private readonly Queue<string> _messages = new(messages ?? []);
         public int ConnectCount { get; private set; }
@@ -797,6 +818,7 @@ public sealed class CopilotResponsesTransportTests
         public ValueTask ConnectAsync(Uri uri, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken)
         {
             ConnectCount++;
+            onConnect?.Invoke();
             return connectFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(connectFailure);
         }
         public ValueTask SendAsync(string payload, CancellationToken cancellationToken) => ValueTask.CompletedTask;

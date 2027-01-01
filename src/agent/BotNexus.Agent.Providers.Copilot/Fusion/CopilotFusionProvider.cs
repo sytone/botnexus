@@ -37,6 +37,10 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
     /// <summary>The model id under which Fusion Max (hydrafusion-max) is offered for each eligible Copilot instance.</summary>
     public const string MaxModelId = "copilot-fusion-max";
 
+    internal static bool SupportsTier(CopilotAuthority authority, string id) =>
+        id == StandardModelId || (authority.IsGitHubDotCom && id is HighModelId or MaxModelId);
+
+
     /// <summary>The Copilot metadata tier id and <c>fusion_mode</c> for Fusion High.</summary>
     public const string HighTier = "hydrafusion";
 
@@ -131,6 +135,7 @@ public sealed class CopilotFusionProvider : IApiProvider, IProviderModelResolver
         var selected = request.SelectedModel;
         if (selected.Api != FusionApi
             || _authorityLookup(selected.Provider) is not { } authority
+            || !SupportsTier(authority, selected.Id)
             || !CopilotAuthorityEndpoints.IsTrustedApiEndpoint(authority, selected.BaseUrl)
             // The token's own issuing authority must also accept the endpoint, in case configuration
             // moved the instance after the execution credential was resolved.

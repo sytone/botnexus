@@ -133,7 +133,9 @@ public sealed class CopilotModelDiscoveryProvider : IModelDiscoveryProvider
         var models = ProjectModels(metadata.Models, baseUrl, providerKey, authority);
         if (metadata.FusionModelIds.Count == 0 || models.Count == 0)
             return models;
-        return [.. models, .. metadata.FusionModelIds.Select(id => Fusion.CopilotFusionProvider.CreateModel(id, providerKey, models[0].BaseUrl, models))];
+        return [.. models, .. metadata.FusionModelIds
+            .Where(id => Fusion.CopilotFusionProvider.SupportsTier(authority, id))
+            .Select(id => Fusion.CopilotFusionProvider.CreateModel(id, providerKey, models[0].BaseUrl, models))];
     }
 
     /// <summary>

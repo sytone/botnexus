@@ -256,13 +256,17 @@ public sealed class CopilotResponsesProvider : IApiProvider
             await foreach (var evt in normalized.WithCancellation(options?.CancellationToken ?? CancellationToken.None))
             {
                 semanticOutput |= IsSemantic(evt);
-                partial = GetPartial(evt) ?? partial;
+                partial = Fusion.CopilotFusionSession.GetPartial(evt) ?? partial;
                 output.Push(evt);
             }
             await parseTask.ConfigureAwait(false);
             if (parseFailure is not null)
                 throw parseFailure;
             activity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException || options?.CancellationToken.IsCancellationRequested == true)
+        {
+            ResponsesStreamEngine.EmitAborted(output, Api, model);
         }
         catch (ProviderPreparationException ex)
         {
@@ -300,10 +304,6 @@ public sealed class CopilotResponsesProvider : IApiProvider
                 "Copilot Responses WebSocket failed before semantic output for {Model}; falling back to SSE. Failure: {Failure}",
                 model.Id, fallbackDiagnostic);
             await ForwardAsync(StreamSse(model, context, options, capture), output, options?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            ResponsesStreamEngine.EmitAborted(output, Api, model);
         }
         catch (Exception ex)
         {
@@ -358,21 +358,6 @@ public sealed class CopilotResponsesProvider : IApiProvider
     private static bool IsSemantic(AssistantMessageEvent evt) => evt is
         TextStartEvent or TextDeltaEvent or ThinkingStartEvent or ThinkingDeltaEvent or
         ToolCallStartEvent or ToolCallDeltaEvent;
-
-    private static AssistantMessage? GetPartial(AssistantMessageEvent evt) => evt switch
-    {
-        StartEvent value => value.Partial,
-        TextStartEvent value => value.Partial,
-        TextDeltaEvent value => value.Partial,
-        TextEndEvent value => value.Partial,
-        ThinkingStartEvent value => value.Partial,
-        ThinkingDeltaEvent value => value.Partial,
-        ThinkingEndEvent value => value.Partial,
-        ToolCallStartEvent value => value.Partial,
-        ToolCallDeltaEvent value => value.Partial,
-        ToolCallEndEvent value => value.Partial,
-        _ => null
-    };
 
     private static async Task ForwardAsync(LlmStream source, LlmStream destination, CancellationToken cancellationToken)
     {

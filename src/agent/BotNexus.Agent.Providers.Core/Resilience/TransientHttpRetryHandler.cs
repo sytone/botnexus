@@ -40,6 +40,13 @@ public sealed record ProviderAttemptLifetime(CancellationToken Binding, Cancella
         {
             throw new ProviderExecution.ProviderPreparationException();
         }
+        catch
+        {
+            // Validation can fail ahead of the timer. Stop any outstanding producer before
+            // disposing its registrations, without reclassifying the original failure.
+            CancelPending();
+            throw;
+        }
     }
 }
 

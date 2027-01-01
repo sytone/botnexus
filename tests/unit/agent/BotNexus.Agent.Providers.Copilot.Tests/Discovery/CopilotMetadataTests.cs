@@ -109,6 +109,11 @@ public sealed class CopilotMetadataTests
             .Select(model => model.Name)
             .ShouldBe(["Copilot Fusion (Standard)", "Copilot Fusion (High)", "Copilot Fusion (Max)"]);
 
+        CopilotModelDiscoveryProvider.ProjectModels(result, "https://copilot-api.contoso.ghe.com", "tenant",
+                CopilotAuthority.From("contoso.ghe.com"))
+            .Where(model => model.Api == "github-copilot-fusion")
+            .Select(model => model.Id).ShouldBe(["copilot-fusion-standard"]);
+
         tiers.Clear();
         tiers.Add(Tier("hydrafusion", "fusion", "high", enabled: false));
         tiers.Add(Tier("hydrafusion-max", "auto", "max", enabled: true));

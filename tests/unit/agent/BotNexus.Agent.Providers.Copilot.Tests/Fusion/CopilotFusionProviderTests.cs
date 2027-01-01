@@ -1,3 +1,5 @@
+using BotNexus.Agent.Providers.Core.Streaming;
+using BotNexus.Agent.Providers.Core.Resilience;
 using System.Net;
 using System.Text.Json.Nodes;
 using BotNexus.Agent.Providers.Copilot.Completions;
@@ -559,6 +561,59 @@ public sealed class CopilotFusionProviderTests
                 }
             }
         }
+    }
+
+    [Fact]
+    public async Task Fusion_ForwardingFault_CancelsProducerAndPreservesFailure()
+    {
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lifetime = new ProviderAttemptLifetime(default, default, () => new CancellationTokenSource());
+        var failure = new ProviderPreparationException();
+        var error = await Should.ThrowAsync<ProviderPreparationException>(() => lifetime.RunAsync<bool>(default, token =>
+        {
+            token.Register(() => stopped.TrySetResult());
+            throw failure;
+        }));
+        error.ShouldBeSameAs(failure);
+        stopped.Task.IsCompletedSuccessfully.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Fusion_InterruptedDelta_PreservesDeliveredTextAndUsage(bool expire)
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+        var resolution = new ProviderModelResolution(AdapterModel,
+            new CopilotFusionLease(SessionToken, Now.AddMinutes(1), clock, "generation"));
+        var client = new LlmClient(new ApiProviderRegistry(), new ModelRegistry());
+        using var run = ProviderInvocationRun.Create();
+        var context = new Context("synthetic prompt", [], []);
+        var generation = new GenerationOptions { MaxTokens = 512, ContextWindow = 2048 };
+        var account = new ProviderAccountIdentity(resolution.Model.Provider, new object(), "g", BaseUrl, "synthetic-mode");
+        var execution = new ProviderExecutionOptions { AccountIdentity = account, ApiKey = "synthetic" };
+        using var invocation = client.BindPreparedInvocation(resolution, run, context, generation, execution, (_, _) => ValueTask.CompletedTask);
+        using var caller = new CancellationTokenSource();
+        var options = new CopilotResponsesOptions
+        {
+            PreparedInvocation = invocation, PreparedRequest = invocation.CreateRequest(context, generation),
+            CancellationToken = caller.Token, AccountIdentity = account
+        };
+        var source = new LlmStream();
+        var output = CopilotFusionSession.Stream(AdapterModel, options, _ => source);
+        var partial = new AssistantMessage([new TextContent("visible"), new ToolCallContent("pending", "tool", [])],
+            AdapterModel.Api, AdapterModel.Provider, AdapterModel.Id, Usage.Empty() with { Output = 7 },
+            StopReason.Stop, null, "response-1", 123);
+        source.Push(new TextDeltaEvent(0, "visible", partial));
+        await using var events = output.GetAsyncEnumerator();
+        (await events.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3))).ShouldBeTrue();
+        events.Current.ShouldBeOfType<TextDeltaEvent>();
+        if (expire) clock.Advance(TimeSpan.FromMinutes(1)); else caller.Cancel();
+        var final = await output.GetResultAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        final.StopReason.ShouldBe(expire ? StopReason.Error : StopReason.Aborted);
+        final.Content.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text.ShouldBe("visible");
+        final.Usage.Output.ShouldBe(7);
+        final.ResponseId.ShouldBe("response-1");
     }
 
     [Fact]
